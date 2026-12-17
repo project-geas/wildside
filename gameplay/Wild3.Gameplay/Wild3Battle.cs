@@ -259,6 +259,7 @@ public sealed class Wild3Enemy(
         WeakElement = f.WeakElement;
         ResistElement = f.ResistElement;
         _affinityOverrides?.Clear();
+        TraitFlags = f.TraitFlags;
         ClearAllBuffs();
         ActionIds = f.Actions ?? [];
         AiRules = f.AiRules ?? [];
@@ -407,6 +408,16 @@ public sealed class Wild3Enemy(
     public bool Airborne { get; set; }
     /// <summary>True while this enemy carries scripted invulnerability (<c>SCUS_972.03 0x0024A5F4</c>/<c>0x0024A790</c> bit <c>0x04</c>: <c>F#86 Chameleon Man</c> stealth, <c>F#1101 Siegfried</c> turns 1..3).</summary>
     public bool ScriptedInvulnerable { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 byte <c>+0xA8</c> combat traits (<c>SCUS_972.03 0x0016FC9C / 0x00204B64 / 0x0020CDD4 / 0x00213E5C</c>).</summary>
+    public Wild3MonsterTraits TraitFlags { get; set; }
+    /// <summary>True when <c>+0xA8 &amp; 0x01</c> grants permanent innate Reflect (<c>0x0016FC9C</c>).</summary>
+    public bool HasInnateReflect => TraitFlags.HasFlag(Wild3MonsterTraits.InnateReflect);
+    /// <summary>True when <c>+0xA8 &amp; 0x02</c> nullifies all magic/Arcana attacks (<c>0x00204BC4 / 0x0020CE50</c>).</summary>
+    public bool IsMagicImmune => TraitFlags.HasFlag(Wild3MonsterTraits.MagicImmune);
+    /// <summary>True when <c>+0xA8 &amp; (0x04 | 0x08)</c> nullifies all physical/ARM attacks (<c>0x0014972C / 0x00204B64 / 0x0020CDD4</c>).</summary>
+    public bool IsPhysicalImmune => (TraitFlags & (Wild3MonsterTraits.PhysicalGuard | Wild3MonsterTraits.PhysicalImmune)) != Wild3MonsterTraits.None;
+    /// <summary>True when <c>+0xA8 &amp; 0x20</c> marks an Undead body (<c>0x00213E5C / 0x002140F8</c>: HP-drain reversal &amp; Critical Instant-KO immunity).</summary>
+    public bool IsUndeadBody => TraitFlags.HasFlag(Wild3MonsterTraits.UndeadBody);
     public int EffectiveDefense => DefenseHalved ? Defense / 2 : (DefenseBoosted ? Defense * 3 / 2 : Defense);
     public int EffectiveMagic => MagicHalved ? Magic / 2 : (MagicBoosted ? Magic * 3 / 2 : Magic);
     public int EffectiveMagicDefense => MagicDefenseHalved ? MagicDefense / 2 : (MagicDefenseBoosted ? MagicDefense * 3 / 2 : MagicDefense);
@@ -428,7 +439,7 @@ public sealed class Wild3Enemy(
         EvaBoosted = false;
         SpeedBoosted = false;
         AimBoosted = false;
-        Reflecting = false;
+        Reflecting = HasInnateReflect;
         ActiveBoostTurns50 = 0;
         ActiveBoostTurns100 = 0;
     }
@@ -1458,6 +1469,12 @@ public sealed class Wild3Battle
     public int LastTransformedEnemyIndex { get; private set; } = -1;
     /// <summary>New active form index (0..3) from the most recent multi-form transition, or -1.</summary>
     public int LastTransformedFormIndex { get; private set; } = -1;
+    /// <summary>True when the most recent party attack/Arcana dealt 0 damage due to retail <c>BTLMON.BIN +0xA8</c> Physical or Magic Immunity (<c>0x00204B64 / 0x0020CDD4</c>).</summary>
+    public bool LastAttackNullifiedByTrait { get; private set; }
+    /// <summary>True when the most recent critical ARM Shoot triggered retail 3/32 Critical Instant-KO (<c>SCUS_972.03 0x00213FB8..0x0021414C</c>).</summary>
+    public bool LastAttackCriticalInstantKo { get; private set; }
+    /// <summary>Positive HP lost by the attacker when a <c>DrainsHp</c> attack hit an Undead (<c>+0xA8 &amp; 0x20</c>) enemy (<c>SCUS_972.03 0x00213E5C..0x00213EE8</c>).</summary>
+    public int LastDrainBackfireDamage { get; private set; }
     /// <summary>Human-readable notice from the most recent <c>SCUS_972.03 0x00245370</c> boss gimmick trigger, or empty.</summary>
     public string LastBossGimmickNotice { get; private set; } = "";
     /// <summary>Enemy index associated with <see cref="LastBossGimmickNotice"/>, or -1.</summary>
@@ -1630,6 +1647,9 @@ public sealed class Wild3Battle
             nf.SetElementAffinity(Wild3Element.Dark, Wild3Affinity.Resist);
             nf.SetElementAffinity(Wild3Element.Water, Wild3Affinity.Resist);
         }
+        // SCUS_972.03 0x0016FC9C..0x0016FCB8: monsters with BTLMON.BIN +0xA8 bit 0 begin battle with permanent InnateReflect.
+        foreach (Wild3Enemy en in Enemies)
+            if (en.HasInnateReflect) en.Reflecting = true;
         // SCUS_972.03 0x0024A770..0x0024A79C: F#1101 Siegfried begins with scripted invulnerability (bit 0x04) until end of round 4.
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
@@ -3074,6 +3094,13 @@ public sealed class Wild3Battle
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
+        // SCUS_972.03 0x00204B64 / 0x00204BC4 / 0x0020CDD4..0x0020CE84: BTLMON.BIN +0xA8 physical & magic immunity traits.
+        if ((!isMagic && target.IsPhysicalImmune) || (isMagic && target.IsMagicImmune))
+        {
+            LastAttackNullifiedByTrait = true;
+            ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
+            return 0;
+        }
         // SCUS_972.03 0x00245370 pre-HP boss damage modifiers:
         if (damage > 0)
         {
@@ -3182,6 +3209,11 @@ public sealed class Wild3Battle
             case 74 or 76 when enemyIdx == 0 && damage > 0:
                 SetBattleCounter(1, isMagic ? GetBattleCounter(1) + damage : damage);
                 break;
+            // F#75 Balazs (SCUS_972.03 0x0024626C..0x002462CC): physical hit raises both PhysicalImmune (0x08) & MagicImmune (0x02) until end of round.
+            case 75 when enemyIdx == 0 && !isMagic && (!target.IsPhysicalImmune || !target.IsMagicImmune):
+                target.TraitFlags |= Wild3MonsterTraits.PhysicalImmune | Wild3MonsterTraits.MagicImmune;
+                RecordBossGimmick(enemyIdx, $"{target.Name} raised an impenetrable shell!");
+                break;
             case 90 or 100 when enemyIdx == 0 && damage > 0:
                 SetBattleCounter(1, damage);
                 break;
@@ -3199,10 +3231,11 @@ public sealed class Wild3Battle
                 }
                 break;
             }
-            // F#86 Chameleon Man (0x00246530..0x002465D8): damaging hit breaks Mimetic Stealth camouflage (c0=1).
+            // F#86 Chameleon Man (0x00246530..0x002465D8): damaging hit breaks Mimetic Stealth camouflage (c0=1) and clears PhysicalGuard (0x04).
             case ChameleonManFormationId when enemyIdx == 0 && damage > 0 && GetBattleCounter(0) == 0:
                 SetBattleCounter(0, 1);
                 target.ScriptedInvulnerable = false;
+                target.TraitFlags &= ~Wild3MonsterTraits.PhysicalGuard;
                 RecordBossGimmick(enemyIdx, $"{target.Name}'s camouflage broke!");
                 break;
 
@@ -3271,6 +3304,12 @@ public sealed class Wild3Battle
             case 124 or 125 when element != Wild3Element.None:
                 EscalateNegaFilgaiaElement(target, element, allowAbsorb: FormationId == 125);
                 break;
+        }
+        // SCUS_972.03 0x00247BB8 -> 0x00247EBC..0x00247F08: M#10 Thunderdrake's Active Thunder trigger clears PhysicalImmune (0x08).
+        if (target.MonsterId == 10 && target.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune) && element == Wild3Element.Thunder)
+        {
+            target.TraitFlags &= ~Wild3MonsterTraits.PhysicalImmune;
+            RecordBossGimmick(enemyIdx, $"{target.Name}'s physical barrier shattered!");
         }
     }
 
@@ -3383,9 +3422,15 @@ public sealed class Wild3Battle
     private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
+        int enemyIdx = FindEnemyIndex(target);
+        if ((!isMagic && target.IsPhysicalImmune) || (isMagic && target.IsMagicImmune))
+        {
+            LastAttackNullifiedByTrait = true;
+            ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
+            return 0;
+        }
         Wild3Affinity aff = target.AffinityOf(element);
         LastElementalAffinity = aff;
-        int enemyIdx = FindEnemyIndex(target);
         switch (aff)
         {
             // the executable's affinity step (0x2134E4): weak multiplies by 3.0 + 0.25*PS#40, resist divides by 3, null zeroes, absorb heals (blocked by Disease)
@@ -3475,6 +3520,9 @@ public sealed class Wild3Battle
         LastAttackHitsLanded = 0;
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
+        LastAttackNullifiedByTrait = false;
+        LastAttackCriticalInstantKo = false;
+        LastDrainBackfireDamage = 0;
         ClearLastEnemyCounter();
         ClearLastBossIntercept();
         if (IsArmJammed) return 0;
@@ -3594,6 +3642,15 @@ public sealed class Wild3Battle
         else
         {
             damage = ApplyEnemyDamage(target, damage, wakeSleep: true);
+        }
+        // SCUS_972.03 0x00213FB8..0x0021414C: Critical basic ARM Shoot (#1) has a 3/32 (9.375%) chance to instantly KO
+        // living Fallen/Undead-vulnerable non-boss, non-Undead (+0xA8 & 0x20) enemies.
+        if (LastAttackCritical && damage > 0 && target.Alive && !IsBossBattle && !target.IsPhysicalImmune && !target.IsUndeadBody
+            && (target.FallenRate > 0 || target.UndeadRate > 0) && _random.Next(32) < 3)
+        {
+            target.Hp = 0;
+            LastAttackCriticalInstantKo = true;
+            _log.Add($"Critical instant KO on {target.Name}!");
         }
         target.Asleep = false;
         TotalDamageDealt += damage;
@@ -6215,6 +6272,7 @@ public sealed class Wild3Battle
                 SetBattleCounter(0, 1);
                 SetBattleCounter(1, 0);
                 actor.ScriptedInvulnerable = true;
+                actor.TraitFlags |= Wild3MonsterTraits.PhysicalGuard;
             }
         }
         else if (actor.MonsterId is ChameleonManMonsterId or SlicksterMonsterId)
@@ -6348,6 +6406,12 @@ public sealed class Wild3Battle
                     break;
                 }
 
+                // F#75 Balazs (SCUS_972.03 0x0024A08C..0x0024A0CC): clears PhysicalImmune (0x08) & MagicImmune (0x02) at round end.
+                case 75 when Enemies.Count >= 1 && Enemies[0].Alive && (Enemies[0].IsPhysicalImmune || Enemies[0].IsMagicImmune):
+                    Enemies[0].TraitFlags &= ~(Wild3MonsterTraits.PhysicalImmune | Wild3MonsterTraits.MagicImmune);
+                    events.Add(new Wild3EndOfRoundMonsterEvent(0, -1, -1, "Shell lowered!", 0, 0));
+                    break;
+
                 // F#81 Buer (0x0024A528): clears BattleCounter[0] and reverts to Form 0.
                 case BuerFormationId when Enemies.Count >= 1 && Enemies[0].Alive && GetBattleCounter(0) == 1:
                     SetBattleCounter(0, 0);
@@ -6371,6 +6435,7 @@ public sealed class Wild3Battle
                         SetBattleCounter(0, 0);
                         SetBattleCounter(1, 0);
                         Enemies[0].ScriptedInvulnerable = false;
+                        Enemies[0].TraitFlags &= ~Wild3MonsterTraits.PhysicalGuard;
                         if (Enemies[0].Forms.Count >= 2 && Enemies[0].CurrentFormIndex != 0)
                             Enemies[0].TransformToForm(0, _catalog, refillHp: false);
                         events.Add(new Wild3EndOfRoundMonsterEvent(0, -1, -1, "Camouflage faded!", 0, 0));
@@ -6425,9 +6490,10 @@ public sealed class Wild3Battle
                     events.Add(new Wild3EndOfRoundMonsterEvent(0, -1, NegaFilgaiaCoreExposedActionId, ResolveRetailSkillName(NegaFilgaiaCoreExposedActionId, "The core is exposed!"), 0, 0));
                     break;
 
-                // F#1101 Siegfried (0x0024A770..0x0024A79C): end of round 4 clears scripted invulnerability (bit 0x04).
+                // F#1101 Siegfried (0x0024A770..0x0024A79C): end of round 4 clears scripted invulnerability & PhysicalGuard (bit 0x04).
                 case SiegfriedStoryFormationId when BattleRoundCount == 4 && Enemies.Count >= 1 && Enemies[0].Alive:
                     Enemies[0].ScriptedInvulnerable = false;
+                    Enemies[0].TraitFlags &= ~Wild3MonsterTraits.PhysicalGuard;
                     events.Add(new Wild3EndOfRoundMonsterEvent(0, -1, -1, "Barrier broken!", 0, 0));
                     break;
             }
@@ -6986,6 +7052,8 @@ public sealed class Wild3Battle
         LastElementalAffinity = Wild3Affinity.Normal;
         LastAttackDefNull = false;
         LastPartyArcanaReflectedDamage = 0;
+        LastAttackNullifiedByTrait = false;
+        LastDrainBackfireDamage = 0;
         int bestSlot = element == Wild3Element.None ? SelectBestMediumSlot(memberIndex, enemyIndex) : -1;
         Wild3Element elem = element != Wild3Element.None ? element : (bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None);
         int effMDef = target.EffectiveMagicDefense;
@@ -6999,9 +7067,19 @@ public sealed class Wild3Battle
         if (ZoneBoostsElement(elem)) baseDmg = baseDmg * 3 / 2;
         if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0) baseDmg += RetailSosPowerBonus(baseDmg, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) baseDmg = baseDmg * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
+        if (target.IsMagicImmune)
+        {
+            LastAttackNullifiedByTrait = true;
+            ApplyRetailBossPerHitOnEnemy(enemyIndex, target, 0, isMagic: true, elem);
+            _log.Add($"{target.Name} nullified magic!");
+            Turn++;
+            EvaluateOutcome();
+            return 0;
+        }
         if (target.Reflecting)
         {
-            target.Reflecting = false;
+            // SCUS_972.03 0x0016FC9C: InnateReflect (+0xA8 & 0x01) writes -1 (permanent); only temporary #775 Reflect is consumed.
+            if (!target.HasInnateReflect) target.Reflecting = false;
             int bounced = AbsorbWithBarrier(memberIndex, Math.Max(1, baseDmg));
             actor.Hp = Math.Max(0, actor.Hp - bounced);
             if (actor.Hp <= 0)
@@ -8328,7 +8406,11 @@ public sealed class Wild3Battle
         target.LastAttackerMemberIndex = memberIndex;
         actor.Fp -= effCost;
         int power = Math.Max(1, (int)(rec?.Power ?? 3));
+        LastAttackNullifiedByTrait = false;
+        LastDrainBackfireDamage = 0;
         Wild3Element elem = rec is { } r ? PrimaryElementOf(r.ElementBits) : Wild3Element.None;
+        bool isMagicEp = rec?.IsMagicAttack ?? true;
+        bool drainsHp = rec?.DrainsHp ?? false;
         bool hitsAll = rec?.TargetsAll ?? false;
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         int totalDmg = 0;
@@ -8338,9 +8420,10 @@ public sealed class Wild3Battle
             {
                 Wild3Enemy e = Enemies[ei];
                 if (e.Hp <= 0) continue;
-                int effMgr = e.EffectiveMagicDefense;
+                int effMgr = isMagicEp ? e.EffectiveMagicDefense : e.EffectiveDefense;
                 int baseDmg = Math.Max(1, effMag * power - effMgr);
-                int hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness));
+                int hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp);
+                if (drainsHp && hit > 0) ApplyPartyHpDrain(memberIndex, e, hit, hit);
                 if (!e.Alive && elem != Wild3Element.None)
                 {
                     ushort killBits = ElementBitsOf(elem);
@@ -8351,9 +8434,10 @@ public sealed class Wild3Battle
         }
         else
         {
-            int effMgr = target.EffectiveMagicDefense;
+            int effMgr = isMagicEp ? target.EffectiveMagicDefense : target.EffectiveDefense;
             int baseDmg = Math.Max(1, effMag * power - effMgr);
-            int hit = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness));
+            int hit = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp);
+            if (drainsHp && hit > 0) ApplyPartyHpDrain(memberIndex, target, hit, hit);
             if (!target.Alive && elem != Wild3Element.None)
             {
                 ushort killBits = ElementBitsOf(elem);
@@ -8594,6 +8678,8 @@ public sealed class Wild3Battle
                 }
                 if (LastPartyArcanaReflectedDamage > 0)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastAttackNullifiedByTrait)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 if (dmg <= 0)
                     return new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name} (has {actor.Fp} FP)!");
                 string affTag = LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
@@ -9202,14 +9288,42 @@ public sealed class Wild3Battle
         Turn++; return true;
     }
 
+    /// <summary>
+    /// Applies retail HP drain (<c>Flags0 &amp; 0x80</c>, <c>SCUS_972.03 0x00213E5C..0x00213EE8</c>):
+    /// heals the caster when draining living targets (blocked by Disease), or reverses the drain into
+    /// backfire damage on the caster when targeting an Undead (<c>BTLMON.BIN +0xA8 &amp; 0x20</c>) monster.
+    /// </summary>
+    private void ApplyPartyHpDrain(int memberIndex, Wild3Enemy target, int dealtDamage, int healAmount)
+    {
+        if (dealtDamage <= 0 || memberIndex < 0 || memberIndex >= World.Party.Count) return;
+        Wild3PartyMember actor = World.Party[memberIndex];
+        if (actor.Hp <= 0) return;
+        if (target.IsUndeadBody)
+        {
+            int backfire = Math.Min(actor.Hp, Math.Max(1, dealtDamage));
+            actor.Hp = Math.Max(0, actor.Hp - backfire);
+            LastDrainBackfireDamage += backfire;
+            TotalDamageTaken += backfire;
+            _log.Add($"HP drain backfired on {actor.Name} for {backfire}!");
+            if (actor.Hp <= 0)
+            {
+                actor.Status |= Wild3Status.Fallen;
+                TryResurrectOnKo(actor);
+            }
+            return;
+        }
+        if (!actor.Status.HasFlag(Wild3Status.Disease))
+            actor.Hp = Math.Min(EffectiveBattleMaxHp(actor), actor.Hp + Math.Max(1, healAmount));
+    }
+
     public int PartyLifeDrain(int memberIndex, int enemyIndex, int fpCost = 16)
     {
+        Wild3Enemy? target = enemyIndex >= 0 && enemyIndex < Enemies.Count ? Enemies[enemyIndex] : null;
         int dmg = PartyArcana(memberIndex, enemyIndex, fpCost, Wild3Element.Dark);
-        if (dmg > 0 && memberIndex >= 0 && memberIndex < World.Party.Count)
+        if (dmg > 0 && target is not null)
         {
-            Wild3PartyMember a = World.Party[memberIndex];
-            if (a.Hp > 0 && !a.Status.HasFlag(Wild3Status.Disease))
-                a.Hp = Math.Min(EffectiveBattleMaxHp(a), a.Hp + Math.Max(1, dmg / 2));
+            ApplyPartyHpDrain(memberIndex, target, dmg, Math.Max(1, dmg / 2));
+            EvaluateOutcome();
         }
         return dmg;
     }
@@ -9432,6 +9546,8 @@ public sealed class Wild3Battle
         else if (e.Enraged) sb.Append(" [ENRAGED]");
         if (e.Countering) sb.Append(" [COUNTER]");
         if (e.Reflecting) sb.Append(" [REFLECT]");
+        if (e.IsPhysicalImmune) sb.Append(" [PHYS IMMUNE]");
+        if (e.IsMagicImmune) sb.Append(" [MAG IMMUNE]");
         if (e.DefenseBoosted) sb.Append(" [DEF+]");
         if (e.MagicDefenseBoosted) sb.Append(" [MGR+]");
         if (e.EvaBoosted) sb.Append(" [EVA+]");
@@ -9794,6 +9910,16 @@ public sealed class Wild3Battle
                     if (GetBattleCounter(0) == 0) SetBattleCounter(0, ei + 4);
                     SetBattleCounter(1, Math.Max(0, 4 - CountLivingEnemies()));
                     break;
+                // SCUS_972.03 0x00200398..0x00200468: F#70 (Pyrodrake/Leehalt) defeating Pyrodrake (slot 4 = ei 0) ends the battle immediately.
+                case 70 when ei == 0:
+                    for (int oi = 0; oi < Enemies.Count; oi++)
+                    {
+                        if (oi == ei || !Enemies[oi].Alive) continue;
+                        Enemies[oi].Hp = 0;
+                        _fledEnemies.Add(oi);
+                        _processedDeadEnemies.Add(oi);
+                    }
+                    break;
                 case 76 when dead.MonsterId == LeehaltProphetMonsterId:
                     SetBattleCounter(0, 1);
                     break;
@@ -9830,8 +9956,26 @@ public sealed class Wild3Battle
                     SetBattleCounter(1, ei + 4);
                     SetBattleCounter(2, 1);
                     break;
+                // SCUS_972.03 0x0024AE40 & 0x00200364..0x00200468: F#115 (Disaster Luck/Tiamat) defeating Tiamat (slot 5 = ei 1) ends the battle immediately;
+                // defeating Disaster Luck sets BattleCounter[0] = 1.
+                case 115 when ei == 1:
+                    for (int oi = 0; oi < Enemies.Count; oi++)
+                    {
+                        if (oi == ei || !Enemies[oi].Alive) continue;
+                        Enemies[oi].Hp = 0;
+                        _fledEnemies.Add(oi);
+                        _processedDeadEnemies.Add(oi);
+                    }
+                    break;
                 case 115 when dead.MonsterId == DisasterLuckMonsterId:
                     SetBattleCounter(0, 1);
+                    break;
+                // SCUS_972.03 0x0024AE98..0x0024AED8: F#127 (Messenger/Nega Filgaia/Messenger) defeating either Messenger (slot 4/6 = ei 0/2)
+                // strips Nega Filgaia's InnateReflect (+0xA8 & 0x01) and active Reflect barrier.
+                case NegaFilgaiaMessengersFormationId when (ei == 0 || ei == 2) && Enemies.Count >= 2 && Enemies[1].Alive:
+                    Enemies[1].TraitFlags &= ~Wild3MonsterTraits.InnateReflect;
+                    Enemies[1].Reflecting = false;
+                    RecordBossGimmick(1, $"{Enemies[1].Name}'s Reflect barrier collapsed!");
                     break;
                 // SCUS_972.03 0x0024AEE0..0x0024B114: F#128 Final Boss Nega Filgaia 4 elemental orbs (1=Vanda, 2=Krukmer, 3=Matricaria, 4=Oricoflagamus).
                 case NegaFilgaiaFinalFormationId when ei is >= 1 and <= 4 && Enemies.Count >= 5 && Enemies[0].Alive:

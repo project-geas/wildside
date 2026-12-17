@@ -7347,6 +7347,131 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"ExecuteConfusedPartyTurn did not run retail Confusion action: {confRes}");
             }
 
+            // Retail BTL/BTLMON.BIN +0xA8 monster combat traits (InnateReflect, MagicImmune, PhysicalGuard, PhysicalImmune, UndeadBody),
+            // Undead HP-drain reversal (0x00213E5C), 3/32 Critical ARM Shoot Instant-KO (0x00213FB8), F#75 Balazs shell,
+            // M#10 Thunderdrake Thunder barrier shatter (0x00247EBC), F#127 Messenger Reflect collapse (0x0024AE98),
+            // and F#70 Pyrodrake / F#115 Tiamat boss-kill victory triggers (0x00200330..0x00200468).
+            {
+                var tw = new Wild3World(256);
+                tw.Party.Clear();
+                tw.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 120, 20, 80) { Fp = 100, Bullets = 8, MaxBullets = 8 });
+
+                // PhysicalImmune (0x08) & PhysicalGuard (0x04): block PartyAttack, allow PartyArcana, display [PHYS IMMUNE].
+                var slime = new Wild3Enemy("Jelly Blob", 500, 20, 10, 10, 10, monsterId: 136) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var bSlime = new Wild3Battle(18, tw, [slime], randomSeed: 5);
+                if (!bSlime.FormatEnemyStateTags(0).Contains("[PHYS IMMUNE]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected [PHYS IMMUNE] tag on Jelly Blob: {bSlime.FormatEnemyStateTags(0)}");
+                int physOnSlime = bSlime.PartyAttack(0, 0);
+                if (physOnSlime != 0 || !bSlime.LastAttackNullifiedByTrait || slime.Hp != 500)
+                    throw new InvalidOperationException($"PhysicalImmune must nullify PartyAttack: dmg={physOnSlime} nullified={bSlime.LastAttackNullifiedByTrait} hp={slime.Hp}");
+                int magOnSlime = bSlime.PartyArcana(0, 0, 10, Wild3Element.Fire);
+                if (magOnSlime <= 0 || slime.Hp >= 500)
+                    throw new InvalidOperationException($"Magic must damage PhysicalImmune enemy: dmg={magOnSlime}");
+
+                // MagicImmune (0x02): blocks PartyArcana & ExecuteArcanaSpell cleanly, allows PartyAttack, displays [MAG IMMUNE].
+                var servant = new Wild3Enemy("Spirit Servant", 500, 20, 10, 10, 10, monsterId: 387) { TraitFlags = Wild3MonsterTraits.MagicImmune };
+                var bServ = new Wild3Battle(126, tw, [servant], randomSeed: 5);
+                tw.Party[0].Fp = 100;
+                if (!bServ.FormatEnemyStateTags(0).Contains("[MAG IMMUNE]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected [MAG IMMUNE] tag on MagicImmune Spirit Servant: {bServ.FormatEnemyStateTags(0)}");
+                Wild3ArcanaOutcome arcOnServ = bServ.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Vortex, "Vortex", 10, Wild3Element.Wind, false, false), 0);
+                if (!arcOnServ.Succeeded || arcOnServ.Magnitude != 0 || !bServ.LastAttackNullifiedByTrait || servant.Hp != 500)
+                    throw new InvalidOperationException($"MagicImmune must nullify Arcana cleanly: ok={arcOnServ.Succeeded} dmg={arcOnServ.Magnitude} nullified={bServ.LastAttackNullifiedByTrait}");
+                int physOnServ = bServ.PartyAttack(0, 0);
+                if (physOnServ <= 0 || servant.Hp >= 500)
+                    throw new InvalidOperationException($"Physical must damage MagicImmune enemy: dmg={physOnServ}");
+
+                // InnateReflect (0x01): initialized Reflecting=true at battle start, persists across multiple bounces and ClearAllBuffs.
+                var zein = new Wild3Enemy("Ephrem Zein", 1000, 30, 15, 10, 10, monsterId: 256) { TraitFlags = Wild3MonsterTraits.InnateReflect };
+                var bZein = new Wild3Battle(91, tw, [zein], randomSeed: 7);
+                if (!zein.Reflecting) throw new InvalidOperationException("InnateReflect (+0xA8 & 0x01) must set Reflecting=true at battle start.");
+                tw.Party[0].Fp = 100; tw.Party[0].Hp = 1000;
+                int z1 = bZein.PartyArcana(0, 0, 10, Wild3Element.Fire);
+                if (z1 != 0 || bZein.LastPartyArcanaReflectedDamage <= 0 || !zein.Reflecting)
+                    throw new InvalidOperationException("InnateReflect must bounce Arcana and remain active.");
+                zein.ClearAllBuffs();
+                if (!zein.Reflecting) throw new InvalidOperationException("ClearAllBuffs must preserve InnateReflect.");
+
+                // UndeadBody (0x20): PartyLifeDrain backfires onto caster (0x00213E5C).
+                var spartoi = new Wild3Enemy("Spartoi", 800, 20, 10, 10, 10, monsterId: 172) { TraitFlags = Wild3MonsterTraits.UndeadBody };
+                var bUnd = new Wild3Battle(18, tw, [spartoi], randomSeed: 3);
+                tw.Party[0].Fp = 100; tw.Party[0].Hp = 800;
+                int ldDmg = bUnd.PartyLifeDrain(0, 0, 16);
+                if (ldDmg <= 0 || bUnd.LastDrainBackfireDamage <= 0 || tw.Party[0].Hp >= 800)
+                    throw new InvalidOperationException($"PartyLifeDrain on UndeadBody (+0xA8 & 0x20) must backfire: dmg={ldDmg} backfire={bUnd.LastDrainBackfireDamage} hp={tw.Party[0].Hp}");
+
+                // 3/32 Critical ARM Shoot Instant-KO (0x00213FB8): triggers on non-boss normal enemy, blocked on UndeadBody & bosses.
+                bool sawCritKo = false;
+                for (int seed = 1; seed <= 800 && !sawCritKo; seed++)
+                {
+                    tw.Party[0].Hp = 1000; tw.Party[0].Bullets = 8; tw.Party[0].CritLevel = 48;
+                    var gob = new Wild3Enemy("Gob", 9999, 10, 10, 5, 5, monsterId: 98) { FallenRate = 100 };
+                    var bKo = new Wild3Battle(18, tw, [gob], randomSeed: seed, isBossBattle: false);
+                    bKo.PartyAttack(0, 0);
+                    if (bKo.LastAttackCriticalInstantKo && !gob.Alive) sawCritKo = true;
+                }
+                if (!sawCritKo) throw new InvalidOperationException("Expected retail 3/32 Critical ARM Shoot Instant-KO on non-boss enemy.");
+                for (int seed = 1; seed <= 120; seed++)
+                {
+                    tw.Party[0].Hp = 1000; tw.Party[0].Bullets = 8; tw.Party[0].CritLevel = 48;
+                    var und = new Wild3Enemy("Spartoi", 9999, 10, 10, 5, 5, monsterId: 172) { FallenRate = 100, TraitFlags = Wild3MonsterTraits.UndeadBody };
+                    var bNoKo = new Wild3Battle(18, tw, [und], randomSeed: seed, isBossBattle: false);
+                    bNoKo.PartyAttack(0, 0);
+                    if (bNoKo.LastAttackCriticalInstantKo)
+                        throw new InvalidOperationException("UndeadBody (+0xA8 & 0x20) must be immune to Critical ARM Shoot Instant-KO.");
+                }
+                tw.Party[0].CritLevel = 0;
+
+                // F#75 Balazs (0x0024626C / 0x0024A08C): physical hit raises PhysicalImmune|MagicImmune, EOR lowers shell.
+                var balazs = new Wild3Enemy("Balazs", 5000, 40, 20, 100, 100, monsterId: 150);
+                var bBal = new Wild3Battle(75, tw, [balazs], randomSeed: 11, isBossBattle: true);
+                tw.Party[0].Bullets = 8; tw.Party[0].Fp = 100;
+                bBal.PartyAttack(0, 0);
+                if (!balazs.IsPhysicalImmune || !balazs.IsMagicImmune)
+                    throw new InvalidOperationException("F#75 Balazs must raise PhysicalImmune|MagicImmune after a physical hit.");
+                if (bBal.PartyArcana(0, 0, 10, Wild3Element.Fire) != 0)
+                    throw new InvalidOperationException("F#75 Balazs shell must block follow-up magic in the same round.");
+                bBal.ExecuteEndOfRoundMonsterMechanics();
+                if (balazs.IsPhysicalImmune || balazs.IsMagicImmune)
+                    throw new InvalidOperationException("F#75 Balazs must lower PhysicalImmune|MagicImmune at end of round.");
+
+                // M#10 Thunderdrake (0x00247EBC): Thunder hit shatters PhysicalImmune (0x08).
+                var tdrake = new Wild3Enemy("Thunderdrake", 2000, 40, 20, 100, 100, monsterId: 10, affinities: new Wild3ElementAffinities(Thunder: Wild3Affinity.Null)) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var bTd = new Wild3Battle(18, tw, [tdrake], randomSeed: 13);
+                tw.Party[0].Bullets = 8; tw.Party[0].Fp = 100;
+                if (bTd.PartyAttack(0, 0) != 0 || !tdrake.IsPhysicalImmune)
+                    throw new InvalidOperationException("M#10 Thunderdrake must block physical attacks before Thunder hit.");
+                bTd.PartyArcana(0, 0, 10, Wild3Element.Thunder);
+                if (tdrake.IsPhysicalImmune)
+                    throw new InvalidOperationException("Thunder hit on M#10 Thunderdrake must shatter PhysicalImmune (0x08).");
+                if (bTd.PartyAttack(0, 0) <= 0)
+                    throw new InvalidOperationException("M#10 Thunderdrake must take physical damage after barrier shatter.");
+
+                // F#127 Nega Filgaia + 2 Messengers (0x0024AE98): defeating a Messenger strips Nega Filgaia's InnateReflect.
+                var msg1 = new Wild3Enemy("Messenger", 10, 10, 0, 0, 0, monsterId: 388);
+                var nf127 = new Wild3Enemy("Nega Filgaia", 5000, 50, 20, 0, 0, monsterId: 386) { TraitFlags = Wild3MonsterTraits.InnateReflect };
+                var msg2 = new Wild3Enemy("Messenger", 500, 10, 0, 0, 0, monsterId: 388);
+                var b127 = new Wild3Battle(127, tw, [msg1, nf127, msg2], randomSeed: 17, isBossBattle: true);
+                tw.Party[0].Bullets = 8;
+                if (!nf127.Reflecting || !nf127.HasInnateReflect) throw new InvalidOperationException("F#127 Nega Filgaia must start with InnateReflect.");
+                b127.PartyAttack(0, 0);
+                if (msg1.Alive || nf127.Reflecting || nf127.HasInnateReflect)
+                    throw new InvalidOperationException("Defeating a Messenger in F#127 must strip Nega Filgaia's InnateReflect.");
+
+                // F#70 Pyrodrake/Leehalt & F#115 Disaster Luck/Tiamat (0x00200330..0x00200468): killing main boss ends battle immediately.
+                var b70 = new Wild3Battle(70, tw, [new Wild3Enemy("Pyrodrake", 10, 10, 0, 50, 50, monsterId: 9), new Wild3Enemy("Leehalt", 9999, 10, 0, 999, 999, monsterId: 322)], randomSeed: 19, isBossBattle: true);
+                tw.Party[0].Bullets = 8;
+                b70.PartyAttack(0, 0);
+                if (b70.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"F#70 defeating Pyrodrake (slot 0) must end battle immediately, got {b70.Outcome}.");
+
+                var b115 = new Wild3Battle(115, tw, [new Wild3Enemy("Disaster Luck", 9999, 10, 0, 0, 0, monsterId: 431), new Wild3Enemy("Tiamat", 10, 10, 0, 500, 500, monsterId: 309)], randomSeed: 23, isBossBattle: true);
+                tw.Party[0].Bullets = 8;
+                b115.PartyAttack(0, 1);
+                if (b115.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"F#115 defeating Tiamat (slot 1) must end battle immediately, got {b115.Outcome}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
