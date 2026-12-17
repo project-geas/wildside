@@ -6496,10 +6496,29 @@ public sealed class Wild3Battle
         if (_fullGuarding.Contains(memberIndex)) sb.Append(" [F-GUARD]");
         else if (_guarding.Contains(memberIndex)) sb.Append(" [GUARD]");
         if (GetCoveringAlly(memberIndex) >= 0) sb.Append(" [COVER]");
+        if (_partyFragile.Contains(memberIndex)) sb.Append(" [FRAGILE]");
+        if (_partyFeebleMind.Contains(memberIndex)) sb.Append(" [FEEBLE]");
+        if (_partyEvaHalved.Contains(memberIndex)) sb.Append(" [EVA-]");
+        if (_partySlowed.Contains(memberIndex)) sb.Append(" [SLOW]");
         return sb.ToString();
     }
 
-    /// <summary>Formats space-prefixed ASCII badges for active stances and debuffs on <paramref name="enemyIndex"/>.</summary>
+    /// <summary>Formats a HUD badge for <see cref="ActiveFieldZone"/>, or empty string when none is active.</summary>
+    public string FormatFieldZoneTag() => ActiveFieldZone switch
+    {
+        Wild3BattleFieldZone.WaterZone => "[WATER ZONE] ",
+        Wild3BattleFieldZone.FlamingZone => "[FLAMING ZONE] ",
+        Wild3BattleFieldZone.FreezingZone => "[FREEZING ZONE] ",
+        Wild3BattleFieldZone.ThunderZone => "[THUNDER ZONE] ",
+        Wild3BattleFieldZone.AntiArcanaZone => "[ANTI-ARCANA ZONE] ",
+        Wild3BattleFieldZone.ContaminatedCrust => "[CONTAMINATED CRUST] ",
+        Wild3BattleFieldZone.DefenseField => "[DEFENSE FIELD] ",
+        Wild3BattleFieldZone.ResistanceField => "[RESISTANCE FIELD] ",
+        Wild3BattleFieldZone.HasteField => "[HASTE FIELD] ",
+        _ => "",
+    };
+
+    /// <summary>Formats space-prefixed ASCII badges for active stances, buffs, and debuffs on <paramref name="enemyIndex"/>.</summary>
     public string FormatEnemyStateTags(int enemyIndex)
     {
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return "";
@@ -6509,6 +6528,11 @@ public sealed class Wild3Battle
         if (e.Charged) sb.Append(" [CHARGED!]");
         else if (e.Enraged) sb.Append(" [ENRAGED]");
         if (e.Countering) sb.Append(" [COUNTER]");
+        if (e.Reflecting) sb.Append(" [REFLECT]");
+        if (e.DefenseBoosted) sb.Append(" [DEF+]");
+        if (e.MagicDefenseBoosted) sb.Append(" [MGR+]");
+        if (e.EvaBoosted) sb.Append(" [EVA+]");
+        if (e.SpeedBoosted) sb.Append(" [RFX+]");
         if (e.DefenseHalved) sb.Append(" [FRAGILE]");
         if (e.MagicDefenseHalved) sb.Append(" [FEEBLE]");
         if (e.SpeedHalved) sb.Append(" [SLOW]");

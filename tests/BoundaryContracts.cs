@@ -5512,8 +5512,10 @@ public partial class BoundaryContracts : Node
                 if (bZone.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone)
                     throw new InvalidOperationException("Action #366 did not activate FlamingZone.");
                 bZone.ExecuteEnemyAction(0, 0, 497);
-                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.DefenseField || !eZone.DefenseBoosted)
-                    throw new InvalidOperationException("Action #497 did not activate DefenseField & DefenseBoosted.");
+                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.DefenseField || !eZone.DefenseBoosted
+                    || !bZone.FormatFieldZoneTag().Contains("DEFENSE FIELD", StringComparison.Ordinal)
+                    || !bZone.FormatEnemyStateTags(0).Contains("[DEF+]", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Action #497 did not activate DefenseField & [DEF+] HUD badges.");
                 bZone.ExecuteEnemyAction(0, 0, 504);
                 if (bZone.LastNegaFilgaiaElementGroup != 0 || eZone.WeakElement != Wild3Element.Ice)
                     throw new InvalidOperationException($"Action #504 Nega Filgaia cycle 0 failed: grp={bZone.LastNegaFilgaiaElementGroup} weak={eZone.WeakElement}");

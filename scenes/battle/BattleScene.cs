@@ -789,7 +789,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (isVehicle) return true;
             if (_activeMember < 0 || _activeMember >= _content.World.Party.Count) return false;
             Wild3PartyMember act = _content.World.Party[_activeMember];
-            return !act.Status.HasFlag(Wild3Status.Amnesia) && (act.HasCopiedEnemyPowers || GetActiveMemberArcana().Count > 0);
+            return !act.Status.HasFlag(Wild3Status.Amnesia)
+                && Battle?.ActiveFieldZone != Wild3BattleFieldZone.AntiArcanaZone
+                && (act.HasCopiedEnemyPowers || GetActiveMemberArcana().Count > 0);
         }
         return true;
     }
@@ -991,8 +993,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (_crossLevel == 1 && next == 2 && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
                 Wild3PartyMember act = _content.World.Party[_activeMember];
-                _logLabel.Text = act.Status.HasFlag(Wild3Status.Amnesia)
-                    ? (act.HasCopiedEnemyPowers ? RetailBattleNotice(4, "Enemy power is sealed!") : RetailBattleNotice(3, "Arcana is sealed!"))
+                _logLabel.Text = act.Status.HasFlag(Wild3Status.Amnesia) || Battle?.ActiveFieldZone == Wild3BattleFieldZone.AntiArcanaZone
+                    ? (act.HasCopiedEnemyPowers && act.Status.HasFlag(Wild3Status.Amnesia) ? RetailBattleNotice(4, "Enemy power is sealed!") : RetailBattleNotice(3, "Arcana is sealed!"))
                     : RetailBattleNotice(0, "No mediums invoked.");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
@@ -4979,7 +4981,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                                 GetViewport().SetInputAsHandled();
                                 return;
                             }
-                            if (fActor.Status.HasFlag(Wild3Status.Amnesia))
+                            if (fActor.Status.HasFlag(Wild3Status.Amnesia) || Battle?.ActiveFieldZone == Wild3BattleFieldZone.AntiArcanaZone)
                             {
                                 _logLabel.Text = RetailBattleNotice(3, "Arcana is sealed!");
                                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
@@ -8096,7 +8098,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int t = 0; t < take; t++) names[t] = order[t].Name;
             eLines.Add($"Turn: {string.Join(" > ", names)}");
             string bonusTag = $"Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}";
-            string buffs = (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
+            string buffs = battle.FormatFieldZoneTag() + (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
             eLines.Add(buffs.Length > 0 ? $"{bonusTag}  {buffs.TrimEnd()}" : bonusTag);
             if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
             {
