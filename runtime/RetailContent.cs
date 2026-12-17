@@ -1313,6 +1313,7 @@ void fragment() {
     private ArrayMesh[]? _battleChestFrames;
     private readonly Image?[]?[] _drifterFacialTiles = new Image?[]?[4];
     private readonly Dictionary<(int MonsterId, int AnimId), ArrayMesh[]> _monsterAnimIdFrames = [];
+    private StandardMaterial3D? _softShadowMat;
     private readonly ArrayMesh[]?[] _guardianSummonFrames = new ArrayMesh[]?[12];
     private readonly ArrayMesh[]?[] _drifterToolFrames = new ArrayMesh[]?[4];
     private readonly Dictionary<(int Drifter, int AnimId), ArrayMesh[]> _drifterStageAnimCache = [];
@@ -1844,6 +1845,33 @@ void fragment() {
     /// Decodes a smooth 8-frame retail skeletal animation cycle for any monster or boss in <c>BTL/BTLMON.BIN</c>,
     /// sharing one cel-shaded <see cref="StandardMaterial3D"/> across all frames.
     /// </summary>
+    /// <summary>Shared radial ground-shadow material reused by field avatars and <c>BTL/BTLMON.BIN +0xF0</c> battle combatants.</summary>
+    public StandardMaterial3D GetSoftShadowMaterial()
+    {
+        if (_softShadowMat is not null) return _softShadowMat;
+        var grad = new Gradient();
+        grad.Offsets = [0.0f, 0.48f, 1.0f];
+        grad.Colors = [new Color(0.02f, 0.02f, 0.04f, 0.48f), new Color(0.02f, 0.02f, 0.04f, 0.22f), new Color(0.02f, 0.02f, 0.04f, 0.0f)];
+        var tex = new GradientTexture2D
+        {
+            Gradient = grad,
+            Width = 64,
+            Height = 64,
+            Fill = GradientTexture2D.FillEnum.Radial,
+            FillFrom = new Vector2(0.5f, 0.5f),
+            FillTo = new Vector2(0.5f, 0.0f),
+        };
+        _softShadowMat = new StandardMaterial3D
+        {
+            AlbedoTexture = tex,
+            Transparency = BaseMaterial3D.TransparencyEnum.Alpha,
+            ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded,
+            CullMode = BaseMaterial3D.CullModeEnum.Disabled,
+            NoDepthTest = false,
+        };
+        return _softShadowMat;
+    }
+
     public ArrayMesh[] LoadMonsterIdleFrames(int monsterId) => LoadMonsterClipFrames(monsterId, Wild3MonsterAnimClip.Idle);
 
     /// <summary>
@@ -2685,6 +2713,7 @@ void fragment() {
         _battleChestFrames = null;
         Array.Clear(_drifterFacialTiles);
         _monsterAnimIdFrames.Clear();
+        _softShadowMat = null;
         _battleOdtVfxFrames.Clear();
         _battleOdtVfxTextures.Clear();
         Array.Clear(_guardianSummonFrames);

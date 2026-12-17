@@ -7774,6 +7774,23 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"ActionSlot +0x38 AimBonusPercent=+500% must significantly raise hit rate: base={hitsBase}/40 boosted={hitsBoosted}/40.");
             }
 
+            // Retail SCUS_972.03 0x00210CBC SpecialFormula 10 (#250/#352 enemy berry heal): fixed 300 HP (not MaxHp / 5).
+            {
+                var sf10W = new Wild3World(256);
+                sf10W.Party.Add(sf10W.NewDrifter("Virginia", 0));
+                var sf10Acts = new Wild3ActionRecord[360];
+                sf10Acts[352] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 2, 0, SpecialFormula: 10, TargetScope: 0);
+                var sf10Foe = new Wild3Enemy("GobHeal", 5000, 40, 10, 0, 0, monsterId: 120)
+                {
+                    Hp = 1000,
+                    AiRules = [new Wild3MonsterAiRule(0, 352, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var sf10B = new Wild3Battle(1, sf10W, [sf10Foe], randomSeed: 3, actions: sf10Acts);
+                sf10B.EnemyTakeTurn(0, 0);
+                if (sf10Foe.Hp != 1300 || sf10B.LastEnemyHealedHp != 300)
+                    throw new InvalidOperationException($"SF=10 (0x00210CBC) must heal exactly 300 HP: hp={sf10Foe.Hp} healed={sf10B.LastEnemyHealedHp}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
