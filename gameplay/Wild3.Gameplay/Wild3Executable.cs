@@ -74,6 +74,8 @@ public readonly record struct Wild3ActionRecord(
     public bool StealsGella => (Flags1 & 0x08) != 0;
     /// <summary>True when retail <c>Flags0</c> bit 5 (<c>0x20</c>) marks an enemy guard/cover stance (e.g. #337 Scale Guard).</summary>
     public bool IsEnemyGuardStance => (Flags0 & 0x20) != 0;
+    /// <summary>True when retail <c>Flags0</c> bit 6 (<c>0x40</c>) marks a non-damaging telegraph, idle, or mode-shift action (32 actions).</summary>
+    public bool IsMessageOnly => (Flags0 & 0x40) != 0;
     /// <summary>True when retail <c>Flags1</c> bit 1 (<c>0x02</c>) marks a multi-enemy combination attack (#248/#610/#720).</summary>
     public bool IsMultiEnemyCombo => (Flags1 & 0x02) != 0;
     /// <summary>True when retail <c>Flags1</c> bit 4 (<c>0x10</c>) marks an enrage or party-wide drain action (#444/#662).</summary>

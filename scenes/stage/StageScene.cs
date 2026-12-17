@@ -3173,11 +3173,23 @@ public partial class StageScene : Node3D
 
     /// <summary>Most recent retail encounter warning (<c>0x800E</c>) or cancel (<c>0x800F</c>) SFX ID routed via <c>AudioDirector</c>.</summary>
     public int LastEncounterSfxId { get; private set; } = -1;
+    /// <summary>Most recent retail encounter cancel rejection notice (<c>SCUS_972.03 BattleCombatMessages[23]</c>: <c>Insufficient MTC!</c>).</summary>
+    public string LastEncounterNotice { get; private set; } = "";
 
     /// <summary>Cancels the standing "!": free when green, the shortfall off the gauge when white, not when red.</summary>
     public bool TryCancelEncounter()
     {
-        if (!_encounterWarningActive || !_content.World.TryCancelEncounter(EncounterFormationLevel)) return false;
+        if (!_encounterWarningActive) return false;
+        if (!_content.World.TryCancelEncounter(EncounterFormationLevel))
+        {
+            LastEncounterNotice = _content.Executable is { BattleCombatMessages.Count: > 23 } && _content.Executable.BattleCombatMessages[23].Length > 0
+                ? _content.Executable.BattleCombatMessages[23]
+                : "Insufficient MTC!";
+            LastEncounterSfxId = Wild3Executable.UiErrorSfxId;
+            PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.UiErrorSfxId));
+            return false;
+        }
+        LastEncounterNotice = "";
         _encounterFormation = -1;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;

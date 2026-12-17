@@ -5459,9 +5459,9 @@ public partial class BoundaryContracts : Node
                 int gravDmg = bMat.ExecuteEnemyAction(0, 0, 773);
                 if (gravDmg <= 0 || wMat.Party[0].Hp < 1 || wMat.Party[0].Hp >= 180)
                     throw new InvalidOperationException($"Enemy Grav (#773) did not halve HP non-lethally: dmg={gravDmg} hp={wMat.Party[0].Hp}");
-                e1.Hp = 100;
+                e1.Hp = 260;
                 int drainDmg = bMat.ExecuteEnemyAction(0, 0, 353);
-                if (drainDmg <= 0 || bMat.LastEnemyHealedHp <= 0 || e1.Hp <= 100)
+                if (drainDmg != 40 || bMat.LastEnemyHealedHp != 40 || e1.Hp != 300)
                     throw new InvalidOperationException($"Enemy HP Robber (#353) did not drain HP: dmg={drainDmg} healed={bMat.LastEnemyHealedHp}");
                 wMat.Party[0].Fp = 50;
                 bMat.ExecuteEnemyAction(0, 0, 204);
@@ -5528,7 +5528,159 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Action #662 Angry did not charge enemy.");
             }
 
-            GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
+            // Retail SCUS_972.03 SpecialFormula matrix (0x004DB580 / 0x0020F0B0), Flags0 & 0x40 telegraphs,
+            // Gremlin (#122) ARM jamming, Leprechaun (#121) Arcana/Enemy Power sealing, and Buer Formation 81.
+            {
+                var sfActs = new Wild3ActionRecord[800];
+                sfActs[247] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 20, TargetScope: 1);  // Insect Breath -> 1 HP
+                sfActs[332] = new Wild3ActionRecord(0, 0, 0, 4, 0x01, 0x00, 0, 0, SpecialFormula: 22, TargetScope: 1);  // Rotten Breath (Hp/MaxHp)
+                sfActs[335] = new Wild3ActionRecord(0, 0, 0, 0, 0x40, 0x00, 0, 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Flags0 & 0x40 telegraph
+                sfActs[337] = new Wild3ActionRecord(0, 0, 0, 0, 0x21, 0x00, 0, 0, SpecialFormula: 27, ActionSubKind: 2, TargetScope: 6); // Scale Guard DEF/MGR=999
+                sfActs[353] = new Wild3ActionRecord(0, 0, 0, 0, 0x81, 0x00, 0, 0, SpecialFormula: 32, TargetScope: 1);  // HP Robber (missing HP + drain)
+                sfActs[380] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 26, TargetScope: 1);  // Go Gob-to-Gob! (equalize)
+                sfActs[405] = new Wild3ActionRecord(4, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 21, TargetScope: 1);  // Leyline Cannon (alive count)
+                sfActs[423] = new Wild3ActionRecord(0, 0, 0, 2, 0x01, 0x01, 0, 0, SpecialFormula: 19, TargetScope: 5);  // Outer World (50% HP)
+                sfActs[436] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 17, TargetScope: 0);  // Critical Heal (100% Max HP)
+                sfActs[442] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 29, TargetScope: 7);  // Life is beautiful. (all 100%)
+                sfActs[454] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 28, TargetScope: 6);  // Vitalizer (50/25/12/6/3/1/0%)
+                sfActs[465] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 33, ActionSubKind: 2, TargetScope: 1); // Energy Buster (EXP floor)
+                sfActs[466] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 34, TargetScope: 1);  // Kirlian Buster (KoCount 0->1)
+                sfActs[488] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 23, TargetScope: 1);  // Spontaneous Combustion (Fire/Elem Ward)
+                sfActs[489] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 24, TargetScope: 1);  // Gella Storm (Gella % 10000)
+                sfActs[495] = new Wild3ActionRecord(0, 0, 0, 2, 0x81, 0x00, 0, 0, SpecialFormula: 25, TargetScope: 1);  // Devour (+missing HP + drain)
+                sfActs[503] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 30, ActionSubKind: 2, TargetScope: 6); // Combine Together
+                sfActs[505] = new Wild3ActionRecord(0, 0, 0, 2, 0x01, 0x00, 0, 0, SpecialFormula: 31, TargetScope: 1);  // Count Counter (*HitsTaken)
+                sfActs[549] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 14, TargetScope: 0);  // Formation (full heal + revive)
+
+                var wSf = new Wild3World(256);
+                wSf.ExperienceTable = [100, 300, 600, 1000];
+                wSf.Gella = 12345;
+                wSf.Party.Add(new Wild3PartyMember("Virginia", 2, 5000, 40, 10, 20, 6) { Experience = 250, Luck = Wild3Luck.Worst, KoCount = 0 });
+
+                var eSf0 = new Wild3Enemy("Boss", 1000, 40, 20, 100, 100, level: 20, magic: 40, magicDefense: 20, reflex: 15, aim: 99, eva: 0, monsterId: 50);
+                var eSf1 = new Wild3Enemy("Add", 400, 20, 10, 50, 50, level: 10, magic: 20, magicDefense: 10, reflex: 10, aim: 99, eva: 0, monsterId: 51);
+                var bSf = new Wild3Battle(1, wSf, [eSf0, eSf1], randomSeed: 7, actions: sfActs);
+
+                // Flags0 & 0x40 non-damaging telegraph even on TargetScope 1
+                int hpPreMsg = wSf.Party[0].Hp;
+                int msgDmg = bSf.ExecuteEnemyAction(0, 0, 335);
+                if (msgDmg != 0 || wSf.Party[0].Hp != hpPreMsg || !bSf.LastEnemyMessageOnly)
+                    throw new InvalidOperationException($"Flags0 & 0x40 telegraph dealt damage or missed flag: dmg={msgDmg} msgOnly={bSf.LastEnemyMessageOnly}");
+
+                // SF=24 Gella Storm = Gella % 10000 = 2345
+                int gellaDmg = bSf.ExecuteEnemyAction(0, 0, 489);
+                if (gellaDmg != 2345 || wSf.Party[0].Hp != 5000 - 2345)
+                    throw new InvalidOperationException($"SF=24 Gella Storm expected 2345, got {gellaDmg}");
+
+                // SF=19 Outer World = 50% current HP
+                wSf.Party[0].Hp = 2000;
+                int owDmg = bSf.ExecuteEnemyAction(0, 0, 423);
+                if (owDmg != 1000 || wSf.Party[0].Hp != 1000)
+                    throw new InvalidOperationException($"SF=19 Outer World expected 1000, got {owDmg} hp={wSf.Party[0].Hp}");
+
+                // SF=20 Insect Breath -> 1 HP
+                int ibDmg = bSf.ExecuteEnemyAction(0, 0, 247);
+                if (ibDmg != 999 || wSf.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"SF=20 Insect Breath expected 999 -> 1 HP, got {ibDmg} hp={wSf.Party[0].Hp}");
+
+                // SF=26 Go Gob-to-Gob!: heals when target HP (1) < attacker HP (1000), damages when target HP (2500) > attacker HP (1000)
+                bSf.ExecuteEnemyAction(0, 0, 380);
+                if (wSf.Party[0].Hp != 1000 || bSf.LastEqualizedTargetHealedHp != 999)
+                    throw new InvalidOperationException($"SF=26 Go Gob-to-Gob heal failed: hp={wSf.Party[0].Hp} healed={bSf.LastEqualizedTargetHealedHp}");
+                wSf.Party[0].Hp = 2500;
+                int eqDmg = bSf.ExecuteEnemyAction(0, 0, 380);
+                if (eqDmg != 1500 || wSf.Party[0].Hp != 1000)
+                    throw new InvalidOperationException($"SF=26 Go Gob-to-Gob damage failed: dmg={eqDmg} hp={wSf.Party[0].Hp}");
+
+                // SF=23 Spontaneous Combustion: FireWard(1) + ElementalWard(1) = 2/4 = 50% reduction -> 500 dmg; 4/4 -> 0 dmg
+                wSf.Party[0].Hp = 1000;
+                wSf.Party[0].FireWardRank = 1;
+                wSf.Party[0].ElementalWardRank = 1;
+                int scDmg = bSf.ExecuteEnemyAction(0, 0, 488);
+                if (scDmg != 500 || wSf.Party[0].Hp != 500)
+                    throw new InvalidOperationException($"SF=23 Spontaneous Combustion 50% ward failed: dmg={scDmg} hp={wSf.Party[0].Hp}");
+                wSf.Party[0].FireWardRank = 2;
+                wSf.Party[0].ElementalWardRank = 2;
+                int scNull = bSf.ExecuteEnemyAction(0, 0, 488);
+                if (scNull != 0 || wSf.Party[0].Hp != 500)
+                    throw new InvalidOperationException($"SF=23 Spontaneous Combustion 100% ward failed: dmg={scNull}");
+
+                // SF=32 HP Robber: attacker missing HP (1000 - 650 = 350) + drain back to attacker
+                wSf.Party[0].Hp = 2000;
+                eSf0.Hp = 650;
+                int robDmg = bSf.ExecuteEnemyAction(0, 0, 353);
+                if (robDmg != 350 || eSf0.Hp != 1000 || bSf.LastEnemyHealedHp != 350)
+                    throw new InvalidOperationException($"SF=32 HP Robber failed: dmg={robDmg} enemyHp={eSf0.Hp}");
+
+                // SF=21 Leyline Cannon, SF=22 Rotten Breath, SF=25 Devour, SF=31 Count Counter
+                eSf0.Hp = 500;
+                eSf0.HitsTakenCount = 4;
+                if (bSf.ExecuteEnemyAction(0, 0, 405) <= 0 || bSf.ExecuteEnemyAction(0, 0, 332) <= 0
+                    || bSf.ExecuteEnemyAction(0, 0, 495) <= 0 || bSf.ExecuteEnemyAction(0, 0, 505) <= 0)
+                    throw new InvalidOperationException("SF=21/22/25/31 stat-scaled SpecialFormulas dealt 0 damage.");
+
+                // SF=33 Energy Buster: wipes EXP above Level 2 floor (100) when Luck == Worst
+                bSf.ExecuteEnemyAction(0, 0, 465);
+                if (wSf.Party[0].Experience != 100 || bSf.LastEnemyDrainedExp != 150)
+                    throw new InvalidOperationException($"SF=33 Energy Buster failed: exp={wSf.Party[0].Experience} drained={bSf.LastEnemyDrainedExp}");
+
+                // SF=34 Kirlian Buster: KoCount 0 -> 1, clamps Hp to RetailEffectiveMaxHp (5000 * 0.8 = 4000); second cast no effect
+                wSf.Party[0].Hp = 5000;
+                bSf.ExecuteEnemyAction(0, 0, 466);
+                if (!bSf.LastKirlianBusterTriggered || wSf.Party[0].KoCount != 1 || wSf.Party[0].Hp != 4000)
+                    throw new InvalidOperationException($"SF=34 Kirlian Buster failed: trig={bSf.LastKirlianBusterTriggered} ko={wSf.Party[0].KoCount} hp={wSf.Party[0].Hp}");
+                bSf.ExecuteEnemyAction(0, 0, 466);
+                if (bSf.LastKirlianBusterTriggered || wSf.Party[0].KoCount != 1)
+                    throw new InvalidOperationException("SF=34 Kirlian Buster re-triggered when KoCount != 0.");
+
+                // SF=27 Scale Guard: DEF=999, MGR=999
+                bSf.ExecuteEnemyAction(0, 0, 337);
+                if (eSf0.Defense < 999 || eSf0.MagicDefense < 999)
+                    throw new InvalidOperationException($"SF=27 Scale Guard failed: def={eSf0.Defense} mgr={eSf0.MagicDefense}");
+
+                // SF=28 Vitalizer: diminishing 50% -> 25% -> 12%
+                eSf0.Hp = 100;
+                bSf.ExecuteEnemyAction(0, 0, 454);
+                if (eSf0.Hp != 600) throw new InvalidOperationException($"SF=28 Vitalizer #1 expected 600, got {eSf0.Hp}");
+                eSf0.Hp = 100;
+                bSf.ExecuteEnemyAction(0, 0, 454);
+                if (eSf0.Hp != 350) throw new InvalidOperationException($"SF=28 Vitalizer #2 expected 350, got {eSf0.Hp}");
+
+                // SF=17 Critical Heal (full Max HP) & SF=14 Formation (full heal + revive KO ally) & SF=29 (all 100%)
+                eSf0.Hp = 100;
+                bSf.ExecuteEnemyAction(0, 0, 436);
+                if (eSf0.Hp != 1000) throw new InvalidOperationException($"SF=17 full heal expected 1000, got {eSf0.Hp}");
+                eSf1.Hp = 0;
+                bSf.ExecuteEnemyAction(0, 0, 549);
+                if (!eSf1.Alive || eSf1.Hp != 400) throw new InvalidOperationException($"SF=14 Formation failed to revive KO ally: hp={eSf1.Hp}");
+                eSf0.Hp = 200; eSf1.Hp = 50;
+                bSf.ExecuteEnemyAction(0, 0, 442);
+                if (eSf0.Hp != 1000 || eSf1.Hp != 400) throw new InvalidOperationException($"SF=29 Life is beautiful failed: {eSf0.Hp}/{eSf1.Hp}");
+
+                // SF=30 Combine Together: absorbs living allies
+                bSf.ExecuteEnemyAction(0, 0, 503);
+                if (eSf1.Alive || !eSf1.AbsorbedByCombine || bSf.LastCombinedEnemyCount != 2)
+                    throw new InvalidOperationException($"SF=30 Combine Together failed: addAlive={eSf1.Alive} absorbed={eSf1.AbsorbedByCombine} cnt={bSf.LastCombinedEnemyCount}");
+
+                // Gremlin (#122) ARM jamming & Leprechaun (#121) Arcana/Enemy Power sealing & Buer Formation 81
+                var wSeal = new Wild3World(256);
+                wSeal.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20, 6) { Fp = 100, Bullets = 4, EquippedMediumId = 0 });
+                wSeal.Party[0].SetCopiedEnemyPowers([353]);
+                var gremlin = new Wild3Enemy("Gremlin", 100, 10, 5, 10, 10, monsterId: Wild3Battle.GremlinMonsterId);
+                var bGrem = new Wild3Battle(854, wSeal, [gremlin], randomSeed: 3, actions: sfActs);
+                if (!bGrem.IsArmJammed || bGrem.PartyAttack(0, 0) != 0 || bGrem.PartyLockOn(0, 0) != 0 || bGrem.PartyRetailGatling(0, 0) != 0)
+                    throw new InvalidOperationException("Gremlin (#122) failed to jam ARM commands.");
+                var leprechaun = new Wild3Enemy("Leprechaun", 100, 10, 5, 10, 10, monsterId: Wild3Battle.LeprechaunMonsterId);
+                var bLep = new Wild3Battle(1062, wSeal, [leprechaun], randomSeed: 3, actions: sfActs);
+                if (!bLep.IsArcanaSealedByEnemy || !bLep.IsArcanaSealed || bLep.PartyArcana(0, 0) != 0 || bLep.PartyExtension(0) != 0 || bLep.PartyUseCopiedEnemyPower(0, 353, 0) != 0)
+                    throw new InvalidOperationException("Leprechaun (#121) failed to seal Arcana and Enemy Power.");
+                var buer = new Wild3Enemy("Buer", 400, 20, 10, 100, 100, monsterId: 198);
+                var bBuer = new Wild3Battle(Wild3Battle.BuerFormationId, wSeal, [buer], randomSeed: 3, actions: sfActs);
+                if (!bBuer.IsBuerEntranceLightEncounter)
+                    throw new InvalidOperationException("Formation 81 Buer did not report IsBuerEntranceLightEncounter.");
+            }
+
+                        GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
         catch (Exception error)
