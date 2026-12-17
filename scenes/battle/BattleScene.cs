@@ -4082,7 +4082,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (result <= 0) _logLabel.Text = $"{actor.Name} needs 25 FP and a usable Mystic item!";
                 else if (mysticItem == Wild3ItemIds.Ambrosia) { ShowDamagePopup("MYSTIC FULL RESTORE!", new Color(0.45f, 1.0f, 0.65f)); PlayBattleSfx(0x2006); CounterAttack($"Party{RetailBattleStatEffectMessage(25, " fully reactivated!")}"); AdvanceMember(); }
                 else if (mysticItem == Wild3ItemIds.ReviveFruit) { ShowDamagePopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Revive Fruit (+{result} total HP)!"); AdvanceMember(); }
-                else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None) { ShowDamagePopup("CONDITION GREEN!", new Color(0.45f, 0.95f, 0.92f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Remedy (cured {result} allies)!"); AdvanceMember(); }
+                else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None || Wild3World.ResolveMysticWardGearCureMask(mysticItem) != Wild3Status.None) { ShowDamagePopup("CONDITION GREEN!", new Color(0.45f, 0.95f, 0.92f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Remedy (cured {result} allies)!"); AdvanceMember(); }
                 else { ShowDamagePopup($"+{result} HP (MYSTIC)", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic (+{result} total party HP)!"); AdvanceMember(); }
                 RefreshView();
                 return;
@@ -8933,7 +8933,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             : null;
         int bestMysticItem = Battle?.SelectBestMysticItem() ?? -1;
         bool mysticReviveReady = bestMysticItem == Wild3ItemIds.ReviveFruit;
-        bool hasMysticRemedy = bestMysticItem >= 0 && Wild3World.ResolveStatusCureMask(bestMysticItem) != Wild3Status.None;
+        bool hasMysticRemedy = bestMysticItem >= 0 && (Wild3World.ResolveStatusCureMask(bestMysticItem) != Wild3Status.None || Wild3World.ResolveMysticWardGearCureMask(bestMysticItem) != Wild3Status.None);
         bool hasMysticItem = Battle is null || bestMysticItem >= 0;
         Wild3Enemy? selEnemy = Battle is not null && _selectedEnemy >= 0 && _selectedEnemy < Battle.Enemies.Count ? Battle.Enemies[_selectedEnemy] : null;
         bool stealEmptyKnown = selEnemy is { Analyzed: true } && (selEnemy.Stolen || selEnemy.StealItemId < 0);
