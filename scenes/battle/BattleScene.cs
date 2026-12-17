@@ -2485,7 +2485,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public IReadOnlyList<Wild3ArcanaSpell> GetMemberArcana(int memberIndex)
     {
         if (_content is null || memberIndex < 0 || memberIndex >= _content.World.Party.Count) return [];
-        return Wild3Catalog.ResolveMemberArcana(_content.World.Party[memberIndex]);
+        return Wild3Catalog.ResolveMemberArcana(_content.World.Party[memberIndex], _content.World);
     }
 
     /// <summary>Returns the Arcana spell list unlocked by the active Drifter's equipped Guardian Mediums.</summary>

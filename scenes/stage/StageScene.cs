@@ -5226,7 +5226,7 @@ public partial class StageScene : Node3D
                     }
                     else
                     {
-                        IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
+                        IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m, _content.World);
                         lines.Add($"{m.Name} — Arcana ({arcana.Count}):");
                         if (arcana.Count == 0)
                             lines.Add("  No mediums invoked.");
@@ -5324,7 +5324,7 @@ public partial class StageScene : Node3D
                     }
                     else
                     {
-                        IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m);
+                        IReadOnlyList<Wild3ArcanaSpell> arcana = Wild3Catalog.ResolveMemberArcana(m, _content.World);
                         string arcList = arcana.Count == 0 ? "None" : string.Join(", ", arcana.Take(6).Select(a => a.Name)) + (arcana.Count > 6 ? $" (+{arcana.Count - 6})" : "");
                         lines.Add($"         Arcana ({arcana.Count}): {arcList}");
                     }
@@ -5574,6 +5574,7 @@ public partial class StageScene : Node3D
     public override void _Process(double delta)
     {
         StepScreenSaver((float)delta);
+        TickMusicBoxPlayback((float)delta);
         if (!ScriptCutsceneActive && _stageFadeAlpha > 0f && _fadeRect is not null)
         {
             _stageFadeAlpha = Math.Max(0f, _stageFadeAlpha - (float)delta * 3.5f);

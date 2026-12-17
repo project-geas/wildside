@@ -592,7 +592,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 32;
+    private const int SaveVersion = 33;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -1323,6 +1323,55 @@ public sealed class Wild3World(int valueCount)
         _drifterNames[drifter] = name;
         foreach (Wild3PartyMember member in _party)
             if (member.Name == old) member.Name = name;
+    }
+
+    /// <summary>Retail Enter Name max lengths for NPC Name Tag (<c>V[1]=1</c>, <c>0x00228E80</c>), Arcana (<c>V[1]=2</c>, <c>0x00228F04</c>), and Password (<c>V[1]=3</c>, <c>0x00228F74</c>).</summary>
+    public const int MaxNpcNameLength = 9;
+    public const int MaxArcanaNameLength = 12;
+    public const int MaxPasswordLength = 15;
+    public const int NpcNameCount = Wild3Catalog.SpeakerCount - Wild3Catalog.PeopleNameBase;
+    public const int NameTagItemId = 35;
+
+    private readonly string?[] _npcNames = new string?[NpcNameCount];
+    private readonly string?[] _arcanaNames = new string?[Wild3Catalog.ArcanaNameCount];
+
+    /// <summary>The custom Name Tag name given to Filgaia NPC <paramref name="npcId"/> (<c>0..103</c>), or null while bearing the retail name.</summary>
+    public string? NpcName(int npcId) => npcId is >= 0 and < NpcNameCount ? _npcNames[npcId] : null;
+
+    /// <summary>
+    /// Renames Filgaia NPC <paramref name="npcId"/> (<c>SCUS_972.03 0x00229620</c>, <c>OpSubsystem 0 V[1]=1</c>).
+    /// Consumes one <c>Name Tag</c> (<c>#35</c>) when <paramref name="consumeNameTag"/> is true and the name changed.
+    /// </summary>
+    public bool NameNpc(Wild3Catalog? catalog, int npcId, string name, bool consumeNameTag = true)
+    {
+        string trimmed = (name ?? "").Trim();
+        if (npcId is < 0 or >= NpcNameCount || trimmed.Length is 0 or > MaxNpcNameLength) return false;
+        string prev = _npcNames[npcId] ?? catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + npcId) ?? "";
+        if (consumeNameTag && !string.Equals(trimmed, prev, StringComparison.Ordinal))
+            TryConsumeItem(NameTagItemId);
+        _npcNames[npcId] = trimmed;
+        return true;
+    }
+
+    /// <summary>The custom name given to retail Arcana <paramref name="arcanaIndex"/> (<c>0..47</c>), or null while bearing the retail name.</summary>
+    public string? ArcanaName(int arcanaIndex) => arcanaIndex is >= 0 and < Wild3Catalog.ArcanaNameCount ? _arcanaNames[arcanaIndex] : null;
+
+    /// <summary>Renames retail Arcana <paramref name="arcanaIndex"/> (<c>0..47</c>, <c>SCUS_972.03 0x00229678</c>, <c>OpSubsystem 0 V[1]=2</c>).</summary>
+    public bool NameArcana(int arcanaIndex, string name)
+    {
+        string trimmed = (name ?? "").Trim();
+        if (arcanaIndex is < 0 or >= Wild3Catalog.ArcanaNameCount || trimmed.Length is 0 or > MaxArcanaNameLength) return false;
+        _arcanaNames[arcanaIndex] = trimmed;
+        return true;
+    }
+
+    /// <summary>Returns the player's custom Arcana name for <paramref name="kind"/> when set, otherwise <paramref name="defaultName"/>.</summary>
+    public string ResolveArcanaDisplayName(Wild3ArcanaKind kind, string defaultName)
+    {
+        int idx = Wild3Catalog.ArcanaActionId(kind) - 25;
+        return idx is >= 0 and < Wild3Catalog.ArcanaNameCount && !string.IsNullOrEmpty(_arcanaNames[idx])
+            ? _arcanaNames[idx]!
+            : defaultName;
     }
 
     /// <summary>Configures a solo-drifter party for one of the 4 retail character prologues (0=Virginia, 1=Jet, 2=Clive, 3=Gallows).</summary>
@@ -3955,6 +4004,8 @@ public sealed class Wild3World(int valueCount)
     public void Clear()
     {
         Array.Clear(_drifterNames);
+        Array.Clear(_npcNames);
+        Array.Clear(_arcanaNames);
         Array.Clear(_values);
         ScriptRegisters.Clear();
         Array.Clear(_items);
@@ -4231,6 +4282,24 @@ public sealed class Wild3World(int valueCount)
                 writer.Write((ushort)Math.Clamp(list[gi].GearItemId, 0, ushort.MaxValue));
                 writer.Write((byte)Math.Clamp(list[gi].PersonalSkillId, 0, 255));
             }
+        }
+        int customNpcCount = 0;
+        for (int ni = 0; ni < _npcNames.Length; ni++) if (!string.IsNullOrEmpty(_npcNames[ni])) customNpcCount++;
+        writer.Write((byte)customNpcCount);
+        for (int ni = 0; ni < _npcNames.Length; ni++)
+        {
+            if (string.IsNullOrEmpty(_npcNames[ni])) continue;
+            writer.Write((byte)ni);
+            writer.Write(_npcNames[ni]!);
+        }
+        int customArcanaCount = 0;
+        for (int ai = 0; ai < _arcanaNames.Length; ai++) if (!string.IsNullOrEmpty(_arcanaNames[ai])) customArcanaCount++;
+        writer.Write((byte)customArcanaCount);
+        for (int ai = 0; ai < _arcanaNames.Length; ai++)
+        {
+            if (string.IsNullOrEmpty(_arcanaNames[ai])) continue;
+            writer.Write((byte)ai);
+            writer.Write(_arcanaNames[ai]!);
         }
         writer.Flush();
         byte[] body = stream.ToArray();
@@ -4585,6 +4654,26 @@ public sealed class Wild3World(int valueCount)
                     int psId = reader.ReadByte();
                     if (psId < Wild3Executable.PersonalSkillCount)
                         _mediumAttachedGears[med].Add(new Wild3MediumGearEntry(gearId, psId));
+                }
+            }
+        }
+        if (version >= 33 && stream.Position < bodyEnd)
+        {
+            int npcCnt = reader.ReadByte();
+            for (int i = 0; i < npcCnt && stream.Position < bodyEnd; i++)
+            {
+                int idx = reader.ReadByte();
+                string n = reader.ReadString();
+                if (idx < _npcNames.Length && n.Length is > 0 and <= MaxNpcNameLength) _npcNames[idx] = n;
+            }
+            if (stream.Position < bodyEnd)
+            {
+                int arcCnt = reader.ReadByte();
+                for (int i = 0; i < arcCnt && stream.Position < bodyEnd; i++)
+                {
+                    int idx = reader.ReadByte();
+                    string n = reader.ReadString();
+                    if (idx < _arcanaNames.Length && n.Length is > 0 and <= MaxArcanaNameLength) _arcanaNames[idx] = n;
                 }
             }
         }

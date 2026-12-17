@@ -22,7 +22,7 @@ public partial class StageScene
     [
         (92f, ["ABCDE", "FGHIJ", "KLMNO", "PQRST", "UVWXY", "Z"]),
         (216f, ["abcde", "fghij", "klmno", "pqrst", "uvwxy", "z"]),
-        (340f, ["12345", "67890"]),
+        (340f, ["12345", "67890", " "]),
         (458f, [".:;?!", "*#/+-"]),
     ];
 
@@ -37,24 +37,38 @@ public partial class StageScene
     private readonly record struct NameEntryItem(char Letter, int Button, Rect2 Box);
 
     private Control? _nameEntryPanel;
+    private Label? _nameTabLabel;
     private Label? _namePromptLabel;
-    private readonly Label[] _nameSlots = new Label[Wild3World.MaxDrifterNameLength];
+    private Panel? _nameBoxPanel;
+    private readonly Label[] _nameSlots = new Label[Wild3World.MaxPasswordLength];
     private Panel? _nameCursorBox;
     private Panel? _nameItemBox;
     private TextureRect? _nameBust;
     private readonly List<NameEntryItem> _nameItems = [];
     private int _nameItem;
     private int _nameCursor;
+    private int _nameMode;
     private int _nameDrifter;
+    private int _nameExpectedAddr;
+    private int _nameMaxLength = Wild3World.MaxDrifterNameLength;
     private string _nameDefault = "";
 
-    /// <summary>True while the Enter Name window is up; the script waits on it.</summary>
+    /// <summary>True while the Enter Name / Arcana / Password window is up; the script waits on it.</summary>
     public bool NameEntryOpen => _nameEntryPanel?.Visible ?? false;
 
-    /// <summary>The name as it stands in the window.</summary>
+    /// <summary>Active retail <c>OpSubsystem 0</c> mode (<c>V[1]</c>: 0=Drifter, 1=NPC Name Tag, 2=Arcana, 3=Password).</summary>
+    public int NameEntryMode => _nameMode;
+
+    /// <summary>Retail tab title (<c>Enter Name</c>, <c>Enter Arcana</c>, or <c>Enter Password</c>).</summary>
+    public string NameEntryTabText => _nameTabLabel?.Text ?? "";
+
+    /// <summary>Maximum character count for the active mode (8 Drifter, 9 NPC, 12 Arcana, 15 Password).</summary>
+    public int NameEntryMaxLength => _nameMaxLength;
+
+    /// <summary>The text as it stands in the window.</summary>
     public string NameEntryText { get; private set; } = "";
 
-    /// <summary>The prompt line: the Drifter's epithet and the executable's request.</summary>
+    /// <summary>The prompt line: the Drifter's epithet, NPC's name, or executable's request.</summary>
     public string NameEntryPrompt => _namePromptLabel?.Text ?? "";
 
     /// <summary>The bust the window shows, or -1 for none.</summary>
@@ -62,6 +76,10 @@ public partial class StageScene
 
     /// <summary>The letter or button the cursor is on: a letter, or ←, →, Reset or OK.</summary>
     public string NameEntrySelection => _nameItems.Count == 0 ? "" : _nameItems[_nameItem] is { Button: >= 0 } b ? NameButtons[b.Button].Text : _nameItems[_nameItem].Letter.ToString();
+
+    private string RetailNameEntryLabel(int index, string fallback) =>
+        _content.Executable is { NameEntryAndGardenLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
 
     private Panel TanWindow(Rect2 box)
     {
@@ -151,24 +169,24 @@ public partial class StageScene
                 Color = DialogueEdge,
             });
         }
-        var tab = new Label { Text = "Enter Name", Position = new Vector2(42f, 12f), MouseFilter = Control.MouseFilterEnum.Ignore };
-        ApplyFont(tab, _content.CreateGodotFont(Wild3FontFace.Compact16), 16);
-        tab.AddThemeColorOverride("font_color", DialogueLight);
-        _nameEntryPanel.AddChild(tab);
+        _nameTabLabel = new Label { Text = RetailNameEntryLabel(0, "Enter Name"), Position = new Vector2(42f, 12f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        ApplyFont(_nameTabLabel, _content.CreateGodotFont(Wild3FontFace.Compact16), 16);
+        _nameTabLabel.AddThemeColorOverride("font_color", DialogueLight);
+        _nameEntryPanel.AddChild(_nameTabLabel);
 
         _nameEntryPanel.AddChild(TanWindow(new Rect2(34f, 34f, 572f, 46f)));
         _namePromptLabel = NameLabel("", new Vector2(34f, 40f), new Vector2(572f, 36f), 17);
         _nameEntryPanel.AddChild(_namePromptLabel);
 
         _nameEntryPanel.AddChild(TanWindow(new Rect2(34f, 84f, 572f, 58f)));
-        var nameBox = new Panel { Position = new Vector2(221f, 98f), Size = new Vector2(200f, 32f), MouseFilter = Control.MouseFilterEnum.Ignore };
-        nameBox.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        _nameBoxPanel = new Panel { Position = new Vector2(221f, 98f), Size = new Vector2(200f, 32f), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _nameBoxPanel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
             BgColor = new Color(DialogueLight, 0.25f),
             BorderColor = DialogueEdge,
             BorderWidthLeft = 2, BorderWidthTop = 2, BorderWidthRight = 2, BorderWidthBottom = 2,
         });
-        _nameEntryPanel.AddChild(nameBox);
+        _nameEntryPanel.AddChild(_nameBoxPanel);
         _nameCursorBox = CursorBox();
         _nameCursorBox.Size = new Vector2(26f, 28f);
         _nameEntryPanel.AddChild(_nameCursorBox);
@@ -194,9 +212,10 @@ public partial class StageScene
             {
                 for (int col = 0; col < rows[row].Length; col++)
                 {
-                    var box = new Rect2(x + col * 20f - 2f, 164f + row * 21f, 20f, 21f);
-                    _nameItems.Add(new NameEntryItem(rows[row][col], -1, box));
-                    _nameEntryPanel.AddChild(NameLabel(rows[row][col].ToString(), box.Position, box.Size, 18));
+                    char ch = rows[row][col];
+                    var box = new Rect2(x + col * 20f - 2f, 164f + row * 21f, ch == ' ' ? 60f : 20f, 21f);
+                    _nameItems.Add(new NameEntryItem(ch, -1, box));
+                    _nameEntryPanel.AddChild(NameLabel(ch == ' ' ? "SPC" : ch.ToString(), box.Position, box.Size, ch == ' ' ? 14 : 18));
                 }
             }
         }
@@ -252,20 +271,69 @@ public partial class StageScene
     /// Opens the Enter Name window for Drifter <paramref name="drifter"/> with bust <paramref name="bust"/> of the
     /// stage's event image, the name as it stands and the cursor on A.
     /// </summary>
-    public void OpenNameEntry(int drifter, int bust)
+    public void OpenNameEntry(int drifter, int bust) => OpenNameEntryMode(0, drifter, bust);
+
+    /// <summary>
+    /// Opens retail <c>OpSubsystem 0</c> (<c>SCUS_972.03 0x00228DE8..0x002296FC</c>) in any of its four modes:
+    /// <c>0</c>=Drifter Name (8 chars), <c>1</c>=NPC Name Tag (9 chars), <c>2</c>=Arcana Name (12 chars),
+    /// <c>3</c>=Story Dungeon Password (15 chars, <paramref name="param"/>=dest buffer addr, <paramref name="bustOrExpected"/>=expected string addr).
+    /// </summary>
+    public void OpenNameEntryMode(int mode, int param, int bustOrExpected)
     {
         if (_nameEntryPanel is null) BuildNameEntry();
         if (_nameEntryPanel is null || _namePromptLabel is null || _nameBust is null) return;
-        _nameDrifter = Math.Clamp(drifter, 0, Wild3World.DrifterCount - 1);
+        _nameMode = Math.Clamp(mode, 0, 3);
+        _nameExpectedAddr = bustOrExpected;
         Wild3Catalog? catalog = _content.Catalog;
-        _nameDefault = catalog is not null && _nameDrifter < catalog.PartyNames.Count ? catalog.PartyNames[_nameDrifter] : "";
-        NameEntryText = _content.World.DrifterName(_nameDrifter) ?? _nameDefault;
-        _nameCursor = Math.Max(0, Math.Min(NameEntryText.Length, Wild3World.MaxDrifterNameLength) - 1);
-        _namePromptLabel.Text = ResolveRetailPrologueTitle(_nameDrifter) + NamePrompt;
-        byte[]? rgba = _eventImage?.DecodeBust(bust);
+        string nameSuffix = RetailNameEntryLabel(8, NamePrompt);
+        int bustToDecode = -1;
+
+        switch (_nameMode)
+        {
+            case 0:
+                _nameMaxLength = Wild3World.MaxDrifterNameLength;
+                _nameDrifter = Math.Clamp(param, 0, Wild3World.DrifterCount - 1);
+                _nameDefault = catalog is not null && _nameDrifter < catalog.PartyNames.Count ? catalog.PartyNames[_nameDrifter] : "";
+                NameEntryText = _content.World.DrifterName(_nameDrifter) ?? _nameDefault;
+                if (_nameTabLabel is not null) _nameTabLabel.Text = RetailNameEntryLabel(0, "Enter Name");
+                _namePromptLabel.Text = ResolveRetailPrologueTitle(_nameDrifter) + nameSuffix;
+                bustToDecode = bustOrExpected;
+                break;
+
+            case 1:
+                _nameMaxLength = Wild3World.MaxNpcNameLength;
+                _nameDrifter = Math.Clamp(param, 0, Wild3World.NpcNameCount - 1);
+                _nameDefault = catalog?.ResolveSpeakerName(Wild3Catalog.PeopleNameBase + _nameDrifter) ?? "";
+                NameEntryText = _content.World.NpcName(_nameDrifter) ?? _nameDefault;
+                if (_nameTabLabel is not null) _nameTabLabel.Text = RetailNameEntryLabel(0, "Enter Name");
+                _namePromptLabel.Text = (NameEntryText.Length > 0 ? NameEntryText : _nameDefault) + nameSuffix;
+                bustToDecode = bustOrExpected;
+                break;
+
+            case 2:
+                _nameMaxLength = Wild3World.MaxArcanaNameLength;
+                _nameDrifter = Math.Clamp(param, 0, Wild3Catalog.ArcanaNameCount - 1);
+                _nameDefault = catalog is not null && _nameDrifter < catalog.ArcanaNames.Count ? catalog.ArcanaNames[_nameDrifter] : "";
+                NameEntryText = _content.World.ArcanaName(_nameDrifter) ?? _nameDefault;
+                if (_nameTabLabel is not null) _nameTabLabel.Text = RetailNameEntryLabel(18, "Enter Arcana");
+                _namePromptLabel.Text = RetailNameEntryLabel(19, "Please enter the Arcana name.");
+                break;
+
+            case 3:
+                _nameMaxLength = Wild3World.MaxPasswordLength;
+                _nameDrifter = param; // destination buffer address in stage EventImage (V[2])
+                _nameDefault = "";
+                NameEntryText = "";
+                if (_nameTabLabel is not null) _nameTabLabel.Text = RetailNameEntryLabel(10, "Enter Password");
+                _namePromptLabel.Text = RetailNameEntryLabel(9, "Please enter a password.");
+                break;
+        }
+
+        _nameCursor = Math.Max(0, Math.Min(NameEntryText.Length, _nameMaxLength) - 1);
+        byte[]? rgba = bustToDecode >= 0 ? _eventImage?.DecodeBust(bustToDecode) : null;
         _nameBust.Texture = rgba is null ? null
             : ImageTexture.CreateFromImage(Image.CreateFromData(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight, false, Image.Format.Rgba8, rgba));
-        NameEntryBust = rgba is null ? -1 : bust;
+        NameEntryBust = rgba is null ? -1 : bustToDecode;
         // the window opens with the cursor on A, as the longplay shows
         _nameItem = 0;
         _nameEntryPanel.Visible = true;
@@ -276,9 +344,22 @@ public partial class StageScene
     private void RefreshNameEntry()
     {
         if (_nameCursorBox is null || _nameItemBox is null) return;
+        float step = _nameMaxLength <= Wild3World.MaxDrifterNameLength ? 24.5f : 23.0f;
+        float boxWidth = _nameMaxLength <= Wild3World.MaxDrifterNameLength ? 200f : _nameMaxLength * step + 10f;
+        float startX = _nameMaxLength <= Wild3World.MaxDrifterNameLength ? 225f : (640f - _nameMaxLength * step) * 0.5f;
+        if (_nameBoxPanel is not null)
+        {
+            _nameBoxPanel.Position = new Vector2(_nameMaxLength <= Wild3World.MaxDrifterNameLength ? 221f : startX - 5f, 98f);
+            _nameBoxPanel.Size = new Vector2(boxWidth, 32f);
+        }
         for (int i = 0; i < _nameSlots.Length; i++)
-            _nameSlots[i].Text = i < NameEntryText.Length ? NameEntryText[i].ToString() : "";
-        _nameCursorBox.Position = new Vector2(224f + _nameCursor * 24.5f, 100f);
+        {
+            _nameSlots[i].Visible = i < _nameMaxLength;
+            _nameSlots[i].Position = new Vector2(startX + i * step, 98f);
+            _nameSlots[i].Text = i < _nameMaxLength && i < NameEntryText.Length ? NameEntryText[i].ToString() : "";
+        }
+        _nameCursor = Math.Clamp(_nameCursor, 0, Math.Max(0, _nameMaxLength - 1));
+        _nameCursorBox.Position = new Vector2((_nameMaxLength <= Wild3World.MaxDrifterNameLength ? 224f : startX - 1f) + _nameCursor * step, 100f);
         Rect2 box = _nameItems[_nameItem].Box;
         _nameItemBox.Position = box.Position;
         _nameItemBox.Size = box.Size;
@@ -319,12 +400,12 @@ public partial class StageScene
                 PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
                 break;
             case 1:
-                _nameCursor = Math.Min(Math.Min(NameEntryText.Length, Wild3World.MaxDrifterNameLength - 1), _nameCursor + 1);
+                _nameCursor = Math.Min(Math.Min(NameEntryText.Length, _nameMaxLength - 1), _nameCursor + 1);
                 PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
                 break;
             case 2:
                 NameEntryText = _nameDefault;
-                _nameCursor = Math.Max(0, NameEntryText.Length - 1);
+                _nameCursor = Math.Max(0, Math.Min(NameEntryText.Length, _nameMaxLength) - 1);
                 PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
                 break;
             case 3:
@@ -340,10 +421,13 @@ public partial class StageScene
     /// <summary>Writes <paramref name="letter"/> at the cursor and moves the cursor on.</summary>
     public void TypeNameEntry(char letter)
     {
-        char[] name = NameEntryText.PadRight(_nameCursor + 1).ToCharArray();
-        name[_nameCursor] = letter;
-        NameEntryText = new string(name).TrimEnd();
-        _nameCursor = Math.Min(_nameCursor + 1, Wild3World.MaxDrifterNameLength - 1);
+        int pos = Math.Clamp(_nameCursor, 0, Math.Max(0, _nameMaxLength - 1));
+        char[] name = NameEntryText.PadRight(pos + 1).ToCharArray();
+        name[pos] = letter;
+        string updated = new string(name);
+        NameEntryText = letter == ' ' ? updated : updated.TrimEnd();
+        if (NameEntryText.Length > _nameMaxLength) NameEntryText = NameEntryText[.._nameMaxLength];
+        _nameCursor = Math.Min(pos + 1, _nameMaxLength - 1);
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshNameEntry();
     }
@@ -364,7 +448,16 @@ public partial class StageScene
         RefreshNameEntry();
     }
 
-    /// <summary>Gives the Drifter the name in the window and lets the script go on; an empty name is refused.</summary>
+    /// <summary>Cancels the active Enter Name / Arcana / Password window without saving (writes retail <c>ACC=0</c>, or <c>ACC=1</c> mismatch for Password).</summary>
+    public void CancelNameEntry()
+    {
+        if (!NameEntryOpen) return;
+        _eventVm?.SetAccumulator(_nameMode == 3 ? 1 : 0);
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        if (_nameEntryPanel is not null) _nameEntryPanel.Visible = false;
+    }
+
+    /// <summary>Commits the active Enter Name / NPC Name Tag / Enter Arcana / Enter Password window and writes retail <c>ACC</c> (<c>0x002295B4..0x002296E8</c>).</summary>
     public void ConfirmNameEntry()
     {
         string name = NameEntryText.Trim();
@@ -373,7 +466,27 @@ public partial class StageScene
             PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             return;
         }
-        _content.World.NameDrifter(catalog, _nameDrifter, name);
+        switch (_nameMode)
+        {
+            case 0:
+                _content.World.NameDrifter(catalog, _nameDrifter, name);
+                _eventVm?.SetAccumulator(1);
+                break;
+            case 1:
+                _content.World.NameNpc(catalog, _nameDrifter, name, consumeNameTag: true);
+                _eventVm?.SetAccumulator(1);
+                break;
+            case 2:
+                _content.World.NameArcana(_nameDrifter, name);
+                _eventVm?.SetAccumulator(1);
+                break;
+            case 3:
+                _eventVm?.WriteImageString(_nameDrifter, name);
+                string expected = (_eventVm?.ReadImageString(_nameExpectedAddr) ?? "").Trim();
+                bool matched = expected.Length > 0 && string.Equals(name, expected, StringComparison.Ordinal);
+                _eventVm?.SetAccumulator(matched ? 0 : 1);
+                break;
+        }
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         if (_nameEntryPanel is not null) _nameEntryPanel.Visible = false;
         if (_prologueTaken && _prologuePanel is not null) _prologuePanel.Visible = false;
@@ -389,6 +502,7 @@ public partial class StageScene
         else if (@event.IsActionPressed("ps_down")) MoveNameEntry(0, 1);
         else if (@event.IsActionPressed("ps_circle")) PressNameEntry();
         else if (@event.IsActionPressed("ps_cross")) EraseNameEntry();
+        else if (@event.IsActionPressed("ps_triangle")) CancelNameEntry();
         else if (@event.IsActionPressed("ps_start"))
         {
             _nameItem = _nameItems.FindIndex(item => item.Button == 3);

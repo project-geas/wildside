@@ -790,7 +790,7 @@ public sealed class Wild3Battle
                     }
                     case Wild3BattleCommandKind.Extension:
                     {
-                        IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor);
+                        IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor, World);
                         if (spells.Count > 0 && cmd.Param >= 0 && cmd.Param < spells.Count)
                         {
                             Wild3ArcanaSpell extSp = spells[cmd.Param];
@@ -893,7 +893,7 @@ public sealed class Wild3Battle
                     }
                     case Wild3BattleCommandKind.MediumArcana:
                     {
-                        IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor);
+                        IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(actor, World);
                         if (spells.Count > 0)
                         {
                             Wild3ArcanaSpell sp = spells[Math.Clamp(cmd.Param, 0, spells.Count - 1)];
@@ -6458,7 +6458,7 @@ public sealed class Wild3Battle
             spellIndex = -1;
             targetEnemy = defaultTarget;
             if (m.Status.HasFlag(Wild3Status.Amnesia)) return false;
-            IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(m);
+            IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(m, World);
             int bestScore = 0;
             for (int si = 0; si < spells.Count; si++)
             {
@@ -6563,7 +6563,7 @@ public sealed class Wild3Battle
                     Wild3QueuedCommand? chosen = null;
                     IReadOnlyList<Wild3ArcanaSpell> spells = actor.Status.HasFlag(Wild3Status.Amnesia)
                         ? []
-                        : Wild3Catalog.ResolveMemberArcana(actor);
+                        : Wild3Catalog.ResolveMemberArcana(actor, World);
                     if (anyKo)
                     {
                         for (int si = 0; si < spells.Count && chosen is null; si++)

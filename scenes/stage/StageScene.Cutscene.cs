@@ -4288,8 +4288,9 @@ public partial class StageScene
         switch (subsystemId)
         {
             case 0:
-                // Enter Name (0x2296FC): the script names the Drifter in V[2] and the bust in V[3].
-                OpenNameEntry(ReadScriptRegister(2), ReadScriptRegister(3));
+                // Enter Name / NPC Name Tag / Enter Arcana / Enter Password (SCUS_972.03 0x00228DE8..0x002296FC):
+                // V[1] selects mode (0=Drifter, 1=NPC Name Tag, 2=Arcana, 3=Password), V[2]=id/destBuf, V[3]=bust/expectedStr.
+                OpenNameEntryMode(ReadScriptRegister(1), ReadScriptRegister(2), ReadScriptRegister(3));
                 break;
             case 1:
                 // Secret Garden (0x272160): dedicated 8-bed/8-crop overlay; writes V[1]=99 on close (Stage 12 0x8F9E0).
