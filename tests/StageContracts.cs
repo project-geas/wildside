@@ -3200,6 +3200,41 @@ public partial class StageContracts : Node
                 || executable.ParameterStatLabels[9] != "AIM")
                 throw new InvalidOperationException($"ParameterStatLabels (0x002E9B70) mismatch: {string.Join(", ", executable.ParameterStatLabels)}.");
 
+            // Retail SCUS_972.03 enemy action matrix verification directly against installed disc action records (0x00468950).
+            foreach (int scope2Id in new[] { 757, 758, 762, 768, 769, 775, 777 })
+                if (!executable.Actions[scope2Id].TargetsSelfOrAllies)
+                    throw new InvalidOperationException($"Retail TargetScope 2 action #{scope2Id} did not report TargetsSelfOrAllies.");
+            if (!executable.Actions[220].EscapesBattle || !executable.Actions[346].EscapesBattle || !executable.Actions[346].StealsItem
+                || !executable.Actions[496].StealsGella || !executable.Actions[443].DrainsExp || !executable.Actions[204].DrainsFp
+                || !executable.Actions[353].DrainsHp || executable.Actions[353].SpecialFormula != 32
+                || !executable.Actions[773].IsGravityOrFractional || executable.Actions[773].SpecialFormula != 3
+                || !executable.Actions[781].ShiftsWeaknessOrMode)
+                throw new InvalidOperationException("Retail SCUS_972.03 Flags0/Flags1/SpecialFormula action matrix verification failed.");
+            {
+                var discWorld = new Wild3World(256);
+                discWorld.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20, 6) { Experience = 400 });
+                discWorld.Gella = 500;
+                discWorld.SetItemCount(0, 2);
+                var discEnemy = new Wild3Enemy("Gob", 200, 25, 10, 40, 20, magic: 30, magicDefense: 10, reflex: 15, weakElement: Wild3Element.Fire);
+                discEnemy.Hp = 100;
+                var discBattle = new Wild3Battle(1, discWorld, [discEnemy], randomSeed: 3, actions: executable.Actions);
+                discBattle.ExecuteEnemyAction(0, 0, 762);
+                if (discBattle.LastEnemyHealedHp <= 0)
+                    throw new InvalidOperationException("Disc Action #762 Heal did not heal enemy.");
+                discBattle.ExecuteEnemyAction(0, 0, 775);
+                if (!discEnemy.Reflecting)
+                    throw new InvalidOperationException("Disc Action #775 Reflect did not set enemy Reflecting.");
+                discBattle.ExecuteEnemyAction(0, 0, 496);
+                if (discBattle.LastEnemyStolenGella <= 0)
+                    throw new InvalidOperationException("Disc Action #496 Gella Eater did not steal Gella.");
+                discBattle.ExecuteEnemyAction(0, 0, 443);
+                if (discBattle.LastEnemyDrainedExp <= 0)
+                    throw new InvalidOperationException("Disc Action #443 did not drain EXP.");
+                discBattle.ExecuteEnemyAction(0, 0, 346);
+                if (discBattle.LastEnemyStolenItemId != 0 || !discBattle.LastEnemyFled)
+                    throw new InvalidOperationException("Disc Action #346 Steals and escapes did not steal item and flee.");
+            }
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

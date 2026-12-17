@@ -5393,6 +5393,96 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Arcana Blocker did not set LastAttackBlockedByArcana: blk={bBlk.LastAttackBlocked} arc={bBlk.LastAttackBlockedByArcana}");
             }
 
+            // Retail SCUS_972.03 enemy action matrix: TargetScope 2 heals/buffs/Reflect, Flags0/Flags1 escape/steal/drain/shift, SpecialFormula Grav/HP-drain, and party debuffs/Eraser.
+            {
+                var acts = new Wild3ActionRecord[800];
+                acts[204] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x04, Flags1: 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Laughing Gas (FP drain)
+                acts[220] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x10, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6); // Escape
+                acts[346] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x10, Flags1: 0x04, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Steals and escapes
+                acts[353] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x81, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 32, ActionSubKind: 0, TargetScope: 1); // HP Robber
+                acts[443] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x08, Flags1: 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1); // EXP drain
+                acts[496] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x08, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Gella Eater
+                acts[758] = new Wild3ActionRecord(0, 24, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, BuffBits: 0x0008, TargetScope: 2); // Protect
+                acts[759] = new Wild3ActionRecord(0, 24, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 3, DebuffBits: 0x0020, TargetScope: 3); // Decelerate
+                acts[762] = new Wild3ActionRecord(0, 36, 0, 2, Flags0: 0x02, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 5, TargetScope: 2); // Heal
+                acts[765] = new Wild3ActionRecord(0, 18, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 3, DebuffBits: 0x0002, TargetScope: 3); // Fragile
+                acts[769] = new Wild3ActionRecord(0, 24, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, BuffBits: 0x0020, TargetScope: 2); // Quick
+                acts[770] = new Wild3ActionRecord(0, 48, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 3, DebuffBits: 0x0008, TargetScope: 3); // Feeble Mind
+                acts[772] = new Wild3ActionRecord(0, 72, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, TargetScope: 3); // Eraser
+                acts[773] = new Wild3ActionRecord(0, 48, 0, 0, Flags0: 0x01, Flags1: 0x01, Kind: 1, NameId: 0, SpecialFormula: 3, ActionSubKind: 0, TargetScope: 3); // Grav
+                acts[775] = new Wild3ActionRecord(0, 96, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 3, BuffBits: 0x0080, TargetScope: 2); // Reflect
+                acts[781] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x40, Flags1: 0x40, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6); // Weakness shift
+                if (!acts[762].TargetsSelfOrAllies || !acts[775].TargetsSelfOrAllies || !acts[346].EscapesBattle || !acts[346].StealsItem || !acts[496].StealsGella || !acts[443].DrainsExp || !acts[204].DrainsFp)
+                    throw new InvalidOperationException("Wild3ActionRecord semantic flag properties mismatch.");
+
+                var wMat = new Wild3World(256);
+                wMat.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20, 6) { Experience = 500, Fp = 80 });
+                wMat.Gella = 1000;
+                wMat.SetItemCount(0, 3);
+                wMat.Party[0].Hp = 200;
+                var e1 = new Wild3Enemy("Caster", 300, 30, 10, 50, 25, magic: 40, magicDefense: 20, reflex: 20, weakElement: Wild3Element.Fire);
+                var e2 = new Wild3Enemy("Thief", 200, 25, 10, 50, 25, magic: 20, magicDefense: 10, reflex: 20);
+                e1.Hp = 150;
+                var bMat = new Wild3Battle(1, wMat, [e1, e2], randomSeed: 11, actions: acts);
+
+                // TargetScope 2 Heal, Protect, Quick, Reflect
+                bMat.ExecuteEnemyAction(0, 0, 762);
+                if (bMat.LastEnemyHealedHp <= 0 || e1.Hp <= 150)
+                    throw new InvalidOperationException($"TargetScope 2 Heal (#762) did not heal enemy: hp={e1.Hp} healed={bMat.LastEnemyHealedHp}");
+                bMat.ExecuteEnemyAction(0, 0, 758);
+                bMat.ExecuteEnemyAction(0, 0, 769);
+                bMat.ExecuteEnemyAction(0, 0, 775);
+                if (!e1.MagicDefenseBoosted || !e1.SpeedBoosted || !e1.Reflecting || e1.EffectiveMagicDefense <= e1.MagicDefense || e1.EffectiveReflex <= e1.Reflex)
+                    throw new InvalidOperationException("TargetScope 2 enemy buffs (#758/#769/#775) did not apply.");
+
+                // Enemy Reflect bounces single-target PartyArcana back to caster & clears Reflecting
+                int hpBeforeBounce = wMat.Party[0].Hp;
+                var bounceRes = bMat.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Cremate, "Cremate", 10, Wild3Element.Fire, false), 0);
+                if (!bounceRes.Succeeded || bMat.LastPartyArcanaReflectedDamage <= 0 || e1.Reflecting || wMat.Party[0].Hp >= hpBeforeBounce)
+                    throw new InvalidOperationException($"Enemy Reflect did not bounce PartyArcana: ok={bounceRes.Succeeded} bounced={bMat.LastPartyArcanaReflectedDamage} refl={e1.Reflecting}");
+
+                // Party debuffs (#765 Fragile, #770 FeebleMind, #759 Decelerate) & Eraser (#772)
+                wMat.Party[0].Fp = 90;
+                bMat.PartyProtectArcana(0);
+                bMat.PartyQuickArcana(0, 0);
+                bMat.ExecuteEnemyAction(0, 0, 765);
+                bMat.ExecuteEnemyAction(0, 0, 770);
+                bMat.ExecuteEnemyAction(0, 0, 759);
+                if (!bMat.IsPartyFragile(0) || !bMat.IsPartyFeebleMind(0) || !bMat.IsPartySlowed(0))
+                    throw new InvalidOperationException("Enemy party debuffs (#765/#770/#759) did not register.");
+                bMat.ExecuteEnemyAction(0, 0, 772);
+                if (!bMat.LastEnemyErasedPartyBuffs || bMat.PartyProtected)
+                    throw new InvalidOperationException("Enemy Eraser (#772) did not dispel party buffs.");
+
+                // Grav (#773), HP Robber (#353), FP Drain (#204), EXP Drain (#443), Weakness Shift (#781)
+                wMat.Party[0].Hp = 180;
+                int gravDmg = bMat.ExecuteEnemyAction(0, 0, 773);
+                if (gravDmg <= 0 || wMat.Party[0].Hp < 1 || wMat.Party[0].Hp >= 180)
+                    throw new InvalidOperationException($"Enemy Grav (#773) did not halve HP non-lethally: dmg={gravDmg} hp={wMat.Party[0].Hp}");
+                e1.Hp = 100;
+                int drainDmg = bMat.ExecuteEnemyAction(0, 0, 353);
+                if (drainDmg <= 0 || bMat.LastEnemyHealedHp <= 0 || e1.Hp <= 100)
+                    throw new InvalidOperationException($"Enemy HP Robber (#353) did not drain HP: dmg={drainDmg} healed={bMat.LastEnemyHealedHp}");
+                wMat.Party[0].Fp = 50;
+                bMat.ExecuteEnemyAction(0, 0, 204);
+                if (bMat.LastEnemyDrainedFp <= 0 || wMat.Party[0].Fp >= 50)
+                    throw new InvalidOperationException("Enemy FP drain (#204) did not drain FP.");
+                bMat.ExecuteEnemyAction(0, 0, 443);
+                if (bMat.LastEnemyDrainedExp <= 0 || wMat.Party[0].Experience >= 500)
+                    throw new InvalidOperationException("Enemy EXP drain (#443) did not drain EXP.");
+                bMat.ExecuteEnemyAction(0, 0, 781);
+                if (bMat.LastEnemyShiftedWeakness == Wild3Element.None || e1.WeakElement == Wild3Element.Fire)
+                    throw new InvalidOperationException("Enemy weakness shift (#781) did not shift WeakElement.");
+
+                // Gella Steal (#496) & Item Steal + Escape (#346)
+                bMat.ExecuteEnemyAction(1, 0, 496);
+                if (bMat.LastEnemyStolenGella <= 0 || wMat.Gella >= 1000)
+                    throw new InvalidOperationException("Enemy Gella Eater (#496) did not steal Gella.");
+                bMat.ExecuteEnemyAction(1, 0, 346);
+                if (bMat.LastEnemyStolenItemId != 0 || !bMat.LastEnemyFled || e2.Alive || wMat.GetItemCount(0) != 2)
+                    throw new InvalidOperationException($"Enemy Steals and Escapes (#346) failed: item={bMat.LastEnemyStolenItemId} fled={bMat.LastEnemyFled} alive={e2.Alive}");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

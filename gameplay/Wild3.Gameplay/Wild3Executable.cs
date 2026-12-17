@@ -53,8 +53,27 @@ public readonly record struct Wild3ActionRecord(
     /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets an entire side (3, 4, 5, 7, or 0xF).</summary>
     public bool TargetsAll => TargetScope is 3 or 4 or 5 or 7 or 0xF;
 
-    /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets the caster or the caster's allies (0, 4, 6, 7).</summary>
-    public bool TargetsSelfOrAllies => TargetScope is 0 or 4 or 6 or 7;
+    /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets the caster or the caster's allies (0, 2, 4, 6, 7).</summary>
+    public bool TargetsSelfOrAllies => TargetScope is 0 or 2 or 4 or 6 or 7;
+
+    /// <summary>True when retail <c>Flags0</c> bit 1 (<c>0x02</c>) or <c>ActionSubKind == 5</c> marks an HP healing action.</summary>
+    public bool IsHeal => (Flags0 & 0x02) != 0 || ActionSubKind == 5;
+    /// <summary>True when retail <c>Flags0</c> bit 2 (<c>0x04</c>) drains target FP (e.g. Laughing Gas, Power Smash).</summary>
+    public bool DrainsFp => (Flags0 & 0x04) != 0;
+    /// <summary>True when retail <c>Flags0</c> bit 3 (<c>0x08</c>) drains target EXP (e.g. Action #443).</summary>
+    public bool DrainsExp => (Flags0 & 0x08) != 0;
+    /// <summary>True when retail <c>Flags0</c> bit 4 (<c>0x10</c>) causes the acting enemy to escape from battle.</summary>
+    public bool EscapesBattle => (Flags0 & 0x10) != 0;
+    /// <summary>True when retail <c>Flags0</c> bit 7 (<c>0x80</c>) drains dealt HP back to the caster.</summary>
+    public bool DrainsHp => (Flags0 & 0x80) != 0;
+    /// <summary>True when retail <c>Flags1</c> bit 0 (<c>0x01</c>) marks a Gravity / fractional-HP formula action.</summary>
+    public bool IsGravityOrFractional => (Flags1 & 0x01) != 0;
+    /// <summary>True when retail <c>Flags1</c> bit 2 (<c>0x04</c>) steals a held consumable item from the party.</summary>
+    public bool StealsItem => (Flags1 & 0x04) != 0;
+    /// <summary>True when retail <c>Flags1</c> bit 3 (<c>0x08</c>) steals Gella from the party.</summary>
+    public bool StealsGella => (Flags1 & 0x08) != 0;
+    /// <summary>True when retail <c>Flags1</c> bit 6 (<c>0x40</c>) shifts enemy elemental weakness or combat mode.</summary>
+    public bool ShiftsWeaknessOrMode => (Flags1 & 0x40) != 0;
 
     /// <summary>
     /// Decodes the exact retail status ailment infliction mask from <see cref="StatusBits"/> (<c>+0x14</c> odd bits)

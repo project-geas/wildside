@@ -884,6 +884,31 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _content?.Executable is { BattleBarrierMessages: { } msgs } && index >= 0 && index < msgs.Count && msgs[index].Length > 0
             ? msgs[index] : fallback;
 
+    private string FormatRetailEnemyBuffMessage(string enemyName, ushort buffBits)
+    {
+        string Stat(int idx, string fb) => RetailBattleStatEffectMessage(idx, fb);
+        var parts = new List<string>(3);
+        if ((buffBits & 0x0080) != 0) parts.Add($"{enemyName} is shielded by Reflect!");
+        if ((buffBits & 0x0002) != 0) parts.Add($"{enemyName}'s {Stat(1, "DEF")} {Stat(15, "increased")}{Stat(17, " by 50%.")}");
+        if ((buffBits & 0x0008) != 0) parts.Add($"{enemyName}'s {Stat(3, "MGR")} {Stat(15, "increased")}{Stat(17, " by 50%.")}");
+        if ((buffBits & 0x0010) != 0) parts.Add($"{enemyName}'s {Stat(4, "EVA")} {Stat(15, "increased")}{Stat(18, " by 100%.")}");
+        if ((buffBits & 0x0020) != 0) parts.Add($"{enemyName}'s {Stat(5, "RFX")} {Stat(15, "increased")}{Stat(17, " by 50%.")}");
+        if ((buffBits & 0x0001) != 0) parts.Add($"{enemyName}{RetailBattleCombatMessage(19, "'s ability surged!")}");
+        return parts.Count > 0 ? string.Join(" ", parts) : $"{enemyName}{RetailBattleCombatMessage(19, "'s ability surged!")}";
+    }
+
+    private string FormatRetailPartyDebuffMessage(string victimName, ushort debuffBits)
+    {
+        string Stat(int idx, string fb) => RetailBattleStatEffectMessage(idx, fb);
+        var parts = new List<string>(3);
+        if ((debuffBits & 0x0002) != 0) parts.Add($"{victimName}'s {Stat(1, "DEF")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
+        if ((debuffBits & 0x0008) != 0) parts.Add($"{victimName}'s {Stat(3, "MGR")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
+        if ((debuffBits & 0x0010) != 0) parts.Add($"{victimName}'s {Stat(4, "EVA")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
+        if ((debuffBits & 0x0020) != 0) parts.Add($"{victimName}'s {Stat(5, "RFX")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
+        if ((debuffBits & 0x0040) != 0) parts.Add($"{victimName}'s {Stat(7, "LCK")} {Stat(16, "decreased")}{Stat(19, " by one level.")}");
+        return string.Join(" ", parts);
+    }
+
     private string FormatRetailArcanaSummary(Wild3PartyMember actor, Wild3ArcanaSpell spell, Wild3ArcanaOutcome res, int enemyIndex, int allyIndex)
     {
         string allyName = allyIndex >= 0 && allyIndex < _content.World.Party.Count ? _content.World.Party[allyIndex].Name : actor.Name;
@@ -6443,20 +6468,29 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             TriggerRetailActionVfx(arcanaActionId, healPos);
                             TriggerElementalSheetFx(spell.Element, isHeal: true, healPos);
                         }
+                        else if (battle.LastPartyArcanaReflectedDamage > 0)
+                        {
+                            Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                            TriggerGuardShieldFx(tPos);
+                            ShowProjectedPopup($"REFLECT -{battle.LastPartyArcanaReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), casterPos);
+                            PlayBattleSfx(1);
+                            _logLabel.Text = res.Summary;
+                        }
                         else if (res.Magnitude > 0)
                         {
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerRetailActionVfx(arcanaActionId, tPos);
                             TriggerElementalSheetFx(spell.Element, isHeal: false, tPos);
                             TriggerEnemyHitFx(tgt, res.Magnitude, battle.LastElementalAffinity == Wild3Affinity.Weak, res.Summary);
+                            _logLabel.Text = FormatRetailArcanaSummary(actor, spell, res, tgt, allyIdx);
                         }
                         else
                         {
                             ShowProjectedPopup(spell.Name.ToUpperInvariant(), new Color(0.55f, 0.88f, 1f), tPos);
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerRetailActionVfx(arcanaActionId, tPos);
+                            _logLabel.Text = FormatRetailArcanaSummary(actor, spell, res, tgt, allyIdx);
                         }
-                        _logLabel.Text = FormatRetailArcanaSummary(actor, spell, res, tgt, allyIdx);
                     }
                     else
                     {
@@ -6558,6 +6592,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             ShowProjectedPopup(vRes.Name.ToUpperInvariant(), new Color(0.45f, 0.92f, 1.0f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
                         _logLabel.Text = step.Param switch
                         {
+                            101 when battle.SandcraftLoadedElement != Wild3Element.None =>
+                                $"{FormatRetailElementName(battle.SandcraftLoadedElement)}{RetailBattleCombatMessage(43, " elemental properties added!")}",
                             112 => $"Lombardia{RetailBattleBarrierMessage(3, " is shielded by a barrier that reduces MAG damage!")}",
                             113 => $"Lombardia{RetailBattleBarrierMessage(2, " is shielded by a barrier that reduces ATT damage!")}",
                             115 => $"Lombardia{RetailBattleBarrierMessage(1, " doubled MAG damage!")}",
@@ -6972,12 +7008,105 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     hitSummary += $" {victim.Name}{RetailBattleCombatMessage(2, " is in danger!")}";
                 }
+                if (battle.LastEnemyDrainedExp > 0)
+                    hitSummary += $" {victim.Name}{RetailBattleCombatMessage(58, "'s EXP decreased!")}";
+                if (battle.LastEnemyDrainedFp > 0)
+                    hitSummary += $" (-{battle.LastEnemyDrainedFp} FP)";
+                if (battle.LastEnemyErasedPartyBuffs)
+                    hitSummary += $" {RetailBattleStatEffectMessage(29, $"Nullified {victim.Name}'s Arcana effect!", victim.Name)}";
+                if (battle.LastEnemyAppliedDebuffBits != 0)
+                    hitSummary += $" {FormatRetailPartyDebuffMessage(victim.Name, battle.LastEnemyAppliedDebuffBits)}";
+                if (battle.LastEnemyInflictedStatus != Wild3Status.None)
+                    hitSummary += battle.LastEnemyInflictedStatus.HasFlag(Wild3Status.Amnesia)
+                        ? $" {victim.Name}{RetailBattleCombatMessage(15, "'s ability is sealed away!")}"
+                        : $" ({battle.LastEnemyInflictedStatus})";
+                if (battle.LastEnemyFled)
+                {
+                    ShowProjectedPopup("ESCAPED!", new Color(0.85f, 0.85f, 0.95f), ePos);
+                    hitSummary += $" {en.Name}{RetailBattleCombatMessage(13, " escapes!")}";
+                }
                 _logLabel.Text = hitSummary;
+            }
+            else if (battle.LastEnemyStolenItemId >= 0)
+            {
+                string stolenItem = _content.Catalog is { } sCat && battle.LastEnemyStolenItemId < sCat.ItemNames.Count && sCat.ItemNames[battle.LastEnemyStolenItemId].Length > 0
+                    ? sCat.ItemNames[battle.LastEnemyStolenItemId] : $"Item #{battle.LastEnemyStolenItemId}";
+                ShowProjectedPopup("STOLEN!", new Color(1.0f, 0.65f, 0.28f), vPos);
+                PlayBattleSfx(1);
+                string msg = $"{stolenItem}{RetailBattleCombatMessage(21, " was stolen!")}";
+                if (battle.LastEnemyFled)
+                {
+                    ShowProjectedPopup("ESCAPED!", new Color(0.85f, 0.85f, 0.95f), ePos);
+                    msg += $" {en.Name}{RetailBattleCombatMessage(13, " escapes!")}";
+                }
+                _logLabel.Text = msg;
+            }
+            else if (battle.LastEnemyStolenGella > 0)
+            {
+                ShowProjectedPopup($"-{battle.LastEnemyStolenGella}G", new Color(1.0f, 0.65f, 0.28f), vPos);
+                PlayBattleSfx(1);
+                string msg = $"{battle.LastEnemyStolenGella}{RetailBattleCombatMessage(22, " Gella were stolen!")}";
+                if (battle.LastEnemyFled)
+                {
+                    ShowProjectedPopup("ESCAPED!", new Color(0.85f, 0.85f, 0.95f), ePos);
+                    msg += $" {en.Name}{RetailBattleCombatMessage(13, " escapes!")}";
+                }
+                _logLabel.Text = msg;
+            }
+            else if (battle.LastEnemyFled)
+            {
+                ShowProjectedPopup("ESCAPED!", new Color(0.85f, 0.85f, 0.95f), ePos);
+                _logLabel.Text = $"{en.Name}{RetailBattleCombatMessage(13, " escapes!")}";
+            }
+            else if (battle.LastEnemyHealedHp > 0)
+            {
+                ShowProjectedPopup($"+{battle.LastEnemyHealedHp} HP", new Color(0.35f, 0.96f, 0.55f), ePos);
+                TriggerGlowLightFx(ePos, new Color(0.45f, 1.0f, 0.62f, 0.90f));
+                _logLabel.Text = $"{en.Name} recovers {battle.LastEnemyHealedHp} HP!";
+            }
+            else if (battle.LastEnemyShiftedWeakness != Wild3Element.None)
+            {
+                ShowProjectedPopup("SHIFT!", new Color(0.65f, 0.85f, 1.0f), ePos);
+                _logLabel.Text = RetailBattleCombatMessage(53, $"Loses resistance to {FormatRetailElementName(battle.LastEnemyShiftedWeakness)} element.", FormatRetailElementName(battle.LastEnemyShiftedWeakness));
+            }
+            else if (battle.LastEnemyAppliedBuffBits != 0)
+            {
+                if ((battle.LastEnemyAppliedBuffBits & 0x008A) != 0) TriggerGuardShieldFx(ePos);
+                else TriggerGlowLightFx(ePos, new Color(1.0f, 0.78f, 0.32f, 0.90f));
+                ShowProjectedPopup((battle.LastEnemyAppliedBuffBits & 0x0080) != 0 ? "REFLECT!" : "BUFF!", new Color(1.0f, 0.82f, 0.34f), ePos);
+                _logLabel.Text = FormatRetailEnemyBuffMessage(en.Name, battle.LastEnemyAppliedBuffBits);
+            }
+            else if (battle.LastEnemyErasedPartyBuffs)
+            {
+                ShowProjectedPopup("ERASED!", new Color(0.85f, 0.55f, 1.0f), vPos);
+                _logLabel.Text = RetailBattleStatEffectMessage(29, $"Nullified {victim.Name}'s Arcana effect!", victim.Name);
+            }
+            else if (battle.LastEnemyDrainedExp > 0)
+            {
+                ShowProjectedPopup("-EXP", new Color(0.95f, 0.50f, 0.95f), vPos);
+                _logLabel.Text = $"{victim.Name}{RetailBattleCombatMessage(58, "'s EXP decreased!")}";
+            }
+            else if (battle.LastEnemyDrainedFp > 0)
+            {
+                ShowProjectedPopup($"-{battle.LastEnemyDrainedFp} FP", new Color(0.95f, 0.65f, 0.30f), vPos);
+                _logLabel.Text = $"{victim.Name} lost {battle.LastEnemyDrainedFp} FP!";
+            }
+            else if (battle.LastEnemyAppliedDebuffBits != 0)
+            {
+                ShowProjectedPopup("DEBUFF!", new Color(0.95f, 0.55f, 0.45f), vPos);
+                _logLabel.Text = FormatRetailPartyDebuffMessage(victim.Name, battle.LastEnemyAppliedDebuffBits);
+            }
+            else if (battle.LastEnemyInflictedStatus != Wild3Status.None)
+            {
+                ShowProjectedPopup(battle.LastEnemyInflictedStatus.ToString().ToUpperInvariant(), new Color(0.95f, 0.45f, 0.85f), vPos);
+                _logLabel.Text = battle.LastEnemyInflictedStatus.HasFlag(Wild3Status.Amnesia)
+                    ? $"{victim.Name}{RetailBattleCombatMessage(15, "'s ability is sealed away!")}"
+                    : $"{victim.Name} is afflicted with {battle.LastEnemyInflictedStatus}!";
             }
             else if (en.Charged)
             {
                 ShowProjectedPopup("CHARGING!", new Color(1.0f, 0.72f, 0.28f), ePos);
-                _logLabel.Text = $"{en.Name} gathers dark energy!";
+                _logLabel.Text = $"{en.Name}{RetailBattleCombatMessage(19, "'s ability surged!")}";
             }
             else if ((en.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != 0)
             {
