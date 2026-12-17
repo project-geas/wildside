@@ -5471,8 +5471,8 @@ public partial class BoundaryContracts : Node
                 if (bMat.LastEnemyDrainedExp <= 0 || wMat.Party[0].Experience >= 500)
                     throw new InvalidOperationException("Enemy EXP drain (#443) did not drain EXP.");
                 bMat.ExecuteEnemyAction(0, 0, 781);
-                if (bMat.LastEnemyShiftedWeakness == Wild3Element.None || e1.WeakElement == Wild3Element.Fire)
-                    throw new InvalidOperationException("Enemy weakness shift (#781) did not shift WeakElement.");
+                if (bMat.LastEnemyShiftedWeakness == Wild3Element.None || bMat.LastEnemyGainedResistance != Wild3Element.Fire || e1.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist || e1.WeakElement == Wild3Element.Fire)
+                    throw new InvalidOperationException("Enemy weakness shift (#781) did not shift WeakElement and grant resistance to previous weakness.");
 
                 // Gella Steal (#496) & Item Steal + Escape (#346)
                 bMat.ExecuteEnemyAction(1, 0, 496);

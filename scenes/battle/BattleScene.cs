@@ -7069,7 +7069,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (battle.LastFortressRestricted)
             {
                 ShowProjectedPopup("MALFUNCTION!", new Color(1.0f, 0.55f, 0.30f), ePos);
-                _logLabel.Text = RetailBattleCombatMessage(57, "Malfunction confirmed... {Fortress of the Gods} restricted.");
+                _logLabel.Text = $"{RetailBattleCombatMessage(57, "Malfunction confirmed... {Fortress of the Gods} restricted.")} {RetailBattleCombatMessage(55, "Malfunction protection system initiating... Power at 0%.")}";
             }
             else if (battle.LastNegaFilgaiaElementGroup is >= 0 and <= 3)
             {
@@ -7090,7 +7090,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (battle.LastEnemyShiftedWeakness != Wild3Element.None)
             {
                 ShowProjectedPopup("SHIFT!", new Color(0.65f, 0.85f, 1.0f), ePos);
-                _logLabel.Text = RetailBattleCombatMessage(53, $"Loses resistance to {FormatRetailElementName(battle.LastEnemyShiftedWeakness)} element.", FormatRetailElementName(battle.LastEnemyShiftedWeakness));
+                string gainMsg = battle.LastEnemyGainedResistance != Wild3Element.None
+                    ? RetailBattleCombatMessage(52, $"Gains resistance to {FormatRetailElementName(battle.LastEnemyGainedResistance)} element.", FormatRetailElementName(battle.LastEnemyGainedResistance)) + " "
+                    : "";
+                _logLabel.Text = gainMsg + RetailBattleCombatMessage(53, $"Loses resistance to {FormatRetailElementName(battle.LastEnemyShiftedWeakness)} element.", FormatRetailElementName(battle.LastEnemyShiftedWeakness));
             }
             else if (battle.LastEnemyAppliedBuffBits != 0)
             {

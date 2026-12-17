@@ -704,6 +704,8 @@ public sealed class Wild3Battle
     public Wild3Status LastEnemyInflictedStatus { get; private set; }
     /// <summary>New elemental weakness shifted onto the enemy during the most recent enemy turn, or <see cref="Wild3Element.None"/>.</summary>
     public Wild3Element LastEnemyShiftedWeakness { get; private set; }
+    /// <summary>Element the enemy gained resistance to during a weakness shift, or <see cref="Wild3Element.None"/>.</summary>
+    public Wild3Element LastEnemyGainedResistance { get; private set; }
     /// <summary>Active battle-wide field zone (<c>Flags1 &amp; 0x20</c>), cleared by <c>Reset</c> Arcana.</summary>
     public Wild3BattleFieldZone ActiveFieldZone { get; private set; }
     /// <summary>Field zone newly activated on the most recent enemy turn, or <see cref="Wild3BattleFieldZone.None"/>.</summary>
@@ -772,6 +774,7 @@ public sealed class Wild3Battle
         LastEnemyErasedPartyBuffs = false;
         LastEnemyInflictedStatus = Wild3Status.None;
         LastEnemyShiftedWeakness = Wild3Element.None;
+        LastEnemyGainedResistance = Wild3Element.None;
         LastEnemyActivatedZone = Wild3BattleFieldZone.None;
         LastNegaFilgaiaElementGroup = -1;
         LastFortressRestricted = false;
@@ -1252,7 +1255,7 @@ public sealed class Wild3Battle
                 else if (LastEnemyHealedHp > 0)
                     roundLog.Add($"{enemy.Name} recovers {LastEnemyHealedHp} HP!");
                 else if (LastFortressRestricted)
-                    roundLog.Add("Malfunction confirmed... {Fortress of the Gods} restricted.");
+                    roundLog.Add("Malfunction confirmed... {Fortress of the Gods} restricted. Malfunction protection system initiating... Power at 0%.");
                 else if (LastNegaFilgaiaElementGroup is >= 0 and <= 3)
                 {
                     string grpLabel = LastNegaFilgaiaElementGroup switch
@@ -1267,7 +1270,10 @@ public sealed class Wild3Battle
                 else if (LastEnemyActivatedZone != Wild3BattleFieldZone.None)
                     roundLog.Add($"{enemy.Name} activated {LastEnemyActionName}!");
                 else if (LastEnemyShiftedWeakness != Wild3Element.None)
-                    roundLog.Add($"Loses resistance to {LastEnemyShiftedWeakness} element.");
+                {
+                    string gainPart = LastEnemyGainedResistance != Wild3Element.None ? $"Gains resistance to {LastEnemyGainedResistance} element. " : "";
+                    roundLog.Add($"{gainPart}Loses resistance to {LastEnemyShiftedWeakness} element.");
+                }
                 else if (LastEnemyAppliedBuffBits != 0)
                     roundLog.Add($"{enemy.Name}'s ability surged!");
                 else if (LastEnemyErasedPartyBuffs)
@@ -3683,11 +3689,14 @@ public sealed class Wild3Battle
                 LastEnemyAppliedBuffBits |= 0x0002;
             }
 
-            // #418 Fortress of the Gods: full-shield barrier above 25% HP, malfunction restriction below 25% HP.
+            // #418 Fortress of the Gods: full-shield barrier above 25% HP, malfunction restriction & power-0% below 25% HP.
             if (LastEnemyActionId == 418)
             {
                 if (actor.Hp * 4 <= actor.MaxHp)
+                {
+                    actor.Charged = false;
                     LastFortressRestricted = true;
+                }
                 else
                 {
                     actor.DefenseBoosted = true;
@@ -6593,7 +6602,14 @@ public sealed class Wild3Battle
     {
         if (newWeakness < Wild3Element.None || newWeakness > Wild3Element.Thunder) return false;
         if (!TryResolveEnemy(enemyIndex, out Wild3Enemy e) || e.WeakElement == newWeakness) return false;
+        Wild3Element prevWeak = e.WeakElement;
+        if (prevWeak != Wild3Element.None && prevWeak != newWeakness)
+        {
+            e.SetElementAffinity(prevWeak, Wild3Affinity.Resist);
+            LastEnemyGainedResistance = prevWeak;
+        }
         e.WeakElement = newWeakness;
+        e.SetElementAffinity(newWeakness, Wild3Affinity.Weak);
         LastEnemyShiftedWeakness = newWeakness;
         _log.Add($"{e.Name} shifted weakness to {newWeakness}!");
         Turn++; return true;
