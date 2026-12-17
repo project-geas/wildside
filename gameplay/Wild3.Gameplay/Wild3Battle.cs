@@ -1418,6 +1418,8 @@ public sealed class Wild3Battle
     public int LastEnemyActionAnimId { get; private set; } = -1;
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> <c>ActionSlot +0x16</c> attack approach mode (<c>SCUS_972.03 0x0014AE3C</c>: <c>0</c>=ranged/in-place, <c>1</c>=melee run-up, <c>2</c>=melee leap, <c>3</c>=special).</summary>
     public int LastEnemyActionApproachMode { get; private set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> <c>ActionSlot +0x22</c> multi-hit impact count (<c>1..7</c> across 77 multi-hit monster skills, <c>SCUS_972.03 0x0014AE80</c>).</summary>
+    public int LastEnemyActionHitCount { get; private set; } = 1;
 
     /// <summary>Resolves the matching retail <c>BTL/BTLMON.BIN</c> <see cref="Wild3MonsterAiRule"/> for <paramref name="actor"/> by slot index or action ID.</summary>
     public static Wild3MonsterAiRule? ResolveEnemyActionRule(Wild3Enemy actor, int slotIndex, int actionId)
@@ -1531,6 +1533,7 @@ public sealed class Wild3Battle
         LastEnemyMessageOnly = false;
         LastEnemyActionAnimId = -1;
         LastEnemyActionApproachMode = 0;
+        LastEnemyActionHitCount = 1;
         LastKirlianBusterTriggered = false;
         LastCombinedEnemyCount = 0;
         LastEqualizedTargetHealedHp = 0;
@@ -5244,6 +5247,7 @@ public sealed class Wild3Battle
         {
             LastEnemyActionAnimId = ar.AnimId > 0 ? ar.AnimId : -1;
             LastEnemyActionApproachMode = ar.ApproachMode;
+            LastEnemyActionHitCount = Math.Max(1, (int)ar.HitCount);
         }
         Wild3Element elem = PrimaryElementOf(rec.ElementBits);
         Wild3Status inflictMask = rec.InflictStatusMask;

@@ -101,6 +101,7 @@ public sealed class Wild3Host : IWildArmsHost
     public event Action<int, int>? ActorFaceRequested;
     public event Action<int, int>? ActorExpressionRequested;
     public event Action<int, bool>? ActorVisibilityRequested;
+    public event Action<int, bool>? ActorShadowRequested;
     public event Action<WildArmsActorPlacement>? ActorPlaceRequested;
     public event Action<WildArmsActorTrack>? ActorTrackRequested;
     public event Action<int, int>? ActorLookRequested;
@@ -228,6 +229,7 @@ public sealed class Wild3Host : IWildArmsHost
     public void SetActorExpression(int actor, int expressionSequence) => ActorExpressionRequested?.Invoke(actor, expressionSequence);
 
     public void SetActorVisible(int actor, bool visible) => ActorVisibilityRequested?.Invoke(actor, visible);
+    public void SetActorShadow(int actor, bool visible) => ActorShadowRequested?.Invoke(actor, visible);
 
     public void PlaceActor(in WildArmsActorPlacement placement) => ActorPlaceRequested?.Invoke(placement);
 

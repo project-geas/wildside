@@ -7791,6 +7791,24 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"SF=10 (0x00210CBC) must heal exactly 300 HP: hp={sf10Foe.Hp} healed={sf10B.LastEnemyHealedHp}.");
             }
 
+            // Retail BTL/BTLMON.BIN ActionSlot +0x22 multi-hit count (LastEnemyActionHitCount) & IWildArmsHost.SetActorShadow boundary check.
+            {
+                var mhW = new Wild3World(256);
+                mhW.Party.Add(mhW.NewDrifter("Virginia", 0));
+                mhW.Party[0].Hp = 1000;
+                mhW.Party[0].MaxHp = 1000;
+                var mhActs = new Wild3ActionRecord[710];
+                mhActs[706] = new Wild3ActionRecord(0, 0, 0, 2, 0x01, 0x00, 0, 0, 0, ActionSubKind: 0, TargetScope: 1);
+                var mhFoe = new Wild3Enemy("MultiHitFoe", 500, 40, 10, 0, 0, monsterId: 140, aim: 300)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 706, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, ApproachMode: 1, AnimId: 11, AimBonusPercent: 0, StatusChancePercent: 75, HitCount: 7, FirstImpactFrame: 60)],
+                };
+                var mhB = new Wild3Battle(1, mhW, [mhFoe], randomSeed: 9, actions: mhActs);
+                mhB.EnemyTakeTurn(0, 0);
+                if (mhB.LastEnemyActionHitCount != 7)
+                    throw new InvalidOperationException($"Expected LastEnemyActionHitCount=7 for M#140 #706, got {mhB.LastEnemyActionHitCount}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

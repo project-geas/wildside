@@ -324,7 +324,9 @@ public readonly record struct Wild3MonsterAiRule(
     ushort ApproachMode = 0,
     ushort AnimId = 0,
     short AimBonusPercent = 0,
-    short StatusChancePercent = 75)
+    short StatusChancePercent = 75,
+    ushort HitCount = 1,
+    ushort FirstImpactFrame = 1)
 {
     /// <summary>Secondary normal-turn AI condition stored in sub-block 8 <c>+0x0A</c> when <c>1..63</c> (otherwise <see cref="Wild3MonsterAiCondition.None"/>).</summary>
     public Wild3MonsterAiCondition SecondaryCondition =>
@@ -651,6 +653,10 @@ public sealed class Wild3MonsterArchive
             ushort animId = slotBase + 0x1E <= read ? BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(slotBase + 0x1C, 2)) : (ushort)0;
             short aimBonus = slotBase + 0x3A <= read ? BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(slotBase + 0x38, 2)) : (short)0;
             short statusChance = slotBase + 0x3E <= read ? BinaryPrimitives.ReadInt16LittleEndian(data.AsSpan(slotBase + 0x3C, 2)) : (short)75;
+            // SCUS_972.03 0x0014AE80..0x0014AEB8: BTLMON ActionSlot +0x22 multi-hit strike count (1..7, 77 skills) & +0x24 first 60Hz impact frame.
+            ushort rawHits = slotBase + 0x24 <= read ? BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(slotBase + 0x22, 2)) : (ushort)1;
+            ushort hitCount = rawHits > 0 ? rawHits : (ushort)1;
+            ushort firstImpactFrame = slotBase + 0x26 <= read ? BinaryPrimitives.ReadUInt16LittleEndian(data.AsSpan(slotBase + 0x24, 2)) : (ushort)1;
             if (hasAi)
             {
                 ReadOnlySpan<byte> r = data.AsSpan(aiFormBase + slot * AiRuleBytes, AiRuleBytes);
@@ -661,11 +667,11 @@ public sealed class Wild3MonsterArchive
                 var counterKind = (Wild3MonsterCounterKind)BinaryPrimitives.ReadInt16LittleEndian(r.Slice(10, 2));
                 short counterChance = BinaryPrimitives.ReadInt16LittleEndian(r.Slice(12, 2));
                 short counterParam2 = BinaryPrimitives.ReadInt16LittleEndian(r.Slice(14, 2));
-                aiRules.Add(new Wild3MonsterAiRule(slot, action, prob, cond, p1, p2, counterKind, counterChance, counterParam2, approachMode, animId, aimBonus, statusChance));
+                aiRules.Add(new Wild3MonsterAiRule(slot, action, prob, cond, p1, p2, counterKind, counterChance, counterParam2, approachMode, animId, aimBonus, statusChance, hitCount, firstImpactFrame));
             }
             else
             {
-                aiRules.Add(new Wild3MonsterAiRule(slot, action, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, approachMode, animId, aimBonus, statusChance));
+                aiRules.Add(new Wild3MonsterAiRule(slot, action, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, approachMode, animId, aimBonus, statusChance, hitCount, firstImpactFrame));
             }
         }
 
