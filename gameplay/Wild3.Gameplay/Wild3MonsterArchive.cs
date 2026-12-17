@@ -71,6 +71,45 @@ public readonly record struct Wild3ElementAffinities(
         Wild3Element.Dark => Dark,
         _ => Wild3Affinity.Normal,
     };
+
+    /// <summary>Formats all non-normal affinities using retail <c>SCUS_972.03 0x002E3448</c> Analyze labels (<c>Weakness</c>, <c>Halved</c>, <c>Resistant</c>, <c>Absorbed</c>).</summary>
+    public string FormatRetailSummary(IReadOnlyList<string>? analyzeLabels)
+    {
+        string Lbl(int idx, string fb) => analyzeLabels is not null && idx < analyzeLabels.Count && analyzeLabels[idx].Length > 0 ? analyzeLabels[idx] : fb;
+        string ElemName(Wild3Element e) => e switch
+        {
+            Wild3Element.Earth => Lbl(5, "Earth"),
+            Wild3Element.Water => Lbl(6, "Water"),
+            Wild3Element.Wind => Lbl(7, "Wind"),
+            Wild3Element.Fire => Lbl(8, "Fire"),
+            Wild3Element.Thunder => Lbl(9, "Thunder"),
+            Wild3Element.Ice => Lbl(10, "Ice"),
+            Wild3Element.Light => Lbl(11, "Light"),
+            Wild3Element.Dark => Lbl(12, "Dark"),
+            _ => e.ToString(),
+        };
+        var weak = new List<string>();
+        var res = new List<string>();
+        var nul = new List<string>();
+        var abs = new List<string>();
+        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
+        foreach (Wild3Element e in elems)
+        {
+            switch (Of(e))
+            {
+                case Wild3Affinity.Weak: weak.Add(ElemName(e)); break;
+                case Wild3Affinity.Resist: res.Add(ElemName(e)); break;
+                case Wild3Affinity.Null: nul.Add(ElemName(e)); break;
+                case Wild3Affinity.Absorb: abs.Add(ElemName(e)); break;
+            }
+        }
+        var parts = new List<string>(4);
+        if (weak.Count > 0) parts.Add($"{Lbl(2, "Weakness")}:{string.Join(",", weak)}");
+        if (res.Count > 0) parts.Add($"{Lbl(0, "Halved")}:{string.Join(",", res)}");
+        if (nul.Count > 0) parts.Add($"{Lbl(1, "Resistant")}:{string.Join(",", nul)}");
+        if (abs.Count > 0) parts.Add($"{Lbl(4, "Absorbed")}:{string.Join(",", abs)}");
+        return string.Join("  ", parts);
+    }
 }
 
 /// <summary>One decoded monster texture sheet from <c>BTL/BTLMON.BIN</c>.</summary>

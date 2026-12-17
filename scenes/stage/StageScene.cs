@@ -872,6 +872,9 @@ public partial class StageScene : Node3D
     private int _campSystemSubCursor;
     private bool _campManualPsOpen;
     private int _campManualPsCursor;
+    private bool _campMediumMenuOpen;
+    private int _campMediumCursor;
+    private int _campMediumEditSlot;
     private bool _campItemMenuOpen;
     private int _campItemMenuCursor;
     private int _campItemMoveSource = -1;
@@ -3557,6 +3560,7 @@ public partial class StageScene : Node3D
         _audio?.AdvancePresentation();
         _campSystemSubMode = 0;
         _campManualPsOpen = false;
+        _campMediumMenuOpen = false;
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
         if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
@@ -3816,6 +3820,7 @@ public partial class StageScene : Node3D
     {
         _campSystemSubMode = 0;
         _campManualPsOpen = false;
+        _campMediumMenuOpen = false;
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
         _campPage = ((_campPage + delta) % 4 + 4) % 4;
@@ -4892,6 +4897,98 @@ public partial class StageScene : Node3D
         return ok;
     }
 
+    /// <summary>True while Camp Page 1's retail 3-Slot Guardian Medium Manager (<c>SCUS_972.03 0x002E3448 / 0x004DD5C0</c>) is open.</summary>
+    public bool CampMediumMenuOpen => CampMenuOpen && _campPage == 1 && _campMediumMenuOpen;
+
+    /// <summary>Current highlighted Guardian Medium (<c>0..11</c>) in Camp Page 1's Medium Manager.</summary>
+    public int CampMediumCursor => _campMediumCursor;
+
+    /// <summary>Current target Medium slot (<c>0..2</c>) edited in Camp Page 1's Medium Manager.</summary>
+    public int CampMediumEditSlot => _campMediumEditSlot;
+
+    /// <summary>Opens Camp Page 1's retail 3-Slot Guardian Medium Manager (<c>0x002E3448</c> Invoke/Release &amp; <c>0x004DD5C0</c> stat bonuses).</summary>
+    public void OpenCampMediumManager()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(1);
+        else _campPage = 1;
+        _campManualPsOpen = false;
+        _campMediumMenuOpen = true;
+        _campMediumEditSlot = Math.Clamp(_campMediumEditSlot, 0, 2);
+        int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        int curMed = li < _content.World.Party.Count ? _content.World.Party[li].GetMediumSlot(_campMediumEditSlot) : -1;
+        _campMediumCursor = curMed >= 0 ? curMed : 0;
+        _campStatus = RetailMenuHelp(0, "Invoke guardians to alter character attributes.");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Closes Camp Page 1's Guardian Medium Manager.</summary>
+    public void CloseCampMediumManager()
+    {
+        _campMediumMenuOpen = false;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Moves the Guardian Medium selection cursor (<c>0..11</c>) in Camp Page 1's Medium Manager.</summary>
+    public int MoveCampMediumCursor(int delta)
+    {
+        _campMediumCursor = ((_campMediumCursor + delta) % Wild3Catalog.GuardianCount + Wild3Catalog.GuardianCount) % Wild3Catalog.GuardianCount;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campMediumCursor;
+    }
+
+    /// <summary>Switches the target Medium slot (<c>0..2</c>) in Camp Page 1's Medium Manager.</summary>
+    public int CycleCampMediumSlot(int delta)
+    {
+        _campMediumEditSlot = ((_campMediumEditSlot + delta) % 3 + 3) % 3;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campMediumEditSlot;
+    }
+
+    /// <summary>Invokes the highlighted Guardian Medium (<see cref="CampMediumCursor"/>) into the active leader's <see cref="CampMediumEditSlot"/>.</summary>
+    public bool InvokeSelectedCampMedium()
+    {
+        int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (li >= _content.World.Party.Count) return false;
+        int medId = Math.Clamp(_campMediumCursor, 0, Wild3Catalog.GuardianCount - 1);
+        bool ok = _content.World.EquipMediumSlot(li, _campMediumEditSlot, medId);
+        var anLbls = _content.Executable?.AnalyzeAndMediumLabels;
+        string invLbl = anLbls is { Count: > 17 } && anLbls[17].Length > 0 ? anLbls[17] : "Invoke";
+        string gName = _content.Catalog?.GuardianSummary(medId) ?? $"Medium #{medId}";
+        _campStatus = ok
+            ? $"{_content.World.Party[li].Name} {invLbl}: {gName} (Slot {_campMediumEditSlot + 1})!"
+            : $"Could not {invLbl} {gName}.";
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+        RefreshCampMenu();
+        return ok;
+    }
+
+    /// <summary>Releases any Guardian Medium equipped in the active leader's <see cref="CampMediumEditSlot"/>.</summary>
+    public bool ReleaseCampMediumSlot()
+    {
+        int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (li >= _content.World.Party.Count) return false;
+        int cur = _content.World.Party[li].GetMediumSlot(_campMediumEditSlot);
+        var anLbls = _content.Executable?.AnalyzeAndMediumLabels;
+        string relLbl = anLbls is { Count: > 29 } && anLbls[29].Length > 0 ? anLbls[29] : "Release";
+        if (cur < 0)
+        {
+            _campStatus = $"Slot {_campMediumEditSlot + 1} is already empty.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        _content.World.EquipMediumSlot(li, _campMediumEditSlot, -1);
+        string gName = _content.Catalog?.GuardianSummary(cur) ?? $"Medium #{cur}";
+        _campStatus = $"{_content.World.Party[li].Name} {relLbl}: {gName} (Slot {_campMediumEditSlot + 1}).";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return true;
+    }
+
     /// <summary>True while Camp Page 1's retail Manual Personal Skill allocation sub-screen (<c>SCUS_972.03 0x002E3578 / 0x004DDBF0</c>) is open.</summary>
     public bool CampManualPsOpen => CampMenuOpen && _campPage == 1 && _campManualPsOpen;
 
@@ -5836,6 +5933,58 @@ public partial class StageScene : Node3D
             lines.Add($"[O] Heal  [I] Item Bag  [R1] Boost  [Sel] Row  [L1] Swap  [F] Order  [L2] Reload  [R2] Tent  [D] Dup  [S] Sort  [T] Tab  [V] Veh  [Sq] Inn({_content.World.RetailInnCost()}G)");
             }
         }
+        else if (_campPage == 1 && _campMediumMenuOpen && _content.World.Party.Count > 0) // INTERACTIVE 3-SLOT GUARDIAN MEDIUM MANAGER (0x002E3448 / 0x004DD5C0)
+        {
+            int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
+            Wild3PartyMember m = _content.World.Party[li];
+            var anLbls = _content.Executable?.AnalyzeAndMediumLabels;
+            string An(int idx, string fb) => anLbls is not null && idx < anLbls.Count && anLbls[idx].Length > 0 ? anLbls[idx] : fb;
+            string invLbl = An(17, "Invoke");
+            string relLbl = An(29, "Release");
+            string slotBar = string.Join("  ", Enumerable.Range(0, 3).Select(s =>
+            {
+                int mid = m.GetMediumSlot(s);
+                string gn = mid >= 0 ? (_content.Catalog?.GuardianSummary(mid) ?? $"#{mid}") : "---";
+                return s == _campMediumEditSlot ? $">>S{s + 1}:{gn}<<" : $"S{s + 1}:{gn}";
+            }));
+            lines.Add($"=== {m.Name.ToUpperInvariant()} — MEDIUM ({invLbl} / {relLbl}) ===");
+            lines.Add($"Slots [L/R]: {slotBar}");
+            lines.Add("");
+            int start = Math.Clamp(_campMediumCursor - 4, 0, Math.Max(0, Wild3Catalog.GuardianCount - 9));
+            int end = Math.Min(Wild3Catalog.GuardianCount, start + 9);
+            for (int mid = start; mid < end; mid++)
+            {
+                string mark = mid == _campMediumCursor ? ">>" : "  ";
+                string gName = _content.Catalog?.GuardianSummary(mid) ?? $"Medium #{mid}";
+                var (ownerIdx, ownerSlot) = _content.World.FindMediumOwner(mid);
+                string ownerTag = ownerIdx >= 0 && ownerIdx < _content.World.Party.Count
+                    ? $"[{_content.World.Party[ownerIdx].Name} S{ownerSlot + 1}]"
+                    : "[Free]";
+                int gearCnt = _content.World.GetMediumAttachedGears(mid).Count;
+                string statTag = "";
+                if (_content.Executable is { MediumStatBonuses.Count: >= 12 } exeMed)
+                {
+                    int tblIdx = Wild3World.MediumStatTableIndex(mid);
+                    if (tblIdx >= 0 && tblIdx < exeMed.MediumStatBonuses.Count)
+                    {
+                        Wild3MediumStatPercent p = exeMed.MediumStatBonuses[tblIdx];
+                        var sp = new List<string>(4);
+                        if (p.AtpPct != 0) sp.Add($"ATT{p.AtpPct:+0;-0}%");
+                        if (p.DfpPct != 0) sp.Add($"DEF{p.DfpPct:+0;-0}%");
+                        if (p.MagPct != 0) sp.Add($"MAG{p.MagPct:+0;-0}%");
+                        if (p.MgrPct != 0) sp.Add($"MGR{p.MgrPct:+0;-0}%");
+                        if (p.RfxPct != 0) sp.Add($"RFX{p.RfxPct:+0;-0}%");
+                        if (p.AimPct != 0) sp.Add($"AIM{p.AimPct:+0;-0}%");
+                        if (p.EvaPct != 0) sp.Add($"EVA{p.EvaPct:+0;-0}%");
+                        if (p.ExtraPct != 0) sp.Add($"HP{p.ExtraPct:+0;-0}%");
+                        statTag = string.Join(" ", sp);
+                    }
+                }
+                lines.Add($"{mark} {gName,-18} {ownerTag,-14} G:{gearCnt}/{Wild3World.MaxGearSlotsPerMedium}  {statTag}");
+            }
+            lines.Add("------------------------------------------------------------------------");
+            lines.Add($"[U/D] Medium  [L/R] Slot  [O] {invLbl}  [Sq] {relLbl}  [L1/R1] Drifter  [X] Back");
+        }
         else if (_campPage == 1 && _campManualPsOpen && _content.World.Party.Count > 0) // MANUAL PERSONAL SKILL ALLOCATION (0x002E3578 / 0x004DDBF0)
         {
             int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
@@ -5916,7 +6065,7 @@ public partial class StageScene : Node3D
                 }
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add("[U/D] Drifter  [O] Upgrade  [1-4] SHT/HIT/BLT/WGT  [R/R2] Refund  [R1/Sq/Sel] Med  [P] Manual PS  [K] Reset PS  [L1] Auto PS");
+            lines.Add("[U/D] Drifter  [O] Upgrade  [1-5] SHT/HIT/BLT/WGT/CRT  [R/R2] Refund  [M] Mediums  [P] Manual PS  [K] Reset PS  [L1] Auto PS");
         }
         else if (_campPage == 2) // SECRET GARDEN & SIDE-QUESTS
         {
@@ -5962,7 +6111,10 @@ public partial class StageScene : Node3D
                     string bTag = _content.World.IsBountyClaimed(bestId % 64) ? "[CLAIMED]" : $"[BOUNTY:{Wild3World.CalculateBountyReward(st.Level)}G]";
                     string dropTag = st.DropItemId >= 0 && _content.Catalog is { } cD && st.DropItemId < cD.ItemNames.Count && cD.ItemNames[st.DropItemId].Length > 0 ? $"  Drop:{cD.ItemNames[st.DropItemId]}" : "";
                     string stealTag = st.StealItemId >= 0 && _content.Catalog is { } cS && st.StealItemId < cS.ItemNames.Count && cS.ItemNames[st.StealItemId].Length > 0 ? $"  Steal:{cS.ItemNames[st.StealItemId]}" : "";
-                    lines.Add($"Bestiary [#{bestId:D3}]: {mName}  Lv{st.Level}  HP:{st.MaxHp}  G:{st.Gella}  EXP:{st.Exp}  Weak:{st.WeakElement}  {bTag}{dropTag}{stealTag}");
+                    string affSummary = st.Affinities.FormatRetailSummary(_content.Executable?.AnalyzeAndMediumLabels);
+                    string affTag = affSummary.Length > 0 ? affSummary : $"Weak:{st.WeakElement}";
+                    lines.Add($"Bestiary [#{bestId:D3}]: {mName}  Lv{st.Level}  HP:{st.MaxHp}  G:{st.Gella}  EXP:{st.Exp}  {bTag}{dropTag}{stealTag}");
+                    lines.Add($"  ATT:{st.Atp} DEF:{st.Dfp} MAG:{st.Mag} MGR:{st.Mgr} RFX:{st.Rfx}  |  {affTag}");
                 }
                 else
                     lines.Add($"Bestiary [#{bestId:D3}]: {mName}");
@@ -6685,6 +6837,20 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
+            if (_campPage == 1 && _campMediumMenuOpen)
+            {
+                if (@event.IsActionPressed("ps_cross")) { CloseCampMediumManager(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_up")) { MoveCampMediumCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_down")) { MoveCampMediumCursor(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_left")) { CycleCampMediumSlot(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_right")) { CycleCampMediumSlot(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle")) { InvokeSelectedCampMedium(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_square")) { ReleaseCampMediumSlot(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_l1")) { _content.World.CycleLeader(-1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_r1")) { _content.World.CycleLeader(1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
             if (_campPage == 1 && _campManualPsOpen)
             {
                 if (@event.IsActionPressed("ps_cross")) { CloseCampManualPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
@@ -6721,7 +6887,7 @@ public partial class StageScene : Node3D
             if (_campPage == 0 && @event is InputEventKey { Pressed: true } campKey)
             {
                 if (campKey.Keycode == Key.G) { UseCampGrowthEgg(); GetViewport().SetInputAsHandled(); return; }
-                if (campKey.Keycode == Key.T) { UseCampTeleportOrb(1); GetViewport().SetInputAsHandled(); return; }
+                if (campKey.Keycode == Key.B) { UseCampTeleportOrb(1); GetViewport().SetInputAsHandled(); return; }
                 if (campKey.Keycode == Key.D) { UseCampDuplicator(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true } armKey)
@@ -6730,6 +6896,7 @@ public partial class StageScene : Node3D
                 if (armKey.Keycode == Key.Key2) { UpgradeActiveDrifterArm(Wild3ArmStat.Hit); GetViewport().SetInputAsHandled(); return; }
                 if (armKey.Keycode == Key.Key3) { UpgradeActiveDrifterArm(Wild3ArmStat.Bullets); GetViewport().SetInputAsHandled(); return; }
                 if (armKey.Keycode == Key.Key4) { UpgradeActiveDrifterArm(Wild3ArmStat.Weight); GetViewport().SetInputAsHandled(); return; }
+                if (armKey.Keycode == Key.Key5) { UpgradeActiveDrifterArm(Wild3ArmStat.Critical); GetViewport().SetInputAsHandled(); return; }
                 if (armKey.Keycode == Key.R) { RefundActiveDrifterArm(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 2 && @event is InputEventKey { Pressed: true } questKey)
@@ -6824,6 +6991,7 @@ public partial class StageScene : Node3D
                 if (p1Key.Keycode == Key.E) { DeleteCampEnemyPowers(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.G) { AttachHeldGearToLeaderMedium(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.U) { RemoveGearFromLeaderMedium(); GetViewport().SetInputAsHandled(); return; }
+                if (p1Key.Keycode == Key.M) { OpenCampMediumManager(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.P) { OpenCampManualPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.K) { RespecCampPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
             }
