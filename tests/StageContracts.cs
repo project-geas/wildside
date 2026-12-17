@@ -3498,14 +3498,18 @@ public partial class StageContracts : Node
                 Wild3MonsterBehaviorFlags bf107 = monArchOh.DecodeFormStats(monFsOh, 107, 0)!.Value.BehaviorFlags; // Fairylight: Hovering
                 Wild3MonsterBehaviorFlags bf310 = monArchOh.DecodeFormStats(monFsOh, 310, 0)!.Value.BehaviorFlags; // Janus: BossDefeatPose|BossDeathDissolve
                 Wild3MonsterBehaviorFlags bf8 = monArchOh.DecodeFormStats(monFsOh, 8, 0)!.Value.BehaviorFlags;     // Armordrake: LargeBody
-                Wild3MonsterBehaviorFlags bf140 = monArchOh.DecodeFormStats(monFsOh, 140, 0)!.Value.BehaviorFlags; // Unknown: LargeBody|Spectral
+                Wild3MonsterStats st140 = monArchOh.DecodeFormStats(monFsOh, 140, 0)!.Value; // Unknown: LargeBody|Spectral, +0x14E=16 -> 64/128=0.50
+                Wild3MonsterStats st394 = monArchOh.DecodeFormStats(monFsOh, 394, 0)!.Value; // Kobold: Spectral, +0x14E=18 -> 89/128=0.695
+                Wild3MonsterBehaviorFlags bf140 = st140.BehaviorFlags;
                 if (!bf107.HasFlag(Wild3MonsterBehaviorFlags.Hovering)
                     || !bf310.HasFlag(Wild3MonsterBehaviorFlags.BossDefeatPose)
                     || !bf310.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve)
                     || !bf8.HasFlag(Wild3MonsterBehaviorFlags.LargeBody)
-                    || !bf140.HasFlag(Wild3MonsterBehaviorFlags.Spectral))
+                    || !bf140.HasFlag(Wild3MonsterBehaviorFlags.Spectral)
+                    || MathF.Abs(st140.SpectralAlpha - 0.50f) > 0.02f
+                    || MathF.Abs(st394.SpectralAlpha - (89f / 128f)) > 0.02f)
                 {
-                    throw new InvalidOperationException($"BTLMON.BIN +0xDC BehaviorFlags mismatch: M107={bf107} M310={bf310} M8={bf8} M140={bf140}");
+                    throw new InvalidOperationException($"BTLMON.BIN +0xDC/+0x14E BehaviorFlags mismatch: M107={bf107} M310={bf310} M8={bf8} M140={bf140} alpha140={st140.SpectralAlpha:F3} alpha394={st394.SpectralAlpha:F3}");
                 }
                 if (MathF.Abs(oh8 - 230f) > 0.1f || MathF.Abs(oh341 - 110f) > 0.1f || MathF.Abs(oh389 - 360f) > 0.1f)
                     throw new InvalidOperationException($"BTLMON.BIN +0xFC OverheadAnchorY mismatch: M8={oh8} M341={oh341} M389={oh389}.");

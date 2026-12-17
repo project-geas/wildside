@@ -451,7 +451,8 @@ public readonly record struct Wild3MonsterStats(
     Wild3MonsterStartBuffs StartBuffs = Wild3MonsterStartBuffs.None,
     float ModelScale = 1f,
     float OverheadAnchorY = 0f,
-    Wild3MonsterBehaviorFlags BehaviorFlags = Wild3MonsterBehaviorFlags.None);
+    Wild3MonsterBehaviorFlags BehaviorFlags = Wild3MonsterBehaviorFlags.None,
+    float SpectralAlpha = 1f);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -736,10 +737,18 @@ public sealed class Wild3MonsterArchive
             if (float.IsFinite(rawAnchorY) && rawAnchorY <= -20f && rawAnchorY >= -600f)
                 overheadAnchorY = -rawAnchorY;
         }
-        // SCUS_972.03 0x001A2E30 / 0x0016FCC4 / 0x00200D30 / 0x001F50B0: BTLMON.BIN sub-block 7 u16 +0xDC monster behavior flags.
+        // SCUS_972.03 0x001A2E30 / 0x0016FCC4 / 0x00200D30 / 0x001F50B0 / 0x001DB564: BTLMON.BIN sub-block 7 u16 +0xDC monster behavior flags.
         var behaviorFlags = s.Length >= 0xDE
             ? (Wild3MonsterBehaviorFlags)(BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0xDC, 2)) & 0x02A3)
             : Wild3MonsterBehaviorFlags.None;
+        // SCUS_972.03 0x001DB564..0x001DB5E4: Spectral (0x0200) monsters compute PS2 GS alpha = ((s16[+0x14E] - 11) * 5 * 256) / 100 (0..128 -> 0..1).
+        float spectralAlpha = 1f;
+        if (behaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Spectral) && s.Length >= 0x150)
+        {
+            int rawAlpha = BinaryPrimitives.ReadInt16LittleEndian(s.Slice(0x14E, 2));
+            int ps2Alpha = ((rawAlpha - 11) * 5 * 256) / 100;
+            if (ps2Alpha > 0) spectralAlpha = Math.Clamp(ps2Alpha / 128f, 0.25f, 0.90f);
+        }
 
         return new Wild3MonsterStats(
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
@@ -751,7 +760,7 @@ public sealed class Wild3MonsterArchive
             undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
             diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
-            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY, behaviorFlags);
+            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY, behaviorFlags, spectralAlpha);
     }
 
     /// <summary>

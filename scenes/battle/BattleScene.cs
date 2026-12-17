@@ -3804,7 +3804,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _cfEnemyYaw.Add(enemyYaw);
                 _cfEnemyFloorOffset.Add(floorOffset);
                 _cfEnemyCenterOffset.Add(new Vector3(center.X * scale, 0f, center.Z * scale));
-                mi.Position = new Vector3(baseEPos.X + center.X * scale, floorOffset, baseEPos.Z + center.Z * scale);
+                float initAirY = enemies[i].Airborne ? 18f : (enemies[i].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Hovering) ? 1.8f : 0f);
+                mi.Position = new Vector3(baseEPos.X + center.X * scale, floorOffset + initAirY, baseEPos.Z + center.Z * scale);
+                mi.Transparency = enemies[i].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Spectral) ? Math.Clamp(1f - enemies[i].SpectralAlpha, 0f, 0.85f) : 0f;
                 any3D = true;
             }
             else
@@ -6928,8 +6930,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                                 {
                                     Vector3 koPos = ei < _cfEnemyPos.Count ? _cfEnemyPos[ei] : new Vector3(0f, 0f, EnemyLine);
                                     ShowProjectedPopup("FALLEN!", new Color(1.0f, 0.85f, 0.25f), koPos);
-                                    _enemyAnimClip[ei] = Wild3MonsterAnimClip.Death;
-                                    _enemyAnimTimer[ei] = 0.65f;
+                                    StartEnemyDeathAnim(ei);
                                 }
                             }
                             _logLabel.Text = $"{actor.Name} summons {gName} (Fallen x{battle.LastSummonInstantKoCount})!";
@@ -7815,9 +7816,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (enemyIdx < _enemyAnimClip.Count)
         {
-            bool died = !battle.Enemies[enemyIdx].Alive;
-            _enemyAnimClip[enemyIdx] = died ? Wild3MonsterAnimClip.Death : Wild3MonsterAnimClip.Hurt;
-            _enemyAnimTimer[enemyIdx] = died ? 0.65f : 0.45f;
+            if (!battle.Enemies[enemyIdx].Alive) StartEnemyDeathAnim(enemyIdx);
+            else { _enemyAnimClip[enemyIdx] = Wild3MonsterAnimClip.Hurt; _enemyAnimTimer[enemyIdx] = 0.45f; }
         }
         var bossDeathEffects = battle.DrainBossDeathEffects();
         if (bossDeathEffects.Count > 0)
@@ -8661,7 +8661,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         for (int i = 0; i < battle.Enemies.Count; i++)
         {
             Wild3Enemy enemy = battle.Enemies[i];
-            if (i < _enemyMeshes3D.Count) _enemyMeshes3D[i].Visible = enemy.Alive || (i < _enemyAnimTimer.Count && _enemyAnimTimer[i] > 0f && _enemyAnimClip[i] == Wild3MonsterAnimClip.Death);
+            if (i < _enemyMeshes3D.Count)
+            {
+                bool holdDefeatPose = !enemy.Alive
+                    && enemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDefeatPose)
+                    && !enemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve);
+                _enemyMeshes3D[i].Visible = enemy.Alive || holdDefeatPose || (i < _enemyAnimTimer.Count && _enemyAnimTimer[i] > 0f && _enemyAnimClip[i] == Wild3MonsterAnimClip.Death);
+                if (enemy.Alive) _enemyMeshes3D[i].Transparency = EnemyBaseTransparency(i);
+            }
             if (i < _enemyStatusHalos3D.Count)
             {
                 Sprite3D eHalo = _enemyStatusHalos3D[i];
@@ -9150,8 +9157,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_selectedEnemy >= 0 && _selectedEnemy < _enemyAnimClip.Count)
         {
             bool died = Battle is not null && _selectedEnemy < Battle.Enemies.Count && !Battle.Enemies[_selectedEnemy].Alive;
-            _enemyAnimClip[_selectedEnemy] = died ? Wild3MonsterAnimClip.Death : Wild3MonsterAnimClip.Hurt;
-            _enemyAnimTimer[_selectedEnemy] = died ? 0.65f : 0.45f;
+            if (died) StartEnemyDeathAnim(_selectedEnemy);
+            else { _enemyAnimClip[_selectedEnemy] = Wild3MonsterAnimClip.Hurt; _enemyAnimTimer[_selectedEnemy] = 0.45f; }
         }
         if (Battle is { Outcome: Wild3BattleOutcome.Ongoing })
         {
@@ -9678,17 +9685,37 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _enemyAnimTimer[ei] -= dt;
                 Wild3MonsterAnimClip clip = _enemyAnimClip[ei];
                 ArrayMesh[] clipFrames = ei < _enemyMonsterIds.Count ? _content.LoadMonsterClipFrames(_enemyMonsterIds[ei], clip) : [];
+                float dur = clip == Wild3MonsterAnimClip.Death
+                    ? EnemyDeathDuration(ei)
+                    : (clip == Wild3MonsterAnimClip.Attack ? 0.55f : 0.45f);
+                float prog = Math.Clamp(1f - (_enemyAnimTimer[ei] / dur), 0f, 0.999f);
                 if (clipFrames.Length > 0)
                 {
-                    float dur = clip == Wild3MonsterAnimClip.Death ? 0.65f : (clip == Wild3MonsterAnimClip.Attack ? 0.55f : 0.45f);
-                    float prog = Math.Clamp(1f - (_enemyAnimTimer[ei] / dur), 0f, 0.999f);
                     int cfi = (int)(prog * clipFrames.Length);
                     if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, clipFrames[cfi])) _enemyMeshes3D[ei].Mesh = clipFrames[cfi];
+                }
+                if (clip == Wild3MonsterAnimClip.Death && Battle is not null && ei < Battle.Enemies.Count && !Battle.Enemies[ei].Alive)
+                {
+                    Wild3Enemy deadEnemy = Battle.Enemies[ei];
+                    bool holdPose = deadEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDefeatPose)
+                        && !deadEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve);
+                    if (!holdPose)
+                    {
+                        float baseTrans = EnemyBaseTransparency(ei);
+                        float fadeStart = deadEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve) ? 0.35f : 0.60f;
+                        if (prog > fadeStart)
+                            _enemyMeshes3D[ei].Transparency = Mathf.Lerp(baseTrans, 1f, Math.Clamp((prog - fadeStart) / (1f - fadeStart), 0f, 1f));
+                    }
                 }
                 if (_enemyAnimTimer[ei] <= 0f)
                 {
                     if (_enemyAnimClip[ei] == Wild3MonsterAnimClip.Death && Battle is not null && ei < Battle.Enemies.Count && !Battle.Enemies[ei].Alive)
-                        _enemyMeshes3D[ei].Visible = false;
+                    {
+                        Wild3Enemy deadEnemy = Battle.Enemies[ei];
+                        bool holdPose = deadEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDefeatPose)
+                            && !deadEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve);
+                        if (!holdPose) _enemyMeshes3D[ei].Visible = false;
+                    }
                     _enemyAnimClip[ei] = Wild3MonsterAnimClip.Idle;
                 }
             }
@@ -9708,7 +9735,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     float eDist = toEGoal.Length();
                     if (eDist > 0.8f)
                     {
-                        float eStep = MathF.Min(eDist, dt * 5.8f);
+                        // SCUS_972.03 0x001F50B0: LargeBody (0x0080) monsters divide cross-fire movement step by 2.0f.
+                        float moveSpeed = Battle.Enemies[ei].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.LargeBody) ? 2.9f : 5.8f;
+                        float eStep = MathF.Min(eDist, dt * moveSpeed);
                         _cfEnemyPos[ei] += (toEGoal / eDist) * eStep;
                         _cfEnemyYaw[ei] = Mathf.LerpAngle(_cfEnemyYaw[ei], MathF.Atan2(-toEGoal.X, -toEGoal.Z), Math.Clamp(dt * 6f, 0f, 1f));
                     }
@@ -9733,6 +9762,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 float fOff = ei < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[ei] : 0f;
                 float airY = EnemyElevationY(ei);
                 _enemyMeshes3D[ei].Position = new Vector3(_cfEnemyPos[ei].X + cOff.X, fOff + airY, _cfEnemyPos[ei].Z + cOff.Z);
+                if (Battle.Enemies[ei].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Spectral))
+                {
+                    float baseTrans = EnemyBaseTransparency(ei);
+                    _enemyMeshes3D[ei].Transparency = Math.Clamp(baseTrans + MathF.Sin(_reticleBobTime * 3.2f + ei * 1.3f) * 0.08f, 0.12f, 0.88f);
+                }
                 if (ei < _enemyLabels3D.Count)
                     _enemyLabels3D[ei].Position = new Vector3(_cfEnemyPos[ei].X, 1.4f, _cfEnemyPos[ei].Z + 4.5f);
                 if (ei < _enemyStatusHalos3D.Count)
@@ -10217,6 +10251,37 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (e.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Hovering))
             return 1.8f + MathF.Sin(_reticleBobTime * 2.6f + enemyIdx * 1.1f) * 0.65f;
         return 0f;
+    }
+
+    private float EnemyBaseTransparency(int enemyIdx)
+    {
+        if (Battle is null || enemyIdx < 0 || enemyIdx >= Battle.Enemies.Count) return 0f;
+        Wild3Enemy e = Battle.Enemies[enemyIdx];
+        return e.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Spectral)
+            ? Math.Clamp(1f - e.SpectralAlpha, 0f, 0.85f)
+            : 0f;
+    }
+
+    private float EnemyDeathDuration(int enemyIdx)
+    {
+        if (Battle is null || enemyIdx < 0 || enemyIdx >= Battle.Enemies.Count) return 0.65f;
+        Wild3MonsterBehaviorFlags bf = Battle.Enemies[enemyIdx].BehaviorFlags;
+        if (bf.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve)) return 1.25f;
+        if (bf.HasFlag(Wild3MonsterBehaviorFlags.BossDefeatPose)) return 0.90f;
+        return 0.65f;
+    }
+
+    private void StartEnemyDeathAnim(int enemyIdx)
+    {
+        if (enemyIdx < 0 || enemyIdx >= _enemyAnimClip.Count) return;
+        _enemyAnimClip[enemyIdx] = Wild3MonsterAnimClip.Death;
+        _enemyAnimTimer[enemyIdx] = EnemyDeathDuration(enemyIdx);
+        if (Battle is not null && enemyIdx < Battle.Enemies.Count
+            && Battle.Enemies[enemyIdx].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve))
+        {
+            Vector3 dPos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
+            TriggerGlowLightFx(dPos, new Color(1.0f, 0.42f, 0.18f, 0.95f));
+        }
     }
 
     private void UpdateBattleArenaLighting(float dt)
