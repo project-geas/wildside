@@ -442,6 +442,10 @@ public sealed class Wild3Executable
     public const uint ExFileLabelAddress = 0x002E4258;
     public const int ExFileLabelCount = 10;
 
+    /// <summary>Retail Rolling Stone Music Box playback mode labels (<c>SCUS_972.03 0x002E4168..0x002E4170</c>): Single Tune, Continuous, Random.</summary>
+    public const uint MusicBoxPlayModeLabelAddress = 0x002E4168;
+    public const int MusicBoxPlayModeLabelCount = 3;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -510,6 +514,30 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 10-entry retail EX File screen labels from <see cref="ExFileLabelAddress"/>.</summary>
     public IReadOnlyList<string> ExFileLabels { get; }
+
+    /// <summary>Decoded 3-entry Rolling Stone Music Box playback mode labels (Single Tune, Continuous, Random) from <see cref="MusicBoxPlayModeLabelAddress"/>.</summary>
+    public IReadOnlyList<string> MusicBoxPlayModeLabels { get; }
+
+    /// <summary>
+    /// Resolves a retail Gear item ID (<c>37..91</c>, <see cref="Wild3ItemCategory.Gear"/> in <c>0x002E7A88</c>) to its
+    /// attached Personal Skill record index (<c>0..59</c> in <c>0x004DDBF0</c>), or <c>-1</c> if <paramref name="gearItemId"/> is not Gear.
+    /// </summary>
+    public int ResolveGearPersonalSkillId(int gearItemId)
+    {
+        if (gearItemId < 0 || gearItemId >= ItemRecords.Count) return -1;
+        Wild3ItemRecord rec = ItemRecords[gearItemId];
+        if (rec.Category != Wild3ItemCategory.Gear) return -1;
+        int psId = (int)(rec.Raw3 & 0xFFu);
+        return psId >= 0 && psId < PersonalSkillCount ? psId : -1;
+    }
+
+    /// <summary>True when <paramref name="gearItemId"/> is a stackable Ward Gear (<c>0x100</c> flag in <see cref="Wild3ItemRecord.Raw3"/>: Status/Elemental Wards).</summary>
+    public bool IsStackableWardGear(int gearItemId)
+    {
+        if (gearItemId < 0 || gearItemId >= ItemRecords.Count) return false;
+        Wild3ItemRecord rec = ItemRecords[gearItemId];
+        return rec.Category == Wild3ItemCategory.Gear && (rec.Raw3 & 0x100u) != 0;
+    }
 
     /// <summary>Returns the retail description for Sandcraft action <c>94..105</c> or Lombardia action <c>110..117</c>.</summary>
     public string ResolveVehicleActionDescription(int actionId)
@@ -1539,6 +1567,7 @@ public sealed class Wild3Executable
         LombardiaActionDescriptions = ReadPointerStringTable(bytes, LombardiaActionDescriptionAddress, LombardiaActionDescriptionCount);
         BattleCombatMessages = ReadPointerStringTable(bytes, BattleCombatMessageAddress, BattleCombatMessageCount);
         ExFileLabels = ReadPointerStringTable(bytes, ExFileLabelAddress, ExFileLabelCount);
+        MusicBoxPlayModeLabels = ReadPointerStringTable(bytes, MusicBoxPlayModeLabelAddress, MusicBoxPlayModeLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

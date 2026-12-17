@@ -110,6 +110,9 @@ public enum Wild3SandcraftWeapon
 
 public readonly record struct Wild3Gear(int ItemId, string Name, int BonusDefense, int BonusRfx, Wild3Status Immunity);
 
+/// <summary>One retail Gear item (<c>37..91</c>, <c>SCUS_972.03 0x002E7A88</c>) attached to a Guardian Medium, granting Personal Skill <see cref="PersonalSkillId"/> (<c>0..59</c>).</summary>
+public readonly record struct Wild3MediumGearEntry(int GearItemId, int PersonalSkillId);
+
 /// <summary>Retail Secret Garden crop state (<c>SCUS_972.03 0x00668D44</c>, 8 varieties x 12 bytes).</summary>
 public readonly record struct Wild3GardenCropState(
     int CropIndex,
@@ -589,7 +592,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 31;
+    private const int SaveVersion = 32;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -980,6 +983,85 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
+    /// <summary>Maximum distinct Gear attachment slots per Guardian Medium (retail <c>Attach Gear</c> menu).</summary>
+    public const int MaxGearSlotsPerMedium = 4;
+
+    private readonly List<Wild3MediumGearEntry>[] _mediumAttachedGears =
+    [
+        [], [], [], [], [], [], [], [], [], [], [], [],
+    ];
+
+    /// <summary>Returns all retail Gears currently attached to Guardian Medium <paramref name="mediumId"/> (<c>0..11</c>).</summary>
+    public IReadOnlyList<Wild3MediumGearEntry> GetMediumAttachedGears(int mediumId) =>
+        mediumId >= 0 && mediumId < _mediumAttachedGears.Length ? _mediumAttachedGears[mediumId] : [];
+
+    /// <summary>
+    /// Attaches one copy of retail Gear <paramref name="gearItemId"/> (<c>37..91</c>, <c>SCUS_972.03 0x002E7A88</c>)
+    /// from inventory onto Guardian Medium <paramref name="mediumId"/> (<c>0..11</c>), granting its Personal Skill
+    /// (<c>0..59</c>) to whichever Drifter invokes that Medium. Returns the granted Personal Skill ID (<c>0..59</c>), or <c>-1</c>.
+    /// </summary>
+    public int AttachGearToMedium(int mediumId, int gearItemId, Wild3Executable executable)
+    {
+        if (mediumId < 0 || mediumId >= _mediumAttachedGears.Length) return -1;
+        int owned = GetItemCount(gearItemId);
+        if (owned <= 0) return -1;
+        int psId = executable.ResolveGearPersonalSkillId(gearItemId);
+        if (psId < 0) return -1;
+        List<Wild3MediumGearEntry> slots = _mediumAttachedGears[mediumId];
+        bool stackable = executable.IsStackableWardGear(gearItemId);
+        int maxCopies = stackable && psId < executable.PersonalSkills.Count && executable.PersonalSkills[psId].MaxRank > 0
+            ? executable.PersonalSkills[psId].MaxRank
+            : 1;
+        int sameCount = 0;
+        var distinctGears = new HashSet<int>();
+        foreach (Wild3MediumGearEntry entry in slots)
+        {
+            distinctGears.Add(entry.GearItemId);
+            if (entry.GearItemId == gearItemId) sameCount++;
+        }
+        if (sameCount >= maxCopies) return -1;
+        if (sameCount == 0 && distinctGears.Count >= MaxGearSlotsPerMedium) return -1;
+        SetItemCount(gearItemId, owned - 1);
+        slots.Add(new Wild3MediumGearEntry(gearItemId, psId));
+        return psId;
+    }
+
+    /// <summary>
+    /// Removes attached Gear at <paramref name="slotIndex"/> from Guardian Medium <paramref name="mediumId"/> (<c>0..11</c>)
+    /// and returns <c>+1</c> copy to inventory (retail <c>MenuHelps[5]</c>: "Remove gear from medium.").
+    /// Returns the removed Gear item ID, or <c>-1</c> if invalid.
+    /// </summary>
+    public int RemoveGearFromMedium(int mediumId, int slotIndex)
+    {
+        if (mediumId < 0 || mediumId >= _mediumAttachedGears.Length) return -1;
+        List<Wild3MediumGearEntry> slots = _mediumAttachedGears[mediumId];
+        if (slotIndex < 0 || slotIndex >= slots.Count) return -1;
+        int gearId = slots[slotIndex].GearItemId;
+        slots.RemoveAt(slotIndex);
+        SetItemCount(gearId, GetItemCount(gearId) + 1);
+        return gearId;
+    }
+
+    /// <summary>Sums rank bonus granted to <paramref name="member"/> for <paramref name="skill"/> by retail Gears attached to their 3 equipped Guardian Mediums.</summary>
+    public int GetMediumAttachedSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill)
+    {
+        int psId = PersonalSkillRecordIndex(skill);
+        if (psId < 0) return 0;
+        int bonus = 0;
+        int m0 = member.GetMediumSlot(0);
+        int m1 = member.GetMediumSlot(1);
+        int m2 = member.GetMediumSlot(2);
+        for (int s = 0; s < 3; s++)
+        {
+            int med = s == 0 ? m0 : (s == 1 ? m1 : m2);
+            if (med < 0 || med >= _mediumAttachedGears.Length) continue;
+            if ((s == 1 && med == m0) || (s == 2 && (med == m0 || med == m1))) continue;
+            foreach (Wild3MediumGearEntry e in _mediumAttachedGears[med])
+                if (e.PersonalSkillId == psId) bonus++;
+        }
+        return bonus;
+    }
+
     /// <summary>
     /// Tunes one of the five retail ARM parameters (SHT, HIT, BLT, WGT, CRT) for <paramref name="memberIndex"/>.
     /// When <paramref name="armTuneUpTable"/> (<c>SCUS_972.03</c> <c>0x004DD690</c>) is supplied, uses the exact
@@ -1352,6 +1434,7 @@ public sealed class Wild3World(int valueCount)
         Array.Clear(_values);
         ScriptRegisters.Clear();
         Array.Clear(_chests);
+        foreach (List<Wild3MediumGearEntry> list in _mediumAttachedGears) list.Clear();
         StageModule = -1;
         MapSlice = -1;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
@@ -2640,7 +2723,7 @@ public sealed class Wild3World(int valueCount)
     public int GetPersonalSkillRank(int memberIndex, Wild3PersonalSkill skill)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
-        return skill switch
+        int own = skill switch
         {
             Wild3PersonalSkill.HpUp => m.HpUpRank,
             Wild3PersonalSkill.FpAdvance => m.FpAdvanceRank,
@@ -2708,6 +2791,7 @@ public sealed class Wild3World(int valueCount)
             Wild3PersonalSkill.DarkWard => m.DarkWardRank,
             _ => 0,
         };
+        return own + GetMediumAttachedSkillRank(m, skill);
     }
 
     /// <summary>
@@ -2732,7 +2816,7 @@ public sealed class Wild3World(int valueCount)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
         int rank = GetPersonalSkillRank(memberIndex, skill);
-        if (m.GunHeroRank <= 0 || rank <= 0 || skill == Wild3PersonalSkill.GunHero) return rank;
+        if (GetPersonalSkillRank(memberIndex, Wild3PersonalSkill.GunHero) <= 0 || rank <= 0 || skill == Wild3PersonalSkill.GunHero) return rank;
         int psIdx = PersonalSkillRecordIndex(skill);
         if (personalSkills is not null && psIdx >= 0 && psIdx < personalSkills.Count)
             return Math.Max(rank, personalSkills[psIdx].MaxRank);
@@ -3937,6 +4021,7 @@ public sealed class Wild3World(int valueCount)
         _scriptPartySlots[0] = 0; _scriptPartySlots[1] = 1; _scriptPartySlots[2] = 2; _scriptPartySlots[3] = 3;
         _hasScriptPartySlots = false;
         _scriptLeaderDrifterId = -1;
+        foreach (List<Wild3MediumGearEntry> list in _mediumAttachedGears) list.Clear();
         ActiveTransport = Wild3Transport.Foot;
         UnlockedTransports = 1;
     }
@@ -4137,6 +4222,16 @@ public sealed class Wild3World(int valueCount)
         writer.Write(Math.Max(0, SaveCount));
         writer.Write(Math.Max(0, ContinueCount));
         writer.Write(Math.Max(0, GameOverCount));
+        for (int med = 0; med < _mediumAttachedGears.Length; med++)
+        {
+            List<Wild3MediumGearEntry> list = _mediumAttachedGears[med];
+            writer.Write((byte)Math.Min(list.Count, 32));
+            for (int gi = 0; gi < Math.Min(list.Count, 32); gi++)
+            {
+                writer.Write((ushort)Math.Clamp(list[gi].GearItemId, 0, ushort.MaxValue));
+                writer.Write((byte)Math.Clamp(list[gi].PersonalSkillId, 0, 255));
+            }
+        }
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -4477,6 +4572,21 @@ public sealed class Wild3World(int valueCount)
             SaveCount = Math.Max(0, reader.ReadInt32());
             ContinueCount = Math.Max(0, reader.ReadInt32());
             GameOverCount = Math.Max(0, reader.ReadInt32());
+        }
+        foreach (List<Wild3MediumGearEntry> list in _mediumAttachedGears) list.Clear();
+        if (version >= 32)
+        {
+            for (int med = 0; med < _mediumAttachedGears.Length && stream.Position < bodyEnd; med++)
+            {
+                int cnt = reader.ReadByte();
+                for (int gi = 0; gi < cnt && stream.Position + 3 <= bodyEnd; gi++)
+                {
+                    int gearId = reader.ReadUInt16();
+                    int psId = reader.ReadByte();
+                    if (psId < Wild3Executable.PersonalSkillCount)
+                        _mediumAttachedGears[med].Add(new Wild3MediumGearEntry(gearId, psId));
+                }
+            }
         }
     }
 

@@ -178,6 +178,13 @@ public partial class StageScene
             RefreshSubsystemOverlay();
             return _subsystemMode;
         }
+        if (_activeSubsystemId == 4)
+        {
+            _subsystemMode = ((_subsystemMode + delta) % 3 + 3) % 3;
+            _subsystemStatus = "";
+            RefreshSubsystemOverlay();
+            return _subsystemMode;
+        }
         if (_activeSubsystemId == 5 && _content.World.Party.Count > 0)
         {
             int pc = _content.World.Party.Count;
@@ -381,15 +388,28 @@ public partial class StageScene
         return spent > 0;
     }
 
+    private string MusicBoxPlayModeLabel(int mode)
+    {
+        int idx = Math.Clamp(mode, 0, 2);
+        if (_content.Executable is { MusicBoxPlayModeLabels.Count: >= 3 } exe && exe.MusicBoxPlayModeLabels[idx].Length > 0)
+            return exe.MusicBoxPlayModeLabels[idx];
+        return idx switch { 1 => "Continuous", 2 => "Random", _ => "Single Tune" };
+    }
+
     private bool ConfirmMusicBoxPlay()
     {
         int trackId = Math.Clamp(_subsystemSelection, 0, Wild3BgmArchive.TrackCount - 1);
+        if (_subsystemMode == 2 && Wild3BgmArchive.TrackCount > 1)
+        {
+            trackId = (trackId + 13) % Wild3BgmArchive.TrackCount;
+            _subsystemSelection = trackId;
+        }
         if (_content.LoadBgmTrack(trackId, maxSeconds: 0) is { } stream && _audio is not null)
         {
             _content.World.UnlockMusicBoxTrack(trackId);
             _audio.PlayMusic(stream, $"bgm:{trackId}", _content.EffectiveBgmVolumeLinear);
             string label = _content.Bgm?.MusicBoxLabel(trackId) is { } mb ? $" ({mb})" : "";
-            _subsystemStatus = $"Playing Retail BGM #{trackId:D3}{label}...";
+            _subsystemStatus = $"[{MusicBoxPlayModeLabel(_subsystemMode)}] Playing Retail BGM #{trackId:D3}{label}...";
             RefreshSubsystemOverlay();
             return true;
         }
@@ -735,7 +755,7 @@ public partial class StageScene
             }
 
             case 4:
-                lines.Add($"=== ROLLING STONE MUSIC BOX ===   Track {_subsystemSelection:D2}/{Wild3BgmArchive.TrackCount - 1:D2}");
+                lines.Add($"=== ROLLING STONE MUSIC BOX ===   Mode (< / >): {MusicBoxPlayModeLabel(_subsystemMode)}   Track {_subsystemSelection:D2}/{Wild3BgmArchive.TrackCount - 1:D2}");
                 lines.Add("");
                 int mStart = Math.Max(0, _subsystemSelection - 5);
                 int mEnd = Math.Min(Wild3BgmArchive.TrackCount, mStart + 12);
@@ -748,7 +768,7 @@ public partial class StageScene
                     lines.Add($"{mark}{heard} #{t:D3}  {retailLabel,-12}  ({dur})");
                 }
                 lines.Add("");
-                lines.Add("[Up/Dn] Track  [O] Play  [Sq] Stop  [Tri] Exit");
+                lines.Add("[Up/Dn] Track  [Lt/Rt] Mode  [O] Play  [Sq] Stop  [Tri] Exit");
                 break;
 
             case 6:

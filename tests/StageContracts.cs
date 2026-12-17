@@ -2900,6 +2900,55 @@ public partial class StageContracts : Node
                 || executable.BattleCombatMessages[36] != "You can't escape from this battle!"
                 || executable.FormatBattleCombatMessage(11, "Heal Berry") != " Stole Heal Berry!")
                 throw new InvalidOperationException($"Retail 0x002DE7A8 BattleCombatMessages mismatch: count={executable.BattleCombatMessages.Count}.");
+            // Retail 55-Gear Medium attachment (0x002E7A88 -> 0x004DDBF0), Gun Hero via Sheriff Star, Save v32, & Music Box playback modes (0x002E4168).
+            if (executable.MusicBoxPlayModeLabels.Count != Wild3Executable.MusicBoxPlayModeLabelCount
+                || executable.MusicBoxPlayModeLabels[0] != "Single Tune"
+                || executable.MusicBoxPlayModeLabels[1] != "Continuous"
+                || executable.MusicBoxPlayModeLabels[2] != "Random")
+                throw new InvalidOperationException($"Retail 0x002E4168 MusicBoxPlayModeLabels mismatch: [{string.Join(", ", executable.MusicBoxPlayModeLabels)}].");
+            int gearResolved = 0;
+            for (int gid = 37; gid <= 91; gid++)
+                if (executable.ResolveGearPersonalSkillId(gid) >= 0) gearResolved++;
+            if (gearResolved != 55
+                || executable.ResolveGearPersonalSkillId(Wild3ItemIds.Moonstone) != 0
+                || !executable.IsStackableWardGear(Wild3ItemIds.Moonstone)
+                || executable.ResolveGearPersonalSkillId(60) != 25 // Lion Shield -> #25 Defender
+                || executable.IsStackableWardGear(60)
+                || executable.ResolveGearPersonalSkillId(Wild3ItemIds.SheriffStar) != 59) // Sheriff Star -> #59 Gun Hero
+                throw new InvalidOperationException($"Retail 55-Gear resolution mismatch: resolved={gearResolved}.");
+            {
+                var wGear = new Wild3World(256);
+                wGear.Party.Add(wGear.NewDrifter("Virginia", 0));
+                wGear.Party.Add(wGear.NewDrifter("Jet", 1));
+                wGear.EquipMediumSlot(0, 0, 0); // Virginia invokes Schturdark
+                wGear.SetItemCount(Wild3ItemIds.Moonstone, 2);
+                wGear.SetItemCount(60, 1); // Lion Shield (#25 Defender)
+                wGear.SetItemCount(Wild3ItemIds.SheriffStar, 1); // #59 Gun Hero
+                if (wGear.AttachGearToMedium(0, Wild3ItemIds.Moonstone, executable) != 0
+                    || wGear.AttachGearToMedium(0, 60, executable) != 25
+                    || wGear.AttachGearToMedium(0, Wild3ItemIds.SheriffStar, executable) != 59
+                    || wGear.GetItemCount(Wild3ItemIds.Moonstone) != 1
+                    || wGear.GetItemCount(60) != 0)
+                    throw new InvalidOperationException("AttachGearToMedium failed for Moonstone/Lion Shield/Sheriff Star.");
+                if (wGear.GetPersonalSkillRank(0, Wild3PersonalSkill.PoisonWard) != 1
+                    || wGear.GetPersonalSkillRank(0, Wild3PersonalSkill.Defender) != 1
+                    || wGear.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.PoisonWard, executable.PersonalSkills) < 4)
+                    throw new InvalidOperationException("Attached Medium Gears did not grant PoisonWard/Defender + Sheriff Star Gun Hero boost to invoking Drifter.");
+                // Swapping Schturdark from Virginia to Jet transfers all attached Gear PS dynamically!
+                wGear.EquipMediumSlot(1, 0, 0);
+                if (wGear.GetPersonalSkillRank(0, Wild3PersonalSkill.Defender) != 0
+                    || wGear.GetPersonalSkillRank(1, Wild3PersonalSkill.Defender) != 1)
+                    throw new InvalidOperationException("Swapping Medium to Jet did not transfer attached Gear Personal Skills.");
+                // Save v32 round-trip preserves Medium-attached Gears
+                byte[] v32 = wGear.SaveToBytes();
+                var wGear2 = new Wild3World(256);
+                wGear2.LoadFromBytes(v32);
+                if (wGear2.GetMediumAttachedGears(0).Count != 3 || wGear2.GetPersonalSkillRank(1, Wild3PersonalSkill.Defender) != 1)
+                    throw new InvalidOperationException($"Save v32 Medium Gear round-trip mismatch: count={wGear2.GetMediumAttachedGears(0).Count}.");
+                if (wGear2.RemoveGearFromMedium(0, 1) != 60 || wGear2.GetItemCount(60) != 1 || wGear2.GetPersonalSkillRank(1, Wild3PersonalSkill.Defender) != 0)
+                    throw new InvalidOperationException("RemoveGearFromMedium did not refund Lion Shield or clear Defender rank.");
+            }
+
             if (executable.ExFileLabels.Count != Wild3Executable.ExFileLabelCount
                 || executable.ExFileLabels[0] != "EX File"
                 || executable.ExFileLabels[3] != "Number of saves: "
