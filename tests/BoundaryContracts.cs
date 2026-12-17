@@ -7472,6 +7472,90 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"F#115 defeating Tiamat (slot 1) must end battle immediately, got {b115.Outcome}.");
             }
 
+            // Retail BTL/BTLMON.BIN +0xAA..+0xBA innate battle-start buffs (SCUS_972.03 0x0016FAB4..0x0016FC94),
+            // enemy StatusLocked (Buff[9] = 4025), exact 0..14 buff IDs (0x0020A5BC..0x0020AA34),
+            // AI -0x7028(gp) matched-target selection (0x002196C0..0x0021BBD0), and Confusion counter block (0x0021C33C).
+            {
+                var sw = new Wild3World(256);
+                sw.Party.Clear();
+                sw.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 120, 20, 80) { Fp = 100, Bullets = 8, MaxBullets = 8 });
+                sw.Party.Add(new Wild3PartyMember("Jet", 25, 1000, 120, 20, 80) { Fp = 100, Bullets = 8, MaxBullets = 8 });
+
+                // Janus (+0xAA..+0xBA) starts with all 8 buffs including StatusLock & Reflect; Eraser strips them cleanly.
+                var janus = new Wild3Enemy("Janus", 5000, 50, 20, 100, 100, monsterId: 341)
+                {
+                    StartBuffs = Wild3MonsterStartBuffs.AttackUp | Wild3MonsterStartBuffs.DefenseUp | Wild3MonsterStartBuffs.MagicUp
+                        | Wild3MonsterStartBuffs.MagicDefenseUp | Wild3MonsterStartBuffs.EvaUp | Wild3MonsterStartBuffs.SpeedUp
+                        | Wild3MonsterStartBuffs.Reflect | Wild3MonsterStartBuffs.StatusLock,
+                    ModelScale = 1.25f,
+                };
+                var bJan = new Wild3Battle(58, sw, [janus], randomSeed: 7, isBossBattle: true);
+                if (!janus.Charged || !janus.DefenseBoosted || !janus.MagicBoosted || !janus.MagicDefenseBoosted
+                    || !janus.EvaBoosted || !janus.SpeedBoosted || !janus.Reflecting || !janus.StatusLocked)
+                    throw new InvalidOperationException("StartBuffs (+0xAA..+0xBA) must initialize all 8 enemy battle-start buffs.");
+                if (!bJan.FormatEnemyStateTags(0).Contains("[STATUS LOCK]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected [STATUS LOCK] HUD tag on StatusLocked enemy: {bJan.FormatEnemyStateTags(0)}");
+                if (bJan.TryInflictEnemyStatus(0, Wild3Status.Poison) || !bJan.LastEnemyStatusBlockedByLock || janus.Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Enemy StatusLocked (+0xBA / Buff[9]) must block non-KO status ailments.");
+                if (bJan.PartySleepArcana(0, 0, 10) || !bJan.LastEnemyStatusBlockedByLock || janus.Asleep)
+                    throw new InvalidOperationException("Enemy StatusLocked must also block PartySleepArcana.");
+                // Eraser clears StatusLocked and all start buffs (except InnateReflect which Janus does not have).
+                sw.Party[0].Fp = 100;
+                if (!bJan.PartyDispelArcana(0, 0, 10) || janus.StatusLocked || janus.Reflecting || janus.DefenseBoosted)
+                    throw new InvalidOperationException("Eraser must strip enemy StatusLocked and temporary StartBuffs.");
+                if (!bJan.TryInflictEnemyStatus(0, Wild3Status.Poison) || !janus.Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Status infliction must succeed after Eraser removes StatusLocked.");
+
+                // Exact retail buff IDs 8 (Reflect) & 9 (StatusLock) in BuildMonsterAiContext.
+                var bId = new Wild3Battle(18, sw, [new Wild3Enemy("Baphomet", 1000, 30, 10, 0, 0, monsterId: 164)
+                {
+                    StartBuffs = Wild3MonsterStartBuffs.Reflect | Wild3MonsterStartBuffs.StatusLock,
+                }], randomSeed: 9);
+                Wild3MonsterAiContext bCtx = bId.BuildMonsterAiContext(0);
+                if (!bCtx.SelfHasBuffId!(8) || !bCtx.SelfHasBuffId!(9) || bCtx.SelfHasBuffId!(6))
+                    throw new InvalidOperationException("SelfHasBuffId must map 8=Reflect and 9=StatusLock per SCUS_972.03 0x0020A5BC..0x0020AA34.");
+
+                // Retail -0x7028(gp) AI matched-target selection (0x0021BB60 / 0x0021BBD0):
+                // Party-status condition targets the exact afflicted Drifter (Jet=1, not default Virginia=0);
+                // Ally-HP condition heals the exact injured ally (Ally 1, not full-HP Ally 0).
+                var actions = new Wild3ActionRecord[800];
+                actions[209] = new Wild3ActionRecord(0, 0, 0, 2, 0, 0, 0, 0, 0, TargetScope: 1); // single-target physical on party
+                actions[762] = new Wild3ActionRecord(0, 0, 0, 20, 0x02, 0, 6, 0, 0, TargetScope: 2); // single-target ally heal
+                sw.Party[0].Hp = 1000; sw.Party[0].Status = Wild3Status.None;
+                sw.Party[1].Hp = 1000; sw.Party[1].Status = Wild3Status.Sleep;
+                var hunter = new Wild3Enemy("Hunter", 1000, 80, 10, 0, 0, monsterId: 99)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.PartyHasSpecificStatus, 3, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var bTgt = new Wild3Battle(18, sw, [hunter], randomSeed: 5, actions: actions);
+                int dealtTgt = bTgt.EnemyTakeTurn(0, memberIndex: 0);
+                if (dealtTgt <= 0 || sw.Party[1].Hp >= 1000 || sw.Party[0].Hp != 1000 || hunter.LastTargetMemberIndex != 1)
+                    throw new InvalidOperationException($"AI -0x7028(gp) party matched target must strike sleeping Jet(1), not Virginia(0): vHp={sw.Party[0].Hp} jHp={sw.Party[1].Hp} last={hunter.LastTargetMemberIndex}");
+
+                sw.Party[1].Status = Wild3Status.None;
+                var healer = new Wild3Enemy("Healer", 1000, 30, 10, 0, 0, magic: 60, monsterId: 100)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 762, 100, Wild3MonsterAiCondition.AllyHpPercentRange, 0, 50, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var injured = new Wild3Enemy("Injured", 1000, 30, 10, 0, 0, monsterId: 101) { Hp = 200 };
+                var bHeal = new Wild3Battle(18, sw, [healer, injured], randomSeed: 5, actions: actions);
+                bHeal.EnemyTakeTurn(0, memberIndex: 0);
+                if (injured.Hp <= 200 || bHeal.LastEnemyAllyTargetIndex != 1)
+                    throw new InvalidOperationException($"AI -0x7028(gp) ally matched target must heal injured ally(1): hp={injured.Hp} allyTarget={bHeal.LastEnemyAllyTargetIndex}");
+
+                // Retail Confusion counter-attack block (SCUS_972.03 0x0021C33C, combatant byte +4054).
+                var counterMon = new Wild3Enemy("Counterer", 2000, 50, 10, 0, 0, monsterId: 102)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0)],
+                    Status = Wild3Status.Confusion,
+                };
+                var bConf = new Wild3Battle(18, sw, [counterMon], randomSeed: 11, actions: actions);
+                sw.Party[0].Hp = 1000; sw.Party[0].Bullets = 8;
+                bConf.PartyAttack(0, 0);
+                if (bConf.LastCounterDamage != 0)
+                    throw new InvalidOperationException($"Confused enemy must never counter-attack (0x0021C33C), got counterDmg={bConf.LastCounterDamage}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
