@@ -265,6 +265,8 @@ public sealed class Wild3Enemy(
         OverheadAnchorY = f.OverheadAnchorY;
         BehaviorFlags = f.BehaviorFlags;
         SpectralAlpha = f.SpectralAlpha;
+        BodyRadius = f.BodyRadius;
+        ShadowRadius = f.ShadowRadius;
         ClearAllBuffs();
         ApplyStartBuffs();
         ActionIds = f.Actions ?? [];
@@ -420,6 +422,10 @@ public sealed class Wild3Enemy(
     public Wild3MonsterBehaviorFlags BehaviorFlags { get; set; }
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0x14E</c> PS2 GS alpha opacity for <c>Spectral (0x0200)</c> monsters (<c>0.50..0.70</c>, or <c>1.0</c> for opaque monsters).</summary>
     public float SpectralAlpha { get; set; } = 1f;
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xE8</c> body collision radius in PS2 units (<c>20..120+</c>, or <c>0</c> when absent).</summary>
+    public float BodyRadius { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xF0</c> ground shadow/reticle radius in PS2 units (<c>30..100+</c>, or <c>0</c> when absent).</summary>
+    public float ShadowRadius { get; set; }
     public bool Charged { get; set; }
     public bool Countering { get; set; }
     /// <summary>True while airborne during <c>F#88 Lombardia</c> or <c>#753 Float</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>

@@ -3511,6 +3511,16 @@ public partial class StageContracts : Node
                 {
                     throw new InvalidOperationException($"BTLMON.BIN +0xDC/+0x14E BehaviorFlags mismatch: M107={bf107} M310={bf310} M8={bf8} M140={bf140} alpha140={st140.SpectralAlpha:F3} alpha394={st394.SpectralAlpha:F3}");
                 }
+                Wild3MonsterStats st8r = monArchOh.DecodeFormStats(monFsOh, 8, 0)!.Value;     // Armordrake: BodyRadius=80, ShadowRadius=60
+                Wild3MonsterStats st63r = monArchOh.DecodeFormStats(monFsOh, 63, 0)!.Value;   // BodyRadius=50, ShadowRadius=50
+                Wild3MonsterStats st107r = monArchOh.DecodeFormStats(monFsOh, 107, 0)!.Value; // Fairylight: BodyRadius=20, ShadowRadius=30
+                Wild3MonsterStats st310r = monArchOh.DecodeFormStats(monFsOh, 310, 0)!.Value; // Janus: BodyRadius=30, ShadowRadius=30
+                if (MathF.Abs(st8r.BodyRadius - 80f) > 0.1f || MathF.Abs(st8r.ShadowRadius - 60f) > 0.1f
+                    || MathF.Abs(st63r.BodyRadius - 50f) > 0.1f || MathF.Abs(st107r.BodyRadius - 20f) > 0.1f
+                    || MathF.Abs(st310r.BodyRadius - 30f) > 0.1f)
+                {
+                    throw new InvalidOperationException($"BTLMON.BIN +0xE8/+0xF0 Body/ShadowRadius mismatch: M8=({st8r.BodyRadius},{st8r.ShadowRadius}) M63={st63r.BodyRadius} M107={st107r.BodyRadius} M310={st310r.BodyRadius}");
+                }
                 if (MathF.Abs(oh8 - 230f) > 0.1f || MathF.Abs(oh341 - 110f) > 0.1f || MathF.Abs(oh389 - 360f) > 0.1f)
                     throw new InvalidOperationException($"BTLMON.BIN +0xFC OverheadAnchorY mismatch: M8={oh8} M341={oh341} M389={oh389}.");
             }

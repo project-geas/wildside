@@ -418,6 +418,8 @@ public sealed class Wild3Catalog
                 OverheadAnchorY = s.OverheadAnchorY,
                 BehaviorFlags = s.BehaviorFlags,
                 SpectralAlpha = s.SpectralAlpha,
+                BodyRadius = s.BodyRadius,
+                ShadowRadius = s.ShadowRadius,
                 Reflecting = s.TraitFlags.HasFlag(Wild3MonsterTraits.InnateReflect) || s.StartBuffs.HasFlag(Wild3MonsterStartBuffs.Reflect),
             };
         int tier = 1 + (id / 32);
