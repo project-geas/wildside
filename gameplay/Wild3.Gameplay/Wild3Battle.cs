@@ -262,6 +262,7 @@ public sealed class Wild3Enemy(
         TraitFlags = f.TraitFlags;
         StartBuffs = f.StartBuffs;
         ModelScale = f.ModelScale;
+        OverheadAnchorY = f.OverheadAnchorY;
         ClearAllBuffs();
         ApplyStartBuffs();
         ActionIds = f.Actions ?? [];
@@ -411,6 +412,8 @@ public sealed class Wild3Enemy(
     public Wild3MonsterStartBuffs StartBuffs { get; set; }
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xE0</c> float32 3D monster model scale (<c>SCUS_972.03 0x0021ECBC / 0x002418C8</c>).</summary>
     public float ModelScale { get; set; } = 1f;
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xFC</c> overhead status/target anchor height in PS2 units (<c>110..360</c>, or <c>0</c> when absent).</summary>
+    public float OverheadAnchorY { get; set; }
     public bool Charged { get; set; }
     public bool Countering { get; set; }
     /// <summary>True while airborne during <c>F#88 Lombardia</c> or <c>#753 Float</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>
@@ -1409,26 +1412,45 @@ public sealed class Wild3Battle
         _ => false,
     };
 
-    private static Wild3BattleFieldZone ResolveFieldZoneForAction(int actionId, Wild3Element element) => actionId switch
+    private static Wild3BattleFieldZone ResolveFieldZoneForAction(Wild3ActionRecord? rec, int actionId, Wild3Element element)
     {
-        365 => Wild3BattleFieldZone.WaterZone,
-        366 => Wild3BattleFieldZone.FlamingZone,
-        367 => Wild3BattleFieldZone.FreezingZone,
-        404 => Wild3BattleFieldZone.AntiArcanaZone,
-        452 => Wild3BattleFieldZone.ContaminatedCrust,
-        497 => Wild3BattleFieldZone.DefenseField,
-        498 => Wild3BattleFieldZone.ResistanceField,
-        499 => Wild3BattleFieldZone.HasteField,
-        621 => Wild3BattleFieldZone.ThunderZone,
-        _ => element switch
+        // SCUS_972.03 0x0020F780: ActionTable +0x30 ZoneId drives battle field zones directly from disc data.
+        if (rec is { ZoneId: > 0 })
         {
-            Wild3Element.Water => Wild3BattleFieldZone.WaterZone,
-            Wild3Element.Fire => Wild3BattleFieldZone.FlamingZone,
-            Wild3Element.Ice => Wild3BattleFieldZone.FreezingZone,
-            Wild3Element.Thunder => Wild3BattleFieldZone.ThunderZone,
-            _ => Wild3BattleFieldZone.None,
-        },
-    };
+            return rec.Value.ZoneId switch
+            {
+                1 => Wild3BattleFieldZone.FreezingZone,
+                4 => Wild3BattleFieldZone.WaterZone,
+                5 => Wild3BattleFieldZone.ThunderZone,
+                8 => Wild3BattleFieldZone.DefenseField,
+                9 => Wild3BattleFieldZone.ResistanceField,
+                10 => Wild3BattleFieldZone.HasteField,
+                11 => Wild3BattleFieldZone.ContaminatedCrust,
+                12 => Wild3BattleFieldZone.AntiArcanaZone,
+                _ => Wild3BattleFieldZone.None,
+            };
+        }
+        return actionId switch
+        {
+            365 => Wild3BattleFieldZone.WaterZone,
+            366 => Wild3BattleFieldZone.FlamingZone,
+            367 => Wild3BattleFieldZone.FreezingZone,
+            404 => Wild3BattleFieldZone.AntiArcanaZone,
+            452 => Wild3BattleFieldZone.ContaminatedCrust,
+            497 => Wild3BattleFieldZone.DefenseField,
+            498 => Wild3BattleFieldZone.ResistanceField,
+            499 => Wild3BattleFieldZone.HasteField,
+            621 => Wild3BattleFieldZone.ThunderZone,
+            _ => element switch
+            {
+                Wild3Element.Water => Wild3BattleFieldZone.WaterZone,
+                Wild3Element.Fire => Wild3BattleFieldZone.FlamingZone,
+                Wild3Element.Ice => Wild3BattleFieldZone.FreezingZone,
+                Wild3Element.Thunder => Wild3BattleFieldZone.ThunderZone,
+                _ => Wild3BattleFieldZone.None,
+            },
+        };
+    }
 
     private void ActivateFieldZone(Wild3BattleFieldZone zone)
     {
@@ -1926,12 +1948,17 @@ public sealed class Wild3Battle
                         break;
                     case Wild3BattleCommandKind.EnemyPower:
                     {
-                        int epDmg = PartyUseCopiedEnemyPower(turnActor.Index, cmd.Param, enemyTarget);
+                        int allyTgt = cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : -1;
+                        int epDmg = PartyUseCopiedEnemyPower(turnActor.Index, cmd.Param, enemyTarget, allyTgt);
                         if (epDmg > 0)
                         {
                             string epName = catalog is not null && cmd.Param >= 0 && cmd.Param < catalog.SkillNames.Count && catalog.SkillNames[cmd.Param].Length > 0
                                 ? catalog.SkillNames[cmd.Param] : $"Enemy Power #{cmd.Param}";
                             roundLog.Add($"{actor.Name} unleashed {epName} for {epDmg}!");
+                        }
+                        else if (LastCopiedPowerSucceeded && LastCopiedPowerSummary.Length > 0)
+                        {
+                            roundLog.Add(LastCopiedPowerSummary);
                         }
                         break;
                     }
@@ -5323,7 +5350,7 @@ public sealed class Wild3Battle
 
             // Battle-wide field zones (Flags1 & 0x20: #404 Anti-Arcana Zone, #497 Defense Field, #498 Resistance Field, #499 Haste Field).
             if (rec.IsBattleFieldZone)
-                ActivateFieldZone(ResolveFieldZoneForAction(LastEnemyActionId, elem));
+                ActivateFieldZone(ResolveFieldZoneForAction(rec, LastEnemyActionId, elem));
 
             // SF = 27 (SCUS_972.03 0x0020F0FC, #337 Scale Guard / #540 Book of Prayer): sets DEF & MGR to 999.
             if (rec.SpecialFormula == 27)
@@ -5526,9 +5553,10 @@ public sealed class Wild3Battle
                 LastEnemyHealedHp = actor.Hp - before;
             }
         }
-        else if (rec.SpecialFormula is 21 or 22 or 25 or 31)
+        else if (rec.SpecialFormula is 21 or 22 or 25 or 31 or 32)
         {
-            // Stat-scaled retail SpecialFormulas (0x21163C Leyline Cannon, 0x211808 Rotten Breath/Barrier Storm, 0x2119F8 Devour, 0x211E2C Count Counter).
+            // Stat-scaled retail SpecialFormulas (0x21163C Leyline Cannon, 0x211808 Rotten Breath/Barrier Storm,
+            // 0x2119F8 Devour, 0x211E2C Count Counter, 0x211EE4 HP Robber/Bloodsucker/Yummy!/Gooey/Live Absorption).
             LastAttackEvaded = false;
             LastAttackBlocked = false;
             LastAttackBlockedByArcana = false;
@@ -5553,6 +5581,8 @@ public sealed class Wild3Battle
                     22 => Math.Max(0, actor.Magic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.Hp) / Math.Max(1, actor.MaxHp) * variance / 100,
                     // SF = 25 (0x2119F8, #495 Devour): ((ATT * Power - DEF) + (MaxHp - Hp)) * (80..119)%
                     25 => Math.Max(0, (actor.Attack * Math.Max(1, (int)rec.Power) - effDef) + Math.Max(0, actor.MaxHp - actor.Hp)) * variance / 100,
+                    // SF = 32 (0x211EE4, #353/#479/#657/#704/#707): exact attacker missing HP (MaxHp - Hp), drained via Flags0 & 0x80
+                    32 => Math.Max(0, actor.MaxHp - actor.Hp),
                     // SF = 31 (0x211E2C, #505 Count Counter): (MAG * Power - MGR) * HitsTaken * (80..119)%
                     _ => Math.Max(0, actor.Magic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.HitsTakenCount) * variance / 100,
                 };
@@ -5764,7 +5794,7 @@ public sealed class Wild3Battle
 
         // Battle-wide elemental zones (Flags1 & 0x20: #365 Water Zone, #366 Flaming Zone, #367 Freezing Zone, #452 Contaminated Crust, #621 Thunder Zone).
         if (rec.IsBattleFieldZone && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
-            ActivateFieldZone(ResolveFieldZoneForAction(LastEnemyActionId, elem));
+            ActivateFieldZone(ResolveFieldZoneForAction(rec, LastEnemyActionId, elem));
 
         // #504 Nega Filgaia splits in two!: cycles dual-element resonance (0=Fire/Wind, 1=Light/Thunder, 2=Ice/Earth, 3=Dark/Water).
         if (LastEnemyActionId == 504 && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
@@ -8515,12 +8545,21 @@ public sealed class Wild3Battle
         int copiedPower = 3;
         Wild3Element copiedElem = Wild3Element.None;
         var copiedIds = new List<int>(Wild3PartyMember.MaxCopiedEnemyPowers);
+        // SCUS_972.03 0x00468950 +0x2E: prioritize the 98 retail copyable Enemy Powers (DescriptionIndex > 0) when ActionTable is loaded.
+        bool hasRetailCopyables = false;
+        if (Actions.Count > 0)
+        {
+            foreach (int aid in target.ActionIds)
+                if (GetActionRecord(aid) is { DescriptionIndex: > 0 }) { hasRetailCopyables = true; break; }
+        }
         foreach (int aid in target.ActionIds)
         {
             if (aid <= 0) continue;
+            Wild3ActionRecord? aidRec = GetActionRecord(aid);
+            if (hasRetailCopyables && aidRec is not { DescriptionIndex: > 0 }) continue;
             if (!copiedIds.Contains(aid) && copiedIds.Count < Wild3PartyMember.MaxCopiedEnemyPowers)
                 copiedIds.Add(aid);
-            if (copiedPower == 3 && GetActionRecord(aid) is { Power: > 0 } rec)
+            if (copiedPower == 3 && aidRec is { Power: > 0 } rec)
             {
                 copiedPower = rec.Power;
                 copiedElem = PrimaryElementOf(rec.ElementBits);
@@ -8542,12 +8581,27 @@ public sealed class Wild3Battle
         return dmg;
     }
 
+    /// <summary>True when the most recent <see cref="PartyUseCopiedEnemyPower"/> succeeded (including heals, buffs, debuffs, statuses, Eraser, Grav, and damage).</summary>
+    public bool LastCopiedPowerSucceeded { get; private set; }
+    /// <summary>Total HP healed across allies by the most recent <see cref="PartyUseCopiedEnemyPower"/> heal skill (e.g. #31/#762 Heal).</summary>
+    public int LastCopiedPowerHealedHp { get; private set; }
+    /// <summary>Summary message from the most recent <see cref="PartyUseCopiedEnemyPower"/> call.</summary>
+    public string LastCopiedPowerSummary { get; private set; } = "";
+
     /// <summary>
     /// Casts a monster skill previously stored via <see cref="PartyCopyAbilityArcana"/> (<c>Enemy Power</c>,
-    /// <c>SCUS_972.03 0x002E3604</c>), spending its retail <c>0x00468950</c> FP cost and striking one or all enemies.
+    /// <c>SCUS_972.03 0x002E3604</c>), executing all 98 retail <c>0x00468950</c> copyable skill categories:
+    /// ally heals (<c>#31/#762</c>), party buffs (<c>#26/#27/#39/#40/#47/#64/#757/#758/#768/#769/#775/#777</c>),
+    /// enemy debuffs (<c>#28/#35/#41/#759/#765/#770</c>), Eraser (<c>#43/#772</c>), Grav (<c>#44</c>),
+    /// 34 status ailment skills (<c>#42/#53/#281..#299/#389/#470..#478</c>), SF=32 missing-HP drain, and elemental/non-elemental magic.
     /// </summary>
-    public int PartyUseCopiedEnemyPower(int memberIndex, int actionId, int enemyIndex)
+    public int PartyUseCopiedEnemyPower(int memberIndex, int actionId, int enemyIndex, int allyTargetIndex = -1)
     {
+        LastCopiedPowerSucceeded = false;
+        LastCopiedPowerHealedHp = 0;
+        LastCopiedPowerSummary = "";
+        LastAttackNullifiedByTrait = false;
+        LastDrainBackfireDamage = 0;
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
         Wild3PartyMember actor = World.Party[memberIndex];
         if (actor.Hp <= 0 || IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia) || IsArcanaSealed) return 0;
@@ -8557,55 +8611,250 @@ public sealed class Wild3Battle
         Wild3ActionRecord? rec = GetActionRecord(actionId);
         int rawCost = rec?.FpMin ?? 12;
         int effCost = ResolveArcanaCost(memberIndex, rawCost);
+        if (actor.Fp < effCost || Outcome != Wild3BattleOutcome.Ongoing) return 0;
+
+        // 1. Ally-targeted healing Enemy Powers (#31 Heal single ally, #762 Heal all allies; supports L1/R1 cross-target onto enemy via allyTargetIndex == -2).
+        if (rec is { IsHeal: true, TargetsSelfOrAllies: true })
+        {
+            if (allyTargetIndex == -2 && !rec.Value.TargetsAllAllies && enemyIndex >= 0 && enemyIndex < Enemies.Count && Enemies[enemyIndex].Alive)
+            {
+                int healPow = Math.Max(1, (int)rec.Value.Power);
+                int mag = Math.Max(1, actor.Magic + MediumBonus(actor).Mag);
+                int amount = Math.Max(1, (mag * healPow * 3) / 2);
+                int res = PartyHealEnemy(memberIndex, enemyIndex, amount, fpCost: rawCost);
+                LastCopiedPowerSucceeded = res != 0;
+                LastCopiedPowerSummary = res > 0 ? $"{actor.Name} healed {Enemies[enemyIndex].Name}!" : $"{actor.Name}'s heal struck Undead {Enemies[enemyIndex].Name}!";
+                return res < 0 ? -res : 0;
+            }
+            actor.Fp -= effCost;
+            int healMag = Math.Max(1, actor.Magic + MediumBonus(actor).Mag);
+            int healMul = Math.Max(1, (int)rec.Value.Power);
+            int sorceryRank = SkillRank(actor, Wild3PersonalSkill.Sorcery);
+            int totalHealed = 0;
+            int startIdx = rec.Value.TargetsAllAllies ? 0 : Math.Clamp(allyTargetIndex >= 0 ? allyTargetIndex : memberIndex, 0, World.Party.Count - 1);
+            int endIdx = rec.Value.TargetsAllAllies ? World.Party.Count - 1 : startIdx;
+            for (int pi = startIdx; pi <= endIdx; pi++)
+            {
+                Wild3PartyMember pm = World.Party[pi];
+                if (pm.Hp <= 0 || pm.Status.HasFlag(Wild3Status.Disease)) continue;
+                int maxHp = EffectiveBattleMaxHp(pm);
+                int roll = 80 + _random.Next(40);
+                int heal = Math.Max(1, ((healMag * healMul * 3) / 2) * roll / 100);
+                if (sorceryRank > 0) heal = heal * (100 + sorceryRank * 15) / 100;
+                int before = pm.Hp;
+                pm.Hp = Math.Min(maxHp, pm.Hp + heal);
+                totalHealed += Math.Max(0, pm.Hp - before);
+            }
+            LastCopiedPowerHealedHp = totalHealed;
+            LastCopiedPowerSucceeded = true;
+            LastCopiedPowerSummary = totalHealed > 0
+                ? $"{actor.Name} restored {totalHealed} HP!"
+                : $"{actor.Name} cast Heal!";
+            Turn++;
+            return 0;
+        }
+
+        // 2. Party-targeted buff Enemy Powers (#26/#757 Shield, #27/#758 Protect, #39/#768 Turbulence, #40/#769 Quick, #47/#775 Reflect, #64/#777 Hyper).
+        if (rec is { BuffBits: > 0, TargetsSelfOrAllies: true })
+        {
+            actor.Fp -= effCost;
+            ushort bb = rec.Value.BuffBits;
+            bool isShieldGroup = bb == 0x0001 && rec.Value.Kind == 0; // SCUS_972.03 #757 Shield (Group)
+            if ((bb & 0x0002) != 0 || isShieldGroup) PartyShielded = true;
+            if ((bb & 0x0008) != 0) PartyProtected = true;
+            int startIdx = rec.Value.TargetsAllAllies ? 0 : Math.Clamp(allyTargetIndex >= 0 ? allyTargetIndex : memberIndex, 0, World.Party.Count - 1);
+            int endIdx = rec.Value.TargetsAllAllies ? World.Party.Count - 1 : startIdx;
+            for (int pi = startIdx; pi <= endIdx; pi++)
+            {
+                if (World.Party[pi].Hp <= 0) continue;
+                if ((bb & 0x0001) != 0 && !isShieldGroup) { _hyper.Add(pi); _valiantBuff.Remove(pi); }
+                if ((bb & 0x0010) != 0) { _turbulence.Add(pi); _partyEvaHalved.Remove(pi); }
+                if ((bb & 0x0020) != 0) { _hasted.Add(pi); _partySlowed.Remove(pi); }
+                if ((bb & 0x0080) != 0) _reflecting.Add(pi);
+                if ((bb & 0x0100) != 0) _statusLockBuff.Add(pi);
+            }
+            LastCopiedPowerSucceeded = true;
+            LastCopiedPowerSummary = $"{actor.Name} bolstered the party!";
+            Turn++;
+            return 0;
+        }
+
         ClearLastBossIntercept();
         if (!(rec?.TargetsAll ?? false)) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: rec is { IsMagicAttack: false });
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out actor, out Wild3Enemy target, effCost)) return 0;
         target.LastAttackerMemberIndex = memberIndex;
         actor.Fp -= effCost;
-        int power = Math.Max(1, (int)(rec?.Power ?? 3));
-        LastAttackNullifiedByTrait = false;
-        LastDrainBackfireDamage = 0;
-        Wild3Element elem = rec is { } r ? PrimaryElementOf(r.ElementBits) : Wild3Element.None;
-        bool isMagicEp = rec?.IsMagicAttack ?? true;
-        bool drainsHp = rec?.DrainsHp ?? false;
         bool hitsAll = rec?.TargetsAll ?? false;
-        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
-        int totalDmg = 0;
+
+        var enemyIndices = new List<int>(hitsAll ? Enemies.Count : 1);
         if (hitsAll)
         {
             for (int ei = 0; ei < Enemies.Count; ei++)
-            {
-                Wild3Enemy e = Enemies[ei];
-                if (e.Hp <= 0) continue;
-                int effMgr = isMagicEp ? e.EffectiveMagicDefense : e.EffectiveDefense;
-                int baseDmg = Math.Max(1, effMag * power - effMgr);
-                int hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp);
-                if (drainsHp && hit > 0) ApplyPartyHpDrain(memberIndex, e, hit, hit);
-                if (!e.Alive && elem != Wild3Element.None)
-                {
-                    ushort killBits = ElementBitsOf(elem);
-                    if (killBits != 0) _elementalKillBits[ei] = killBits;
-                }
-                totalDmg += hit;
-            }
+                if (Enemies[ei].Alive) enemyIndices.Add(ei);
         }
         else
         {
-            int effMgr = isMagicEp ? target.EffectiveMagicDefense : target.EffectiveDefense;
-            int baseDmg = Math.Max(1, effMag * power - effMgr);
-            int hit = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp);
-            if (drainsHp && hit > 0) ApplyPartyHpDrain(memberIndex, target, hit, hit);
-            if (!target.Alive && elem != Wild3Element.None)
+            enemyIndices.Add(enemyIndex);
+        }
+
+        // 3. Enemy dispel Enemy Powers (#43/#772 Eraser: ActionSubKind == 7, BuffBits == 0).
+        if (rec is { ActionSubKind: 7, BuffBits: 0, Power: 0, TargetsSelfOrAllies: false })
+        {
+            int dispelled = 0;
+            foreach (int ei in enemyIndices)
+            {
+                Wild3Enemy e = Enemies[ei];
+                int rate = e.EffectiveVulnerability(e.EraserRate);
+                if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) continue;
+                if (e.HasAnyActiveBuff)
+                {
+                    e.ClearAllBuffs();
+                    dispelled++;
+                }
+            }
+            LastCopiedPowerSucceeded = dispelled > 0;
+            LastCopiedPowerSummary = dispelled > 0 ? $"{actor.Name} erased enemy buffs!" : $"{actor.Name}'s Eraser had no effect!";
+            Turn++;
+            return 0;
+        }
+
+        // 4. Enemy debuff Enemy Powers (#28/#759 Decelerate, #35/#765 Fragile, #41/#770 Feeble Mind).
+        if (rec is { DebuffBits: > 0, Power: 0, TargetsSelfOrAllies: false })
+        {
+            ushort db = rec.Value.DebuffBits;
+            int applied = 0;
+            foreach (int ei in enemyIndices)
+            {
+                Wild3Enemy e = Enemies[ei];
+                bool hitAny = false;
+                bool Roll(int baseRate) { int r = e.EffectiveVulnerability(baseRate); return r > 0 && (r >= 100 || _random.Next(100) < r); }
+                if ((db & 0x0001) != 0 && !e.AttackHalved && Roll(e.AttDownRate)) { e.AttackHalved = true; e.Charged = false; hitAny = true; }
+                if ((db & 0x0002) != 0 && !e.DefenseHalved && Roll(e.DefDownRate)) { e.DefenseHalved = true; e.DefenseBoosted = false; hitAny = true; }
+                if ((db & 0x0004) != 0 && !e.MagicHalved && Roll(e.MagDownRate)) { e.MagicHalved = true; e.MagicBoosted = false; hitAny = true; }
+                if ((db & 0x0008) != 0 && !e.MagicDefenseHalved && Roll(e.MgrDownRate)) { e.MagicDefenseHalved = true; e.MagicDefenseBoosted = false; hitAny = true; }
+                if ((db & 0x0010) != 0 && !e.EvaHalved && Roll(e.EvaDownRate)) { e.EvaHalved = true; e.EvaBoosted = false; hitAny = true; }
+                if ((db & 0x0020) != 0 && !e.SpeedHalved && Roll(e.RfxDownRate)) { e.SpeedHalved = true; e.SpeedBoosted = false; hitAny = true; }
+                if ((db & 0x0040) != 0 && !e.AimHalved && Roll(e.AimDownRate)) { e.AimHalved = true; e.AimBoosted = false; hitAny = true; }
+                if (hitAny) applied++;
+            }
+            LastCopiedPowerSucceeded = applied > 0;
+            LastCopiedPowerSummary = applied > 0 ? $"{actor.Name} weakened the enemy!" : $"{actor.Name}'s debuff was resisted!";
+            Turn++;
+            return 0;
+        }
+
+        // 5. Pure status ailment Enemy Powers (33 skills: #42/#771 Sleep, #53/#776 Vanish, #281..#299, #389, #470..#478).
+        if (rec is { Power: 0, SpecialFormula: 0, TargetsSelfOrAllies: false } && rec.Value.InflictStatusMask != Wild3Status.None)
+        {
+            Wild3Status mask = rec.Value.InflictStatusMask;
+            int inflicted = 0;
+            foreach (int ei in enemyIndices)
+            {
+                if (ApplyStatusMaskToEnemy(ei, mask)) inflicted++;
+            }
+            LastCopiedPowerSucceeded = inflicted > 0;
+            LastCopiedPowerSummary = inflicted > 0 ? $"{actor.Name} afflicted the enemy with {mask}!" : $"{actor.Name}'s status attack had no effect!";
+            Turn++;
+            EvaluateOutcome();
+            return 0;
+        }
+
+        // 6. Gravity Enemy Power (#44 Grav, SF=3).
+        if (rec is { SpecialFormula: 3 })
+        {
+            int gravTotal = 0;
+            foreach (int ei in enemyIndices)
+            {
+                Wild3Enemy e = Enemies[ei];
+                if (!e.Alive) continue;
+                int rate = e.EffectiveVulnerability(e.GravRate);
+                if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) continue;
+                int half = Math.Max(1, e.Hp / 2);
+                int hit = ApplyEnemyDamage(e, half, wakeSleep: true);
+                gravTotal += hit;
+            }
+            TotalDamageDealt += gravTotal;
+            LastCopiedPowerSucceeded = gravTotal > 0;
+            LastCopiedPowerSummary = gravTotal > 0 ? $"{actor.Name} crushed enemy HP for {gravTotal}!" : $"{actor.Name}'s Grav had no effect!";
+            Turn++;
+            EvaluateOutcome();
+            return gravTotal;
+        }
+
+        // 7. Damaging Enemy Powers (elemental/non-elemental magic, SF=32 missing-HP drain, DrainsHp, CureStatusMask #240 Bright Blast).
+        int power = Math.Max(1, (int)(rec?.Power ?? 3));
+        Wild3Element elem = rec is { } r ? PrimaryElementOf(r.ElementBits) : Wild3Element.None;
+        bool isMagicEp = rec?.IsMagicAttack ?? true;
+        bool drainsHp = rec?.DrainsHp ?? false;
+        bool isSf32 = rec is { SpecialFormula: 32 };
+        int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+        int totalDmg = 0;
+        foreach (int ei in enemyIndices)
+        {
+            Wild3Enemy e = Enemies[ei];
+            if (!e.Alive) continue;
+            int hit;
+            if (isSf32)
+            {
+                int missingHp = Math.Max(1, EffectiveBattleMaxHp(actor) - actor.Hp);
+                hit = ApplyEnemyDamage(e, missingHp, wakeSleep: true);
+            }
+            else
+            {
+                int effMgr = isMagicEp ? e.EffectiveMagicDefense : e.EffectiveDefense;
+                int baseDmg = Math.Max(1, effMag * power - effMgr);
+                hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp);
+            }
+            if (drainsHp && hit > 0) ApplyPartyHpDrain(memberIndex, e, hit, hit);
+            if (rec is { } rCure && rCure.CureStatusMask != Wild3Status.None && e.Alive)
+                e.Status &= ~rCure.CureStatusMask;
+            if (rec is { } rInf && rInf.InflictStatusMask != Wild3Status.None && e.Alive)
+                ApplyStatusMaskToEnemy(ei, rInf.InflictStatusMask);
+            if (!e.Alive && elem != Wild3Element.None)
             {
                 ushort killBits = ElementBitsOf(elem);
-                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+                if (killBits != 0) _elementalKillBits[ei] = killBits;
             }
-            totalDmg = hit;
+            totalDmg += hit;
         }
         TotalDamageDealt += totalDmg;
+        LastCopiedPowerSucceeded = totalDmg > 0;
         Turn++;
         EvaluateOutcome();
         return totalDmg;
+    }
+
+    private bool ApplyStatusMaskToEnemy(int enemyIndex, Wild3Status mask)
+    {
+        if (mask == Wild3Status.None || enemyIndex < 0 || enemyIndex >= Enemies.Count || !Enemies[enemyIndex].Alive) return false;
+        Wild3Enemy e = Enemies[enemyIndex];
+        bool any = false;
+        Wild3Status[] bits =
+        [
+            Wild3Status.Amnesia, Wild3Status.Disease, Wild3Status.Poison, Wild3Status.Sleep,
+            Wild3Status.Misery, Wild3Status.Paralysis, Wild3Status.Glass, Wild3Status.Confusion,
+            Wild3Status.Bronze, Wild3Status.Fallen,
+        ];
+        foreach (Wild3Status bit in bits)
+        {
+            if (!mask.HasFlag(bit) || !e.Alive) continue;
+            if (bit == Wild3Status.Sleep)
+            {
+                if (e.StatusLocked) { LastEnemyStatusBlockedByLock = true; continue; }
+                int rate = e.EffectiveVulnerability(e.SleepRate);
+                if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
+                {
+                    e.Asleep = true;
+                    e.SleepTurns = RetailTemporaryStatusDuration(2);
+                    any = true;
+                }
+            }
+            else if (TryInflictEnemyStatus(enemyIndex, bit))
+            {
+                any = true;
+            }
+        }
+        return any;
     }
 
     /// <summary>

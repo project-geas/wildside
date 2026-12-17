@@ -429,7 +429,8 @@ public readonly record struct Wild3MonsterStats(
     int FormIndex = 0,
     Wild3MonsterTraits TraitFlags = Wild3MonsterTraits.None,
     Wild3MonsterStartBuffs StartBuffs = Wild3MonsterStartBuffs.None,
-    float ModelScale = 1f);
+    float ModelScale = 1f,
+    float OverheadAnchorY = 0f);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -706,6 +707,14 @@ public sealed class Wild3MonsterArchive
             if (float.IsFinite(rawScale) && rawScale > 0.05f && rawScale <= 20f)
                 modelScale = rawScale;
         }
+        // BTLMON.BIN sub-block 7 float32 +0xFC: PS2 Y-down overhead target/status anchor height (-110..-360 -> 110..360 PS2 units).
+        float overheadAnchorY = 0f;
+        if (s.Length >= 0x100)
+        {
+            float rawAnchorY = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(s.Slice(0xFC, 4)));
+            if (float.IsFinite(rawAnchorY) && rawAnchorY <= -20f && rawAnchorY >= -600f)
+                overheadAnchorY = -rawAnchorY;
+        }
 
         return new Wild3MonsterStats(
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
@@ -717,7 +726,7 @@ public sealed class Wild3MonsterArchive
             undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
             diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
-            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale);
+            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY);
     }
 
     /// <summary>
@@ -898,31 +907,35 @@ public sealed class Wild3MonsterArchive
             }
         }
 
-        // Pass 1: priority-ordered conditional rules (SCUS_972.03 0x0021B198..0x0021B924), evaluating both primary (+0x02) and secondary (+0x0A) turn conditions.
-        for (int i = 0; i < rules.Count; i++)
+        // Pass 1 (2 attempts, matching SCUS_972.03 0x0021B198..0x0021B940 0xc0(sp) retry): priority-ordered conditional rules,
+        // evaluating both primary (+0x02) and secondary (+0x0A) turn conditions before falling back to Condition == 0 random slots.
+        for (int pass = 0; pass < 2; pass++)
         {
-            Wild3MonsterAiRule rule = rules[i];
-            if (rule.ActionId <= 0 || rule.IsReactionOnly)
-                continue;
-            bool hasPrimary = rule.Condition != Wild3MonsterAiCondition.None;
-            bool hasSecondary = rule.HasSecondaryTurnCondition;
-            if (!hasPrimary && !hasSecondary)
-                continue;
-            // 0x0021B1D8: slt v0, prob, (rand % 100); bne -> skip
-            if (rule.ProbabilityPercent < nextRand(100))
-                continue;
-
-            int pMatch = -1, aMatch = -1;
-            bool matched = true;
-            if (hasPrimary)
-                matched = EvalCondition(rule.Condition, rule.Param1, rule.Param2, ctx, nextRand, ref pMatch, ref aMatch);
-            if (matched && hasSecondary)
-                matched = EvalCondition(rule.SecondaryCondition, rule.CounterChance, rule.CounterParam2, ctx, nextRand, ref pMatch, ref aMatch);
-            if (matched)
+            for (int i = 0; i < rules.Count; i++)
             {
-                matchedPartyIndex = pMatch;
-                matchedAllyIndex = aMatch;
-                return i;
+                Wild3MonsterAiRule rule = rules[i];
+                if (rule.ActionId <= 0 || rule.IsReactionOnly)
+                    continue;
+                bool hasPrimary = rule.Condition != Wild3MonsterAiCondition.None;
+                bool hasSecondary = rule.HasSecondaryTurnCondition;
+                if (!hasPrimary && !hasSecondary)
+                    continue;
+                // 0x0021B1D8: slt v0, prob, (rand % 100); bne -> skip
+                if (rule.ProbabilityPercent < nextRand(100))
+                    continue;
+
+                int pMatch = -1, aMatch = -1;
+                bool matched = true;
+                if (hasPrimary)
+                    matched = EvalCondition(rule.Condition, rule.Param1, rule.Param2, ctx, nextRand, ref pMatch, ref aMatch);
+                if (matched && hasSecondary)
+                    matched = EvalCondition(rule.SecondaryCondition, rule.CounterChance, rule.CounterParam2, ctx, nextRand, ref pMatch, ref aMatch);
+                if (matched)
+                {
+                    matchedPartyIndex = pMatch;
+                    matchedAllyIndex = aMatch;
+                    return i;
+                }
             }
         }
 

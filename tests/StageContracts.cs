@@ -3469,6 +3469,36 @@ public partial class StageContracts : Node
                 }
             }
 
+            // Retail SCUS_972.03 ActionTable +0x30 ZoneId (8 battle field zones), +0x2A UsesDramaticOverlay (46 actions),
+            // and BTL/BTLMON.BIN +0xFC OverheadAnchorY (110..360 PS2 units).
+            {
+                (int Id, ushort Zone)[] expectedZones =
+                [
+                    (365, 4), (367, 1), (404, 12), (452, 11),
+                    (497, 8), (498, 9), (499, 10), (621, 5),
+                ];
+                foreach ((int zid, ushort expectedZone) in expectedZones)
+                {
+                    ushort gotZone = executable.Action(zid)?.ZoneId ?? 0;
+                    if (gotZone != expectedZone)
+                        throw new InvalidOperationException($"Action #{zid} ZoneId (+0x30) mismatch: expected {expectedZone}, got {gotZone}.");
+                }
+                int dramaticCount = 0;
+                for (int a = 0; a < executable.Actions.Count; a++)
+                    if (executable.Actions[a].UsesDramaticOverlay) dramaticCount++;
+                if (dramaticCount != 46 || !(executable.Action(368)?.UsesDramaticOverlay ?? false) || !(executable.Action(420)?.UsesDramaticOverlay ?? false))
+                    throw new InvalidOperationException($"ActionTable +0x2A dramatic overlay count mismatch: got {dramaticCount} (expected 46).");
+
+                string monPathOh = Path.Combine(root, "disc", Wild3MonsterArchive.File);
+                using FileStream monFsOh = File.OpenRead(monPathOh);
+                var monArchOh = new Wild3MonsterArchive(program, monFsOh.Length);
+                float oh8 = monArchOh.DecodeFormStats(monFsOh, 8, 0)!.Value.OverheadAnchorY;     // Armordrake: 230
+                float oh341 = monArchOh.DecodeFormStats(monFsOh, 341, 0)!.Value.OverheadAnchorY; // Janus: 110
+                float oh389 = monArchOh.DecodeFormStats(monFsOh, 389, 0)!.Value.OverheadAnchorY; // Nega Filgaia: 360
+                if (MathF.Abs(oh8 - 230f) > 0.1f || MathF.Abs(oh341 - 110f) > 0.1f || MathF.Abs(oh389 - 360f) > 0.1f)
+                    throw new InvalidOperationException($"BTLMON.BIN +0xFC OverheadAnchorY mismatch: M8={oh8} M341={oh341} M389={oh389}.");
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
