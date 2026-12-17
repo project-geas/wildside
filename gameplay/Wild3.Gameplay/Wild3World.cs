@@ -4030,6 +4030,124 @@ public sealed class Wild3World(int valueCount)
         return target.Hp - before;
     }
 
+    /// <summary>
+    /// Uses or equips a specific held item (<paramref name="itemId"/>) out of battle on <paramref name="memberIndex"/>,
+    /// handling berries, remedies, Ambrosia, Revive Fruit, Nectar, stat/growth boosters, field utilities, and Gear (37..91).
+    /// </summary>
+    public bool UseItemOutOfBattle(int itemId, int memberIndex, out string outcome)
+    {
+        outcome = "";
+        if (GetItemCount(itemId) <= 0) { outcome = "Item not held."; return false; }
+        bool hasMember = TryGetPartyMember(memberIndex, out Wild3PartyMember m);
+        string who = hasMember ? m.Name : "Party";
+
+        // Gear (37..91): equip directly on target Drifter
+        if (itemId is >= Wild3ItemIds.Moonstone and <= Wild3ItemIds.SheriffStar)
+        {
+            if (!hasMember) { outcome = "No Drifter available."; return false; }
+            if (EquipGear(memberIndex, itemId))
+            {
+                outcome = $"{who} equipped {ResolveGear(itemId).Name}.";
+                return true;
+            }
+            outcome = $"{who} already has that Gear equipped.";
+            return false;
+        }
+
+        switch (itemId)
+        {
+            case Wild3ItemIds.HealBerry:
+            case Wild3ItemIds.PotionBerry:
+            case Wild3ItemIds.MegaBerry:
+            case Wild3ItemIds.Nectar:
+            {
+                if (!hasMember) { outcome = "No Drifter available."; return false; }
+                int restored = HealMemberWithItem(itemId, memberIndex);
+                if (restored > 0)
+                {
+                    outcome = $"{who} recovered +{restored} HP ({m.Hp}/{m.MaxHp})!";
+                    return true;
+                }
+                if (itemId == Wild3ItemIds.Nectar && m.Status != Wild3Status.None)
+                {
+                    SetItemCount(itemId, GetItemCount(itemId) - 1);
+                    m.Status = Wild3Status.None;
+                    outcome = $"{who}'s status recovered!";
+                    return true;
+                }
+                outcome = m.Hp <= 0 ? $"{who} is KO'd (use Revive Fruit or Ambrosia)."
+                    : m.Status.HasFlag(Wild3Status.Disease) ? $"{who} is Diseased (cure Disease first)."
+                    : $"{who}'s HP is already full.";
+                return false;
+            }
+            case Wild3ItemIds.ReviveFruit:
+            {
+                if (!hasMember) { outcome = "No Drifter available."; return false; }
+                if (ReviveMember(memberIndex, Wild3ItemIds.ReviveFruit))
+                {
+                    outcome = $"{who} revived with {m.Hp}/{m.MaxHp} HP!";
+                    return true;
+                }
+                outcome = $"{who} is not KO'd.";
+                return false;
+            }
+            case Wild3ItemIds.Ambrosia:
+            {
+                bool needed = false;
+                foreach (Wild3PartyMember pm in _party)
+                    if (pm.Hp < pm.MaxHp || pm.Vit < 100 || pm.Status != Wild3Status.None) { needed = true; break; }
+                if (!needed) { outcome = "Party is already fully restored."; return false; }
+                SetItemCount(itemId, GetItemCount(itemId) - 1);
+                foreach (Wild3PartyMember pm in _party)
+                {
+                    pm.Hp = pm.MaxHp;
+                    pm.Vit = 100;
+                    pm.Status = Wild3Status.None;
+                }
+                outcome = "Ambrosia restored full HP, VIT, and status for the entire party!";
+                return true;
+            }
+            case Wild3ItemIds.LvlApple:
+                if (hasMember && UseLvlApple(memberIndex)) { outcome = $"{who} reached Lv{m.Level}!"; return true; }
+                outcome = $"{who} is already at maximum level.";
+                return false;
+            case Wild3ItemIds.TinyFlower:
+                if (hasMember && UseTinyFlower(memberIndex)) { outcome = $"{who}'s Luck rose to {m.Luck}!"; return true; }
+                outcome = $"{who}'s Luck is already Best.";
+                return false;
+            case Wild3ItemIds.GrowthEgg:
+                if (hasMember && UseGrowthEgg(memberIndex)) { outcome = $"{who} gained +3 PS Points (Total: {m.PsPoints})!"; return true; }
+                outcome = "Cannot use Growth Egg right now.";
+                return false;
+            case Wild3ItemIds.MigrantSeal:
+                if (UseMigrantSealItem()) { outcome = $"Migrant Level rose to Lv{MigrantLevel}!"; return true; }
+                outcome = "Migrant Level is already at maximum.";
+                return false;
+            case Wild3ItemIds.GrabBag:
+            case Wild3ItemIds.BigGrabBag:
+            {
+                if (OpenGrabBag(itemId == Wild3ItemIds.BigGrabBag)) { outcome = "Opened Grab Bag!"; return true; }
+                outcome = "Could not open Grab Bag.";
+                return false;
+            }
+            default:
+            {
+                if (ResolveStatusCureMask(itemId) != Wild3Status.None)
+                {
+                    if (hasMember && CureMemberStatus(memberIndex, itemId))
+                    {
+                        outcome = $"{who}'s status condition was cured!";
+                        return true;
+                    }
+                    outcome = $"{who} has no matching status ailment.";
+                    return false;
+                }
+                outcome = "Cannot use this item from Camp right now.";
+                return false;
+            }
+        }
+    }
+
     /// <summary>Applies the best available out-of-battle recovery item (ReviveFruit for KO, Nectar/Medicine for Disease, or Heal/Potion/Mega Berry/Nectar) to <paramref name="memberIndex"/>.</summary>
     public (int ItemId, int RestoredHp) HealBestOutOfBattle(int memberIndex)
     {

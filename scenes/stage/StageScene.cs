@@ -872,6 +872,8 @@ public partial class StageScene : Node3D
     private int _campSystemSubCursor;
     private bool _campManualPsOpen;
     private int _campManualPsCursor;
+    private bool _campItemMenuOpen;
+    private int _campItemMenuCursor;
     private byte[]? _draftControllerBindings;
     private bool _draftControllerCustomize;
     private int _draftScreenOffsetX;
@@ -3554,6 +3556,7 @@ public partial class StageScene : Node3D
         _audio?.AdvancePresentation();
         _campSystemSubMode = 0;
         _campManualPsOpen = false;
+        _campItemMenuOpen = false;
         if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
         ApplyFieldScreenOffset();
         PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
@@ -3809,6 +3812,7 @@ public partial class StageScene : Node3D
     {
         _campSystemSubMode = 0;
         _campManualPsOpen = false;
+        _campItemMenuOpen = false;
         _campPage = ((_campPage + delta) % 4 + 4) % 4;
         _campStatus = "";
         RefreshCampMenu();
@@ -4771,6 +4775,68 @@ public partial class StageScene : Node3D
         return true;
     }
 
+    /// <summary>True while Camp Page 0's interactive retail Item Inventory sub-screen (<c>SCUS_972.03 0x002E3390</c>) is open.</summary>
+    public bool CampItemMenuOpen => CampMenuOpen && _campPage == 0 && _campItemMenuOpen;
+
+    /// <summary>Current highlighted item row in Camp Page 0's Item Inventory sub-screen.</summary>
+    public int CampItemMenuCursor => _campItemMenuCursor;
+
+    /// <summary>Opens the retail interactive Camp Item Inventory sub-screen (<c>0x002E3390</c>) on Camp Page 0.</summary>
+    public void OpenCampItemInventory()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(0);
+        else _campPage = 0;
+        _campItemMenuOpen = true;
+        _campItemMenuCursor = 0;
+        _campStatus = RetailMenuHelp(6, "Use items.");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Closes Camp Page 0's Item Inventory sub-screen.</summary>
+    public void CloseCampItemInventory()
+    {
+        _campItemMenuOpen = false;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Moves the cursor across held items in Camp Page 0's Item Inventory sub-screen.</summary>
+    public int MoveCampItemCursor(int delta)
+    {
+        int maxCount = _content.Catalog?.ItemNames.Count ?? 256;
+        List<int> held = _content.World.GetSortedHeldItemIds(maxCount, _content.Executable?.ItemRecords);
+        if (held.Count == 0) { _campItemMenuCursor = 0; return 0; }
+        _campItemMenuCursor = (_campItemMenuCursor + delta + held.Count) % held.Count;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campItemMenuCursor;
+    }
+
+    /// <summary>Uses or equips the currently highlighted held item in Camp Page 0's Item Inventory on the active leader.</summary>
+    public bool UseSelectedCampItem()
+    {
+        int maxCount = _content.Catalog?.ItemNames.Count ?? 256;
+        List<int> held = _content.World.GetSortedHeldItemIds(maxCount, _content.Executable?.ItemRecords);
+        if (held.Count == 0)
+        {
+            _campStatus = "No items held.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
+        int itemId = held[Math.Clamp(_campItemMenuCursor, 0, held.Count - 1)];
+        if (itemId == Wild3ItemIds.Duplicator) return UseCampDuplicator();
+        if (itemId == Wild3ItemIds.ExodusOrb) return UseCampExodusOrb();
+        if (itemId == Wild3ItemIds.TeleportOrb) return UseCampTeleportOrb();
+        int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        bool ok = _content.World.UseItemOutOfBattle(itemId, li, out string msg);
+        _campStatus = msg;
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+        RefreshCampMenu();
+        return ok;
+    }
+
     /// <summary>True while Camp Page 1's retail Manual Personal Skill allocation sub-screen (<c>SCUS_972.03 0x002E3578 / 0x004DDBF0</c>) is open.</summary>
     public bool CampManualPsOpen => CampMenuOpen && _campPage == 1 && _campManualPsOpen;
 
@@ -5441,7 +5507,50 @@ public partial class StageScene : Node3D
             $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}{(StageFloorNumber > 0 ? $" [FLOOR:{StageFloorNumber:D3}]" : "")}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.MigrantLevel}  ECN:{_content.World.EncounterGauge}/10  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
             "------------------------------------------------------------------------",
         };
-        if (_campPage == 0) // STATUS & ITEMS (Character / Sandcraft / Lombardia)
+        if (_campPage == 0 && _campItemMenuOpen) // INTERACTIVE CAMP ITEM INVENTORY (0x002E3390 / 0x002DFB88)
+        {
+            var ciLbls = _content.Executable?.CampItemMenuLabels;
+            string Ci(int idx, string fb) => ciLbls is not null && idx < ciLbls.Count && ciLbls[idx].Length > 0 ? ciLbls[idx] : fb;
+            string sortCatLbl = _content.World.ItemSortPriority switch
+            {
+                Wild3ItemCategory.Gear => Ci(5, "Gear"),
+                Wild3ItemCategory.EventItems => Ci(6, "Event Items"),
+                _ => Ci(4, "Consumables"),
+            };
+            int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+            string tgtTag = li < _content.World.Party.Count
+                ? $"{_content.World.Party[li].Name} HP {_content.World.Party[li].Hp}/{_content.World.Party[li].MaxHp}"
+                : "Party";
+            int maxItems = _content.Catalog?.ItemNames.Count ?? 256;
+            List<int> held = _content.World.GetSortedHeldItemIds(maxItems, _content.Executable?.ItemRecords);
+            _campItemMenuCursor = held.Count > 0 ? Math.Clamp(_campItemMenuCursor, 0, held.Count - 1) : 0;
+            lines.Add($"=== {Ci(0, "Item").ToUpperInvariant()} ({Ci(1, "Use")} / {Ci(3, "Sort")}: {sortCatLbl}) ===   Target: {tgtTag}");
+            lines.Add("");
+            if (held.Count == 0)
+            {
+                lines.Add("  (No items carried)");
+            }
+            else
+            {
+                int start = Math.Clamp(_campItemMenuCursor - 4, 0, Math.Max(0, held.Count - 10));
+                int end = Math.Min(held.Count, start + 10);
+                for (int r = start; r < end; r++)
+                {
+                    int id = held[r];
+                    string mark = r == _campItemMenuCursor ? ">>" : "  ";
+                    string nm = _content.Catalog is { } cat && id < cat.ItemNames.Count && cat.ItemNames[id].Length > 0 ? cat.ItemNames[id] : $"Item #{id}";
+                    Wild3ItemCategory c = Wild3World.ClassifyItemCategory(id, _content.Executable?.ItemRecords);
+                    string catTag = c switch { Wild3ItemCategory.Gear => Ci(5, "Gear"), Wild3ItemCategory.EventItems => Ci(6, "Event Items"), _ => Ci(4, "Consumables") };
+                    lines.Add($"{mark} {nm,-22} x{_content.World.GetItemCount(id),2}   [{catTag}]");
+                }
+                int selId = held[_campItemMenuCursor];
+                string desc = _content.Catalog?.FormatItemDescription(selId) ?? "";
+                lines.Add("------------------------------------------------------------------------");
+                if (desc.Length > 0) lines.Add(desc);
+            }
+            lines.Add($"[U/D] Select  [O] {Ci(1, "Use")}  [L1/R1] Target Drifter  [S] {Ci(3, "Sort")}  [X] Back");
+        }
+        else if (_campPage == 0) // STATUS & ITEMS (Character / Sandcraft / Lombardia)
         {
             if (_campStatusView == 1 && !_content.World.IsTransportUnlocked(Wild3Transport.Sandcraft)) _campStatusView = 0;
             if (_campStatusView == 2 && !_content.World.IsTransportUnlocked(Wild3Transport.Lombardia)) _campStatusView = 0;
@@ -5647,7 +5756,7 @@ public partial class StageScene : Node3D
                 lines.Add($"Tool: {toolName}{(toolDesc.Length > 0 ? $" - {toolDesc}" : "")}   |   Action Turn: {orderTag} [F]");
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add($"[O] Heal  [R1] Boost  [Sel] Row  [L1] Swap  [F] Order  [L2] Reload  [R2] Tent  [D] Duplicator  [S] Sort  [T] Tab  [V] Vehicle  [Sq] Inn({_content.World.RetailInnCost()}G)");
+            lines.Add($"[O] Heal  [I] Item Bag  [R1] Boost  [Sel] Row  [L1] Swap  [F] Order  [L2] Reload  [R2] Tent  [D] Dup  [S] Sort  [T] Tab  [V] Veh  [Sq] Inn({_content.World.RetailInnCost()}G)");
             }
         }
         else if (_campPage == 1 && _campManualPsOpen && _content.World.Party.Count > 0) // MANUAL PERSONAL SKILL ALLOCATION (0x002E3578 / 0x004DDBF0)
@@ -6469,6 +6578,18 @@ public partial class StageScene : Node3D
         }
         if (_campPanel is { Visible: true })
         {
+            if (_campPage == 0 && _campItemMenuOpen)
+            {
+                if (@event.IsActionPressed("ps_cross")) { CloseCampItemInventory(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_up")) { MoveCampItemCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_down")) { MoveCampItemCursor(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle")) { UseSelectedCampItem(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_l1")) { _content.World.CycleLeader(-1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_r1")) { _content.World.CycleLeader(1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+                if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
             if (_campPage == 1 && _campManualPsOpen)
             {
                 if (@event.IsActionPressed("ps_cross")) { CloseCampManualPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
@@ -6595,6 +6716,7 @@ public partial class StageScene : Node3D
             if (_campPage is 0 or 1 && @event.IsActionPressed("ps_up")) { _content.World.CycleLeader(-1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage is 0 or 1 && @event.IsActionPressed("ps_down")) { _content.World.CycleLeader(1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event.IsActionPressed("ps_select")) { ToggleCampBackRow(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.I }) { OpenCampItemInventory(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.V }) { CycleCampStatusView(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.T }) { CycleCampCharacterSubTab(); GetViewport().SetInputAsHandled(); return; }
