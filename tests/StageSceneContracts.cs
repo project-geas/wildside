@@ -5152,10 +5152,10 @@ public partial class StageSceneContracts : Node
                 }
                 // Live BattleScene Gremlin (#122) ARM jamming, Leprechaun (#121) Arcana/Enemy Power seal, and Buer (81) opening notice.
                 {
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 854, Wild3Battle.GremlinMonsterId);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 854, [Wild3Battle.GremlinMonsterId]);
                     if (qBattle.Battle is not { IsArmJammed: true })
                         throw new InvalidOperationException("Live Gremlin formation 854 did not report IsArmJammed.");
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, Wild3Battle.LeprechaunMonsterId);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, [Wild3Battle.LeprechaunMonsterId]);
                     if (qBattle.Battle is not { IsArcanaSealedByEnemy: true, IsArcanaSealed: true })
                         throw new InvalidOperationException("Live Leprechaun formation 1062 did not report IsArcanaSealed.");
                     qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
@@ -5165,7 +5165,7 @@ public partial class StageSceneContracts : Node
                     qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
                     if (!qBattle.BattleLogText.Contains("Enemy power is sealed!", StringComparison.Ordinal))
                         throw new InvalidOperationException($"Live Leprechaun Enemy Power OpenArcanaSubMenu did not emit retail notice: {qBattle.BattleLogText}");
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.BuerFormationId, 198);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.BuerFormationId, [198]);
                     if (!qBattle.BattleLogText.Contains("Buer is frightened by the light streaming from the entrance!", StringComparison.Ordinal))
                         throw new InvalidOperationException($"Live Buer formation 81 did not emit retail entrance-light notice: {qBattle.BattleLogText}");
                     // Live Troll (#133) end-of-round Restoration from decoded BTL/BTLMON.BIN DeathOrScripted AI rule
@@ -5201,8 +5201,9 @@ public partial class StageSceneContracts : Node
                     rcVeh.World[100] = prevFlag100;
                     rcVeh.World.Party[0].SetMediumSlot(0, prevMed0);
                     // Live BattleChestPrompt trap preview ("<TrapName> trap is set." from 0x002EFEB0)
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 18, 98);
-                    if (qBattle.Battle is { } chestPrevBtl && chestPrevBtl.ChestTrapRate > 0)
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, [Wild3Battle.LeprechaunMonsterId]);
+                    if (qBattle.Battle is not { ChestTrapRate: > 0 } chestPrevBtl)
+                        throw new InvalidOperationException("Retail Formation 1062 did not report ChestTrapRate > 0.");
                     {
                         qBattle.OpenBattleChestPrompt();
                         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -5212,7 +5213,7 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"BattleChestWindow trap warning mismatch: got='{trapWarnLbl?.Text}' expected='{expectedWarn}'");
                     }
                     // Live retail-disc F#311 (Humpty & Dumpty) & F#67 (Ring Keeper) post-AI boss override check
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 311, 127);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 311, [127, 128]);
                     if (qBattle.Battle is { Enemies.Count: >= 2 } hdLive)
                     {
                         hdLive.Enemies[1].Hp = Math.Max(1, hdLive.Enemies[1].MaxHp / 4);
@@ -5220,7 +5221,7 @@ public partial class StageSceneContracts : Node
                         if (hdLive.LastEnemyActionId != 436 || hdLive.Enemies[1].Hp != hdLive.Enemies[1].MaxHp || hdLive.LastEnemyAllyTargetIndex != 1)
                             throw new InvalidOperationException($"Live F#311 Humpty -> Dumpty Critical Heal mismatch: act={hdLive.LastEnemyActionId} hp={hdLive.Enemies[1].Hp}/{hdLive.Enemies[1].MaxHp} ally={hdLive.LastEnemyAllyTargetIndex}");
                     }
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 67, 267);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 67, [267]);
                     if (qBattle.Battle is { Enemies.Count: >= 1 } rkLive)
                     {
                         rkLive.Enemies[0].Hp = Math.Max(1, rkLive.Enemies[0].MaxHp / 4);
