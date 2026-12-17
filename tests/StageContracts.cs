@@ -3495,6 +3495,18 @@ public partial class StageContracts : Node
                 float oh8 = monArchOh.DecodeFormStats(monFsOh, 8, 0)!.Value.OverheadAnchorY;     // Armordrake: 230
                 float oh341 = monArchOh.DecodeFormStats(monFsOh, 341, 0)!.Value.OverheadAnchorY; // Janus: 110
                 float oh389 = monArchOh.DecodeFormStats(monFsOh, 389, 0)!.Value.OverheadAnchorY; // Nega Filgaia: 360
+                Wild3MonsterBehaviorFlags bf107 = monArchOh.DecodeFormStats(monFsOh, 107, 0)!.Value.BehaviorFlags; // Fairylight: Hovering
+                Wild3MonsterBehaviorFlags bf310 = monArchOh.DecodeFormStats(monFsOh, 310, 0)!.Value.BehaviorFlags; // Janus: BossDefeatPose|BossDeathDissolve
+                Wild3MonsterBehaviorFlags bf8 = monArchOh.DecodeFormStats(monFsOh, 8, 0)!.Value.BehaviorFlags;     // Armordrake: LargeBody
+                Wild3MonsterBehaviorFlags bf140 = monArchOh.DecodeFormStats(monFsOh, 140, 0)!.Value.BehaviorFlags; // Unknown: LargeBody|Spectral
+                if (!bf107.HasFlag(Wild3MonsterBehaviorFlags.Hovering)
+                    || !bf310.HasFlag(Wild3MonsterBehaviorFlags.BossDefeatPose)
+                    || !bf310.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve)
+                    || !bf8.HasFlag(Wild3MonsterBehaviorFlags.LargeBody)
+                    || !bf140.HasFlag(Wild3MonsterBehaviorFlags.Spectral))
+                {
+                    throw new InvalidOperationException($"BTLMON.BIN +0xDC BehaviorFlags mismatch: M107={bf107} M310={bf310} M8={bf8} M140={bf140}");
+                }
                 if (MathF.Abs(oh8 - 230f) > 0.1f || MathF.Abs(oh341 - 110f) > 0.1f || MathF.Abs(oh389 - 360f) > 0.1f)
                     throw new InvalidOperationException($"BTLMON.BIN +0xFC OverheadAnchorY mismatch: M8={oh8} M341={oh341} M389={oh389}.");
             }

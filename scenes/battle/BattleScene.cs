@@ -9731,7 +9731,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 Vector3 cOff = ei < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[ei] : Vector3.Zero;
                 float fOff = ei < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[ei] : 0f;
-                float airY = Battle is not null && ei < Battle.Enemies.Count && Battle.Enemies[ei].Airborne ? 18f : 0f;
+                float airY = EnemyElevationY(ei);
                 _enemyMeshes3D[ei].Position = new Vector3(_cfEnemyPos[ei].X + cOff.X, fOff + airY, _cfEnemyPos[ei].Z + cOff.Z);
                 if (ei < _enemyLabels3D.Count)
                     _enemyLabels3D[ei].Position = new Vector3(_cfEnemyPos[ei].X, 1.4f, _cfEnemyPos[ei].Z + 4.5f);
@@ -9769,19 +9769,22 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Vector3 diff = _cfEnemyPos[a] - _cfEnemyPos[b];
                     diff.Y = 0f;
                     float d = diff.Length();
-                    if (d < minEnemySep)
+                    float pairSep = (Battle.Enemies[a].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.LargeBody)
+                        || Battle.Enemies[b].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.LargeBody))
+                        ? minEnemySep * 1.6f : minEnemySep;
+                    if (d < pairSep)
                     {
                         Vector3 push = d > 0.01f ? diff / d : new Vector3(1f, 0f, 0f);
-                        float half = (minEnemySep - d) * 0.52f;
+                        float half = (pairSep - d) * 0.52f;
                         _cfEnemyPos[a] += push * half;
                         _cfEnemyPos[b] -= push * half;
                         Vector3 ca = a < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[a] : Vector3.Zero;
                         float fa = a < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[a] : 0f;
-                        float airA = Battle.Enemies[a].Airborne ? 18f : 0f;
+                        float airA = EnemyElevationY(a);
                         _enemyMeshes3D[a].Position = new Vector3(_cfEnemyPos[a].X + ca.X, fa + airA, _cfEnemyPos[a].Z + ca.Z);
                         Vector3 cb = b < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[b] : Vector3.Zero;
                         float fb = b < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[b] : 0f;
-                        float airB = Battle.Enemies[b].Airborne ? 18f : 0f;
+                        float airB = EnemyElevationY(b);
                         _enemyMeshes3D[b].Position = new Vector3(_cfEnemyPos[b].X + cb.X, fb + airB, _cfEnemyPos[b].Z + cb.Z);
                     }
                 }
@@ -10206,6 +10209,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// (<c>SCUS_972.03 0x00468950</c> -> <c>BattleEffectOdtIndex</c>): animates its 3D <c>216</c>/<c>213</c> mesh
     /// when present (65 retail 3D effects) and swaps the impact/aura sprites to its 8bpp CSM1 VFX sheet (189 entries).
     /// </summary>
+    private float EnemyElevationY(int enemyIdx)
+    {
+        if (Battle is null || enemyIdx < 0 || enemyIdx >= Battle.Enemies.Count) return 0f;
+        Wild3Enemy e = Battle.Enemies[enemyIdx];
+        if (e.Airborne) return 18f;
+        if (e.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.Hovering))
+            return 1.8f + MathF.Sin(_reticleBobTime * 2.6f + enemyIdx * 1.1f) * 0.65f;
+        return 0f;
+    }
+
     private void UpdateBattleArenaLighting(float dt)
     {
         if (_dramaticOverlayTimer > 0f) _dramaticOverlayTimer = MathF.Max(0f, _dramaticOverlayTimer - dt);

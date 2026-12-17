@@ -263,6 +263,7 @@ public sealed class Wild3Enemy(
         StartBuffs = f.StartBuffs;
         ModelScale = f.ModelScale;
         OverheadAnchorY = f.OverheadAnchorY;
+        BehaviorFlags = f.BehaviorFlags;
         ClearAllBuffs();
         ApplyStartBuffs();
         ActionIds = f.Actions ?? [];
@@ -414,6 +415,8 @@ public sealed class Wild3Enemy(
     public float ModelScale { get; set; } = 1f;
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xFC</c> overhead status/target anchor height in PS2 units (<c>110..360</c>, or <c>0</c> when absent).</summary>
     public float OverheadAnchorY { get; set; }
+    /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xDC</c> behavior flags (<c>Hovering/BossDefeatPose/BossDeathDissolve/LargeBody/Spectral</c>).</summary>
+    public Wild3MonsterBehaviorFlags BehaviorFlags { get; set; }
     public bool Charged { get; set; }
     public bool Countering { get; set; }
     /// <summary>True while airborne during <c>F#88 Lombardia</c> or <c>#753 Float</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>
