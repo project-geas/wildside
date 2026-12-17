@@ -5080,6 +5080,42 @@ public partial class StageSceneContracts : Node
                 ]);
                 if (!string.Join(" | ", fgLog).Contains("Insufficient FP!", StringComparison.Ordinal))
                     throw new InvalidOperationException($"0-FP Full Guard did not emit retail Insufficient FP!: {string.Join(" | ", fgLog)}");
+
+                // Retail Sandcraft #101 elemental-properties message & live Enemy Action Matrix combat feedback.
+                rcVeh.World.Gella = 500;
+                rcVeh.World.SetItemCount(0, 2);
+                if (qBattle.Battle is { Enemies.Count: > 0 } liveThief)
+                {
+                    liveThief.Enemies[0].AiRules = [];
+                    liveThief.Enemies[0].ActionIds = [346];
+                    liveThief.Enemies[0].Actions = ["Steals and escapes."];
+                    var thiefLog = qBattle.ExecuteFullPartyRound([
+                        new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
+                    ]);
+                    string thiefJoined = string.Join(" | ", thiefLog);
+                    if (!thiefJoined.Contains("was stolen!", StringComparison.Ordinal) || !thiefJoined.Contains("escapes!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Live enemy #346 Steals and escapes did not emit retail BattleCombatMessages[21]/[13]: {thiefJoined}");
+                }
+                var prevTrans = rcVeh.World.ActiveTransport;
+                rcVeh.World.UnlockTransport(Wild3Transport.Sandcraft);
+                rcVeh.World.SetTransport(Wild3Transport.Sandcraft);
+                rcVeh.World.GrantSandcraftShell(0, 2);
+                rcVeh.World.SelectSandcraftShell(0);
+                qBattle.StartEncounter(98);
+                rcVeh.World.Party[0].Fp = 50;
+                qBattle.RoundQueueMode = false;
+                var shellLog = qBattle.ExecuteFullPartyRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.VehicleAction, 0, 101),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
+                    new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
+                    new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
+                ]);
+                if (!string.Join(" | ", shellLog).Contains("elemental properties added!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Sandcraft #101 did not emit retail BattleCombatMessages[43]: {string.Join(" | ", shellLog)}");
+                rcVeh.World.SetTransport(prevTrans);
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);
