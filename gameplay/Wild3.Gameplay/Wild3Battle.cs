@@ -3071,6 +3071,14 @@ public sealed class Wild3Battle
         || Wild3World.ResolveElementalRingElement(itemId) != Wild3Element.None
         || itemId is Wild3ItemIds.ArkScepter or Wild3ItemIds.AndroSeal or Wild3ItemIds.KizimFire or Wild3ItemIds.Teardrop or Wild3ItemIds.Bone;
 
+    /// <summary>Returns whether <paramref name="itemId"/> is one of the 28 retail battle-consumable items (<c>SCUS_972.03 0x002E7A88</c> <c>Flags1 &amp; 0x02</c>).</summary>
+    public static bool IsBattleConsumableItem(int itemId) =>
+        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
+            or Wild3ItemIds.LuckyCard or Wild3ItemIds.GellaCard or Wild3ItemIds.Ambrosia
+        || ResolveElementalGemElement(itemId) != Wild3Element.None
+        || Wild3World.ResolveStatusCureMask(itemId) != Wild3Status.None
+        || RetailBerryHeal(itemId, 0) > 0;
+
     /// <summary>Returns whether <paramref name="itemId"/> is a retail Mystic-compatible battle item (all 50 <c>Flags1 &amp; 0x08</c> consumables, Ward Gears, Elemental Rings, and reusable Key Items, plus <c>#16 Tiny Flower</c>).</summary>
     public static bool IsMysticItem(int itemId) =>
         itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.TinyFlower or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot

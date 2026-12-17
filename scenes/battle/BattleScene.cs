@@ -3716,7 +3716,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int initPCount = _content.World.Party.Count;
         for (int pi = 0; pi < initPCount; pi++)
         {
-            int meshIndex = DrifterMeshIndex(_content.World.Party[pi].Name);
+            int meshIndex = DrifterMeshIndex(_content.World.Party[pi]);
             Vector3 start = PartyStartPlace(pi, initPCount);
             _cfPartyPos[meshIndex] = start;
             _cfPartyGoal[meshIndex] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
@@ -4040,7 +4040,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if ((battle.HasChargedEnemy || (actor.Hp * 10 <= actor.MaxHp * 4 && actor.Fp >= 25)) && battle.PartyFullGuard(_activeMember))
                 {
                     ShowDamagePopup("FULL GUARD!", new Color(0.45f, 0.94f, 1f));
-                    TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                     PlayBattleSfx(1);
                     CounterAttack($"{actor.Name} activates Full Guard (75% dmg reduction)!");
                 }
@@ -4048,7 +4048,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     battle.PartyGuard(_activeMember);
                     ShowDamagePopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f));
-                    TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                     CounterAttack($"{actor.Name} guards (+20 FP)!");
                 }
                 AdvanceMember();
@@ -4160,7 +4160,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         int immediateArcId = Wild3Catalog.ArcanaActionId(spell.Kind);
                         PlayActionSfx(immediateArcId, fallbackBattleSfx: 0x2006);
                         Vector3 immediateVfxPos = res.IsHeal && _activeMember < _cfPartyPos.Length
-                            ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]
+                            ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]
                             : (_selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
                         TriggerRetailActionVfx(immediateArcId, immediateVfxPos);
                         TriggerElementalSheetFx(spell.Element, res.IsHeal, immediateVfxPos);
@@ -4276,7 +4276,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (retDmg > 0 && !battle.LastAttackEvaded && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
-            int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
+            int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember]);
             if (battle.LastEnemyActionId < 0 || !PlayActionSfx(battle.LastEnemyActionId, fallbackBattleSfx: -1))
                 PlayMonsterSfx(battle.Enemies[attacker].MonsterId, slot: 0, fallbackBattleSfx: 2);
             if (battle.LastEnemyActionId >= 0)
@@ -5064,7 +5064,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         }
                         if (entry.Kind == Wild3BattleCommandKind.Gatling)
                         {
-                            int dIdx = DrifterMeshIndex(fActor.Name);
+                            int dIdx = DrifterMeshIndex(fActor);
                             int fpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, fActor.WeightLevel);
                             int maxShots = Wild3Battle.RetailGatlingShotCount(fActor.Fp, fActor.Bullets, dIdx, fActor.WeightLevel);
                             if (maxShots <= 0)
@@ -5366,7 +5366,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else
             {
-                int drifterIdx = DrifterMeshIndex(actor.Name);
+                int drifterIdx = DrifterMeshIndex(actor);
                 switch (drifterIdx)
                 {
                     case 0:
@@ -6037,7 +6037,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (!battle.PartyCancelCommand(targetStep.ActorIndex))
         {
             foreach (BattleExecStep st in pending) _execQueue.Enqueue(st);
-            Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[targetStep.ActorIndex].Name), 0, 3)];
+            Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[targetStep.ActorIndex]), 0, 3)];
             string noFp = RetailBattleCombatMessage(16, "Insufficient FP!");
             ShowProjectedPopup(noFp, new Color(1f, 0.55f, 0.35f), pPos);
             PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
@@ -6058,7 +6058,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
         _uiMode = BattleUiMode.CrossWheel;
         Wild3PartyMember cActor = _content.World.Party[_activeMember];
-        Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cActor.Name), 0, 3)];
+        Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cActor), 0, 3)];
         string cancelMsg = RetailBattleCombatMessage(8, "Inertia cancelled.");
         ShowProjectedPopup(cancelMsg, new Color(0.55f, 0.92f, 1.0f), cPos);
         PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
@@ -6301,7 +6301,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 else if (eor.TargetMemberIndex >= 0 && eor.TargetMemberIndex < _content.World.Party.Count)
                 {
                     Wild3PartyMember victim = _content.World.Party[eor.TargetMemberIndex];
-                    int vIdx = DrifterMeshIndex(victim.Name);
+                    int vIdx = DrifterMeshIndex(victim);
                     Vector3 vPos = _cfPartyPos[Math.Clamp(vIdx, 0, _cfPartyPos.Length - 1)];
                     ShowActionName(eor.ActionName);
                     ShowProjectedPopup(eor.Damage > 0 ? $"-{eor.Damage}" : "0", new Color(1.0f, 0.42f, 0.32f), vPos);
@@ -6356,7 +6356,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (step.IsParty)
         {
             Wild3PartyMember actor = _content.World.Party[step.ActorIndex];
-            int meshIdx = DrifterMeshIndex(actor.Name);
+            int meshIdx = DrifterMeshIndex(actor);
             Vector3 aPos = meshIdx >= 0 && meshIdx < 4 ? _cfPartyPos[meshIdx] : new Vector3(0f, 0f, 8f);
             Vector3 tPos = step.TargetIndex >= 0 && step.TargetIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.TargetIndex] : new Vector3(0f, 0f, EnemyLine);
             Vector3 toTarget = tPos - aPos;
@@ -6457,7 +6457,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             Wild3Enemy en = battle.Enemies[step.ActorIndex];
             Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
-            int vMeshIdx = DrifterMeshIndex(victim.Name);
+            int vMeshIdx = DrifterMeshIndex(victim);
             Vector3 ePos = step.ActorIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.ActorIndex] : new Vector3(0f, 0f, EnemyLine);
             Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
             Vector3 toVictim = vPos - ePos;
@@ -6501,7 +6501,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Vector3 tPos = tgt >= 0 && tgt < _cfEnemyPos.Count ? _cfEnemyPos[tgt] : new Vector3(0f, 0f, EnemyLine);
             if (step.Accelerated && step.Kind != Wild3BattleCommandKind.Accelerator && battle.TryConsumeAcceleratorCost(step.ActorIndex, 25))
             {
-                Vector3 accPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                Vector3 accPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                 TriggerGlowLightFx(accPos, new Color(1.0f, 0.92f, 0.35f, 0.92f));
                 ShowActionName("Accelerator");
             }
@@ -6513,7 +6513,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (dmg == 0 && actor.Bullets == 0)
                     {
                         battle.PartyReload(step.ActorIndex);
-                        ShowProjectedPopup("RELOAD!", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup("RELOAD!", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = $"{actor.Name} reloads ARM ({actor.Bullets}/{actor.MaxBullets})!";
                     }
                     else
@@ -6545,7 +6545,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         string failMsg = actor.Bullets <= 0
                             ? RetailBattleCombatMessage(24, "No bullets!")
                             : RetailBattleCombatMessage(16, "Insufficient FP!");
-                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = $"{actor.Name}: {failMsg}";
                     }
                     break;
@@ -6559,14 +6559,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         string failMsg = actor.Bullets <= 0
                             ? RetailBattleCombatMessage(59, "ARM not loaded!")
                             : RetailBattleCombatMessage(16, "Insufficient FP!");
-                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = $"{actor.Name}: {failMsg}";
                     }
                     break;
                 }
                 case Wild3BattleCommandKind.Accelerator:
                 {
-                    Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     if (battle.PartyAccelerator(step.ActorIndex, step.Param > 0 ? step.Param : 25))
                     {
                         TriggerGlowLightFx(pPos, new Color(1.0f, 0.92f, 0.35f, 0.92f));
@@ -6584,7 +6584,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.FullGuard:
                 {
-                    Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     if (battle.PartyFullGuard(step.ActorIndex))
                     {
                         TriggerGuardShieldFx(pPos);
@@ -6626,7 +6626,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     IReadOnlyList<Wild3ArcanaSpell> spells = GetMemberArcana(step.ActorIndex);
                     if (spells.Count == 0)
                     {
-                        ShowProjectedPopup("NO ARCANA!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup("NO ARCANA!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = $"{actor.Name} has no Arcana!";
                         break;
                     }
@@ -6660,7 +6660,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         int arcanaActionId = Wild3Catalog.ArcanaActionId(spell.Kind);
                         if (res.IsHeal)
                         {
-                            Vector3 healPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[allyIdx].Name), 0, 3)];
+                            Vector3 healPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[allyIdx]), 0, 3)];
                             string healPop = res.Magnitude > 0 ? $"+{res.Magnitude} HP" : spell.Name.ToUpperInvariant();
                             ShowProjectedPopup(healPop, new Color(0.35f, 0.96f, 0.55f), healPos);
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
@@ -6669,7 +6669,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         }
                         else if (battle.LastPartyArcanaReflectedDamage > 0)
                         {
-                            Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                            Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                             TriggerGuardShieldFx(tPos);
                             ShowProjectedPopup($"REFLECT -{battle.LastPartyArcanaReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), casterPos);
                             PlayBattleSfx(1);
@@ -6697,7 +6697,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         string popFail = res.Summary.Contains("FP", StringComparison.OrdinalIgnoreCase)
                             ? RetailBattleCombatMessage(16, "Insufficient FP!")
                             : "NO EFFECT!";
-                        ShowProjectedPopup(popFail, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup(popFail, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = arcFail;
                     }
                     break;
@@ -6717,7 +6717,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         {
                             _chronosStartedThisRound = true;
                             _execQueue.Clear();
-                            Vector3 stopPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                            Vector3 stopPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                             ShowProjectedPopup("TIME STOP!", new Color(0.65f, 0.88f, 1.0f), stopPos);
                             TriggerGlowLightFx(stopPos, new Color(0.65f, 0.88f, 1.0f, 0.92f));
                             _logLabel.Text = $"{actor.Name} summons {gName}! Time stopped!";
@@ -6738,7 +6738,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         }
                         else if (battle.LastSummonHealedParty)
                         {
-                            Vector3 healPartyPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                            Vector3 healPartyPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                             ShowProjectedPopup($"+{dmg} HP ({gName.ToUpperInvariant()})", new Color(0.35f, 0.96f, 0.55f), healPartyPos);
                             TriggerGlowLightFx(healPartyPos, new Color(0.55f, 1.0f, 0.68f, 0.92f));
                             PlayBattleSfx(1);
@@ -6761,7 +6761,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
-                        ShowProjectedPopup("NEED FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup("NEED FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = $"{actor.Name} needs at least 1 FP and an equipped Guardian Medium!";
                     }
                     break;
@@ -6790,7 +6790,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     else
                     {
                         string failMsg = RetailBattleCombatMessage(16, "Insufficient FP!");
-                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup(failMsg, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = $"{actor.Name}: {failMsg}";
                     }
                     break;
@@ -6802,16 +6802,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (vRes.Succeeded)
                     {
                         PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
-                        Vector3 vehVfxPos = vRes.IsHeal || vRes.Magnitude <= 0 ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)] : tPos;
+                        Vector3 vehVfxPos = vRes.IsHeal || vRes.Magnitude <= 0 ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)] : tPos;
                         if (step.Param == 111) TriggerGuardShieldFx(vehVfxPos);
                         TriggerRetailActionVfx(step.Param, vehVfxPos);
                         if (!vRes.IsHeal && step.Param is 100 or 101 or 102 or 114 or 117) TriggerFirePillarFx(vehVfxPos);
                         if (vRes.IsHeal)
-                            ShowProjectedPopup($"+{vRes.Magnitude} HP", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                            ShowProjectedPopup($"+{vRes.Magnitude} HP", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         else if (vRes.Magnitude > 0)
                             TriggerEnemyHitFx(tgt, vRes.Magnitude, step.Param is 99 or 102 or 117, vRes.Summary);
                         else
-                            ShowProjectedPopup(vRes.Name.ToUpperInvariant(), new Color(0.45f, 0.92f, 1.0f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                            ShowProjectedPopup(vRes.Name.ToUpperInvariant(), new Color(0.45f, 0.92f, 1.0f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = step.Param switch
                         {
                             101 when battle.SandcraftLoadedElement != Wild3Element.None =>
@@ -6827,14 +6827,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         string vFailPop = vRes.Summary.Contains("No bullets", StringComparison.OrdinalIgnoreCase)
                             ? RetailBattleCombatMessage(24, "No bullets!")
                             : RetailBattleCombatMessage(16, "Insufficient FP!");
-                        ShowProjectedPopup(vFailPop, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                        ShowProjectedPopup(vFailPop, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = vRes.Summary;
                     }
                     break;
                 }
                 case Wild3BattleCommandKind.Extension:
                 {
-                    Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     IReadOnlyList<Wild3ArcanaSpell> extSpells = GetMemberArcana(step.ActorIndex);
                     if (extSpells.Count > 0 && step.Param >= 0 && step.Param < extSpells.Count)
                     {
@@ -6885,14 +6885,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.Focus:
                     battle.PartyFocus(step.ActorIndex);
-                    ShowProjectedPopup("FOCUS +35 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    ShowProjectedPopup("FOCUS +35 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                     PlayBattleSfx(0);
                     _logLabel.Text = $"{actor.Name} focuses (+35 FP)!";
                     break;
                 case Wild3BattleCommandKind.Wait:
                     ShowActionName("Wait");
                     battle.PartyWait(step.ActorIndex);
-                    ShowProjectedPopup("WAIT +20 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    ShowProjectedPopup("WAIT +20 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                     PlayBattleSfx(0);
                     _logLabel.Text = $"{actor.Name} waits to charge Force Points (+20 FP)!";
                     break;
@@ -6928,7 +6928,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Wild3Element ringElem = mysticItem >= 0 ? Wild3World.ResolveElementalRingElement(mysticItem) : Wild3Element.None;
                     Wild3Status wardGearMask = mysticItem >= 0 ? Wild3World.ResolveMysticWardGearCureMask(mysticItem) : Wild3Status.None;
                     int amt = mysticItem >= 0 ? battle.PartyMystic(step.ActorIndex, mysticItem) : 0;
-                    Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     string itemLabel = _content.Catalog is { ItemNames: { } iNames } && mysticItem >= 0 && mysticItem < iNames.Count && iNames[mysticItem].Length > 0
                         ? iNames[mysticItem] : $"Item #{mysticItem}";
                     if (gemElem != Wild3Element.None || keyAtkElem != Wild3Element.None)
@@ -7038,14 +7038,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.Reload:
                     battle.PartyReload(step.ActorIndex);
-                    ShowProjectedPopup("RELOAD!", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)]);
+                    ShowProjectedPopup("RELOAD!", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                     PlayBattleSfx(0);
                     _logLabel.Text = $"{actor.Name} reloads ARM ({actor.Bullets}/{actor.MaxBullets})!";
                     break;
                 case Wild3BattleCommandKind.Guard:
                 {
                     battle.PartyGuard(step.ActorIndex);
-                    Vector3 gPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    Vector3 gPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     ShowProjectedPopup(battle.IsSandcraftBattle || battle.IsLombardiaBattle ? "GUARD +20 FP" : "DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f), gPos);
                     TriggerGuardShieldFx(gPos);
                     PlayBattleSfx(0);
@@ -7054,7 +7054,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.Item:
                 {
-                    Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
+                    Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     Wild3Element gemElem = Wild3Battle.ResolveElementalGemElement(step.Param);
                     if (gemElem != Wild3Element.None)
                     {
@@ -7082,7 +7082,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         int lTarget = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex;
                         bool ok = battle.PartyUseTinyFlower(step.ActorIndex, lTarget);
                         Wild3PartyMember lMember = _content.World.Party[lTarget];
-                        Vector3 lPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(lMember.Name), 0, 3)];
+                        Vector3 lPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(lMember), 0, 3)];
                         ShowProjectedPopup(ok ? $"LUCK: {lMember.Luck.ToString().ToUpperInvariant()}!" : "NO EFFECT!", new Color(1f, 0.92f, 0.45f), lPos);
                         if (ok) TriggerGlowLightFx(lPos, new Color(1f, 0.92f, 0.45f, 0.92f));
                         PlayBattleSfx(ok ? 1 : 0);
@@ -7093,7 +7093,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         int cTarget = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex;
                         bool ok = battle.PartyUseCarrot(step.ActorIndex, step.Param, cTarget);
                         Wild3PartyMember cMember = _content.World.Party[cTarget];
-                        Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cMember.Name), 0, 3)];
+                        Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cMember), 0, 3)];
                         string pop = ok ? (step.Param == Wild3ItemIds.FullCarrot ? "+100 FP!" : "+25 FP!") : "NO EFFECT!";
                         ShowProjectedPopup(pop, new Color(1f, 0.85f, 0.35f), cPos);
                         PlayBattleSfx(ok ? 1 : 0);
@@ -7123,7 +7123,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                                 { stTarget = pi; break; }
                         }
                         bool cured = battle.PartyCureStatusItem(step.Param, stTarget);
-                        Vector3 stPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[stTarget].Name), 0, 3)];
+                        Vector3 stPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[stTarget]), 0, 3)];
                         ShowProjectedPopup(cured ? "CONDITION GREEN!" : "NO EFFECT!", new Color(0.45f, 0.95f, 0.92f), stPos);
                         PlayBattleSfx(cured ? 1 : 0);
                         _logLabel.Text = cured ? $"{actor.Name} cured {_content.World.Party[stTarget].Name}!" : $"{actor.Name}'s remedy had no effect.";
@@ -7150,7 +7150,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             }
                         }
                         int amt = battle.PartyUseItem(step.Param, healTarget, step.ActorIndex);
-                        ShowProjectedPopup(amt > 0 ? $"+{amt}" : "NO EFFECT", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[healTarget].Name), 0, 3)]);
+                        ShowProjectedPopup(amt > 0 ? $"+{amt}" : "NO EFFECT", new Color(0.35f, 0.96f, 0.55f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[healTarget]), 0, 3)]);
                         PlayBattleSfx(amt > 0 ? 1 : 0);
                         _logLabel.Text = amt > 0 ? $"{actor.Name} healed {_content.World.Party[healTarget].Name} for +{amt} HP!" : $"{actor.Name}'s item had no effect.";
                     }
@@ -7158,7 +7158,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.Escape:
                 {
-                    Vector3 escapePosition = _partyDrifters3D[DrifterMeshIndex(actor.Name)].Position;
+                    Vector3 escapePosition = _partyDrifters3D[DrifterMeshIndex(actor)].Position;
                     TriggerGunsmokeFx(escapePosition + new Vector3(0f, 2.5f, 0f));
                     if (battle.PartyEscape(step.ActorIndex))
                     {
@@ -7187,7 +7187,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 ShowActionName($"COUNTER: {cName}");
                 int cTarget = battle.LastEnemyCounterTargetIndex;
                 Vector3 cPos = cTarget >= 0 && cTarget < _content.World.Party.Count
-                    ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[cTarget].Name), 0, 3)]
+                    ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[cTarget]), 0, 3)]
                     : _cfPartyPos[0];
                 if (battle.LastEnemyCounterDamage > 0)
                 {
@@ -7201,7 +7201,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             Wild3Enemy en = battle.Enemies[step.ActorIndex];
             Wild3PartyMember victim = _content.World.Party[step.TargetIndex];
-            int vMeshIdx = DrifterMeshIndex(victim.Name);
+            int vMeshIdx = DrifterMeshIndex(victim);
             Vector3 vPos = vMeshIdx >= 0 && vMeshIdx < 4 ? _cfPartyPos[vMeshIdx] : new Vector3(0f, 0f, 8f);
             Vector3 ePos = step.ActorIndex < _cfEnemyPos.Count ? _cfEnemyPos[step.ActorIndex] : new Vector3(0f, 0f, EnemyLine);
             int prevVictimHp = victim.Hp;
@@ -7738,7 +7738,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         else if (_uiMode == BattleUiMode.GatlingTargetSelect)
         {
             Wild3Enemy tgt = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
-            int dIdx = DrifterMeshIndex(actor.Name);
+            int dIdx = DrifterMeshIndex(actor);
             int fpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, actor.WeightLevel);
             string[] lines =
             [
@@ -8494,7 +8494,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _fpBarTag.Text = $"FP L{active.Fp / 25}";
             Color fpCol = active.Fp >= 100 ? new Color(1.0f, 0.55f, 0.15f) : (active.Fp >= 25 ? new Color(0.95f, 0.78f, 0.22f) : new Color(0.30f, 0.78f, 0.95f));
             SetBarFillColor(_fpBar, fpCol);
-            int activeDrifterIdx = DrifterMeshIndex(active.Name);
+            int activeDrifterIdx = DrifterMeshIndex(active);
             if (_lastPortraitMember != activeDrifterIdx)
             {
                 _lastPortraitMember = activeDrifterIdx;
@@ -8563,7 +8563,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         for (int i = 0; i < pCount; i++)
         {
             Wild3PartyMember pm = battle.World.Party[i];
-            int meshIdx = DrifterMeshIndex(pm.Name);
+            int meshIdx = DrifterMeshIndex(pm);
             if (meshIdx < 0 || meshIdx >= _partyDrifters3D.Count) continue;
             bool ko = pm.Hp <= 0;
             Node3D d = _partyDrifters3D[meshIdx];
@@ -8828,7 +8828,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         bool skipActionClip = text is "MISS!" or "ASLEEP!" or "PARALYZED!" or "CONFUSED!" or "GIMEL COIN RETRY!";
         if (!skipActionClip && _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
         {
-            int actIdx = DrifterMeshIndex(_content.World.Party[_activeMember].Name);
+            int actIdx = DrifterMeshIndex(_content.World.Party[_activeMember]);
             _drifterClip[actIdx] = clipOverride ?? _selectedCommand switch
             {
                 0 => Wild3DrifterBattleClip.Shoot,
@@ -9240,7 +9240,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int firstLivingMesh = -1;
         for (int i = 0; i < pCount; i++)
         {
-            int meshIdx = DrifterMeshIndex(_content.World.Party[i].Name);
+            int meshIdx = DrifterMeshIndex(_content.World.Party[i]);
             if (meshIdx < 0 || meshIdx >= _partyDrifters3D.Count) continue;
             Vector3 basePlace = PartyStartPlace(i, pCount);
             var dMi = _partyDrifters3D[meshIdx].GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh");
@@ -9505,11 +9505,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int a = 0; a < pCountSep; a++)
             {
                 if (_content.World.Party[a].Hp <= 0) continue;
-                int ma = DrifterMeshIndex(_content.World.Party[a].Name);
+                int ma = DrifterMeshIndex(_content.World.Party[a]);
                 for (int b = a + 1; b < pCountSep; b++)
                 {
                     if (_content.World.Party[b].Hp <= 0) continue;
-                    int mb = DrifterMeshIndex(_content.World.Party[b].Name);
+                    int mb = DrifterMeshIndex(_content.World.Party[b]);
                     Vector3 diff = _cfPartyPos[ma] - _cfPartyPos[mb];
                     diff.Y = 0f;
                     float d = diff.Length();
@@ -9715,7 +9715,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _battleFacialTickAccum -= steps / 60f;
             for (int pi = 0; pi < _content.World.Party.Count && pi < 4; pi++)
             {
-                int mIdx = Math.Clamp(DrifterMeshIndex(_content.World.Party[pi].Name), 0, 3);
+                int mIdx = Math.Clamp(DrifterMeshIndex(_content.World.Party[pi]), 0, 3);
                 if (_battleFacialBlits[mIdx] is not { } bfb || !GodotObject.IsInstanceValid(bfb.Mesh)) continue;
                 int bodySurface = ActiveBattleMountName == "BattleHorse3D" ? 1 : 0;
                 if (bfb.Mesh.Mesh is { } curM && bodySurface < curM.GetSurfaceCount() && bfb.AppliedSurface != bodySurface)
@@ -9780,7 +9780,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             // crossing her at 72); measured from the picture, not yet read from the executable
             if (_actionCamTimer <= 0f && CommandChoiceShown && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
-                Vector3 chooser = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[_activeMember].Name), 0, 3)];
+                Vector3 chooser = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[_activeMember]), 0, 3)];
                 Vector3 field = Vector3.Zero;
                 int living = 0;
                 for (int ei = 0; ei < _cfEnemyPos.Count && ei < (Battle?.Enemies.Count ?? 0); ei++)
@@ -10030,6 +10030,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>True when the most recent <c>BTL/BTLOVR.BIN</c> cue triggered the <c>BTL/BTLANM.BIN</c> sprite-bank burst.</summary>
     public bool LastBattleOverlaySpriteCueApplied { get; private set; }
+
+    private static int DrifterMeshIndex(Wild3PartyMember member) => Wild3World.ResolveDrifterSlot(member);
 
     private static int DrifterMeshIndex(string name) => name switch
     {

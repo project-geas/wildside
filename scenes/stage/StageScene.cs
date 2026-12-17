@@ -409,17 +409,21 @@ public partial class StageScene : Node3D
         if (_content.World.GetItemCount(Wild3ItemIds.Duplicator) <= 0)
         {
             _campStatus = "No Duplicator in inventory.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
         }
         if (FindKeyItemTargetPoint() is null)
         {
             _campStatus = "No sealed lock or chest in front of you.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
         }
         if (CampMenuOpen) ToggleCampMenu();
-        return UseFieldKeyItem(Wild3ItemIds.Duplicator);
+        bool ok = UseFieldKeyItem(Wild3ItemIds.Duplicator);
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+        return ok;
     }
     private float _dialogueRevealChars;
     private string[] _dialoguePages = [];
@@ -679,7 +683,8 @@ public partial class StageScene : Node3D
         _ecnGauge.DrawRect(new Rect2(25f, 91f, 91f, 27f), blue);
         Vector2[] track = EcnBand(trackInner, trackOuter, trackFrom, trackTo);
         _ecnGauge.DrawColoredPolygon(track, Colors.Black);
-        float fill = Math.Clamp(_content.World.EncounterGauge, 0, 10) / 10f;
+        int ecnLimit = Math.Max(10, _content.World.EncounterGaugeLimit);
+        float fill = Math.Clamp(_content.World.EncounterGauge, 0, ecnLimit) / (float)ecnLimit;
         if (fill > 0f)
         {
             Vector2[] filled = EcnBand(trackInner, trackOuter, trackFrom, trackFrom + (trackTo - trackFrom) * fill);
@@ -751,15 +756,16 @@ public partial class StageScene : Node3D
         _fieldCounters!.Visible = true;
         if (_toolIcon is not null)
         {
-            // retail's drawer (0x262780) takes the lead's active slot and draws nothing for an empty one
-            int lead = _content.World.ActiveLeaderIndex;
+            // retail's drawer (0x262780) takes the lead Drifter's active slot and draws nothing for an empty one
+            int lead = ActiveDrifterIndex();
             int tool = _content.World.ToolInSlot(lead, _content.World.GetActiveToolSlot(lead));
             _toolIcon.Texture = tool >= 0 ? _content.LoadCommandIcon(tool) : null;
         }
         int gella = Math.Max(0, _content.World.Gella);
         long seconds = (long)_content.World.PlayTimeSeconds;
         string time = $"{Math.Min(999, seconds / 3600):000}:{seconds / 60 % 60:00}:{seconds % 60:00}";
-        int ecn = Math.Clamp(_content.World.EncounterGauge, 0, 10), level = Math.Clamp(_content.World.MigrantLevel, 0, 99);
+        int ecnLimit = Math.Max(10, _content.World.EncounterGaugeLimit);
+        int ecn = Math.Clamp(_content.World.EncounterGauge, 0, ecnLimit), level = Math.Clamp(_content.World.MigrantLevel, 0, 99);
         bool showAbyssFloor = string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase);
         int floorNum = showAbyssFloor ? Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100) : StageFloorNumber;
         if (_floorCounterLabel is not null)
@@ -768,7 +774,7 @@ public partial class StageScene : Node3D
             if (_floorCounterLabel.Visible)
                 _floorCounterLabel.Text = $"FLOOR:{floorNum:D3}";
         }
-        string key = $"{gella}|{time}|{ecn}|{level}|{showAbyssFloor}|{floorNum}";
+        string key = $"{gella}|{time}|{ecn}|{ecnLimit}|{level}|{showAbyssFloor}|{floorNum}";
         if (key == _countersShown) return;
         _countersShown = key;
         EnsureEcnGauge();
@@ -776,11 +782,12 @@ public partial class StageScene : Node3D
         // the level sits in a two-cell field centred on the disc, drawn at the sheet's own 18 by 24
         string lv = level.ToString(CultureInfo.InvariantCulture);
         SetCounterDigits(_ecnLevelDigits, lv, 43.5f + 18f * (2 - lv.Length), 50.5f, 18f, 24f, 18f);
-        // the count: 13 by 17 digits from 66.7, the slash after the first number, then the 10
+        // the count: 13 by 17 digits from 66.7, the slash after the first number, then the ECN limit (10..50 with Booster Kits)
         string count = ecn.ToString(CultureInfo.InvariantCulture);
+        string limitText = ecnLimit.ToString(CultureInfo.InvariantCulture);
         float countEnd = 66.7f + 13f * count.Length;
-        SetCounterDigits(_ecnCountDigits, count + "10", 0f, 96.5f);
-        for (int i = 0; i < _ecnCountDigits.Count && i < count.Length + 2; i++)
+        SetCounterDigits(_ecnCountDigits, count + limitText, 0f, 96.5f);
+        for (int i = 0; i < _ecnCountDigits.Count && i < count.Length + limitText.Length; i++)
             _ecnCountDigits[i].Position = new Vector2(i < count.Length ? 66.7f + 13f * i : countEnd + 9.3f + 13f * (i - count.Length), 96.5f);
         _ecnSlash!.Position = new Vector2(countEnd + 0f, 97f);
         string amount = gella.ToString(CultureInfo.InvariantCulture);
@@ -3288,15 +3295,9 @@ public partial class StageScene : Node3D
 
     private int ActiveDrifterIndex()
     {
-        if (_content.World.Party.Count == 0) return 0;
+        if (_content.World.Party.Count == 0) return Math.Clamp(_content.World.ActiveLeaderDrifterId, 0, 3);
         int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
-        return _content.World.Party[li].Name switch
-        {
-            "Jet" => 1,
-            "Clive" => 2,
-            "Gallows" => 3,
-            _ => 0,
-        };
+        return Wild3World.ResolveDrifterSlot(_content.World.Party[li], li);
     }
 
     private void SyncFieldAvatarAppearance()
@@ -3504,8 +3505,10 @@ public partial class StageScene : Node3D
     {
         Wild3Tool next = _content.World.CycleActiveTool(delta);
         int idx = _content.World.ActiveLeaderIndex;
+        int drifterIdx = ActiveDrifterIndex();
         string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
-        _toolFeedback = $"{leader} equipped {next} [{_content.World.GetActiveToolSlot(idx) + 1}/3]";
+        string toolName = Wild3World.ResolveRetailToolName(next, _content.Executable);
+        _toolFeedback = $"{leader} equipped {toolName} [{_content.World.GetActiveToolSlot(drifterIdx) + 1}/3]";
         _toolFeedbackTimer = 2.0f;
         PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshEcnHud();
@@ -5147,11 +5150,12 @@ public partial class StageScene : Node3D
                 return true;
             }
         }
-        if (!ok && itemId is Wild3ItemIds.BlackPass or Wild3ItemIds.GoldLicense or Wild3ItemIds.LastLetter or Wild3ItemIds.OldTerminal or (>= Wild3ItemIds.Adventure1 and <= Wild3ItemIds.Adventure11))
+        if (!ok && Wild3World.IsInspectableFieldKeyItem(itemId))
         {
             string iName = _content.Catalog is { ItemNames: { } names } && itemId < names.Count && names[itemId].Length > 0 ? names[itemId] : $"Item #{itemId}";
             string iDesc = _content.Catalog?.FormatItemDescription(itemId) ?? "";
-            _campStatus = iDesc.Length > 0 ? $"{iName}: {iDesc}" : iName;
+            string suffix = itemId == Wild3ItemIds.CorpseRing ? " [ACTIVE: Max HP clamped to 1 in battle]" : "";
+            _campStatus = iDesc.Length > 0 ? $"{iName}: {iDesc}{suffix}" : $"{iName}{suffix}";
             PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return true;
@@ -6477,7 +6481,7 @@ public partial class StageScene : Node3D
         var lines = new List<string>
         {
             $"{tabBar}   [L/R]",
-            $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}{(StageFloorNumber > 0 ? $" [FLOOR:{StageFloorNumber:D3}]" : "")}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.MigrantLevel}  ECN:{_content.World.EncounterGauge}/10  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
+            $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}{(StageFloorNumber > 0 ? $" [FLOOR:{StageFloorNumber:D3}]" : "")}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.MigrantLevel}  ECN:{_content.World.EncounterGauge}/{_content.World.EncounterGaugeLimit}  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
             "------------------------------------------------------------------------",
         };
         if (_campPage == 0 && _campItemMenuOpen) // INTERACTIVE CAMP ITEM INVENTORY (0x002E3390 / 0x002DFB88)

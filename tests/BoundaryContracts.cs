@@ -6766,6 +6766,48 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"F#93 Zaverga Zein defeat must guarantee #153 Bone spoil: outcome={bMy.Outcome} bones={wMy.GetItemCount(Wild3ItemIds.Bone)}.");
             }
 
+            // Retail out-of-battle Medium-Gear GreenThumb healing, Nectar/Ambrosia KoCount cleanup, RightHalf+LeftHalf->TapedPhoto, and custom-name ResolveDrifterSlot.
+            {
+                var wFld = new Wild3World(64);
+                wFld.Party.Add(new Wild3PartyMember("Ace", 20, 1000, 60, 20, 40, 6) { Drifter = 1, Hp = 100, KoCount = 2 });
+                wFld.Party.Add(new Wild3PartyMember("Doc", 20, 1000, 60, 20, 40, 6) { Drifter = 2, Hp = 1000, KoCount = 1 });
+                if (Wild3World.ResolveDrifterSlot(wFld.Party[0]) != 1 || Wild3World.ResolveDrifterSlot(wFld.Party[1]) != 2)
+                    throw new InvalidOperationException("ResolveDrifterSlot must honor Drifter ID over custom Enter Name renames.");
+
+                // Attach retail GreenThumb Gear to Medium 0 and verify HealMemberWithItem applies effective rank (450 HP at Rank 1).
+                wFld.EquipMediumSlot(0, 0, 0);
+                int gtPsId = Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.GreenThumb);
+                wFld.SetItemCount(75, 1);
+                wFld.AttachGearToMedium(0, 75, gtPsId);
+                wFld.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                int gtHeal = wFld.HealMemberWithItem(Wild3ItemIds.HealBerry, 0);
+                if (gtHeal <= 300)
+                    throw new InvalidOperationException($"HealMemberWithItem must honor Medium-Gear effective GreenThumb rank (>300 HP): got {gtHeal}.");
+
+                // Out-of-battle Nectar & Ambrosia clear KoCount = 0 even at full HP.
+                wFld.SetItemCount(Wild3ItemIds.Nectar, 2);
+                if (!wFld.UseItemOutOfBattle(Wild3ItemIds.Nectar, 1, out _) || wFld.Party[1].KoCount != 0)
+                    throw new InvalidOperationException("Out-of-battle Nectar must trigger on KoCount > 0 at full HP and clear KoCount.");
+                wFld.Party[1].KoCount = 3;
+                var (bestUsed, _) = wFld.HealBestOutOfBattle(1);
+                if (bestUsed != Wild3ItemIds.Nectar || wFld.Party[1].KoCount != 0)
+                    throw new InvalidOperationException($"HealBestOutOfBattle must use Nectar to clear KoCount: used={bestUsed} ko={wFld.Party[1].KoCount}.");
+                wFld.Party[0].Hp = 1000;
+                wFld.Party[0].Vit = 100;
+                wFld.Party[0].KoCount = 2;
+                wFld.SetItemCount(Wild3ItemIds.Ambrosia, 1);
+                if (!wFld.UseItemOutOfBattle(Wild3ItemIds.Ambrosia, 0, out _) || wFld.Party[0].KoCount != 0)
+                    throw new InvalidOperationException("Out-of-battle Ambrosia must trigger on KoCount > 0 and clear KoCount.");
+
+                // Right Half (#132) + Left Half (#175) -> Taped Photo (#133).
+                wFld.SetItemCount(Wild3ItemIds.RightHalf, 1);
+                wFld.SetItemCount(Wild3ItemIds.LeftHalf, 1);
+                if (!wFld.UseItemOutOfBattle(Wild3ItemIds.RightHalf, 0, out string photoMsg)
+                    || wFld.GetItemCount(Wild3ItemIds.RightHalf) != 0 || wFld.GetItemCount(Wild3ItemIds.LeftHalf) != 0
+                    || wFld.GetItemCount(Wild3ItemIds.TapedPhoto) != 1 || !photoMsg.Contains("Taped Photo", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"RightHalf+LeftHalf must combine into TapedPhoto: msg={photoMsg}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
