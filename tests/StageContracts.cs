@@ -3296,6 +3296,31 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("Retail BattleCommandNotices[2/7] or BattleCombatMessages[61] mismatch.");
             }
 
+            // Verify 100% of retail SCUS_972.03 0x002E7A88 Mystic-usable (Flags1 & 0x08: 50 items) and reusable (22 items) parity.
+            {
+                int retailMysticCount = 0, retailReusableCount = 0;
+                for (int iid = 0; iid < executable.ItemRecords.Count; iid++)
+                {
+                    Wild3ItemRecord rec = executable.ItemRecords[iid];
+                    if (rec.IsMysticUsable)
+                    {
+                        retailMysticCount++;
+                        if (!Wild3Battle.IsMysticItem(iid))
+                            throw new InvalidOperationException($"Retail Mystic-usable item #{iid} missing from Wild3Battle.IsMysticItem.");
+                        if (rec.BattleActionId < 150 || rec.BattleActionId > 199)
+                            throw new InvalidOperationException($"Retail Mystic item #{iid} unexpected BattleActionId={rec.BattleActionId}.");
+                    }
+                    if (rec.IsMysticReusable)
+                    {
+                        retailReusableCount++;
+                        if (!Wild3Battle.IsMysticReusableItem(iid))
+                            throw new InvalidOperationException($"Retail reusable Mystic item #{iid} missing from Wild3Battle.IsMysticReusableItem.");
+                    }
+                }
+                if (retailMysticCount != 50 || retailReusableCount != 22)
+                    throw new InvalidOperationException($"Retail SCUS_972.03 Mystic item counts mismatch: mystic={retailMysticCount} reusable={retailReusableCount}.");
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

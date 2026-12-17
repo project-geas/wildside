@@ -6693,6 +6693,79 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Swapping Medium with Moonstone + Sheriff Star to Jet must transfer live Poison immunity.");
             }
 
+            // Retail 22 non-consumed Mystic Ward Gears (#37..#45), Elemental Rings (#48..#55), Key Items (#128/#130/#131/#140/#153), F#93 Bone spoil, and Ambrosia/Nectar KoCount parity.
+            {
+                var wMy = new Wild3World(64);
+                wMy.Party.Add(new Wild3PartyMember("Virginia", 30, 1200, 60, 20, 80, 6) { Hp = 400, Fp = 100, Status = Wild3Status.Poison, KoCount = 2 });
+                wMy.Party.Add(new Wild3PartyMember("Jet", 30, 1200, 60, 20, 40, 6) { Hp = 500, Fp = 50, Status = Wild3Status.Poison | Wild3Status.Bronze, KoCount = 1 });
+                wMy.EquipMediumSlot(0, 0, 2); // Fiery Rage for Ark Scepter Randomizer pool
+                wMy.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                wMy.SetItemCount(Wild3ItemIds.HolyAnkh, 1);
+                wMy.SetItemCount(Wild3ItemIds.FireRing, 1);
+                wMy.SetItemCount(Wild3ItemIds.Teardrop, 1);
+                wMy.SetItemCount(Wild3ItemIds.KizimFire, 1);
+                wMy.SetItemCount(Wild3ItemIds.AndroSeal, 1);
+                wMy.SetItemCount(Wild3ItemIds.ArkScepter, 1);
+                wMy.SetItemCount(Wild3ItemIds.Bone, 1);
+                wMy.SetItemCount(Wild3ItemIds.Ambrosia, 1);
+                wMy.SetItemCount(Wild3ItemIds.Nectar, 1);
+                var bMy = new Wild3Battle(Wild3Battle.ZavergaZeinFormationId, wMy, [new Wild3Enemy("Zaverga Zein", 5000, 80, 10, 80, 10, monsterId: 300)], randomSeed: 42);
+
+                // Reusable Ward Gears cure party ailments without consumption.
+                wMy.Party[0].Fp = 100;
+                if (bMy.PartyMystic(0, Wild3ItemIds.Moonstone) != 2 || wMy.GetItemCount(Wild3ItemIds.Moonstone) != 1
+                    || wMy.Party[0].Status.HasFlag(Wild3Status.Poison) || wMy.Party[1].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Mystic #37 Moonstone must cure party Poison without consuming the Gear.");
+                if (bMy.PartyMystic(0, Wild3ItemIds.HolyAnkh) != 1 || wMy.GetItemCount(Wild3ItemIds.HolyAnkh) != 1
+                    || wMy.Party[1].Status.HasFlag(Wild3Status.Bronze))
+                    throw new InvalidOperationException("Mystic #45 Holy Ankh must cure party Bronze without consuming the Gear.");
+
+                // Reusable Elemental Rings attach element to all living allies' ARMs (SCUS_972.03 0x0020EC34).
+                wMy.Party[0].Fp = 100;
+                if (bMy.PartyMystic(0, Wild3ItemIds.FireRing) != 2 || wMy.GetItemCount(Wild3ItemIds.FireRing) != 1
+                    || bMy.GetAttachedElement(0) != Wild3Element.Fire || bMy.GetAttachedElement(1) != Wild3Element.Fire)
+                    throw new InvalidOperationException("Mystic #51 Fire Ring must attach Fire to all living allies' ARMs without consuming the Ring.");
+
+                // Reusable #140 Teardrop heals all living allies to full HP without consumption.
+                wMy.Party[0].Fp = 100;
+                int tearHeal = bMy.PartyMystic(0, Wild3ItemIds.Teardrop);
+                if (tearHeal != 1500 || wMy.Party[0].Hp != 1200 || wMy.Party[1].Hp != 1200 || wMy.GetItemCount(Wild3ItemIds.Teardrop) != 1)
+                    throw new InvalidOperationException($"Mystic #140 Teardrop must fully heal living party without consumption: healed={tearHeal}.");
+
+                // Reusable #131 Kizim Fire, #130 Andro Seal, #128 Ark Scepter, #153 Bone.
+                wMy.Party[0].Fp = 100;
+                int kfDmg = bMy.PartyMystic(0, Wild3ItemIds.KizimFire);
+                wMy.Party[0].Fp = 100;
+                int asDmg = bMy.PartyMystic(0, Wild3ItemIds.AndroSeal);
+                wMy.Party[0].Fp = 100;
+                int arkRes = bMy.PartyMystic(0, Wild3ItemIds.ArkScepter);
+                wMy.Party[0].Fp = 100;
+                int boneRes = bMy.PartyMystic(0, Wild3ItemIds.Bone);
+                if (kfDmg <= 0 || asDmg <= 0 || arkRes <= 0 || boneRes != 2
+                    || wMy.GetItemCount(Wild3ItemIds.KizimFire) != 1 || wMy.GetItemCount(Wild3ItemIds.AndroSeal) != 1
+                    || wMy.GetItemCount(Wild3ItemIds.ArkScepter) != 1 || wMy.GetItemCount(Wild3ItemIds.Bone) != 1)
+                    throw new InvalidOperationException($"Reusable Key Item Mystic failure: kf={kfDmg} as={asDmg} ark={arkRes} bone={boneRes}.");
+
+                // PartyUseItem(Ambrosia) & PartyMystic(Nectar) clear KoCount = 0 even at full HP.
+                wMy.Party[0].Fp = 100;
+                if (bMy.PartyMystic(0, Wild3ItemIds.Nectar) <= 0 || wMy.Party[0].KoCount != 0 || wMy.Party[1].KoCount != 0)
+                    throw new InvalidOperationException("Mystic #13 Nectar must trigger on KoCount > 0 and clear KoCount.");
+                wMy.Party[0].KoCount = 3;
+                if (bMy.PartyUseItem(Wild3ItemIds.Ambrosia, 0) <= 0 || wMy.Party[0].KoCount != 0)
+                    throw new InvalidOperationException("PartyUseItem #15 Ambrosia must return >0 and clear KoCount = 0.");
+                wMy.SetItemCount(Wild3ItemIds.Nectar, 1);
+                wMy.Party[0].KoCount = 2;
+                if (bMy.PartyUseItem(Wild3ItemIds.Nectar, 0) <= 0 || wMy.Party[0].KoCount != 0)
+                    throw new InvalidOperationException("PartyUseItem #13 Nectar must return >0 and clear KoCount = 0 at full HP.");
+
+                // F#93 Zaverga Zein guarantees #153 Bone spoil on defeat (SCUS_972.03 0x001FFFB8..0x001FFFD8).
+                bMy.Enemies[0].Hp = 1;
+                int beforeBone = wMy.GetItemCount(Wild3ItemIds.Bone);
+                bMy.PartyAttack(0, 0);
+                if (bMy.Outcome != Wild3BattleOutcome.Victory || wMy.GetItemCount(Wild3ItemIds.Bone) != beforeBone + 1)
+                    throw new InvalidOperationException($"F#93 Zaverga Zein defeat must guarantee #153 Bone spoil: outcome={bMy.Outcome} bones={wMy.GetItemCount(Wild3ItemIds.Bone)}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

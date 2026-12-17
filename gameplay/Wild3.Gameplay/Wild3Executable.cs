@@ -170,6 +170,19 @@ public readonly record struct Wild3ItemRecord(
         0x0A => Wild3ItemCategory.EventItems,
         _ => Wild3ItemCategory.Consumables,
     };
+
+    /// <summary>Retail <c>Flags1 &amp; 0x01</c>: usable on the field or from Camp.</summary>
+    public bool IsFieldUsable => (Flags1 & 0x01) != 0;
+    /// <summary>Retail <c>Flags1 &amp; 0x02</c>: consumed when used in battle.</summary>
+    public bool IsBattleConsumable => (Flags1 & 0x02) != 0;
+    /// <summary>Retail <c>Flags1 &amp; 0x04</c>: Gear attachable to a Guardian Medium.</summary>
+    public bool IsMediumGear => (Flags1 & 0x04) != 0;
+    /// <summary>Retail <c>Flags1 &amp; 0x08</c>: usable via Virginia's <c>Mystic</c> Force Ability (all 50 Mystic items).</summary>
+    public bool IsMysticUsable => (Flags1 & 0x08) != 0;
+    /// <summary>Retail <c>(Flags1 &amp; 0x08) != 0 &amp;&amp; (Flags1 &amp; 0x02) == 0</c>: reusable in battle via Mystic without consumption (22 Gears/Key Items).</summary>
+    public bool IsMysticReusable => (Flags1 & 0x08) != 0 && (Flags1 & 0x02) == 0;
+    /// <summary>Retail <c>0x00468950</c> battle action ID (<c>EffectId + 74</c>), or <c>-1</c> when <c>EffectId == 0xFFFF</c>.</summary>
+    public int BattleActionId => EffectId != 0xFFFF ? EffectId + 74 : -1;
 }
 
 /// <summary>

@@ -55,14 +55,34 @@ public static class Wild3ItemIds
     public const int Adventure1 = 155;
     public const int Adventure11 = 165;
     public const int Moonstone = 37;
+    public const int HazelSprig = 38;
+    public const int BlueBracer = 39;
+    public const int ClearChime = 40;
+    public const int MemoPen = 41;
+    public const int HeartLeaf = 42;
+    public const int AlarmClock = 43;
+    public const int SoulFeather = 44;
+    public const int HolyAnkh = 45;
+    public const int EarthRing = 48;
+    public const int WaterRing = 49;
+    public const int IceRing = 50;
+    public const int FireRing = 51;
+    public const int WindRing = 52;
+    public const int ThunderRing = 53;
+    public const int LightRing = 54;
+    public const int DarkRing = 55;
     public const int WeatherVane = 85;
     public const int SheriffStar = 91;
     public const int MigrantSeal = 95;
     /// <summary>The item after the Migrant Seal, each held widening the encounter gauge by 10 (0x18CE70).</summary>
     public const int EncounterGaugeWidener = 96;
     public const int WarpStar = 106;
+    public const int AndroSeal = 130;
+    public const int KizimFire = 131;
     public const int DragonIdol = 134;
     public const int DragonFossil = 139;
+    public const int Teardrop = 140;
+    public const int Bone = 153;
     public const int ExFileKey = 97;
     public const int GoddessIdol = 136;
     /// <summary>Retail item #146 (<c>SCUS_972.03 0x0018DED4</c>, <c>0x002DF038</c>): forces Drifter Max HP to 1 while held.</summary>
@@ -4562,6 +4582,41 @@ public sealed class Wild3World(int valueCount)
         Wild3ItemIds.HolyRoot => ~Wild3Status.Fallen,
         Wild3ItemIds.Ambrosia => ~Wild3Status.None,
         _ => Wild3Status.None,
+    };
+
+    /// <summary>
+    /// Retail reusable Status Ward Gear cure mask (<c>SCUS_972.03 0x002E7A88[37..45]</c>, Actions <c>#182, #184..#191</c>):
+    /// used by Virginia's <c>Mystic</c> without consuming the Gear.
+    /// </summary>
+    public static Wild3Status ResolveMysticWardGearCureMask(int itemId) => itemId switch
+    {
+        Wild3ItemIds.Moonstone => Wild3Status.Poison,
+        Wild3ItemIds.HazelSprig => Wild3Status.Disease,
+        Wild3ItemIds.BlueBracer => Wild3Status.Paralysis,
+        Wild3ItemIds.ClearChime => Wild3Status.Confusion,
+        Wild3ItemIds.MemoPen => Wild3Status.Amnesia,
+        Wild3ItemIds.HeartLeaf => Wild3Status.Misery,
+        Wild3ItemIds.AlarmClock => Wild3Status.Sleep,
+        Wild3ItemIds.SoulFeather => Wild3Status.Glass,
+        Wild3ItemIds.HolyAnkh => Wild3Status.Bronze,
+        _ => Wild3Status.None,
+    };
+
+    /// <summary>
+    /// Retail reusable Elemental Ring ARM attachment (<c>SCUS_972.03 0x0020EC34..0x0020EDA8</c>, Actions <c>#192..#199</c>):
+    /// used by Virginia's <c>Mystic</c> to attach the element to all allies' ARMs without consuming the Ring.
+    /// </summary>
+    public static Wild3Element ResolveElementalRingElement(int itemId) => itemId switch
+    {
+        Wild3ItemIds.EarthRing => Wild3Element.Earth,
+        Wild3ItemIds.WaterRing => Wild3Element.Water,
+        Wild3ItemIds.IceRing => Wild3Element.Ice,
+        Wild3ItemIds.FireRing => Wild3Element.Fire,
+        Wild3ItemIds.WindRing => Wild3Element.Wind,
+        Wild3ItemIds.ThunderRing => Wild3Element.Thunder,
+        Wild3ItemIds.LightRing => Wild3Element.Light,
+        Wild3ItemIds.DarkRing => Wild3Element.Dark,
+        _ => Wild3Element.None,
     };
 
     /// <summary>Uses the best matching retail status-cure item out of battle on <paramref name="memberIndex"/>. Returns the consumed item ID, or -1.</summary>
