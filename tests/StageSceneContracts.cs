@@ -5395,6 +5395,44 @@ public partial class StageSceneContracts : Node
                         rcVeh.World.SetItemCount(Wild3ItemIds.ItemScope, 1);
                         exScene.PingFilgaiaSearch();
                     }
+                    // Booster Kit ECN gauge scaling, solo-prologue/custom-name Field Tool HUD & retail name, Corpse Ring Camp inspection, and custom-name BattleScene DrifterMeshIndex.
+                    {
+                        rcVeh.World.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 2);
+                        rcVeh.World.EncounterGauge = 25;
+                        if (!exScene.CampMenuOpen) exScene.ToggleCampMenu();
+                        if (!exScene.CampMenuText.Contains("ECN:25/30", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"Camp header must show Booster Kit scaled ECN limit (25/30): {exScene.CampMenuText}");
+                        exScene.ToggleCampMenu();
+                        rcVeh.World.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 0);
+                        rcVeh.World.EncounterGauge = 10;
+
+                        string savedJetName = rcVeh.World.Party[1].Name;
+                        rcVeh.World.Party[1].Name = "Ace";
+                        rcVeh.World.ActiveLeaderIndex = 1;
+                        rcVeh.World.SetActiveToolSlot(1, 0);
+                        exScene.CycleFieldTool(1);
+                        if (!exScene.LastToolFeedback.Contains("Radical Sneakers", StringComparison.Ordinal) || !exScene.LastToolFeedback.Contains("[2/3]", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"CycleFieldTool must resolve retail tool name and Drifter slot under custom name (slot 1): {exScene.LastToolFeedback}");
+                        exScene.CycleFieldTool(1);
+                        if (!exScene.LastToolFeedback.Contains("Radar", StringComparison.Ordinal) || !exScene.LastToolFeedback.Contains("[3/3]", StringComparison.Ordinal))
+                            throw new InvalidOperationException($"CycleFieldTool must resolve retail tool name and Drifter slot under custom name (slot 2): {exScene.LastToolFeedback}");
+                        rcVeh.World.Party[1].Name = savedJetName;
+                        rcVeh.World.ActiveLeaderIndex = 0;
+
+                        rcVeh.World.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                        if (!exScene.CampMenuOpen) exScene.ToggleCampMenu();
+                        if (!exScene.CampItemMenuOpen) exScene.OpenCampItemInventory();
+                        var heldList = rcVeh.World.GetSortedHeldItemIds(rcVeh.Catalog?.ItemNames.Count ?? 256, rcVeh.Executable?.ItemRecords);
+                        int crIdx = heldList.IndexOf(Wild3ItemIds.CorpseRing);
+                        if (crIdx >= 0)
+                        {
+                            for (int step = 0; step < crIdx; step++) exScene.MoveCampItemCursor(1);
+                            if (!exScene.UseSelectedCampItem() || !exScene.CampMenuText.Contains("Max HP clamped to 1", StringComparison.Ordinal))
+                                throw new InvalidOperationException($"Camp inspection of #146 Corpse Ring must show live curse readout: {exScene.CampMenuText}");
+                        }
+                        exScene.ToggleCampMenu();
+                        rcVeh.World.SetItemCount(Wild3ItemIds.CorpseRing, 0);
+                    }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

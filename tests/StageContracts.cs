@@ -3317,6 +3317,26 @@ public partial class StageContracts : Node
                             throw new InvalidOperationException($"Retail reusable Mystic item #{iid} missing from Wild3Battle.IsMysticReusableItem.");
                     }
                 }
+                int retailBattleConsumableCount = 0, retailNamedFieldUsableCount = 0;
+                for (int iid = 0; iid < executable.ItemRecords.Count; iid++)
+                {
+                    Wild3ItemRecord rec = executable.ItemRecords[iid];
+                    if (rec.IsBattleConsumable)
+                    {
+                        retailBattleConsumableCount++;
+                        if (!Wild3Battle.IsBattleConsumableItem(iid))
+                            throw new InvalidOperationException($"Retail Battle Consumable item #{iid} missing from Wild3Battle.IsBattleConsumableItem.");
+                    }
+                    string iName = iid < arcCatalog.ItemNames.Count ? arcCatalog.ItemNames[iid] : "";
+                    if (rec.IsFieldUsable && iName.Length > 0)
+                    {
+                        retailNamedFieldUsableCount++;
+                        if (!Wild3World.IsFieldUsableItemSupported(iid))
+                            throw new InvalidOperationException($"Retail Field-Usable item #{iid} ({iName}) missing from Wild3World.IsFieldUsableItemSupported.");
+                    }
+                }
+                if (retailBattleConsumableCount != 28 || retailNamedFieldUsableCount < 50)
+                    throw new InvalidOperationException($"Retail SCUS_972.03 item coverage mismatch: battleConsumables={retailBattleConsumableCount} fieldUsable={retailNamedFieldUsableCount}.");
                 if (retailMysticCount != 50 || retailReusableCount != 22)
                     throw new InvalidOperationException($"Retail SCUS_972.03 Mystic item counts mismatch: mystic={retailMysticCount} reusable={retailReusableCount}.");
             }

@@ -370,34 +370,51 @@ public sealed class Wild3Enemy(
     public bool SpeedHalved { get; set; }
     /// <summary>True while buffed by retail enemy DEF Up (<c>BuffBits &amp; 0x0002</c>, e.g. Zips up / Epidermal Shell).</summary>
     public bool DefenseBoosted { get; set; }
+    /// <summary>True while buffed by retail enemy MAG Up (<c>BuffBits &amp; 0x0004</c>, e.g. Action #467 Great Booster).</summary>
+    public bool MagicBoosted { get; set; }
     /// <summary>True while buffed by retail enemy MGR Up (<c>BuffBits &amp; 0x0008</c>, e.g. Action #758 Protect).</summary>
     public bool MagicDefenseBoosted { get; set; }
     /// <summary>True while buffed by retail enemy EVA Up (<c>BuffBits &amp; 0x0010</c>, e.g. Action #768 Turbulence).</summary>
     public bool EvaBoosted { get; set; }
     /// <summary>True while buffed by retail enemy RFX Up (<c>BuffBits &amp; 0x0020</c>, e.g. Action #769 Quick).</summary>
     public bool SpeedBoosted { get; set; }
+    /// <summary>True while buffed by retail enemy AIM Up (<c>BuffBits &amp; 0x4000</c>, e.g. Action #467 Great Booster).</summary>
+    public bool AimBoosted { get; set; }
     /// <summary>True while protected by retail enemy Reflect (<c>BuffBits &amp; 0x0080</c>, e.g. Action #775 Reflect / #259 Arcana Disposal).</summary>
     public bool Reflecting { get; set; }
     public bool Charged { get; set; }
     public bool Countering { get; set; }
-    /// <summary>True while airborne during <c>F#88 Lombardia</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>
+    /// <summary>True while airborne during <c>F#88 Lombardia</c> or <c>#753 Float</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>
     public bool Airborne { get; set; }
     /// <summary>True while this enemy carries scripted invulnerability (<c>SCUS_972.03 0x0024A5F4</c>/<c>0x0024A790</c> bit <c>0x04</c>: <c>F#86 Chameleon Man</c> stealth, <c>F#1101 Siegfried</c> turns 1..3).</summary>
     public bool ScriptedInvulnerable { get; set; }
     public int EffectiveDefense => DefenseHalved ? Defense / 2 : (DefenseBoosted ? Defense * 3 / 2 : Defense);
+    public int EffectiveMagic => MagicHalved ? Magic / 2 : (MagicBoosted ? Magic * 3 / 2 : Magic);
     public int EffectiveMagicDefense => MagicDefenseHalved ? MagicDefense / 2 : (MagicDefenseBoosted ? MagicDefense * 3 / 2 : MagicDefense);
+    public int EffectiveAim => AimHalved ? Aim / 2 : (AimBoosted ? Aim * 3 / 2 : Aim);
     public int EffectiveEva => Airborne ? 999 : (EvaHalved ? Eva / 2 : (EvaBoosted ? Eva * 2 : Eva));
     public int EffectiveReflex => SpeedHalved ? Reflex / 2 : (SpeedBoosted ? Reflex * 3 / 2 : Reflex);
-    public bool HasAnyActiveBuff => Charged || Countering || DefenseBoosted || MagicDefenseBoosted || EvaBoosted || SpeedBoosted || Reflecting;
+    public bool HasAnyActiveBuff => Charged || Countering || DefenseBoosted || MagicBoosted || MagicDefenseBoosted || EvaBoosted || SpeedBoosted || AimBoosted || Reflecting;
     public void ClearAllBuffs()
     {
         Charged = false;
         Countering = false;
         DefenseBoosted = false;
+        MagicBoosted = false;
         MagicDefenseBoosted = false;
         EvaBoosted = false;
         SpeedBoosted = false;
+        AimBoosted = false;
         Reflecting = false;
+    }
+
+    /// <summary>Mirrors target Drifter combat stats onto this enemy (<c>#580 Install Data</c>, <c>M#135 Doppelganger</c>).</summary>
+    public void MirrorDrifterStats(int attack, int magic, int defense, int magicDefense)
+    {
+        Attack = Math.Max(Attack, attack);
+        Magic = Math.Max(Magic, magic);
+        Defense = Math.Max(Defense, defense);
+        MagicDefense = Math.Max(MagicDefense, magicDefense);
     }
     /// <summary>True while afflicted by <c>Curse</c> Arcana (Action #72, <c>0x2082E4..0x208638</c>), doubling vulnerability percentages (capped at 100%).</summary>
     public bool Cursed { get; set; }
@@ -505,6 +522,8 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _permanence = [];
     private readonly HashSet<int> _replaying = [];
     private readonly Dictionary<int, int> _luckDelta = [];
+    /// <summary>Current in-battle Luck tier modifier (<c>-4..+4</c>) for party slot <paramref name="memberIndex"/>.</summary>
+    public int GetMemberLuckDelta(int memberIndex) => _luckDelta.GetValueOrDefault(memberIndex);
     private readonly (int Hp, int Mp, int Bullets, Wild3Status Status)[] _initialPartyState;
     private readonly (int Hp, int MaxHp, int Attack, int Defense, int Magic, int MagicDefense, int Reflex, Wild3ElementAffinities Affinities)[] _initialEnemyState;
     private readonly Dictionary<int, int> _elementNullBoostTurns = [];
@@ -3071,6 +3090,14 @@ public sealed class Wild3Battle
         || Wild3World.ResolveElementalRingElement(itemId) != Wild3Element.None
         || itemId is Wild3ItemIds.ArkScepter or Wild3ItemIds.AndroSeal or Wild3ItemIds.KizimFire or Wild3ItemIds.Teardrop or Wild3ItemIds.Bone;
 
+    /// <summary>Returns whether <paramref name="itemId"/> is one of the 28 retail battle-consumable items (<c>SCUS_972.03 0x002E7A88</c> <c>Flags1 &amp; 0x02</c>).</summary>
+    public static bool IsBattleConsumableItem(int itemId) =>
+        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
+            or Wild3ItemIds.LuckyCard or Wild3ItemIds.GellaCard or Wild3ItemIds.Ambrosia
+        || ResolveElementalGemElement(itemId) != Wild3Element.None
+        || Wild3World.ResolveStatusCureMask(itemId) != Wild3Status.None
+        || RetailBerryHeal(itemId, 0) > 0;
+
     /// <summary>Returns whether <paramref name="itemId"/> is a retail Mystic-compatible battle item (all 50 <c>Flags1 &amp; 0x08</c> consumables, Ward Gears, Elemental Rings, and reusable Key Items, plus <c>#16 Tiny Flower</c>).</summary>
     public static bool IsMysticItem(int itemId) =>
         itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.TinyFlower or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
@@ -4025,7 +4052,7 @@ public sealed class Wild3Battle
             if (_turbulence.Contains(memberIndex)) totalEva *= 2;
             if (_partyEvaHalved.Contains(memberIndex)) totalEva /= 2;
             bool evaded;
-            int effActorAim = actor.AimHalved ? actor.Aim / 2 : actor.Aim;
+            int effActorAim = actor.EffectiveAim;
             if (IsSandcraftBattle || IsLombardiaBattle)
             {
                 // SCUS_972.03 0x00214DF8..0x00214EC0: Sandcraft/Lombardia hit test rand() % 1000 < 900 + AIM - EVA
@@ -4168,7 +4195,7 @@ public sealed class Wild3Battle
         }
         if (_reflecting.Remove(memberIndex))
         {
-            int bounced = Math.Max(1, Math.Max(actor.Magic, actor.Attack));
+            int bounced = Math.Max(1, Math.Max(actor.EffectiveMagic, actor.Attack));
             if (actor.Enraged) bounced = bounced * 5 / 4;
             if (actor.Charged) { bounced = bounced * 3 / 2; actor.Charged = false; }
             actor.Hp = Math.Max(0, actor.Hp - bounced);
@@ -4177,7 +4204,7 @@ public sealed class Wild3Battle
             _log.Add($"{target.Name} reflected magic back at {actor.Name} for {bounced}!");
             Turn++; EvaluateOutcome(); return 0;
         }
-        int rawMag = actor.MagicHalved ? actor.Magic / 2 : actor.Magic;
+        int rawMag = actor.EffectiveMagic;
         int rawAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
         int power = Math.Max(rawMag, rawAtk);
         int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Mgr + SandcraftMgrBonus(memberIndex) + LombardiaMgrBonus();
@@ -4280,12 +4307,8 @@ public sealed class Wild3Battle
             LastCounterDamage = 0;
             LastReflectedDamage = 0;
             LastEnemyMessageOnly = true;
-            if (LastEnemyActionId == 781 || rec.ShiftsWeaknessOrMode)
-            {
-                Wild3Element nextWeak = (Wild3Element)((((int)actor.WeakElement) % 8) + 1);
-                if (EnemyShiftWeakness(enemyIndex, nextWeak))
-                    Turn--;
-            }
+            if (rec.ShiftsWeaknessOrMode || LastEnemyActionId == 781)
+                ApplyRetailEnemyModeShift(enemyIndex, actor, memberIndex);
             if (!string.IsNullOrEmpty(LastEnemyActionName))
                 _log.Add($"{actor.Name}: {LastEnemyActionName}");
             TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId);
@@ -4410,17 +4433,19 @@ public sealed class Wild3Battle
                 LastEnemyHealedHp = totalHealed;
             }
 
-            // Enemy buffs (BuffBits +0x10: 0x0001 Charge/ATT, 0x0002 DEF, 0x0008 MGR, 0x0010 EVA, 0x0020 RFX, 0x0080 Reflect).
+            // Enemy buffs (BuffBits +0x10: 0x0001 ATT, 0x0002 DEF, 0x0004 MAG, 0x0008 MGR, 0x0010 EVA, 0x0020 RFX, 0x0080 Reflect, 0x4000 AIM).
             if (rec.BuffBits != 0)
             {
                 foreach (Wild3Enemy ally in allyTargets)
                 {
                     if ((rec.BuffBits & 0x0001) != 0) ally.Charged = true;
                     if ((rec.BuffBits & 0x0002) != 0) { ally.DefenseBoosted = true; ally.DefenseHalved = false; }
+                    if ((rec.BuffBits & 0x0004) != 0) { ally.MagicBoosted = true; ally.MagicHalved = false; }
                     if ((rec.BuffBits & 0x0008) != 0) { ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; }
                     if ((rec.BuffBits & 0x0010) != 0) { ally.EvaBoosted = true; ally.EvaHalved = false; }
                     if ((rec.BuffBits & 0x0020) != 0) { ally.SpeedBoosted = true; ally.SpeedHalved = false; }
                     if ((rec.BuffBits & 0x0080) != 0) ally.Reflecting = true;
+                    if ((rec.BuffBits & 0x4000) != 0) { ally.AimBoosted = true; ally.AimHalved = false; }
                 }
                 LastEnemyAppliedBuffBits = rec.BuffBits;
             }
@@ -4476,13 +4501,8 @@ public sealed class Wild3Battle
                 }
             }
 
-            // Enemy elemental weakness shift (Flags1 & 0x40, e.g. Action #781 Switched elemental weakness!).
-            if (LastEnemyActionId == 781 || (rec.ShiftsWeaknessOrMode && rec.BuffBits == 0))
-            {
-                Wild3Element nextWeak = (Wild3Element)((((int)actor.WeakElement) % 8) + 1);
-                if (EnemyShiftWeakness(enemyIndex, nextWeak))
-                    Turn--;
-            }
+            if (rec.ShiftsWeaknessOrMode || LastEnemyActionId == 781)
+                ApplyRetailEnemyModeShift(enemyIndex, actor, memberIndex);
 
             if (!string.IsNullOrEmpty(LastEnemyActionName))
                 _log.Add($"{actor.Name}: {LastEnemyActionName}");
@@ -4727,10 +4747,11 @@ public sealed class Wild3Battle
             {
                 effectivePower = rec.SpecialFormula switch
                 {
-                    7 => 4, // Merciless Queen / Final Disaster
+                    7 => 4, // Merciless Queen (#569) / Final Disaster (#576)
+                    9 => Math.Max(1, LivingEnemyCount) * 3, // Case 9 (0x209C20, #385 Will-o'-the-Wisp): living-ally-scaled magic
                     _ => rec.DrainsHp ? 2 : 0,
                 };
-                if (rec.SpecialFormula == 7 && !actor.Status.HasFlag(Wild3Status.Amnesia))
+                if (rec.SpecialFormula is 7 or 9 && !actor.Status.HasFlag(Wild3Status.Amnesia))
                     isMagic = true;
             }
             if (rec.IsMultiEnemyCombo && effectivePower > 0)
@@ -4911,7 +4932,7 @@ public sealed class Wild3Battle
                 if ((statDebuffs & 0x0008) != 0) _partyFeebleMind.Add(t);
                 if ((statDebuffs & 0x0010) != 0) { _partyEvaHalved.Add(t); _turbulence.Remove(t); }
                 if ((statDebuffs & 0x0020) != 0) { _partySlowed.Add(t); _hasted.Remove(t); }
-                if ((statDebuffs & 0x0040) != 0) _luckDelta[t] = -1;
+                if ((statDebuffs & 0x0040) != 0) _luckDelta[t] = Math.Clamp(_luckDelta.GetValueOrDefault(t) - 1, -4, 4);
             }
             LastEnemyAppliedDebuffBits = statDebuffs;
         }
@@ -4929,10 +4950,47 @@ public sealed class Wild3Battle
         if (rec.EscapesBattle && EnemyFlee(enemyIndex))
             return totalDamage;
 
+        if (actor.Alive && (rec.ShiftsWeaknessOrMode || LastEnemyActionId == 781))
+            ApplyRetailEnemyModeShift(enemyIndex, actor, targets.Count > 0 ? targets[0] : memberIndex);
         TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId);
         Turn = turnBefore + 1;
         EvaluateOutcome();
         return totalDamage;
+    }
+
+    private void ApplyRetailEnemyModeShift(int enemyIndex, Wild3Enemy actor, int targetMemberIndex)
+    {
+        switch (LastEnemyActionId)
+        {
+            case 781: // Switched elemental weakness! (M#106 Black Chameleon)
+            {
+                Wild3Element nextWeak = (Wild3Element)((((int)actor.WeakElement) % 8) + 1);
+                if (EnemyShiftWeakness(enemyIndex, nextWeak))
+                    Turn--;
+                break;
+            }
+            case 225: // Zips up. (M#349 Dario defensive shell)
+                actor.DefenseBoosted = true;
+                actor.DefenseHalved = false;
+                LastEnemyAppliedBuffBits |= 0x0002;
+                break;
+            case 226: // Loses nerve. (M#352 Romero evasion boost, SCUS_972.03 BuffBits=0x0010)
+                actor.EvaBoosted = true;
+                actor.EvaHalved = false;
+                LastEnemyAppliedBuffBits |= 0x0010;
+                break;
+            case 753: // Float (M#135 Doppelganger / M#406 Moss Fungus)
+                actor.Airborne = true;
+                break;
+            case 580: // Install Data (M#135 Doppelganger stat scan)
+                if (targetMemberIndex >= 0 && targetMemberIndex < World.Party.Count)
+                {
+                    Wild3PartyMember scanned = World.Party[targetMemberIndex];
+                    actor.MirrorDrifterStats(scanned.Attack, scanned.SpellPower, scanned.Defense, scanned.SpellDefense);
+                    LastEnemyAppliedBuffBits |= 0x000F;
+                }
+                break;
+        }
     }
 
     private static Wild3Status RetailStatusIdToFlag(int statusId) => statusId switch
@@ -5065,7 +5123,8 @@ public sealed class Wild3Battle
     {
         0 => e.Charged,
         1 => e.DefenseBoosted,
-        2 => e.Charged,
+        2 => e.MagicBoosted || e.Charged,
+        14 => e.AimBoosted,
         3 => e.MagicDefenseBoosted,
         4 => e.EvaBoosted,
         5 => e.SpeedBoosted,

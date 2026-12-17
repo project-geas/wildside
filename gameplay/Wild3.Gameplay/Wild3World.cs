@@ -49,6 +49,17 @@ public static class Wild3ItemIds
     public const int SonarKit = 36;
     public const int ArkScepter = 128;
     public const int BlackPass = 129;
+    public const int RightHalf = 132;
+    public const int TapedPhoto = 133;
+    public const int LionIdol = 135;
+    public const int WolfIdol = 137;
+    public const int Paperback = 138;
+    public const int MapShred = 147;
+    public const int CardKey = 148;
+    public const int DreamKey = 151;
+    public const int LeftHalf = 175;
+    public const int IdCard = 177;
+    public const int WhateleyKey = 180;
     public const int LastLetter = 150;
     public const int OldTerminal = 152;
     public const int GoldLicense = 154;
@@ -796,6 +807,21 @@ public sealed class Wild3World(int valueCount)
     /// Retail active field leader Drifter ID (<c>0x006648B0</c>, returned by event expression tag <c>0x22(0)</c> at
     /// <c>0x172024</c>): 0=Virginia, 1=Jet, 2=Clive, 3=Gallows.
     /// </summary>
+    /// <summary>
+    /// Resolves the canonical retail Drifter slot (<c>0=Virginia, 1=Jet, 2=Clive, 3=Gallows</c>) for
+    /// <paramref name="member"/>, honoring <see cref="Wild3PartyMember.Drifter"/> first so custom Enter Name
+    /// renames never break Drifter identity, 3D model, Field Tool HUD, or Force Ability routing.
+    /// </summary>
+    public static int ResolveDrifterSlot(Wild3PartyMember member, int fallback = 0) =>
+        member.Drifter is >= 0 and < 4 ? member.Drifter : member.Name switch
+        {
+            "Virginia" => 0,
+            "Jet" => 1,
+            "Clive" => 2,
+            "Gallows" => 3,
+            _ => Math.Clamp(fallback, 0, 3),
+        };
+
     public int ActiveLeaderDrifterId
     {
         get
@@ -4358,12 +4384,17 @@ public sealed class Wild3World(int valueCount)
         int qty = GetItemCount(itemId);
         if (qty <= 0) return 0;
         Wild3PartyMember target = _party[memberIndex];
-        int heal = Wild3Battle.RetailBerryHeal(itemId, target.GreenThumbRank);
+        int greenThumb = GetEffectivePersonalSkillRank(target, Wild3PersonalSkill.GreenThumb);
+        int heal = Wild3Battle.RetailBerryHeal(itemId, greenThumb);
         if (heal <= 0) return 0;
         if (target.Hp <= 0 || target.Hp >= target.MaxHp) return 0;
         if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
         SetItemCount(itemId, qty - 1);
-        if (itemId == Wild3ItemIds.Nectar) target.Status = Wild3Status.None;
+        if (itemId == Wild3ItemIds.Nectar)
+        {
+            target.Status = Wild3Status.None;
+            target.KoCount = 0;
+        }
         int before = target.Hp;
         target.Hp = Math.Min(target.MaxHp, target.Hp + heal);
         return target.Hp - before;
@@ -4407,11 +4438,12 @@ public sealed class Wild3World(int valueCount)
                     outcome = $"{who} recovered +{restored} HP ({m.Hp}/{m.MaxHp})!";
                     return true;
                 }
-                if (itemId == Wild3ItemIds.Nectar && m.Status != Wild3Status.None)
+                if (itemId == Wild3ItemIds.Nectar && m.Hp > 0 && (m.Status != Wild3Status.None || m.KoCount > 0))
                 {
                     SetItemCount(itemId, GetItemCount(itemId) - 1);
                     m.Status = Wild3Status.None;
-                    outcome = $"{who}'s status recovered!";
+                    m.KoCount = 0;
+                    outcome = $"{who}'s condition and Max HP fully recovered!";
                     return true;
                 }
                 outcome = m.Hp <= 0 ? $"{who} is KO'd (use Revive Fruit or Ambrosia)."
@@ -4434,7 +4466,7 @@ public sealed class Wild3World(int valueCount)
             {
                 bool needed = false;
                 foreach (Wild3PartyMember pm in _party)
-                    if (pm.Hp < pm.MaxHp || pm.Vit < 100 || pm.Status != Wild3Status.None) { needed = true; break; }
+                    if (pm.Hp < pm.MaxHp || pm.Vit < 100 || pm.Status != Wild3Status.None || pm.KoCount > 0) { needed = true; break; }
                 if (!needed) { outcome = "Party is already fully restored."; return false; }
                 SetItemCount(itemId, GetItemCount(itemId) - 1);
                 foreach (Wild3PartyMember pm in _party)
@@ -4442,9 +4474,24 @@ public sealed class Wild3World(int valueCount)
                     pm.Hp = pm.MaxHp;
                     pm.Vit = 100;
                     pm.Status = Wild3Status.None;
+                    pm.KoCount = 0;
                 }
                 outcome = "Ambrosia restored full HP, VIT, and status for the entire party!";
                 return true;
+            }
+            case Wild3ItemIds.RightHalf:
+            case Wild3ItemIds.LeftHalf:
+            {
+                if (GetItemCount(Wild3ItemIds.RightHalf) > 0 && GetItemCount(Wild3ItemIds.LeftHalf) > 0)
+                {
+                    SetItemCount(Wild3ItemIds.RightHalf, GetItemCount(Wild3ItemIds.RightHalf) - 1);
+                    SetItemCount(Wild3ItemIds.LeftHalf, GetItemCount(Wild3ItemIds.LeftHalf) - 1);
+                    SetItemCount(Wild3ItemIds.TapedPhoto, GetItemCount(Wild3ItemIds.TapedPhoto) + 1);
+                    outcome = "Taped Right Half and Left Half together into Taped Photo!";
+                    return true;
+                }
+                outcome = "Cannot use this item from Camp right now.";
+                return false;
             }
             case Wild3ItemIds.LvlApple:
                 if (hasMember && UseLvlApple(memberIndex)) { outcome = $"{who} reached Lv{m.Level}!"; return true; }
@@ -4517,6 +4564,12 @@ public sealed class Wild3World(int valueCount)
         {
             int curedBy = CureBestStatusOutOfBattle(memberIndex);
             if (curedBy >= 0) return (curedBy, 0);
+        }
+        if (m.KoCount > 0 && GetItemCount(Wild3ItemIds.Nectar) > 0)
+        {
+            SetItemCount(Wild3ItemIds.Nectar, GetItemCount(Wild3ItemIds.Nectar) - 1);
+            m.KoCount = 0;
+            return (Wild3ItemIds.Nectar, 0);
         }
         return (-1, 0);
     }
@@ -4618,6 +4671,35 @@ public sealed class Wild3World(int valueCount)
         Wild3ItemIds.DarkRing => Wild3Element.Dark,
         _ => Wild3Element.None,
     };
+
+    /// <summary>
+    /// Returns whether <paramref name="itemId"/> is a retail inspectable/usable Event or Guild Key Item
+    /// (<c>SCUS_972.03 0x002E7A88</c> <c>Flags1 &amp; 0x01</c> EventItems, <c>#35 Name Tag</c>, <c>#152 Old Terminal</c>, <c>#154 Gold License</c>).
+    /// </summary>
+    public static bool IsInspectableFieldKeyItem(int itemId) => itemId is
+        Wild3ItemIds.NameTag
+        or Wild3ItemIds.ArkScepter or Wild3ItemIds.BlackPass
+        or Wild3ItemIds.RightHalf or Wild3ItemIds.TapedPhoto
+        or Wild3ItemIds.DragonIdol or Wild3ItemIds.LionIdol or Wild3ItemIds.GoddessIdol or Wild3ItemIds.WolfIdol
+        or Wild3ItemIds.Paperback or Wild3ItemIds.CorpseRing
+        or Wild3ItemIds.MapShred or Wild3ItemIds.CardKey or Wild3ItemIds.LastLetter or Wild3ItemIds.DreamKey
+        or Wild3ItemIds.OldTerminal or Wild3ItemIds.GoldLicense
+        or (>= Wild3ItemIds.Adventure1 and <= Wild3ItemIds.Adventure11)
+        or Wild3ItemIds.LeftHalf or Wild3ItemIds.IdCard or Wild3ItemIds.WhateleyKey;
+
+    /// <summary>
+    /// Returns whether named retail <c>SCUS_972.03 0x002E7A88</c> <c>Flags1 &amp; 0x01</c> field-usable item
+    /// <paramref name="itemId"/> is wired across <see cref="UseItemOutOfBattle"/> and Camp field dispatch.
+    /// </summary>
+    public static bool IsFieldUsableItemSupported(int itemId) =>
+        itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry
+            or Wild3ItemIds.Nectar or Wild3ItemIds.Ambrosia or Wild3ItemIds.TinyFlower
+            or Wild3ItemIds.GrabBag or Wild3ItemIds.BigGrabBag or Wild3ItemIds.LvlApple
+            or Wild3ItemIds.GimelCoin or Wild3ItemIds.RelicCoin or Wild3ItemIds.Duplicator
+            or Wild3ItemIds.ExodusOrb or Wild3ItemIds.TeleportOrb or Wild3ItemIds.Tracker
+            or Wild3ItemIds.CallWhistle or Wild3ItemIds.GrowthEgg or Wild3ItemIds.WarpStar
+        || ResolveStatusCureMask(itemId) != Wild3Status.None
+        || IsInspectableFieldKeyItem(itemId);
 
     /// <summary>Uses the best matching retail status-cure item out of battle on <paramref name="memberIndex"/>. Returns the consumed item ID, or -1.</summary>
     public int CureBestStatusOutOfBattle(int memberIndex)

@@ -1554,6 +1554,15 @@ public partial class TitleSequence : Control
         }
     }
 
+    /// <summary>Stops and frees the active movie player cleanly before teardown so audio streams release without leaking.</summary>
+    public void StopActiveMovie()
+    {
+        if (Movie is not { } movie) return;
+        ReleaseMovieAudio(movie);
+        movie.QueueFree();
+        Movie = null;
+    }
+
     private void FinishActiveMovie()
     {
         if (Movie is { } movie)
