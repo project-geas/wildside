@@ -3390,6 +3390,27 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("ResolveOverworldDrawnFormation must substitute slot 0 only when riding Horse on blocked formations.");
             }
 
+            // Retail BTL/BTLMON.BIN Elemental Active50 (0x10) & Active100 (0x20) decoding (SCUS_972.03 0x00201450).
+            {
+                string monPathAct = Path.Combine(root, "disc", Wild3MonsterArchive.File);
+                using FileStream monFsAct = File.OpenRead(monPathAct);
+                var monArchAct = new Wild3MonsterArchive(program, monFsAct.Length);
+                Wild3MonsterStats m10 = monArchAct.DecodeFormStats(monFsAct, 10, 0)!.Value;
+                Wild3MonsterStats m20 = monArchAct.DecodeFormStats(monFsAct, 20, 0)!.Value;
+                Wild3MonsterStats m36 = monArchAct.DecodeFormStats(monFsAct, 36, 0)!.Value;
+                Wild3MonsterStats m39 = monArchAct.DecodeFormStats(monFsAct, 39, 0)!.Value;
+                if (m10.Affinities.Thunder != Wild3Affinity.Active100 || m20.Affinities.Earth != Wild3Affinity.Active50 || m39.Affinities.Fire != Wild3Affinity.Active50)
+                    throw new InvalidOperationException($"Expected M#10 Thunder=Active100, M#20 Earth=Active50, M#39 Fire=Active50; got {m10.Affinities.Thunder}, {m20.Affinities.Earth}, {m39.Affinities.Fire}.");
+                if (m36.Affinities.Fire != Wild3Affinity.Weak || m36.Affinities.Ice != Wild3Affinity.Null
+                    || m36.Affinities.Earth != Wild3Affinity.Resist || m36.Affinities.Wind != Wild3Affinity.Absorb
+                    || m36.Affinities.Water != Wild3Affinity.Active50 || m36.Affinities.Thunder != Wild3Affinity.Active100
+                    || m36.Affinities.Light != Wild3Affinity.Active50 || m36.Affinities.Dark != Wild3Affinity.Active100)
+                    throw new InvalidOperationException($"M#36 8-element affinities mismatch: {m36.Affinities}");
+                string m36Summary = m36.Affinities.FormatRetailSummary(executable.AnalyzeAndMediumLabels);
+                if (!m36Summary.Contains("Active:Water,Thunder,Light,Dark", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"M#36 retail Analyze summary missing Active group: {m36Summary}");
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
