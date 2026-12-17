@@ -416,6 +416,10 @@ public sealed class Wild3Executable
     public const uint BattleChestPromptAddress = 0x002E35BC;
     public const int BattleChestPromptCount = 3;
 
+    /// <summary>Retail battle treasure-chest trap preview lookup table (<c>SCUS_972.03 0x002EFEB0</c>, read at <c>0x00232300..0x0023238C</c>): 12 signed halfwords mapping trap IDs <c>0..11</c> to trap-name message indices (<c>62..67</c> = Booby..Energy drain, with exploding trap 11 previewing as Booby).</summary>
+    public const uint BattleChestTrapPreviewAddress = 0x002EFEB0;
+    public const int BattleChestTrapPreviewCount = 12;
+
     /// <summary>Retail Auto Battle label pointer table (<c>SCUS_972.03 0x002E3594..0x002E35AC</c>): 7 entries (Auto Battle, Auto Battle ON/OFF, Manual, All-out Attack, Balanced Attack, Delete).</summary>
     public const uint AutoBattleLabelAddress = 0x002E3594;
     public const int AutoBattleLabelCount = 7;
@@ -610,6 +614,9 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded battle treasure-chest prompt strings ("You find a treasure chest.", "Open", "Leave") from <see cref="BattleChestPromptAddress"/>.</summary>
     public IReadOnlyList<string> BattleChestPrompts { get; }
+
+    /// <summary>Decoded 12-entry battle treasure-chest trap preview table from <see cref="BattleChestTrapPreviewAddress"/> (<c>62..67</c>).</summary>
+    public IReadOnlyList<short> BattleChestTrapPreviewIndices { get; }
 
     /// <summary>Decoded Auto Battle menu labels from <see cref="AutoBattleLabelAddress"/>.</summary>
     public IReadOnlyList<string> AutoBattleLabels { get; }
@@ -826,6 +833,19 @@ public sealed class Wild3Executable
         if (trapId == 11) return BattleChestNotices[8];
         int nameIdx = 2 + Math.Clamp(trapId / 2, 0, 5);
         return BattleChestNotices[nameIdx] + BattleChestNotices[0];
+    }
+
+    /// <summary>
+    /// Formats the retail pre-open battle treasure-chest trap warning (<c>SCUS_972.03 0x002322E0..0x002323B0</c>,
+    /// <c>0x002EFEB0</c> + <c>BattleCombatMessages[34]</c>), e.g. <c>"Booby trap is set."</c> (including trap 11).
+    /// </summary>
+    public string FormatBattleChestTrapWarning(int trapId)
+    {
+        if (BattleChestNotices.Count < BattleChestNoticeCount) return "";
+        int nameOffset = trapId >= 0 && trapId < BattleChestTrapPreviewIndices.Count
+            ? Math.Clamp(BattleChestTrapPreviewIndices[trapId] - 62, 0, 5)
+            : (trapId == 11 ? 0 : Math.Clamp(trapId / 2, 0, 5));
+        return BattleChestNotices[2 + nameOffset] + BattleChestNotices[9];
     }
 
     private readonly byte[] _commandIcons;
@@ -1807,6 +1827,14 @@ public sealed class Wild3Executable
         BattleCommandNotices = ReadPointerStringTable(bytes, BattleCommandNoticeAddress, BattleCommandNoticeCount);
         BattleChestNotices = ReadPointerStringTable(bytes, BattleChestNoticeAddress, BattleChestNoticeCount);
         BattleChestPrompts = ReadPointerStringTable(bytes, BattleChestPromptAddress, BattleChestPromptCount);
+        int trapPrevOff = OffsetOf(BattleChestTrapPreviewAddress);
+        var trapPrev = new short[BattleChestTrapPreviewCount];
+        if (trapPrevOff >= 0 && trapPrevOff + BattleChestTrapPreviewCount * 2 <= bytes.Length)
+        {
+            for (int ti = 0; ti < BattleChestTrapPreviewCount; ti++)
+                trapPrev[ti] = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(trapPrevOff + ti * 2, 2));
+        }
+        BattleChestTrapPreviewIndices = trapPrev;
         AutoBattleLabels = ReadPointerStringTable(bytes, AutoBattleLabelAddress, AutoBattleLabelCount);
         AutoBattleHelps = ReadPointerStringTable(bytes, AutoBattleHelpAddress, AutoBattleHelpCount);
         PersonalSkillAutoLabels = ReadPointerStringTable(bytes, PersonalSkillAutoLabelAddress, PersonalSkillAutoLabelCount);

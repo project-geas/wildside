@@ -5179,6 +5179,38 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"Live BTLMON Troll #133 end-of-round Restoration failed: count={liveEor.Count} hp={liveTroll.Enemies[0].Hp}/{beforeTrollHp}");
                     }
                 }
+                    // Live retail Misery ("Heartbroken...") Command Cross gating on Force & Arcana + Priest Notice + Chest Trap Warning preview
+                    qBattle.StartEncounter(98);
+                    rcVeh.World.Party[0].SetMediumSlot(0, 0);
+                    rcVeh.World.Party[0].Status = Wild3Status.Misery;
+                    if (qBattle.IsCommandCellOffered(1, 2) || qBattle.IsCommandCellOffered(1, 4))
+                        throw new InvalidOperationException("Misery did not disable both Arcana (cell 2) and Force (cell 4) on BattleScene Command Cross.");
+                    qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
+                    if (!qBattle.BattleLogText.Contains("Heartbroken...", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Misery OpenArcanaSubMenu did not emit Heartbroken notice: {qBattle.BattleLogText}");
+                    rcVeh.World.Party[0].Status = Wild3Status.None;
+                    // Level 0 Medium pre-priest notice when Flag[100] == 0 and no mediums equipped
+                    int prevMed0 = rcVeh.World.Party[0].GetMediumSlot(0);
+                    int prevFlag100 = rcVeh.World[100];
+                    foreach (var pm in rcVeh.World.Party) { pm.SetMediumSlot(0, -1); pm.SetMediumSlot(1, -1); pm.SetMediumSlot(2, -1); }
+                    rcVeh.World[100] = 0;
+                    qBattle.StartEncounter(98);
+                    qBattle._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+                    if (!qBattle.BattleLogText.Contains("power of a priest", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Level 0 Medium pre-priest notice mismatch: {qBattle.BattleLogText}");
+                    rcVeh.World[100] = prevFlag100;
+                    rcVeh.World.Party[0].SetMediumSlot(0, prevMed0);
+                    // Live BattleChestPrompt trap preview ("<TrapName> trap is set." from 0x002EFEB0)
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 18, 98);
+                    if (qBattle.Battle is { } chestPrevBtl && chestPrevBtl.ChestTrapRate > 0)
+                    {
+                        qBattle.OpenBattleChestPrompt();
+                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                        Label? trapWarnLbl = qBattle.FindChild("BattleChestTrapWarningLabel", true, false) as Label;
+                        string expectedWarn = rcVeh.Executable?.FormatBattleChestTrapWarning(chestPrevBtl.ChestTrapId) ?? "";
+                        if (trapWarnLbl is null || trapWarnLbl.Text != expectedWarn)
+                            throw new InvalidOperationException($"BattleChestWindow trap warning mismatch: got='{trapWarnLbl?.Text}' expected='{expectedWarn}'");
+                    }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

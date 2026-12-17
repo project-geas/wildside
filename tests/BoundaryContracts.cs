@@ -5757,6 +5757,44 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Chameleon Man did not fire #441 Backstab on BattleCounter[0]==1: act={bCham.LastEnemyActionId} c0={bCham.GetBattleCounter(0)}");
             }
 
+            // Retail SCUS_972.03 0x00222750..0x0022277C: Misery ("Heartbroken...") seals BOTH Force and Arcana/Enemy Power and Auto-Battle skips them.
+            {
+                var wHb = new Wild3World(256);
+                wHb.Party.Add(new Wild3PartyMember("Virginia", 12, 400, 100, 30, 20, maxBullets: 6)
+                {
+                    Bullets = 6,
+                    Status = Wild3Status.Misery,
+                });
+                wHb.Party[0].SetMediumSlot(0, 0);
+                wHb.Party[0].SetCopiedEnemyPowers([360]);
+                wHb.SetItemCount(0, 3);
+                var hbEnemy = new Wild3Enemy("Gob", 300, 20, 5, 10, 10, 10);
+                var bHb = new Wild3Battle(1, wHb, [hbEnemy], randomSeed: 7);
+                if (bHb.PartyArcana(0, 0, 10) != 0)
+                    throw new InvalidOperationException("Misery did not block PartyArcana.");
+                if (bHb.PartyUseCopiedEnemyPower(0, 360, 0) != 0)
+                    throw new InvalidOperationException("Misery did not block PartyUseCopiedEnemyPower.");
+                var hbArcRes = bHb.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Cremate, "Cremate", 10, Wild3Element.Fire, false, false), 0);
+                if (hbArcRes.Succeeded || !hbArcRes.Summary.Contains("Heartbroken...", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Misery ExecuteArcanaSpell mismatch: ok={hbArcRes.Succeeded} msg={hbArcRes.Summary}");
+                if (bHb.PartyGatling(0, 0) != 0 || bHb.PartyRetailGatling(0, 0) != 0 || bHb.PartyLockOn(0, 0) != 0
+                    || bHb.PartyMystic(0, 0) != 0 || bHb.PartySummonGuardian(0, 0) != 0 || bHb.PartyAccelerator(0)
+                    || bHb.PartyValiant(0, 0) != 0 || bHb.PartyHyper(0) || bHb.PartyDivide(0) != 0 || bHb.PartyFullGuard(0))
+                    throw new InvalidOperationException("Misery did not block all Force abilities.");
+                wHb.AutoBattleMode = Wild3AutoBattleMode.Manual;
+                wHb.SetAutoBattleTactic(0, Wild3AutoBattleTactic.ForceAbility);
+                var autoForce = bHb.PlanAutoBattleRound();
+                if (autoForce.Count != 1 || autoForce[0].Kind != Wild3BattleCommandKind.Attack)
+                    throw new InvalidOperationException($"Auto-Battle ForceAbility under Misery should fall back to Shoot/Attack, got {autoForce.FirstOrDefault().Kind}");
+                wHb.SetAutoBattleTactic(0, Wild3AutoBattleTactic.Arcana);
+                var autoArc = bHb.PlanAutoBattleRound();
+                if (autoArc.Count != 1 || autoArc[0].Kind != Wild3BattleCommandKind.Attack)
+                    throw new InvalidOperationException($"Auto-Battle Arcana under Misery should fall back to Shoot/Attack, got {autoArc.FirstOrDefault().Kind}");
+                wHb.Party[0].Status = Wild3Status.None;
+                if (bHb.PartyArcana(0, 0, 10) <= 0)
+                    throw new InvalidOperationException("Clearing Misery did not restore PartyArcana.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
