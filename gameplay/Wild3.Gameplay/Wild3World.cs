@@ -1620,6 +1620,41 @@ public sealed class Wild3World(int valueCount)
     public int ContinueCount { get; set; }
     public int GameOverCount { get; set; }
 
+    /// <summary>Total 1-based rounds taken in the most recent battle (<c>SCUS_972.03 0x005BEC68</c>), accumulated into <c>V[22]</c> by Gunner's Heaven (<c>t10.bin</c> hook 4).</summary>
+    public int LastBattleRoundCount { get; set; }
+
+    private (int Hp, int Fp, int Vit, int KoCount, Wild3Status Status)[]? _arenaPartyBackup;
+
+    /// <summary>Snapshots live party HP/FP/VIT/KO/Status before a Gunner's Heaven arena match (<c>t10.bin</c> hooks 1..3, <c>0x00607B90</c> -&gt; <c>0x005BEDF0</c>).</summary>
+    public void BackupPartyForArena()
+    {
+        _arenaPartyBackup = new (int, int, int, int, Wild3Status)[Party.Count];
+        for (int i = 0; i < Party.Count; i++)
+        {
+            Wild3PartyMember m = Party[i];
+            _arenaPartyBackup[i] = (m.Hp, m.Fp, m.Vit, m.KoCount, m.Status);
+        }
+    }
+
+    /// <summary>Restores the Gunner's Heaven arena party snapshot (<c>0x005BEDF0</c> -&gt; <c>0x00607B90</c>), returning true when a snapshot existed.</summary>
+    public bool RestorePartyFromArena()
+    {
+        if (_arenaPartyBackup is null) return false;
+        int count = Math.Min(_arenaPartyBackup.Length, Party.Count);
+        for (int i = 0; i < count; i++)
+        {
+            Wild3PartyMember m = Party[i];
+            var snap = _arenaPartyBackup[i];
+            m.Hp = Math.Clamp(snap.Hp, 0, m.MaxHp);
+            m.Fp = Math.Clamp(snap.Fp, 0, 100);
+            m.Vit = Math.Clamp(snap.Vit, 0, 100);
+            m.KoCount = Math.Max(0, snap.KoCount);
+            m.Status = snap.Status;
+        }
+        _arenaPartyBackup = null;
+        return true;
+    }
+
     /// <summary>Formats a concise ASCII career statistics summary for Camp Page 3.</summary>
     public string FormatCareerSummary() => $"Steps:{TotalSteps}  Wins:{TotalBattlesWon}  Escapes:{TotalEscapes}  Earned:{TotalGellaEarned}G";
 

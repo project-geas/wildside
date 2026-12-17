@@ -2139,6 +2139,102 @@ public partial class StageSceneContracts : Node
                 scene.Load("t09.bin");
                 scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
                 scene.HandleLocalStageHook(12, 0, 0, 0, 0, 0, 0);
+                // PS2 -Z coordinate sign fixes (t07.bin #2, d22.bin #10, d20.bin #7) & 27 decoded retail branched/state-mutating local stage hooks:
+                scene.Load("t07.bin");
+                scene.Field!.Actors["0"].Position = new Vector3(15017f, 0f, -5606f);
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException($"t07.bin hook 2 expected V[9]=1 at PS2 (15017,0,5606) -> Godot Z=-5606, got {overlayContent.World.ScriptRegisters[9]}.");
+                scene.Field!.Actors["0"].Position = new Vector3(15017f, 0f, 5606f);
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 0)
+                    throw new InvalidOperationException($"t07.bin hook 2 must reject inverted Godot +Z, got V[9]={overlayContent.World.ScriptRegisters[9]}.");
+                scene.Load("d22.bin");
+                scene.Field!.Actors["0"].Position = new Vector3(245f, 0f, -1715f);
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException($"d22.bin hook 10 expected V[9]=1 at PS2 (245,0,1715) -> Godot Z=-1715, got {overlayContent.World.ScriptRegisters[9]}.");
+                scene.Field!.Actors["0"].Position = new Vector3(245f, 0f, 1715f);
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 0)
+                    throw new InvalidOperationException($"d22.bin hook 10 must reject inverted Godot +Z, got V[9]={overlayContent.World.ScriptRegisters[9]}.");
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException("d22.bin hook 3 expected V[9]=1.");
+                // Gunner's Heaven t10.bin #1..#4 (arena round accumulation + party backup/restore)
+                scene.Load("t10.bin");
+                overlayContent.World.ScriptRegisters[22] = 4;
+                overlayContent.World.LastBattleRoundCount = 3;
+                scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[22] != 7)
+                    throw new InvalidOperationException($"t10.bin hook 4 expected V[22]=7 (4+3), got {overlayContent.World.ScriptRegisters[22]}.");
+                int hpBeforeArena = overlayContent.World.Party[0].Hp;
+                scene.HandleLocalStageHook(1, 0, 0, 0, 0, 0, 0); // backup
+                overlayContent.World.Party[0].Hp = 1;
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0); // restore
+                if (overlayContent.World.Party[0].Hp != hpBeforeArena)
+                    throw new InvalidOperationException("t10.bin hooks 1..2 did not backup and restore Gunner's Heaven party HP.");
+                // t98.bin #2 & t99.bin #6/#8, t02.bin #2, outmap.bin #30/#43, shared dungeon lock/completion hooks (d01 #30, d06 #24, d17 #5, d18 #2, d20 #2/#3/#7, d33 #3/#5, d35 #5/#7)
+                scene.Load("t98.bin");
+                overlayContent.World[1957] = 0; overlayContent.World[1952] = 0; overlayContent.World[1948] = 0;
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[1957] != 1 || overlayContent.World[1952] != 1 || overlayContent.World[1948] != 1)
+                    throw new InvalidOperationException("t98.bin hook 2 must set retail flags 1957, 1952, and 1948.");
+                scene.Load("t99.bin");
+                overlayContent.World.ScriptRegisters[8] = 77;
+                overlayContent.World.ScriptRegisters[9] = 0;
+                scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[8] != 77 || overlayContent.World.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException("t99.bin hooks 6/8 must preserve V[8] and increment V[9].");
+                scene.Load("t02.bin");
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                int t02First = overlayContent.World.ScriptRegisters[0];
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                if (t02First != 1 || overlayContent.World.ScriptRegisters[0] != 0)
+                    throw new InvalidOperationException("t02.bin hook 2 must toggle V[0] between 1 and 0.");
+                scene.Load("outmap.bin");
+                overlayContent.World.ScriptRegisters[0] = 5; overlayContent.World.ScriptRegisters[9] = 0;
+                scene.HandleLocalStageHook(43, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 0 || overlayContent.World.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException("outmap.bin hook 43 must set V[0]=0 and V[9]=1.");
+                scene.Load("d01.bin");
+                overlayContent.World.ScriptRegisters[0] = 0;
+                scene.HandleLocalStageHook(30, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException("d01.bin hook 30 must complete interaction and set V[0]=1.");
+                scene.Load("d06.bin");
+                overlayContent.World.ScriptRegisters[1] = 0;
+                scene.HandleLocalStageHook(24, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 1)
+                    throw new InvalidOperationException("d06.bin hook 24 must set V[1]=1.");
+                scene.Load("d17.bin");
+                overlayContent.World.ScriptRegisters[20] = 9;
+                scene.HandleLocalStageHook(5, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] != 0)
+                    throw new InvalidOperationException("d17.bin hook 5 must clear V[20]=0.");
+                scene.Load("d20.bin");
+                overlayContent.World.ScriptRegisters[29] = 2;
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                overlayContent.World[73] = 0;
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                overlayContent.World[74] = 0;
+                overlayContent.World.ScriptRegisters[21] = unchecked((int)0x00020034);
+                scene.Field!.Actors["0"].Position = new Vector3(280f, 0f, -700f);
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[29] != 0 || overlayContent.World.ScriptRegisters[21] != 0x0034)
+                    throw new InvalidOperationException($"d20.bin hooks 2/7 mismatch: V[29]={overlayContent.World.ScriptRegisters[29]} V[21]={overlayContent.World.ScriptRegisters[21]}.");
+                scene.Load("d33.bin");
+                overlayContent.World.ScriptRegisters[9] = 0;
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[9] != 1)
+                    throw new InvalidOperationException("d33.bin hook 3 must set V[9]=1.");
+                scene.Load("d35.bin");
+                overlayContent.World.ScriptRegisters[5] = 1;
+                scene.HandleLocalStageHook(5, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[5] != 0)
+                    throw new InvalidOperationException("d35.bin hook 5 must clear V[5]=0.");
                 // Verify live 60Hz Drifter facial blitter override survives ApplySliceCharacterLightTint & EX File Alternate Costumes.
                 scene.Load("t01.bin");
                 int keysBefore = overlayContent.World.ExFileKeys;

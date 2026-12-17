@@ -5371,6 +5371,7 @@ public sealed class Wild3Battle
         }
         // 3. Retail end-of-round boss & monster state transitions (SCUS_972.03 0x0024A05C & 0x0024A360..0x0024A930).
         BattleRoundCount++;
+        World.LastBattleRoundCount = BattleRoundCount;
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
             switch (FormationId)
@@ -8677,6 +8678,7 @@ public sealed class Wild3Battle
         if (!anyEnemyAlive)
         {
             Outcome = Wild3BattleOutcome.Victory;
+            World.LastBattleRoundCount = Math.Max(1, BattleRoundCount + 1);
             int totalGella = 0;
             int totalExp = 0;
             for (int ei = 0; ei < Enemies.Count; ei++)
