@@ -4989,6 +4989,29 @@ public partial class StageSceneContracts : Node
                 if (!exScene.SubsystemOverlayOpen || exScene.ActiveSubsystemId != 1)
                     throw new InvalidOperationException($"OpenCampRetailSecretGarden did not open OpSubsystem 1: open={exScene.SubsystemOverlayOpen} id={exScene.ActiveSubsystemId}.");
                 exScene.CloseRetailSubsystem();
+
+                // Verify Shop / World Map / Millennium Puzzle UI SFX and zero raw .bin / Map Slices debug strings in World Map
+                exScene.OpenShopKind(0);
+                if (exScene.LastUiSfxId != Wild3Executable.UiWindowOpenSfxId)
+                    throw new InvalidOperationException($"OpenShopKind did not play UiWindowOpenSfxId (got 0x{exScene.LastUiSfxId:X4}).");
+                exScene.CycleShopKind(1);
+                if (exScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"CycleShopKind did not play UiCursorSfxId (got 0x{exScene.LastUiSfxId:X4}).");
+                exScene.CloseShop();
+                exScene.ToggleWorldMap();
+                exScene.SelectWorldMapLandmark(1);
+                if (exScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                    throw new InvalidOperationException($"SelectWorldMapLandmark did not play UiCursorSfxId (got 0x{exScene.LastUiSfxId:X4}).");
+                string wmLabelText = exScene.FindChild("WorldMapLabel", true, false) is Label wml ? wml.Text : "";
+                if (wmLabelText.Contains("Map Slices:", StringComparison.Ordinal) || wmLabelText.Contains(".bin", StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException($"World Map overlay leaked internal debug text: {wmLabelText}");
+                exScene.ToggleWorldMap();
+                exScene.OpenMillenniumPuzzleOverlay(0);
+                if (exScene.LastUiSfxId != Wild3Executable.UiWindowOpenSfxId)
+                    throw new InvalidOperationException($"OpenMillenniumPuzzleOverlay did not play UiWindowOpenSfxId (got 0x{exScene.LastUiSfxId:X4}).");
+                exScene.CloseMillenniumPuzzleOverlay();
+                if (exScene.LastUiSfxId != Wild3Executable.UiCancelSfxId)
+                    throw new InvalidOperationException($"CloseMillenniumPuzzleOverlay did not play UiCancelSfxId (got 0x{exScene.LastUiSfxId:X4}).");
                 exScene.OpenCampMenuOnPage(0);
                 // Verify retail 0x002DD210 Copied Enemy Power description, 0x002EFE00 Luck rating, & 0x002E36A8 Sandcraft Payload labels in Camp
                 rcVeh.World.Party[0].SetCopiedEnemyPowers([203]);

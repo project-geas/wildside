@@ -3947,6 +3947,7 @@ public partial class StageScene : Node3D
         if (_chapterCard is not null) _chapterCard.Visible = false;
         _chapterCardTimer = 0f;
         _shopPanel.Visible = true;
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         EnsureMenuVisibleAboveFade(_shopPanel);
         RefreshShopOverlay();
     }
@@ -3958,6 +3959,7 @@ public partial class StageScene : Node3D
         _activeShop = BuildShopForKind(_shopKind);
         _selectedShopIndex = 0;
         _shopStatus = "";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshShopOverlay();
         return _shopKind;
     }
@@ -4204,7 +4206,8 @@ public partial class StageScene : Node3D
             if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
             _content.World.DiscoverWorldMapEntry(pin.Entry);
             string targetStage = stages[warp.StageModule].Name;
-            _campStatus = $"Teleport Orb -> {pin.Name} ({targetStage}, slice {warp.MapSlice})";
+            _campStatus = $"Teleport Orb -> {pin.Name}";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             Load(targetStage, warp.MapSlice);
             return true;
         }
@@ -4214,6 +4217,7 @@ public partial class StageScene : Node3D
             if (monsters.Count > 0)
             {
                 if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                 var arr = new int[monsters.Count];
                 for (int i = 0; i < monsters.Count; i++) arr[i] = monsters[i];
                 Scenes.Battle.BattleScene battle = StartBattleOverlay(Wild3EncounterInitiative.Normal, arr, pin.BattleFormationId, pin.BattleArenaId);
@@ -4294,6 +4298,7 @@ public partial class StageScene : Node3D
         int n = FilgaiaLandmarks.Length;
         _worldMapSelection = ((_worldMapSelection + delta) % n + n) % n;
         _campStatus = "";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshWorldMapOverlay();
         return _worldMapSelection;
     }
@@ -4304,12 +4309,14 @@ public partial class StageScene : Node3D
         if (!_content.World.IsLocationDiscovered(_worldMapSelection))
         {
             _campStatus = $"Landmark #{_worldMapSelection + 1} is undiscovered. Press [L2] Radar Search!";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshWorldMapOverlay();
             return false;
         }
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         string target = FilgaiaLandmarkStages[_worldMapSelection];
-        _campStatus = $"Teleport Orb -> {FilgaiaLandmarks[_worldMapSelection]} ({target})";
+        _campStatus = $"Teleport Orb -> {FilgaiaLandmarks[_worldMapSelection]}";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         Load(target);
         return true;
     }
@@ -4320,11 +4327,11 @@ public partial class StageScene : Node3D
         int discovered = _content.World.DiscoveredLandmarkCount;
         if (_worldMapDiscoveryBar is not null) _worldMapDiscoveryBar.Value = discovered;
         if (_worldMapCompletionBar is not null) _worldMapCompletionBar.Value = _content.World.CompletionPercent;
-        int sliceCount = _map?.Slices.Count ?? 0;
+        string locLbl = RetailLocationName.Length > 0 ? RetailLocationName : (StageTitle.Length > 0 ? StageTitle : "Filgaia");
         var lines = new List<string>
         {
             $"FILGAIA WORLD MAP & TELEPORT ORB   [Discovered: {discovered}/{FilgaiaLandmarks.Length}]   [Map: {_content.World.WorldMapExplorationPercent}%]",
-            $"Map Slices: {sliceCount} (372 Overworld Cells)   Stage: {StageName}   Ride: {_content.World.ActiveTransportUpgradeSummary()} ({_content.World.UnlockedTransportCount}/4)",
+            $"Location: {locLbl}   Ride: {_content.World.ActiveTransportUpgradeSummary()} ({_content.World.UnlockedTransportCount}/4)",
             "----------------------------------------------------------------",
         };
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
@@ -4334,7 +4341,7 @@ public partial class StageScene : Node3D
             bool here = found && string.Equals(FilgaiaLandmarkStages[i], StageName, StringComparison.OrdinalIgnoreCase);
             string title = found ? FilgaiaLandmarks[i] : "??? (Hidden Landmark)";
             string coords = FormatLandmarkCoords(i);
-            string tag = found ? $"[{FilgaiaLandmarkStages[i]}]  {coords}  {(here ? "[HERE]" : "[READY]")}" : "[HIDDEN - Radar L2]";
+            string tag = found ? $"{coords}  {(here ? "[HERE]" : "[READY]")}" : "[HIDDEN - Radar L2]";
             lines.Add($"{cursor} {i + 1}. {title,-23} {tag}");
         }
         IReadOnlyList<Wild3WorldMapPin> allPins = EnsureWorldMapPins();
@@ -4372,7 +4379,7 @@ public partial class StageScene : Node3D
             bool selFound = _content.World.IsLocationDiscovered(_worldMapSelection);
             bool selHere = selFound && string.Equals(FilgaiaLandmarkStages[_worldMapSelection], StageName, StringComparison.OrdinalIgnoreCase);
             lines.Add(selFound
-                ? $"Target: {FilgaiaLandmarks[_worldMapSelection]} ({FilgaiaLandmarkStages[_worldMapSelection]})  {FormatLandmarkCoords(_worldMapSelection)}  -  {(selHere ? "[HERE] Already here" : "[O] Teleport")}"
+                ? $"Target: {FilgaiaLandmarks[_worldMapSelection]}  {FormatLandmarkCoords(_worldMapSelection)}  -  {(selHere ? "[HERE] Already here" : "[O] Teleport")}"
                 : $"Target: Landmark #{_worldMapSelection + 1} (Hidden)  -  Press [L2] Radar Search to Reveal");
         }
         if (_campStatus.Length > 0) lines.Add($"Status: {_campStatus}");
@@ -8392,6 +8399,7 @@ public partial class StageScene : Node3D
             _puzzlePanel.Visible = true;
             EnsureMenuVisibleAboveFade(_puzzlePanel);
         }
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         RefreshMillenniumPuzzleOverlay();
         return puzzle;
     }
@@ -8399,8 +8407,10 @@ public partial class StageScene : Node3D
     /// <summary>Closes the interactive Millennium Puzzle chamber overlay.</summary>
     public void CloseMillenniumPuzzleOverlay()
     {
+        bool wasOpen = _puzzlePanel is { Visible: true };
         _puzzleGrabbed = false;
         if (_puzzlePanel is not null) _puzzlePanel.Visible = false;
+        if (wasOpen) PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
     }
 
     /// <summary>Moves the puzzle cursor or pushes the grabbed colored block by (<paramref name="dx"/>, <paramref name="dy"/>).</summary>
@@ -8434,6 +8444,7 @@ public partial class StageScene : Node3D
         {
             _puzzleCursorX = Math.Clamp(_puzzleCursorX + dx, 0, puzzle.Width - 1);
             _puzzleCursorY = Math.Clamp(_puzzleCursorY + dy, 0, puzzle.Height - 1);
+            PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         }
         RefreshMillenniumPuzzleOverlay();
     }

@@ -850,7 +850,16 @@ public partial class StageScene
                 {
                     string mark = sl == _subsystemSelection ? ">" : " ";
                     if (_content.ReadSaveSlotSummary(sl) is { } sum)
-                        lines.Add($"{mark} Slot {sl + 1:D2}: {sum.LeaderName,-10} Lv{sum.LeaderLevel,2}  {sum.Gella,7}G  Stage {sum.StageModule:D2}/{sum.MapSlice:D3}");
+                    {
+                        string chTag = sum.Chapter == 0 ? "Prol" : $"Ch.{sum.Chapter}";
+                        string locTitle = "Filgaia";
+                        if (_content.Interpreter is { Stages: { } stList } && sum.StageModule >= 0 && sum.StageModule < stList.Count
+                            && _content.StageTitles is { } sTitles
+                            && sTitles.TryGet(Wild3StageTitle.IdOf(stList[sum.StageModule].Name), out string stTitle)
+                            && stTitle.Length > 0)
+                            locTitle = stTitle;
+                        lines.Add($"{mark} Slot {sl + 1:D2}: {sum.LeaderName,-10} Lv{sum.LeaderLevel,2}  {chTag,-4}  {sum.Gella,7}G  {locTitle,-18} {TimeSpan.FromSeconds(sum.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}");
+                    }
                     else
                         lines.Add($"{mark} Slot {sl + 1:D2}: [Empty]");
                 }
