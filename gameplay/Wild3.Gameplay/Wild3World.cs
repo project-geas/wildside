@@ -344,7 +344,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int EquippedGearId { get; set; } = -1;
     public int Vit { get; set; } = 100;
     public Wild3Luck Luck { get; set; } = Wild3Luck.Normal;
-    public string ArmName { get; set; } = name switch { "Virginia" => "Rapier Ex / 93R", "Jet" => "Airget-lamh B/V2", "Clive" => "Gungnir HAG35", "Gallows" => "Coyote M17F", _ => "ARM" };
+    public string ArmName { get; set; } = name switch { "Virginia" => "Rapier Ez", "Jet" => "Airget-lamh B/V2", "Clive" => "Gungnir HAG35", "Gallows" => "Coyote M17F Mod", _ => "ARM" };
     public int ShotLevel { get; set; }
     public int HitLevel { get; set; }
     public int BulletLevel { get; set; }
@@ -663,6 +663,22 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Each Drifter's ARM power and aim before any tune-up, from the executable; empty when not read.</summary>
     public IReadOnlyList<(int Power, int Aim)> DrifterArms { get; set; } = [];
 
+    /// <summary>Retail ARM weapon names (<c>SCUS_972.03 0x002D6774</c>: Virginia, Jet, Clive, Gallows, Janus) read off the installed disc.</summary>
+    public IReadOnlyList<string> DrifterArmNames { get; set; } = [];
+
+    /// <summary>Applies retail <c>SCUS_972.03 0x002D6774</c> ARM weapon names to <see cref="DrifterArmNames"/> and any active party members.</summary>
+    public void SyncRetailArmNames(Wild3Executable executable)
+    {
+        if (executable is null || executable.ArmWeaponNames.Count == 0) return;
+        DrifterArmNames = executable.ArmWeaponNames;
+        for (int i = 0; i < _party.Count; i++)
+        {
+            int drifter = _party[i].Drifter >= 0 ? _party[i].Drifter : i;
+            if (drifter >= 0 && drifter < DrifterArmNames.Count && DrifterArmNames[drifter].Length > 0)
+                _party[i].ArmName = DrifterArmNames[drifter];
+        }
+    }
+
     /// <summary>
     /// A Drifter as a new game makes them (0x12F6B0, 0x12F8E8): at their starting level, with that level's maximum HP
     /// and the experience the level takes. Without the executable's tables, level 1 and the longplay's opening HP.
@@ -674,6 +690,9 @@ public sealed class Wild3World(int valueCount)
         var made = new Wild3PartyMember(name, level, DrifterOpeningHp[drifter % 4], 30, 24 + drifter * 2, 14 + drifter, load)
         {
             Drifter = drifter,
+            ArmName = drifter < DrifterArmNames.Count && DrifterArmNames[drifter].Length > 0
+                ? DrifterArmNames[drifter]
+                : (drifter switch { 0 => "Rapier Ez", 1 => "Airget-lamh B/V2", 2 => "Gungnir HAG35", 3 => "Coyote M17F Mod", _ => "ARM" }),
             ArmPower = drifter < DrifterArms.Count ? DrifterArms[drifter].Power : 0,
             ArmAim = drifter < DrifterArms.Count ? DrifterArms[drifter].Aim : 0,
             Experience = level >= 2 && level - 2 < ExperienceTable.Count ? ExperienceTable[level - 2] : 0,

@@ -904,8 +904,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Wild3ArcanaKind.Synchronizer => $"{allyName}{RetailBattleCombatMessage(39, " and status synchronized!")}",
             Wild3ArcanaKind.Exploder => RetailBattleCombatMessage(40, res.Summary, actor.Name),
             Wild3ArcanaKind.Valiant => $"{allyName}{RetailBattleCombatMessage(41, "'s ATT boosted by difference between current and max HP!")}",
-            Wild3ArcanaKind.Attachment => RetailBattleCombatMessage(42, res.Summary, spell.Element.ToString(), allyName),
-            Wild3ArcanaKind.Weaken => $"{spell.Element}{RetailBattleCombatMessage(44, " elemental weakness added!")}",
+            Wild3ArcanaKind.Attachment => RetailBattleCombatMessage(42, res.Summary, FormatRetailElementName(spell.Element), allyName),
+            Wild3ArcanaKind.Weaken => $"{FormatRetailElementName(spell.Element)}{RetailBattleCombatMessage(44, " elemental weakness added!")}",
             _ => res.Summary,
         };
     }
@@ -7272,16 +7272,63 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _queuedCommands.Clear();
             return ExecuteFullPartyRound(batch);
         }
-        string cmdLabel = kind.ToString();
-        if (kind == Wild3BattleCommandKind.MediumArcana)
-        {
-            IReadOnlyList<Wild3ArcanaSpell> spells = GetActiveMemberArcana();
-            if (spells.Count > 0) cmdLabel = spells[Math.Clamp(param, 0, spells.Count - 1)].Name;
-        }
+        string cmdLabel = FormatBattleCommandLabel(kind, param, _activeMember);
         AdvanceMember();
         _logLabel.Text = $"Queued {cmdLabel} ({_queuedCommands.Count}/{livingCount} Drifters ready) — select for {_content.World.Party[_activeMember].Name}.";
         RefreshView();
         return [];
+    }
+
+    private string FormatRetailElementName(Wild3Element element)
+    {
+        Wild3Element eff = element == Wild3Element.None ? Wild3Element.Fire : element;
+        int idx = eff switch
+        {
+            Wild3Element.Fire => 0,
+            Wild3Element.Ice => 1,
+            Wild3Element.Wind => 2,
+            Wild3Element.Earth => 3,
+            Wild3Element.Water => 4,
+            Wild3Element.Thunder => 5,
+            Wild3Element.Light => 6,
+            Wild3Element.Dark => 7,
+            _ => 0,
+        };
+        if (_content?.Executable is { ArcanaElementLabels: { } el } && idx < el.Count && el[idx].Length > 0)
+            return el[idx].Replace(" element", "", StringComparison.OrdinalIgnoreCase).Trim();
+        return eff.ToString();
+    }
+
+    private string FormatBattleCommandLabel(Wild3BattleCommandKind kind, int param, int memberIndex)
+    {
+        if (kind == Wild3BattleCommandKind.MediumArcana && memberIndex >= 0 && memberIndex < _content.World.Party.Count)
+        {
+            IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(_content.World.Party[memberIndex], _content.World);
+            if (spells.Count > 0) return spells[Math.Clamp(param, 0, spells.Count - 1)].Name;
+        }
+        if (kind == Wild3BattleCommandKind.VehicleAction && _content.Catalog is { SkillNames: { } sn } && param >= 0 && param < sn.Count && sn[param].Length > 0)
+            return sn[param];
+        if (kind == Wild3BattleCommandKind.EnemyPower && _content.Catalog is { SkillNames: { } epSn } && param >= 0 && param < epSn.Count && epSn[param].Length > 0)
+            return epSn[param];
+        if (kind is Wild3BattleCommandKind.Item or Wild3BattleCommandKind.Mystic && _content.Catalog is { ItemNames: { } itN } && param >= 0 && param < itN.Count && itN[param].Length > 0)
+            return kind == Wild3BattleCommandKind.Mystic ? $"Mystic ({itN[param]})" : itN[param];
+        return kind switch
+        {
+            Wild3BattleCommandKind.Attack => "Shoot",
+            Wild3BattleCommandKind.FullGuard => "Full Guard",
+            Wild3BattleCommandKind.LockOn => "Lock On",
+            Wild3BattleCommandKind.FinestArts => "Finest Arts",
+            Wild3BattleCommandKind.HealArcana => "Heal",
+            Wild3BattleCommandKind.ProtectArcana => "Protect",
+            Wild3BattleCommandKind.ShieldArcana => "Shield",
+            Wild3BattleCommandKind.FragileArcana => "Fragile",
+            Wild3BattleCommandKind.QuickArcana => "Quicken",
+            Wild3BattleCommandKind.MediumArcana => "Arcana",
+            Wild3BattleCommandKind.DraconicGunblaze => "Draconic Gun Blaster",
+            Wild3BattleCommandKind.VehicleAction => "Vehicle Action",
+            Wild3BattleCommandKind.EnemyPower => "Enemy Power",
+            _ => kind.ToString(),
+        };
     }
 
     /// <summary>Cancels the most recently queued party member command and returns focus to that Drifter.</summary>
@@ -7292,7 +7339,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Wild3QueuedCommand last = _queuedCommands[^1];
         _queuedCommands.RemoveAt(_queuedCommands.Count - 1);
         _activeMember = last.MemberIndex;
-        _logLabel.Text = $"Cancelled {_content.World.Party[_activeMember].Name}'s queued {last.Kind}.";
+        string lastLabel = FormatBattleCommandLabel(last.Kind, last.Param, last.MemberIndex);
+        _logLabel.Text = $"Cancelled {_content.World.Party[_activeMember].Name}'s queued {lastLabel}.";
         RefreshView();
         return true;
     }

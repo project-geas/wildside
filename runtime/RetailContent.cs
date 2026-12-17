@@ -213,6 +213,7 @@ public partial class RetailContent : Node
             World.DrifterStartLevels = Executable.DrifterStartLevels;
             World.DrifterArmLoads = Executable.DrifterArmLoads;
             World.DrifterArms = Executable.DrifterArms;
+            World.SyncRetailArmNames(Executable);
             World.SyncSandcraftPartStats(Executable);
             Catalog.EnsureDefaultParty(World);
             string sysFile = installation.InstalledFile(Wild3SfxBank.File);
@@ -451,7 +452,7 @@ public partial class RetailContent : Node
         try
         {
             World.LoadFromBytes(File.ReadAllBytes(path));
-            if (Executable is { } exe) World.SyncSandcraftPartStats(exe);
+            if (Executable is { } exe) { World.SyncRetailArmNames(exe); World.SyncSandcraftPartStats(exe); }
             return true;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException)
@@ -515,7 +516,7 @@ public partial class RetailContent : Node
         try
         {
             World.LoadFromBytes(File.ReadAllBytes(AutoSavePath));
-            if (Executable is { } exe) World.SyncSandcraftPartStats(exe);
+            if (Executable is { } exe) { World.SyncRetailArmNames(exe); World.SyncSandcraftPartStats(exe); }
             return true;
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException)

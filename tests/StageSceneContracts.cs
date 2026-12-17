@@ -5020,13 +5020,38 @@ public partial class StageSceneContracts : Node
                 if (!exScene.CampMenuText.Contains("A scorching fire breath attack.", StringComparison.Ordinal)
                     || !exScene.CampMenuText.Contains("FP Required:", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Status Tab 2 missing retail 0x002DD210 Enemy Power description: {exScene.CampMenuText}");
-                exScene.CycleCampCharacterSubTab(); // 2 -> 3 (ARM Specs + 0x002E3728 Parameter subtitles + 0x002EFE00 Luck)
-                if (!exScene.CampMenuText.Contains("(Defense):", StringComparison.Ordinal)
-                    || !exScene.CampMenuText.Contains("(Luck):", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Camp Status Tab 3 missing retail 0x002E3728 Parameter subtitles: {exScene.CampMenuText}");
+                exScene.CycleCampCharacterSubTab(); // 2 -> 3 (ARM Specs + 0x002E9B70/0x002E3728 Parameter labels + 0x002D6774 Rapier Ez)
+                int armActIdx = Math.Clamp(rcVeh.World.ActiveLeaderIndex, 0, rcVeh.World.Party.Count - 1);
+                if (rcVeh.World.DrifterArmNames.Count < 4
+                    || rcVeh.World.DrifterArmNames[0] != "Rapier Ez"
+                    || rcVeh.World.DrifterArmNames[3] != "Coyote M17F Mod"
+                    || !exScene.CampMenuText.Contains(rcVeh.World.Party[armActIdx].ArmName, StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("DEF (Defense):", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("LCK (Luck):", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Status Tab 3 missing retail 0x002D6774/0x002E9B70/0x002E3728 labels: {exScene.CampMenuText}");
                 exScene.CycleCampCharacterSubTab(); // 3 -> 0
                 rcVeh.World.Party[0].ClearCopiedEnemyPowers();
+                // Verify LearnNextCampPersonalSkill surfaces retail PS name instead of raw C# enum
+                int savedPsPts = rcVeh.World.Party[armActIdx].PsPoints;
+                rcVeh.World.Party[armActIdx].PsPoints = Math.Max(savedPsPts, 5);
+                var learnedAuto = exScene.LearnNextCampPersonalSkill();
+                if (learnedAuto is { } skAuto && (exScene.CampMenuText.Contains("HpUp", StringComparison.Ordinal) || exScene.CampMenuText.Contains("FpAdvance", StringComparison.Ordinal)))
+                    throw new InvalidOperationException($"LearnNextCampPersonalSkill leaked raw C# enum name ({skAuto}): {exScene.CampMenuText}");
+                rcVeh.World.Party[armActIdx].PsPoints = savedPsPts;
                 exScene.ToggleCampMenu();
+                // Verify BattleScene QueueActiveMemberCommand & UndoQueuedCommand use clean retail command names (not raw enum names)
+                if (rcVeh.Catalog is { } qCat) rcVeh.World.ConvergeFullParty(qCat);
+                if (rcVeh.World.Party[0].ArmName != "Rapier Ez" || rcVeh.World.Party[3].ArmName != "Coyote M17F Mod")
+                    throw new InvalidOperationException($"ConvergeFullParty did not assign retail 0x002D6774 ARM names: V={rcVeh.World.Party[0].ArmName} G={rcVeh.World.Party[3].ArmName}");
+                var qBattle = exScene.StartBattleOverlay(98);
+                qBattle.RoundQueueMode = true;
+                qBattle.QueueActiveMemberCommand(Wild3BattleCommandKind.FullGuard);
+                if (!qBattle.BattleLogText.Contains("Full Guard", StringComparison.Ordinal) || qBattle.BattleLogText.Contains("FullGuard", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"QueueActiveMemberCommand leaked raw enum FullGuard: {qBattle.BattleLogText}");
+                qBattle.UndoQueuedCommand();
+                if (!qBattle.BattleLogText.Contains("Full Guard", StringComparison.Ordinal) || qBattle.BattleLogText.Contains("FullGuard", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"UndoQueuedCommand leaked raw enum FullGuard: {qBattle.BattleLogText}");
+                qBattle.QueueFree();
 
                 RemoveChild(exScene);
                 exScene.Free();

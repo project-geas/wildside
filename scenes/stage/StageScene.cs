@@ -3697,9 +3697,19 @@ public partial class StageScene : Node3D
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         Wild3PersonalSkillAutoCategory cat = _content.World.PersonalSkillAutoCategory;
         Wild3PersonalSkill? learned = _content.World.AutoAllocatePersonalSkill(idx, cat, _content.Executable?.PersonalSkills);
-        _campStatus = learned is { } sk && idx < _content.World.Party.Count
-            ? $"{_content.World.Party[idx].Name} [{cat}] learned {sk} (Rank {_content.World.GetPersonalSkillRank(idx, sk)})!"
-            : "No PS Points available (level up in battle to earn PS).";
+        if (learned is { } sk && idx < _content.World.Party.Count)
+        {
+            string catLbl = RetailPersonalSkillAutoLabel(cat);
+            int recIdx = Wild3World.PersonalSkillRecordIndex(sk);
+            string psName = recIdx >= 0 && _content.Catalog is { } psCat
+                ? psCat.FormatPersonalSkillName(recIdx)
+                : sk.ToString();
+            _campStatus = $"{_content.World.Party[idx].Name} [{catLbl}] learned {psName} (Rank {_content.World.GetPersonalSkillRank(idx, sk)})!";
+        }
+        else
+        {
+            _campStatus = "No PS Points available (level up in battle to earn PS).";
+        }
         PlayRetailUiSfx(learned.HasValue ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return learned;
@@ -6484,11 +6494,13 @@ public partial class StageScene : Node3D
                     lines.Add($"{m.Name} — {Rs(15, "ARM Specs")}: {m.ArmName}  (Upgrades: {m.ArmUpgradeLevel}/15, Power:{m.ArmPowerRating})");
                     lines.Add($"  {Rs(17, "(ATT Bonus)")}: +{m.ArmPower} (SHT Lv{m.ShotLevel})   {Rs(18, "(AIM Bonus)")}: +{m.ArmAim} (HIT Lv{m.HitLevel})");
                     lines.Add($"  {Rs(19, "(Bullets)")}: {m.Bullets}/{m.MaxBullets} (BLT Lv{m.BulletLevel})   {Rs(20, "(Weight)")}: Lv{m.WeightLevel}   {Rs(21, "(Critical)")}: Lv{m.CritLevel}");
+                    var pStat = _content.Executable?.ParameterStatLabels;
                     var pSub = _content.Executable?.ParameterSubtitleLabels;
+                    string PStat(int idx, string fb) => pStat is not null && idx < pStat.Count && pStat[idx].Length > 0 ? pStat[idx] : fb;
                     string PSub(int idx, string fb) => pSub is not null && idx < pSub.Count && pSub[idx].Length > 0 ? pSub[idx] : fb;
                     string luckLbl = _content.Executable?.FormatLuckRating(m.Luck) ?? m.Luck.ToString().ToUpperInvariant();
-                    lines.Add($"  ATT {PSub(8, "(Attack)")}:{m.Attack}  DEF {PSub(0, "(Defense)")}:{m.Defense}  MAG {PSub(1, "(Magic)")}:{m.SpellPower}  MGR {PSub(2, "(Resistance)")}:{m.SpellDefense}");
-                    lines.Add($"  RFX {PSub(4, "(Reflex)")}:{m.Rfx}  AIM {PSub(9, "(Accuracy)")}:{m.Aim}  EVA {PSub(3, "(Evasion)")}:{m.Eva}  LCK {PSub(7, "(Luck)")}:{luckLbl}");
+                    lines.Add($"  {PStat(8, "ATT")} {PSub(8, "(Attack)")}:{m.Attack}  {PStat(0, "DEF")} {PSub(0, "(Defense)")}:{m.Defense}  {PStat(1, "MAG")} {PSub(1, "(Magic)")}:{m.SpellPower}  {PStat(2, "MGR")} {PSub(2, "(Resistance)")}:{m.SpellDefense}");
+                    lines.Add($"  {PStat(4, "RFX")} {PSub(4, "(Reflex)")}:{m.Rfx}  {PStat(9, "AIM")} {PSub(9, "(Accuracy)")}:{m.Aim}  {PStat(3, "EVA")} {PSub(3, "(Evasion)")}:{m.Eva}  {PStat(7, "LCK")} {PSub(7, "(Luck)")}:{luckLbl}");
                 }
                 lines.Add("------------------------------------------------------------------------");
                 lines.Add("[U/D] Drifter  [T] Status Tab (Parameter/Personal Skill/Arcana/ARM Specs)  [V] Vehicle");
@@ -6759,7 +6771,9 @@ public partial class StageScene : Node3D
                     string s1 = st.StealItemId >= 0 && _content.Catalog is { } c3 && st.StealItemId < c3.ItemNames.Count && c3.ItemNames[st.StealItemId].Length > 0 ? c3.ItemNames[st.StealItemId] : "-";
                     string s2 = st.StealItem2Id >= 0 && _content.Catalog is { } c4 && st.StealItem2Id < c4.ItemNames.Count && c4.ItemNames[st.StealItem2Id].Length > 0 ? $" / {c4.ItemNames[st.StealItem2Id]}" : "";
                     lines.Add("------------------------------------------------------------------------");
-                    lines.Add($"  EXP:{st.Exp}  Gella:{st.Gella}G  ATT:{st.Atp} DEF:{st.Dfp} MAG:{st.Mag} MGR:{st.Mgr} RFX:{st.Rfx} AIM:{st.Aim} EVA:{st.Eva}");
+                    var cs = _content.Executable?.CoreStatLabels;
+                    string Cs(int idx, string fb) => cs is not null && idx < cs.Count && cs[idx].Length > 0 ? cs[idx] : fb;
+                    lines.Add($"  EXP:{st.Exp}  Gella:{st.Gella}G  {Cs(0, "ATT")}:{st.Atp} {Cs(1, "DEF")}:{st.Dfp} {Cs(2, "MAG")}:{st.Mag} {Cs(3, "MGR")}:{st.Mgr} {Cs(4, "RFX")}:{st.Rfx} {Cs(5, "AIM")}:{st.Aim} {Cs(6, "EVA")}:{st.Eva}");
                     lines.Add($"  Affinities: {(affSum.Length > 0 ? affSum : "None")}");
                     lines.Add($"  Drop: {d1}{d2}   |   Steal: {s1}{s2}");
                 }
@@ -6814,7 +6828,9 @@ public partial class StageScene : Node3D
                     string affSummary = st.Affinities.FormatRetailSummary(_content.Executable?.AnalyzeAndMediumLabels);
                     string affTag = affSummary.Length > 0 ? affSummary : $"Weak:{st.WeakElement}";
                     lines.Add($"Bestiary [#{bestId:D3}]: {mName}  Lv{st.Level}  HP:{st.MaxHp}  G:{st.Gella}  EXP:{st.Exp}  {bTag}{dropTag}{stealTag}");
-                    lines.Add($"  ATT:{st.Atp} DEF:{st.Dfp} MAG:{st.Mag} MGR:{st.Mgr} RFX:{st.Rfx}  |  {affTag}");
+                    var cs2 = _content.Executable?.CoreStatLabels;
+                string Cs2(int idx, string fb) => cs2 is not null && idx < cs2.Count && cs2[idx].Length > 0 ? cs2[idx] : fb;
+                lines.Add($"  {Cs2(0, "ATT")}:{st.Atp} {Cs2(1, "DEF")}:{st.Dfp} {Cs2(2, "MAG")}:{st.Mag} {Cs2(3, "MGR")}:{st.Mgr} {Cs2(4, "RFX")}:{st.Rfx}  |  {affTag}");
                 }
                 else
                     lines.Add($"Bestiary [#{bestId:D3}]: {mName}");

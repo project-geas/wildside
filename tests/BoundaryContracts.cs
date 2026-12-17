@@ -5376,6 +5376,12 @@ public partial class BoundaryContracts : Node
                 string exSummary = wSoloJet.FormatUnlockedExExtras();
                 if (!exSummary.Contains("Sound Test (Music Box)", StringComparison.Ordinal) || !exSummary.Contains("New Game EX", StringComparison.Ordinal))
                     throw new InvalidOperationException($"FormatUnlockedExExtras mismatch: {exSummary}");
+
+                // Retail SCUS_972.03 0x002D6774 default ARM names (Rapier Ez & Coyote M17F Mod)
+                var pV = new Wild3PartyMember("Virginia", 1, 100, 30, 24, 14, 6);
+                var pG = new Wild3PartyMember("Gallows", 1, 100, 30, 24, 14, 6);
+                if (pV.ArmName != "Rapier Ez" || pG.ArmName != "Coyote M17F Mod")
+                    throw new InvalidOperationException($"Retail default ARM names mismatch: V={pV.ArmName} G={pG.ArmName}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
