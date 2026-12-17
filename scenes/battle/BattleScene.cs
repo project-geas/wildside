@@ -5912,6 +5912,32 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         RefreshInteractiveUi();
     }
 
+    private static readonly (int Id, string Name, string Hint)[] RetailMysticReusableItems =
+    [
+        (Wild3ItemIds.Moonstone, "Moonstone", "Cures Poison on all allies (Reusable)"),
+        (Wild3ItemIds.HazelSprig, "Hazel Sprig", "Cures Disease on all allies (Reusable)"),
+        (Wild3ItemIds.BlueBracer, "Blue Bracer", "Cures Paralysis on all allies (Reusable)"),
+        (Wild3ItemIds.ClearChime, "Clear Chime", "Cures Confusion on all allies (Reusable)"),
+        (Wild3ItemIds.MemoPen, "Memo Pen", "Cures Amnesia on all allies (Reusable)"),
+        (Wild3ItemIds.HeartLeaf, "Heart Leaf", "Cures Misery on all allies (Reusable)"),
+        (Wild3ItemIds.AlarmClock, "Alarm Clock", "Cures Sleep on all allies (Reusable)"),
+        (Wild3ItemIds.SoulFeather, "Soul Feather", "Cures Glass on all allies (Reusable)"),
+        (Wild3ItemIds.HolyAnkh, "Holy Ankh", "Cures Bronze on all allies (Reusable)"),
+        (Wild3ItemIds.EarthRing, "Earth Ring", "Attaches Earth to all allies' ARMs (Reusable)"),
+        (Wild3ItemIds.WaterRing, "Water Ring", "Attaches Water to all allies' ARMs (Reusable)"),
+        (Wild3ItemIds.IceRing, "Ice Ring", "Attaches Ice to all allies' ARMs (Reusable)"),
+        (Wild3ItemIds.FireRing, "Fire Ring", "Attaches Fire to all allies' ARMs (Reusable)"),
+        (Wild3ItemIds.WindRing, "Wind Ring", "Attaches Wind to all allies' ARMs (Reusable)"),
+        (Wild3ItemIds.ThunderRing, "Thunder Ring", "Attaches Thunder to all allies' ARMs (Reusable)"),
+        (Wild3ItemIds.LightRing, "Light Ring", "Attaches Light to all allies' ARMs (Reusable)"),
+        (Wild3ItemIds.DarkRing, "Dark Ring", "Attaches Dark to all allies' ARMs (Reusable)"),
+        (Wild3ItemIds.ArkScepter, "Ark Scepter", "Invokes a random equipped Arcana (Reusable)"),
+        (Wild3ItemIds.AndroSeal, "Andro Seal", "Deals Dark magic damage to all foes (Reusable)"),
+        (Wild3ItemIds.KizimFire, "Kizim Fire", "Deals Fire magic damage to all foes (Reusable)"),
+        (Wild3ItemIds.Teardrop, "Teardrop", "Fully restores HP of all allies (Reusable)"),
+        (Wild3ItemIds.Bone, "Bone", "Boosts RFX & Luck of all allies (Reusable)"),
+    ];
+
     private bool OpenMysticItemSubMenu()
     {
         var entries = new List<SubMenuEntry>();
@@ -5924,6 +5950,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 (string rName, string rDesc) = ResolveRetailBattleItemText(id, name, hint);
                 entries.Add(new SubMenuEntry($"{rName} x{qty}", Wild3BattleCommandKind.Mystic, id, false, $"Mystic (25 FP, All): {rDesc}"));
             }
+        }
+        foreach (var (id, name, hint) in RetailMysticReusableItems)
+        {
+            if (_content.World.GetItemCount(id) <= 0) continue;
+            (string rName, string rDesc) = ResolveRetailBattleItemText(id, name, hint);
+            entries.Add(new SubMenuEntry($"{rName} [Reusable]", Wild3BattleCommandKind.Mystic, id, false, $"Mystic (25 FP, Reusable): {rDesc}"));
         }
         if (entries.Count == 0) return false;
         _subMenuItems.Clear();
@@ -6891,18 +6923,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int mysticItem = step.Param > 0 && _content.World.GetItemCount(step.Param) > 0
                         ? step.Param : battle.SelectBestMysticItem();
                     Wild3Element gemElem = mysticItem >= 0 ? Wild3Battle.ResolveElementalGemElement(mysticItem) : Wild3Element.None;
+                    Wild3Element keyAtkElem = mysticItem == Wild3ItemIds.KizimFire ? Wild3Element.Fire
+                        : mysticItem == Wild3ItemIds.AndroSeal ? Wild3Element.Dark : Wild3Element.None;
+                    Wild3Element ringElem = mysticItem >= 0 ? Wild3World.ResolveElementalRingElement(mysticItem) : Wild3Element.None;
+                    Wild3Status wardGearMask = mysticItem >= 0 ? Wild3World.ResolveMysticWardGearCureMask(mysticItem) : Wild3Status.None;
                     int amt = mysticItem >= 0 ? battle.PartyMystic(step.ActorIndex, mysticItem) : 0;
                     Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor.Name), 0, 3)];
-                    if (gemElem != Wild3Element.None)
+                    string itemLabel = _content.Catalog is { ItemNames: { } iNames } && mysticItem >= 0 && mysticItem < iNames.Count && iNames[mysticItem].Length > 0
+                        ? iNames[mysticItem] : $"Item #{mysticItem}";
+                    if (gemElem != Wild3Element.None || keyAtkElem != Wild3Element.None)
                     {
-                        if (gemElem == Wild3Element.Fire) TriggerFirePillarFx(tPos);
-                        else TriggerElementalSheetFx(gemElem, isHeal: false, tPos);
-                        if (amt > 0) TriggerEnemyHitFx(tgt, amt, battle.LastElementalAffinity == Wild3Affinity.Weak, $"{actor.Name} invokes Mystic {gemElem} Gem for {amt} total damage!");
+                        Wild3Element fxElem = gemElem != Wild3Element.None ? gemElem : keyAtkElem;
+                        if (fxElem == Wild3Element.Fire) TriggerFirePillarFx(tPos);
+                        else TriggerElementalSheetFx(fxElem, isHeal: false, tPos);
+                        if (amt > 0) TriggerEnemyHitFx(tgt, amt, battle.LastElementalAffinity == Wild3Affinity.Weak, $"{actor.Name} invokes Mystic {itemLabel} for {amt} total damage!");
                         else
                         {
                             string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : "NO EFFECT!";
                             ShowProjectedPopup(affTxt, new Color(0.65f, 0.72f, 0.85f), tPos);
-                            _logLabel.Text = $"{actor.Name}'s Mystic {gemElem} Gem — {affTxt}";
+                            _logLabel.Text = $"{actor.Name}'s Mystic {itemLabel} — {affTxt}";
                         }
                     }
                     else if (amt <= 0)
@@ -6952,12 +6991,41 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         PlayBattleSfx(1);
                         _logLabel.Text = $"{actor.Name} invokes Mystic Gella Card (2x Gella)!";
                     }
-                    else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None)
+                    else if (ringElem != Wild3Element.None)
+                    {
+                        TriggerElementalSheetFx(ringElem, isHeal: true, aPos);
+                        ShowProjectedPopup($"ALL {ringElem.ToString().ToUpperInvariant()}!", new Color(0.65f, 0.95f, 1f), aPos);
+                        PlayBattleSfx(1);
+                        _logLabel.Text = $"{actor.Name} invokes Mystic {itemLabel} — {RetailBattleCombatMessage(39, $"{ringElem} elemental properties added!", ringElem.ToString())}";
+                    }
+                    else if (mysticItem == Wild3ItemIds.Teardrop)
+                    {
+                        TriggerGlowLightFx(aPos, new Color(0.42f, 1.0f, 0.78f, 0.95f));
+                        ShowProjectedPopup($"+{amt} HP", new Color(0.42f, 1.0f, 0.78f), aPos);
+                        PlayBattleSfx(1);
+                        _logLabel.Text = $"{actor.Name} invokes Mystic {itemLabel} — party healed +{amt} HP!";
+                    }
+                    else if (mysticItem == Wild3ItemIds.ArkScepter)
+                    {
+                        TriggerGlowLightFx(aPos, new Color(0.88f, 0.72f, 1.0f, 0.95f));
+                        ShowProjectedPopup("ARK SCEPTER!", new Color(0.92f, 0.78f, 1.0f), aPos);
+                        PlayBattleSfx(1);
+                        string rSum = battle.LastRandomizerArcanaSummary;
+                        _logLabel.Text = rSum.Length > 0 ? $"{actor.Name} invokes Mystic {itemLabel} — {rSum}" : $"{actor.Name} invokes Mystic {itemLabel}!";
+                    }
+                    else if (mysticItem == Wild3ItemIds.Bone)
+                    {
+                        TriggerGlowLightFx(aPos, new Color(1.0f, 0.92f, 0.45f, 0.92f));
+                        ShowProjectedPopup("RFX & LUCK UP!", new Color(1.0f, 0.92f, 0.45f), aPos);
+                        PlayBattleSfx(1);
+                        _logLabel.Text = $"{actor.Name} invokes Mystic {itemLabel} — party RFX & Luck surged!";
+                    }
+                    else if (wardGearMask != Wild3Status.None || Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None)
                     {
                         TriggerGlowLightFx(aPos, new Color(0.45f, 0.96f, 0.92f, 0.92f));
                         ShowProjectedPopup("CONDITION GREEN!", new Color(0.45f, 0.95f, 0.92f), aPos);
                         PlayBattleSfx(1);
-                        _logLabel.Text = $"{actor.Name} invokes Mystic Remedy (cured {amt} allies)!";
+                        _logLabel.Text = $"{actor.Name} invokes Mystic {itemLabel} (cured {amt} allies)!";
                     }
                     else
                     {

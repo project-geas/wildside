@@ -915,7 +915,7 @@ public sealed class Wild3Battle
         NegaFilgaiaServantsFormationId = 126, NegaFilgaiaMessengersFormationId = 127, NegaFilgaiaFinalFormationId = 128,
         SiegfriedStoryFormationId = 1101;
     /// <summary>Retail <c>F#121</c> Nega Filgaia core monster/telegraph (<c>0x0024A05C</c>) and <c>F#91</c> Ephrem Zein guaranteed drop (<c>0x0024B148</c>).</summary>
-    public const int NegaFilgaiaCoreMonsterId = 380, NegaFilgaiaCoreExposedActionId = 508, DragonIdolItemId = 134;
+    public const int NegaFilgaiaCoreMonsterId = 380, NegaFilgaiaCoreExposedActionId = 508, DragonIdolItemId = 134, BoneItemId = 153;
     /// <summary>Number of completed battle rounds matching <c>SCUS_972.03 0x005BECE8</c> (current 1-based round is <c>BattleRoundCount + 1</c>).</summary>
     public int BattleRoundCount { get; private set; }
     /// <summary>Retail action ID of the last boss cover/intercept (<c>681..684</c> from <c>0x00249170</c>), or -1.</summary>
@@ -3039,8 +3039,9 @@ public sealed class Wild3Battle
         {
             if (m.Hp <= 0) { anyKo = true; continue; }
             partyStatuses |= m.Status;
-            if (m.Hp < m.MaxHp && !m.Status.HasFlag(Wild3Status.Disease)) anyDamagedNonDisease = true;
-            if (m.Hp < m.MaxHp || m.Status != Wild3Status.None) anyNeedNectar = true;
+            int effMax = EffectiveBattleMaxHp(m);
+            if (m.Hp < effMax && !m.Status.HasFlag(Wild3Status.Disease)) anyDamagedNonDisease = true;
+            if (m.Hp < effMax || m.Status != Wild3Status.None || m.KoCount > 0) anyNeedNectar = true;
         }
         if (anyKo && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0) return Wild3ItemIds.ReviveFruit;
         if (partyStatuses != Wild3Status.None)
@@ -3048,10 +3049,13 @@ public sealed class Wild3Battle
             ReadOnlySpan<int> remedies = [Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.Antidote, Wild3ItemIds.BreathMint, Wild3ItemIds.ToyHammer, Wild3ItemIds.PeppyAcorn, Wild3ItemIds.SeedPowder, Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot];
             foreach (int rid in remedies)
                 if (World.GetItemCount(rid) > 0 && (partyStatuses & Wild3World.ResolveStatusCureMask(rid)) != Wild3Status.None) return rid;
+            ReadOnlySpan<int> wardGears = [Wild3ItemIds.HazelSprig, Wild3ItemIds.BlueBracer, Wild3ItemIds.ClearChime, Wild3ItemIds.Moonstone, Wild3ItemIds.AlarmClock, Wild3ItemIds.MemoPen, Wild3ItemIds.HeartLeaf, Wild3ItemIds.SoulFeather, Wild3ItemIds.HolyAnkh];
+            foreach (int gid in wardGears)
+                if (World.GetItemCount(gid) > 0 && (partyStatuses & Wild3World.ResolveMysticWardGearCureMask(gid)) != Wild3Status.None) return gid;
         }
         if (anyDamagedNonDisease)
         {
-            ReadOnlySpan<int> berries = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry];
+            ReadOnlySpan<int> berries = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.Teardrop];
             foreach (int bid in berries) if (World.GetItemCount(bid) > 0) return bid;
         }
         if (anyNeedNectar && World.GetItemCount(Wild3ItemIds.Nectar) > 0) return Wild3ItemIds.Nectar;
@@ -3061,10 +3065,17 @@ public sealed class Wild3Battle
     /// <summary>Retail Force Level 1 FP cost for Gallows's <c>Extension</c> (<c>SCUS_972.03 0x002E4B3F</c>).</summary>
     public const int ExtensionForceFpCost = 25;
 
-    /// <summary>Returns whether <paramref name="itemId"/> is a retail Mystic-compatible battle item (berries, Revive Fruit, Ambrosia, Carrots, Lucky/Gella Cards, status remedies, or Elemental Gems).</summary>
+    /// <summary>Returns whether <paramref name="itemId"/> is one of the 22 non-consumed retail Mystic items (<c>SCUS_972.03 0x002E7A88</c> <c>Flags1 &amp; 0x08</c> with <c>(Flags1 &amp; 0x02) == 0</c>).</summary>
+    public static bool IsMysticReusableItem(int itemId) =>
+        Wild3World.ResolveMysticWardGearCureMask(itemId) != Wild3Status.None
+        || Wild3World.ResolveElementalRingElement(itemId) != Wild3Element.None
+        || itemId is Wild3ItemIds.ArkScepter or Wild3ItemIds.AndroSeal or Wild3ItemIds.KizimFire or Wild3ItemIds.Teardrop or Wild3ItemIds.Bone;
+
+    /// <summary>Returns whether <paramref name="itemId"/> is a retail Mystic-compatible battle item (all 50 <c>Flags1 &amp; 0x08</c> consumables, Ward Gears, Elemental Rings, and reusable Key Items, plus <c>#16 Tiny Flower</c>).</summary>
     public static bool IsMysticItem(int itemId) =>
         itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.TinyFlower or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
             or Wild3ItemIds.LuckyCard or Wild3ItemIds.GellaCard or Wild3ItemIds.Ambrosia
+        || IsMysticReusableItem(itemId)
         || ResolveElementalGemElement(itemId) != Wild3Element.None
         || Wild3World.ResolveStatusCureMask(itemId) != Wild3Status.None
         || RetailBerryHeal(itemId, 0) > 0;
@@ -3187,14 +3198,102 @@ public sealed class Wild3Battle
             }
             Turn++; return Math.Max(1, total);
         }
-        Wild3Status cureMask = Wild3World.ResolveStatusCureMask(itemId);
+        // SCUS_972.03 0x002E7A88[48..55] -> 0x0020EC34 (Actions #192..#199): reusable Elemental Rings attach element to all living allies' ARMs.
+        Wild3Element ringElem = Wild3World.ResolveElementalRingElement(itemId);
+        if (ringElem != Wild3Element.None)
+        {
+            int applied = 0;
+            int turnBefore = Turn;
+            for (int i = 0; i < World.Party.Count; i++)
+                if (PartyAttachmentArcana(memberIndex, i, ringElem, fpCost: 0)) applied++;
+            if (applied <= 0) return 0;
+            actor.Fp -= fpCost;
+            Turn = turnBefore + 1;
+            return applied;
+        }
+        // SCUS_972.03 Actions #180 Kizim Fire (elem=Fire, pow=2, scope=3) & #183 Andro Seal (elem=Dark, pow=2, scope=3): reusable all-foe elemental magic.
+        if (itemId is Wild3ItemIds.KizimFire or Wild3ItemIds.AndroSeal)
+        {
+            if (LivingEnemyCount <= 0) return 0;
+            Wild3Element keyElem = itemId == Wild3ItemIds.KizimFire ? Wild3Element.Fire : Wild3Element.Dark;
+            actor.Fp -= fpCost;
+            int effMag = actor.SpellPower + MediumBonus(actor).Mag;
+            int totalDamage = 0;
+            for (int i = 0; i < Enemies.Count; i++)
+            {
+                Wild3Enemy enemy = Enemies[i];
+                if (!enemy.Alive) continue;
+                int baseDmg = RetailElementalGemDamage(effMag, enemy.EffectiveMagicDefense);
+                int dmg = ApplyElementalHit(baseDmg, keyElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness));
+                if (!enemy.Alive)
+                {
+                    ushort killBits = ElementBitsOf(keyElem);
+                    if (killBits != 0) _elementalKillBits[i] = killBits;
+                }
+                totalDamage += dmg;
+            }
+            TotalDamageDealt += totalDamage;
+            Turn++;
+            EvaluateOutcome();
+            return totalDamage;
+        }
+        // SCUS_972.03 Action #181 Teardrop (SF=17, f0=0x02, reusable): full MaxHP heal on all living non-Diseased allies.
+        if (itemId == Wild3ItemIds.Teardrop)
+        {
+            bool anyNeed = false;
+            foreach (Wild3PartyMember m in World.Party)
+                if (m.Hp > 0 && !m.Status.HasFlag(Wild3Status.Disease) && m.Hp < EffectiveBattleMaxHp(m)) { anyNeed = true; break; }
+            if (!anyNeed) return 0;
+            actor.Fp -= fpCost;
+            int healed = 0;
+            foreach (Wild3PartyMember m in World.Party)
+            {
+                if (m.Hp <= 0 || m.Status.HasFlag(Wild3Status.Disease)) continue;
+                int before = m.Hp;
+                m.Hp = EffectiveBattleMaxHp(m);
+                healed += m.Hp - before;
+            }
+            Turn++;
+            return healed;
+        }
+        // SCUS_972.03 Action #179 Ark Scepter (NameId=0x04 matching #51 Randomizer, reusable): invokes random equipped Medium Arcana at 0 extra FP.
+        if (itemId == Wild3ItemIds.ArkScepter)
+        {
+            int enemyIdx = -1;
+            for (int i = 0; i < Enemies.Count; i++) if (Enemies[i].Alive) { enemyIdx = i; break; }
+            if (enemyIdx < 0) return 0;
+            actor.Fp -= fpCost;
+            int res = PartyRandomizerArcana(memberIndex, enemyIdx, fpCost: 0);
+            return Math.Max(1, res);
+        }
+        // SCUS_972.03 Action #154 Bone (F#93 Zaverga Zein spoil, reusable): party-wide morale cheer (Quicken + Lucky without consumption).
+        if (itemId == Wild3ItemIds.Bone)
+        {
+            int affected = 0;
+            int turnBefore = Turn;
+            for (int i = 0; i < World.Party.Count; i++)
+            {
+                if (World.Party[i].Hp <= 0) continue;
+                bool q = PartyQuickArcana(memberIndex, i, fpCost: 0);
+                bool l = PartyLuckUpArcana(memberIndex, i, fpCost: 0);
+                if (q || l) affected++;
+            }
+            if (affected <= 0) return 0;
+            actor.Fp -= fpCost;
+            Turn = turnBefore + 1;
+            return affected;
+        }
+        // SCUS_972.03 Actions #182, #184..#191 (Ward Gears #37..#45, reusable) & #155..#164 (consumable remedies).
+        Wild3Status wardGearMask = Wild3World.ResolveMysticWardGearCureMask(itemId);
+        bool reusableCure = wardGearMask != Wild3Status.None;
+        Wild3Status cureMask = reusableCure ? wardGearMask : Wild3World.ResolveStatusCureMask(itemId);
         if (cureMask != Wild3Status.None)
         {
             int cured = 0;
             foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0 && (m.Status & cureMask) != Wild3Status.None) cured++;
             if (cured == 0) return 0;
             actor.Fp -= fpCost;
-            World.SetItemCount(itemId, qty - 1);
+            if (!reusableCure) World.SetItemCount(itemId, qty - 1);
             foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) m.Status &= ~cureMask;
             Turn++; return cured;
         }
@@ -3205,23 +3304,29 @@ public sealed class Wild3Battle
         {
             if (m.Hp <= 0) continue;
             if (m.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) continue;
-            if (m.Hp < m.MaxHp || (itemId == Wild3ItemIds.Nectar && m.Status != Wild3Status.None)) { anyTarget = true; break; }
+            if (m.Hp < EffectiveBattleMaxHp(m) || (itemId == Wild3ItemIds.Nectar && (m.Status != Wild3Status.None || m.KoCount > 0))) { anyTarget = true; break; }
         }
         if (!anyTarget) return 0;
         actor.Fp -= fpCost;
         World.SetItemCount(itemId, qty - 1);
         int totalHealed = 0;
+        bool clearedNectarEffect = false;
         foreach (Wild3PartyMember member in World.Party)
         {
             if (member.Hp <= 0) continue;
             if (member.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) continue;
-            if (itemId == Wild3ItemIds.Nectar) { member.Status = Wild3Status.None; member.KoCount = 0; }
+            if (itemId == Wild3ItemIds.Nectar)
+            {
+                if (member.Status != Wild3Status.None || member.KoCount > 0) clearedNectarEffect = true;
+                member.Status = Wild3Status.None;
+                member.KoCount = 0;
+            }
             int before = member.Hp;
             member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + heal);
             totalHealed += member.Hp - before;
         }
         Turn++;
-        return totalHealed;
+        return totalHealed > 0 ? totalHealed : (clearedNectarEffect ? 1 : 0);
     }
 
     /// <summary>Selects the best equipped Guardian Medium slot (0..2) on <paramref name="memberIndex"/> (preferring Weak and avoiding Null/Absorb on analyzed <paramref name="targetEnemyIndex"/>), or -1 if none equipped.</summary>
@@ -5933,19 +6038,20 @@ public sealed class Wild3Battle
         {
             // SCUS_972.03 Action #165, Case 15 (0x0021128C..0x002113DC): -9999 full HP restore + revives KO'd allies (0x201320) + cures all statuses
             bool anyNeed = false;
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp <= 0 || m.Hp < EffectiveBattleMaxHp(m) || m.Status != Wild3Status.None) { anyNeed = true; break; }
+            foreach (Wild3PartyMember m in World.Party) if (m.Hp <= 0 || m.Hp < EffectiveBattleMaxHp(m) || m.Status != Wild3Status.None || m.KoCount > 0) { anyNeed = true; break; }
             if (!anyNeed) return 0;
             World.SetItemCount(itemId, qty - 1);
             int totalHealed = 0;
             foreach (Wild3PartyMember m in World.Party)
             {
                 int b = Math.Max(0, m.Hp);
+                m.KoCount = 0;
                 m.Hp = EffectiveBattleMaxHp(m);
                 m.Status = Wild3Status.None;
                 totalHealed += m.Hp - b;
             }
             Turn++;
-            return totalHealed;
+            return Math.Max(1, totalHealed);
         }
         if (itemId == Wild3ItemIds.ReviveFruit)
         {
@@ -5965,13 +6071,15 @@ public sealed class Wild3Battle
         if (target.Hp <= 0) return 0;
         if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
         if (target.Hp >= EffectiveBattleMaxHp(target) && (itemId != Wild3ItemIds.Nectar || (target.Status == Wild3Status.None && target.KoCount == 0))) return 0;
+        bool clearedNectarEffect = itemId == Wild3ItemIds.Nectar && (target.Status != Wild3Status.None || target.KoCount > 0);
         World.SetItemCount(itemId, qty - 1);
         if (itemId == Wild3ItemIds.Nectar) target.KoCount = 0; // SCUS_972.03 0x0020EF60..0x0020F030: clears KO Max HP penalty
         int before = target.Hp;
         target.Hp = Math.Min(EffectiveBattleMaxHp(target), target.Hp + heal);
         if (itemId == Wild3ItemIds.Nectar) target.Status = Wild3Status.None;
         Turn++;
-        return target.Hp - before;
+        int healed = target.Hp - before;
+        return healed > 0 ? healed : (clearedNectarEffect ? 1 : 0);
     }
 
     /// <summary>
@@ -8498,6 +8606,10 @@ public sealed class Wild3Battle
                     break;
                 case LuranaireZeinFormationId:
                     SetBattleCounter(0, Math.Max(0, 3 - CountLivingEnemies()));
+                    break;
+                // SCUS_972.03 0x001FFFB8..0x001FFFD8: F#93 Zaverga Zein guarantees #153 Bone spoil on defeat.
+                case ZavergaZeinFormationId when ei == 0:
+                    _guaranteedBossDropItemId = BoneItemId;
                     break;
                 // SCUS_972.03 0x0024AA18..0x0024AAA4 & 0x0024AE24: F#97 (Malik/Melody) Melody (ei == 1) death triggers #56 Reset + counter update.
                 case MalikMelodyFormationId:
