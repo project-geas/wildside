@@ -6233,6 +6233,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     TriggerRetailActionVfx(eor.ActionId, vPos);
                     eorNotice = $"{eName} retaliated with {eor.ActionName} on {victim.Name} for {eor.Damage}!";
                 }
+                else if (!string.IsNullOrEmpty(eor.ActionName))
+                {
+                    ShowActionName(eor.ActionName);
+                    TriggerGlowLightFx(ePos, new Color(0.95f, 0.85f, 0.38f, 0.90f));
+                    if (eor.ActionId > 0) TriggerRetailActionVfx(eor.ActionId, ePos);
+                    eorNotice = $"{eName}: {eor.ActionName}";
+                }
             }
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                 if (_content.World.Party[pi].Hp > 0)

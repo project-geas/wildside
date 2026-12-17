@@ -6113,10 +6113,11 @@ public partial class BoundaryContracts : Node
                 if (b127.LastBossInterceptActionId != -1 || nf127.Hp >= 9000)
                     throw new InvalidOperationException($"F#127 magic should bypass Messenger Sacrifice: act={b127.LastBossInterceptActionId} nfHp={nf127.Hp}");
 
-                // E) M#309 Tiamat slot 7 chains unlocked Final Disaster slots from World[891..897]
+                // E) M#309 Tiamat slot 7 (SCUS_972.03 0x00249274 bnel v0, zero): unsealed flags (== 0) UNLEASH Final Disaster; sealed flags (!= 0) SKIP.
                 var wTia = MakeBossWorld();
-                wTia[891 + 0] = 1;
-                wTia[891 + 5] = 1;
+                for (int s = 0; s < 7; s++) wTia[891 + s] = 1;
+                wTia[891 + 0] = 0; // unsealed -> fires slot 0 (#573)
+                wTia[891 + 5] = 0; // unsealed -> fires slot 5 (#572)
                 var tiamat = new Wild3Enemy("Tiamat", 36000, 40, 20, 0, 0, monsterId: 309)
                 {
                     AiRules =
@@ -6130,6 +6131,11 @@ public partial class BoundaryContracts : Node
                 bTia.EnemyTakeTurn(0, 0);
                 if (bTia.LastTiamatDisasterActionIds.Count != 2 || bTia.LastTiamatDisasterActionIds[0] != 572 || bTia.LastTiamatDisasterActionIds[1] != 573)
                     throw new InvalidOperationException($"M#309 Tiamat Final Disaster chain failed: [{string.Join(",", bTia.LastTiamatDisasterActionIds)}]");
+                wTia[891 + 0] = 1;
+                wTia[891 + 5] = 1;
+                bTia.EnemyTakeTurn(0, 0);
+                if (bTia.LastTiamatDisasterActionIds.Count != 0)
+                    throw new InvalidOperationException($"M#309 Tiamat with all 7 seals set should skip Final Disaster, got [{string.Join(",", bTia.LastTiamatDisasterActionIds)}]");
 
                 // F) Round-start F#85 Humbaba & F#92 Luranaire Zein + F#92 on-death BattleCounter[0]=2 -> Phantom Hazard
                 var z0 = new Wild3Enemy("Luranaire Zein", 100, 20, 10, 0, 0, monsterId: 257)
@@ -6218,6 +6224,135 @@ public partial class BoundaryContracts : Node
                 var eff4 = b128.DrainBossDeathEffects();
                 if (eff4.Count != 1 || eff4[0].StatLabel != "MAG" || nfFinal.Magic != 420 || nfFinal.AffinityOf(Wild3Element.Dark) != Wild3Affinity.Normal)
                     throw new InvalidOperationException($"F#128 Oricoflagamus unseal failed: MAG={nfFinal.Magic}");
+
+                // I) BattleRoundCount parity across F#126 (Servant 0 mod 3, Servant 2 mod 4), F#85 Humbaba, F#93 Zaverga Zein,
+                // F#1101 Siegfried invulnerability, F#86 Chameleon Man stealth, F#88 Lombardia airborne cycle, F#121 Core telegraph,
+                // F#36 Goldrake on-death Form 0->1, F#90/F#97 Melody #56 Reset, F#91 Ephrem Zein #134 Dragon Idol, and FinestArts/Replay/Valiant/CopiedPower cover.
+                b126.ExecuteEndOfRoundMonsterMechanics(); // BattleRoundCount = 1 (next round = 2)
+                b126.ExecuteEndOfRoundMonsterMechanics(); // BattleRoundCount = 2 (next round = 3: 3%3==0 skips physical, 3%4!=0 keeps magic)
+                b126.PartyAttack(0, 1);
+                if (b126.LastBossInterceptActionId != -1)
+                    throw new InvalidOperationException($"F#126 round 3 physical should bypass Servant 0 (3%3==0), got act={b126.LastBossInterceptActionId}");
+                b126.PartyArcana(0, 1, 10, Wild3Element.Fire);
+                if (b126.LastBossInterceptActionId != 684 || b126.LastBossInterceptRedirectedEnemyIndex != 2)
+                    throw new InvalidOperationException($"F#126 round 3 magic should still redirect to Servant 2 (3%4!=0), got act={b126.LastBossInterceptActionId}");
+                b126.ExecuteEndOfRoundMonsterMechanics(); // BattleRoundCount = 3 (next round = 4: 4%3!=0 keeps physical, 4%4==0 skips magic)
+                b126.PartyAttack(0, 1);
+                if (b126.LastBossInterceptActionId != 684 || b126.LastBossInterceptRedirectedEnemyIndex != 0)
+                    throw new InvalidOperationException($"F#126 round 4 physical should redirect to Servant 0 (4%3!=0), got act={b126.LastBossInterceptActionId}");
+                b126.PartyArcana(0, 1, 10, Wild3Element.Fire);
+                if (b126.LastBossInterceptActionId != -1)
+                    throw new InvalidOperationException($"F#126 round 4 magic should bypass Servant 2 (4%4==0), got act={b126.LastBossInterceptActionId}");
+
+                var hum85 = new Wild3Enemy("Humbaba", 5000, 40, 20, 0, 0, monsterId: 283);
+                var b85 = new Wild3Battle(85, MakeBossWorld(), [hum85], randomSeed: 1, actions: acts);
+                b85.PartyAttack(0, 0); b85.PartyAttack(1, 0); // Turn=2, still BattleRoundCount=0 (round 1)
+                if (b85.ExecuteRoundStartBossMechanics().Count != 0)
+                    throw new InvalidOperationException("F#85 Humbaba fired #438 on round 1 instead of round 3.");
+                b85.ExecuteEndOfRoundMonsterMechanics(); b85.ExecuteEndOfRoundMonsterMechanics(); // BattleRoundCount=2 -> round 3
+                var rs85 = b85.ExecuteRoundStartBossMechanics();
+                if (rs85.Count != 1 || rs85[0].ActionId != 438)
+                    throw new InvalidOperationException($"F#85 Humbaba round 3 expected #438, got count={rs85.Count}");
+
+                var sieg1101 = new Wild3Enemy("Siegfried", 24000, 100, 20, 0, 0, monsterId: 354);
+                var b1101 = new Wild3Battle(1101, MakeBossWorld(), [sieg1101], randomSeed: 1, actions: acts);
+                if (!sieg1101.ScriptedInvulnerable || b1101.PartyAttack(0, 0) != 0)
+                    throw new InvalidOperationException("F#1101 Siegfried must start ScriptedInvulnerable and take 0 damage on round 1.");
+                for (int r = 1; r <= 3; r++) b1101.ExecuteEndOfRoundMonsterMechanics();
+                if (!sieg1101.ScriptedInvulnerable)
+                    throw new InvalidOperationException("F#1101 Siegfried invulnerability cleared prematurely before round 4.");
+                var eorSieg4 = b1101.ExecuteEndOfRoundMonsterMechanics();
+                if (sieg1101.ScriptedInvulnerable || eorSieg4.Count == 0 || b1101.PartyAttack(0, 0) <= 0)
+                    throw new InvalidOperationException($"F#1101 Siegfried round 4 barrier break failed: invuln={sieg1101.ScriptedInvulnerable} events={eorSieg4.Count}");
+
+                acts[440] = new Wild3ActionRecord(0, 0, 0, 0, 0x40, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 6);
+                var cham86 = new Wild3Enemy("Chameleon Man", 14000, 60, 20, 0, 0, monsterId: 105)
+                {
+                    AiRules = [new Wild3MonsterAiRule(1, 440, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0)],
+                };
+                var b86 = new Wild3Battle(86, MakeBossWorld(), [cham86], randomSeed: 1, actions: acts);
+                b86.EnemyTakeTurn(0, 0); // #440 Mimetic Stealth
+                if (!cham86.ScriptedInvulnerable || b86.PartyAttack(0, 0) != 0)
+                    throw new InvalidOperationException("F#86 Chameleon Man #440 Mimetic Stealth did not activate ScriptedInvulnerable.");
+                b86.ExecuteEndOfRoundMonsterMechanics();
+                if (!cham86.ScriptedInvulnerable)
+                    throw new InvalidOperationException("F#86 Chameleon Man camouflage faded after 1 round instead of 2.");
+                b86.ExecuteEndOfRoundMonsterMechanics();
+                if (cham86.ScriptedInvulnerable || b86.PartyAttack(0, 0) <= 0)
+                    throw new InvalidOperationException("F#86 Chameleon Man camouflage did not fade after 2 rounds.");
+
+                var lomb88 = new Wild3Enemy("Lombardia", 15000, 80, 20, 0, 0, monsterId: 356);
+                var b88 = new Wild3Battle(88, MakeBossWorld(), [lomb88], randomSeed: 1, actions: acts);
+                for (int r = 1; r <= 6; r++) b88.ExecuteEndOfRoundMonsterMechanics();
+                if (lomb88.Airborne) throw new InvalidOperationException("F#88 Lombardia went airborne before round 7.");
+                b88.ExecuteEndOfRoundMonsterMechanics(); // round 7
+                if (!lomb88.Airborne || b88.PartyArcana(0, 0, 10, Wild3Element.Fire) != 0)
+                    throw new InvalidOperationException("F#88 Lombardia did not become untargetable/airborne on round 7.");
+                for (int r = 8; r <= 10; r++) b88.ExecuteEndOfRoundMonsterMechanics(); // round 10 -> 10 % 9 == 1
+                if (lomb88.Airborne || b88.PartyArcana(0, 0, 10, Wild3Element.Fire) <= 0)
+                    throw new InvalidOperationException("F#88 Lombardia did not land on round 10.");
+
+                var nfCore = new Wild3Enemy("Nega Filgaia", 5800, 100, 0, 0, 0, monsterId: 380);
+                var b121 = new Wild3Battle(121, MakeBossWorld(), [nfCore], randomSeed: 1, actions: acts);
+                var eor121 = b121.ExecuteEndOfRoundMonsterMechanics();
+                if (eor121.Count != 1 || eor121[0].ActionId != 508)
+                    throw new InvalidOperationException($"F#121 Nega Filgaia core telegraph failed: count={eor121.Count}");
+
+                var goldForms = new Wild3MonsterStats[]
+                {
+                    new(63, 168, 0, 0, 6, 27, 31, 12, 26, 30, 48, 32, -1, 0, -1, 0, Wild3Element.Earth, Wild3Element.Ice, default, []),
+                    new(63, 168, 64, 60, 1, 42, 31, 12, 26, 4, 999, 32, 1, 100, -1, 0, Wild3Element.Earth, Wild3Element.Ice, default, []),
+                };
+                var gold36 = new Wild3Enemy("Goldrake", 168, 27, 31, 0, 0, monsterId: 63) { Forms = goldForms };
+                var b36 = new Wild3Battle(36, MakeBossWorld(), [gold36], randomSeed: 1, isBossBattle: true, actions: acts);
+                gold36.Hp = 50; // <50% HP must NOT prematurely shift Form 0 -> Form 1
+                b36.PartyArcana(0, 0, 0, Wild3Element.None, power: 1);
+                if (gold36.CurrentFormIndex == 0 && gold36.Hp > 0)
+                {
+                    gold36.Hp = 1;
+                    b36.PartyArcana(0, 0, 0, Wild3Element.None, power: 50); // lethal -> Form 0 dies -> transforms to Form 1 with refilled HP
+                }
+                if (gold36.CurrentFormIndex != 1 || !gold36.Alive || gold36.Hp != 168 || b36.Outcome != Wild3BattleOutcome.Ongoing)
+                    throw new InvalidOperationException($"F#36 Goldrake on-death Form 0->1 failed: form={gold36.CurrentFormIndex} hp={gold36.Hp} outcome={b36.Outcome}");
+
+                var leehalt90 = new Wild3Enemy("Leehalt", 3000, 40, 20, 0, 0, monsterId: 390) { DefenseBoosted = true };
+                var melody90 = new Wild3Enemy("Melody", 1, 40, 20, 0, 0, monsterId: 404);
+                var malik90 = new Wild3Enemy("Malik", 3000, 40, 20, 0, 0, monsterId: 408);
+                var b90 = new Wild3Battle(90, MakeBossWorld(), [leehalt90, melody90, malik90], randomSeed: 1, actions: acts);
+                b90.PartyProtectArcana(0, 0);
+                b90.PartyAttack(0, 1); // kill Melody -> triggers #56 Reset
+                if (b90.PartyProtected || leehalt90.DefenseBoosted)
+                    throw new InvalidOperationException($"F#90 Melody death did not trigger #56 Reset: prot={b90.PartyProtected} defUp={leehalt90.DefenseBoosted}");
+
+                var w91 = MakeBossWorld();
+                var eph91 = new Wild3Enemy("Ephrem Zein", 1, 40, 0, 0, 0, monsterId: 256);
+                var b91 = new Wild3Battle(91, w91, [eph91], randomSeed: 1, actions: acts);
+                b91.PartyAttack(0, 0);
+                if (b91.Outcome != Wild3BattleOutcome.Victory || w91.GetItemCount(Wild3Battle.DragonIdolItemId) < 1)
+                    throw new InvalidOperationException($"F#91 Ephrem Zein did not guarantee #134 Dragon Idol drop: outcome={b91.Outcome} count={w91.GetItemCount(Wild3Battle.DragonIdolItemId)}");
+
+                var wCov = MakeBossWorld();
+                wCov.Party[0].Fp = 100;
+                wCov.Party[0].Bullets = 0;
+                wCov.Party[0].SetCopiedEnemyPowers([1]);
+                var asgCov = new Wild3Enemy("Asgard", 4500, 30, 10, 0, 0, monsterId: 344);
+                var melCov = new Wild3Enemy("Melody", 4800, 25, 10, 0, 0, monsterId: 326);
+                var bCov = new Wild3Battle(66, wCov, [asgCov, melCov], randomSeed: 1, actions: acts);
+                bCov.PartyFinestArts(0, 1);
+                if (bCov.LastBossInterceptActionId != 682 || melCov.Hp != 4800)
+                    throw new InvalidOperationException($"F#66 Finest Arts cover intercept failed: act={bCov.LastBossInterceptActionId} melHp={melCov.Hp}");
+                wCov.Party[0].Fp = 100; wCov.Party[0].Bullets = 4;
+                bCov.PartyReplay(0, 1);
+                if (bCov.LastBossInterceptActionId != 682 || melCov.Hp != 4800)
+                    throw new InvalidOperationException($"F#66 Replay cover intercept failed: act={bCov.LastBossInterceptActionId} melHp={melCov.Hp}");
+                wCov.Party[0].Fp = 100;
+                bCov.PartyValiant(0, 1);
+                if (bCov.LastBossInterceptActionId != 682 || melCov.Hp != 4800)
+                    throw new InvalidOperationException($"F#66 Valiant cover intercept failed: act={bCov.LastBossInterceptActionId} melHp={melCov.Hp}");
+                wCov.Party[0].Fp = 100;
+                bCov.PartyUseCopiedEnemyPower(0, 1, 1);
+                if (bCov.LastBossInterceptActionId != 682 || melCov.Hp != 4800)
+                    throw new InvalidOperationException($"F#66 Copied Enemy Power cover intercept failed: act={bCov.LastBossInterceptActionId} melHp={melCov.Hp}");
             }
 
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
