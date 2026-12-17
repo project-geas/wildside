@@ -6960,6 +6960,203 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"M#179 Dust Man #444 must drain party EXP on death: p0={wDeath.Party[0].Experience} p1={wDeath.Party[1].Experience}.");
             }
 
+            // Retail SCUS_972.03 0x00245370..0x00247B70 per-hit/post-action boss gimmicks & 0x0021CA00..0x0021CE74 post-counter overrides.
+            {
+                static Wild3World MakeGimmickWorld()
+                {
+                    var w = new Wild3World(1024);
+                    w.Party.Add(new Wild3PartyMember("Virginia", 40, 2000, 120, 40, 120, 8) { Fp = 100, Bullets = 8 });
+                    w.Party.Add(new Wild3PartyMember("Jet", 40, 2000, 120, 40, 80, 8) { Fp = 100, Bullets = 8 });
+                    return w;
+                }
+                var gActs = new Wild3ActionRecord[800];
+                gActs[1] = new Wild3ActionRecord(0x0000, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, -1, 0);
+                gActs[255] = new Wild3ActionRecord(0x0000, 0, 0, 40, 0, 0, 1, 0, 0, 1, 0, 0, 0, 0, 1, -1, 0);
+                gActs[449] = new Wild3ActionRecord(0x0000, 0, 0, 10, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 6, -1, 0);
+                gActs[510] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 6, -1, 0);
+                gActs[549] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 6, -1, 0);
+                gActs[550] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 6, -1, 0);
+                gActs[551] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 6, -1, 0);
+                gActs[552] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 6, -1, 0);
+                gActs[587] = new Wild3ActionRecord(0x0000, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, -1, 0);
+
+                // 1) F#49 Trask: Fire heats shell (c0=1), Ice shatters shell (c0=10), dropping DEF and clearing resistances.
+                var traskAff = new Wild3ElementAffinities(Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist);
+                var trask = new Wild3Enemy("Trask", 5000, 60, 800, 100, 100, magic: 40, magicDefense: 10, reflex: 20, aim: 90, eva: 0, affinities: traskAff, monsterId: 281);
+                var bTrask = new Wild3Battle(49, MakeGimmickWorld(), [trask], randomSeed: 1, actions: gActs);
+                bTrask.PartyFireArcana(0, 0);
+                if (bTrask.GetBattleCounter(0) != 1 || trask.Defense != 800)
+                    throw new InvalidOperationException($"F#49 Trask Fire did not heat shell: c0={bTrask.GetBattleCounter(0)} DEF={trask.Defense}");
+                bTrask.PartyIceArcana(0, 0);
+                if (bTrask.GetBattleCounter(0) != 10 || trask.Defense >= 400 || trask.AffinityOf(Wild3Element.Earth) != Wild3Affinity.Normal)
+                    throw new InvalidOperationException($"F#49 Trask Fire->Ice shell shatter failed: c0={bTrask.GetBattleCounter(0)} DEF={trask.Defense} earth={trask.AffinityOf(Wild3Element.Earth)}");
+
+                // 2) F#53 Slickster: #28 Decelerate strips high EVA blur (c0=1).
+                var slick = new Wild3Enemy("Slickster", 3000, 60, 40, 100, 100, eva: 999, monsterId: 328);
+                var bSlick = new Wild3Battle(53, MakeGimmickWorld(), [slick], randomSeed: 1, actions: gActs);
+                if (!bSlick.PartyDecelerateArcana(0) || bSlick.GetBattleCounter(0) != 1 || slick.Eva > 15)
+                    throw new InvalidOperationException($"F#53 Slickster Decelerate EVA strip failed: c0={bSlick.GetBattleCounter(0)} EVA={slick.Eva}");
+
+                // 3) F#64 Olivier: healing 8 times triggers -999,999 overfeed self-destruct!
+                var olivier = new Wild3Enemy("Olivier", 20000, 100, 100, 100, 100, monsterId: 286) { Hp = 10000 };
+                var bOliv = new Wild3Battle(64, MakeGimmickWorld(), [olivier], randomSeed: 1, actions: gActs);
+                for (int feed = 1; feed <= 7; feed++)
+                {
+                    bOliv.PartyHealEnemy(0, 0, 100);
+                    if (!olivier.Alive || bOliv.GetBattleCounter(1) != feed)
+                        throw new InvalidOperationException($"F#64 Olivier feed {feed} state mismatch: alive={olivier.Alive} c1={bOliv.GetBattleCounter(1)}");
+                }
+                bOliv.PartyHealEnemy(0, 0, 100);
+                if (olivier.Alive || bOliv.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"F#64 Olivier 8th feed did not self-destruct: hp={olivier.Hp} outcome={bOliv.Outcome}");
+
+                // 4) F#71 Asgard: Thunder weakness/crit hit shatters barrier (c0=1) & restores DEF/MGR.
+                var asg71 = new Wild3Enemy("Asgard", 6000, 60, 999, 100, 100, magicDefense: 999, weakElement: Wild3Element.Thunder, monsterId: 345);
+                var bAsg71 = new Wild3Battle(71, MakeGimmickWorld(), [asg71], randomSeed: 1, actions: gActs);
+                bAsg71.PartyThunderArcana(0, 0);
+                if (bAsg71.GetBattleCounter(0) != 1 || asg71.Defense >= 900 || asg71.MagicDefense >= 900)
+                    throw new InvalidOperationException($"F#71 Asgard Thunder barrier shatter failed: c0={bAsg71.GetBattleCounter(0)} DEF={asg71.Defense} MGR={asg71.MagicDefense}");
+
+                // 5) F#74 Leehalt counter-echo & F#77 Melody -350 flat shield.
+                var leehalt = new Wild3Enemy("Leehalt", 5000, 10, 10, 100, 100, magic: 10, magicDefense: 10, aim: 200, eva: 0, monsterId: 322)
+                {
+                    AiRules = [new(0, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var bLee = new Wild3Battle(74, MakeGimmickWorld(), [leehalt], randomSeed: 1, actions: gActs);
+                int leeHit = bLee.PartyAttack(0, 0);
+                int hpBeforeEcho = bLee.World.Party[0].Hp;
+                bLee.EnemyTakeTurn(0, 0);
+                int echoTaken = hpBeforeEcho - bLee.World.Party[0].Hp;
+                if (leeHit <= 0 || echoTaken != leeHit)
+                    throw new InvalidOperationException($"F#74 Leehalt Slot 0 echo mismatch: dealt={leeHit} echoed={echoTaken}");
+
+                var melody77 = new Wild3Enemy("Melody", 5000, 10, 10, 100, 100, eva: 0, monsterId: 326);
+                var bMel77 = new Wild3Battle(77, MakeGimmickWorld(), [melody77], randomSeed: 1, actions: gActs);
+                int melDmg = bMel77.PartyAttack(0, 0);
+                if (melDmg != 0 || bMel77.GetBattleCounter(0) != 1)
+                    throw new InvalidOperationException($"F#77 Melody -350 flat shield failed: dmg={melDmg} c0={bMel77.GetBattleCounter(0)}");
+
+                // 6) F#102 Siegfried #50 Pickpocket seals #449 Teardrop.
+                var sieg102 = new Wild3Enemy("Siegfried", 9000, 100, 20, 100, 100, monsterId: 354)
+                {
+                    AiRules =
+                    [
+                        new(0, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new(4, 449, 100, Wild3MonsterAiCondition.BattleTurnEquals, 1, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bSieg102 = new Wild3Battle(102, MakeGimmickWorld(), [sieg102], randomSeed: 1, actions: gActs);
+                bSieg102.PartySteal(0, 0);
+                bSieg102.EnemyTakeTurn(0, 0);
+                if (bSieg102.GetBattleCounter(0) != 1 || bSieg102.LastEnemyActionId == 449)
+                    throw new InvalidOperationException($"F#102 Siegfried Pickpocket did not seal #449 Teardrop: c0={bSieg102.GetBattleCounter(0)} act={bSieg102.LastEnemyActionId}");
+
+                // 7) F#32 Opening Train & F#58 Janus #255 non-lethal clamps.
+                var wTrain = MakeGimmickWorld();
+                wTrain.Party[0].Hp = 10;
+                var trainJanus = new Wild3Enemy("Janus", 500, 400, 10, 0, 0, aim: 200, eva: 0, monsterId: 331);
+                var b32 = new Wild3Battle(32, wTrain, [trainJanus], randomSeed: 1, actions: gActs);
+                b32.EnemyAttack(0, 0, actionPower: 20);
+                if (wTrain.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"F#32 Opening Train lethal hit should clamp Drifter to 1 HP, got {wTrain.Party[0].Hp}");
+
+                var w58 = MakeGimmickWorld();
+                w58.Party[0].Hp = 10;
+                var janus58 = new Wild3Enemy("Janus", 5000, 100, 10, 0, 0, magic: 400, aim: 200, monsterId: 340)
+                {
+                    AiRules = [new(0, 255, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var b58 = new Wild3Battle(58, w58, [janus58], randomSeed: 1, actions: gActs);
+                b58.EnemyTakeTurn(0, 0);
+                if (w58.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"F#58 Janus #255 Ultranegative Rainbow should clamp Drifter to 1 HP, got {w58.Party[0].Hp}");
+
+                // 8) F#81 Buer Light form shift, F#98 Ose Ice form shift, F#170 Death Mask <10% Form 1, F#313 Gespenst Light flag clear, F#104 Hydra Fire enrage.
+                var twoForms = new Wild3MonsterStats[]
+                {
+                    new(198, 2000, 0, 0, 20, 60, 40, 40, 40, 40, 40, 20),
+                    new(198, 2000, 0, 0, 20, 80, 20, 60, 20, 40, 40, 30),
+                };
+                var buer81 = new Wild3Enemy("Buer", 2000, 60, 40, 0, 0, monsterId: 198) { Forms = twoForms };
+                var bBuer81 = new Wild3Battle(Wild3Battle.BuerFormationId, MakeGimmickWorld(), [buer81], randomSeed: 1, actions: gActs);
+                bBuer81.PartyLightArcana(0, 0);
+                if (buer81.CurrentFormIndex != 1 || bBuer81.GetBattleCounter(0) != 1)
+                    throw new InvalidOperationException($"F#81 Buer Light form shift failed: form={buer81.CurrentFormIndex} c0={bBuer81.GetBattleCounter(0)}");
+
+                var ose98 = new Wild3Enemy("Ose", 2000, 60, 40, 0, 0, monsterId: 291) { Forms = twoForms };
+                var bOse98 = new Wild3Battle(Wild3Battle.OseFormationId, MakeGimmickWorld(), [ose98], randomSeed: 1, actions: gActs);
+                bOse98.PartyIceArcana(0, 0);
+                if (ose98.CurrentFormIndex != 1 || bOse98.GetBattleCounter(1) != 3)
+                    throw new InvalidOperationException($"F#98 Ose Ice form shift failed: form={ose98.CurrentFormIndex} c1={bOse98.GetBattleCounter(1)}");
+
+                var dm170 = new Wild3Enemy("Death Mask", 1000, 60, 10, 0, 0, monsterId: 191) { Hp = 120, Forms = twoForms };
+                var bDm170 = new Wild3Battle(170, MakeGimmickWorld(), [dm170], randomSeed: 1, actions: gActs);
+                bDm170.PartyAttack(0, 0);
+                if (dm170.Alive && dm170.CurrentFormIndex != 1)
+                    throw new InvalidOperationException($"F#170 Death Mask <10% Form 1 shift failed: hp={dm170.Hp} form={dm170.CurrentFormIndex}");
+
+                var gesp313 = new Wild3Enemy("Gespenst", 4000, 60, 40, 0, 0, monsterId: 187);
+                var bGesp = new Wild3Battle(313, MakeGimmickWorld(), [gesp313], randomSeed: 1, actions: gActs) { BattleFlagBit0Set = true };
+                bGesp.PartyLightArcana(0, 0);
+                if (bGesp.BattleFlagBit0Set)
+                    throw new InvalidOperationException("F#313 Gespenst Light hit did not clear BattleFlagBit0Set.");
+
+                var hydra104 = new Wild3Enemy("Hydra", 5000, 60, 20, 0, 0, aim: 200, eva: 0, monsterId: 269);
+                var bHydra = new Wild3Battle(104, MakeGimmickWorld(), [hydra104], randomSeed: 1, actions: gActs);
+                bHydra.PartyFireArcana(0, 0);
+                bHydra.PartyFireArcana(0, 0);
+                if (bHydra.GetBattleCounter(0) != 2)
+                    throw new InvalidOperationException($"F#104 Hydra Fire enrage counter expected 2, got {bHydra.GetBattleCounter(0)}");
+
+                // 9) F#122 Nega Filgaia opposite-element shift & F#125 Nega Filgaia escalation + Absorb-Overload -999,999 KO!
+                var nf122 = new Wild3Enemy("Nega Filgaia", 5000, 60, 20, 0, 0, monsterId: 381);
+                var bNf122 = new Wild3Battle(122, MakeGimmickWorld(), [nf122], randomSeed: 1, actions: gActs);
+                bNf122.PartyFireArcana(0, 0);
+                if (nf122.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Null || nf122.AffinityOf(Wild3Element.Ice) != Wild3Affinity.Weak)
+                    throw new InvalidOperationException($"F#122 opposite-element shift failed: fire={nf122.AffinityOf(Wild3Element.Fire)} ice={nf122.AffinityOf(Wild3Element.Ice)}");
+
+                var nf125 = new Wild3Enemy("Nega Filgaia", 5000, 60, 20, 0, 0, monsterId: 384) { Hp = 4990 };
+                var bNf125 = new Wild3Battle(125, MakeGimmickWorld(), [nf125], randomSeed: 1, actions: gActs);
+                // Fire escalation: Normal -> Resist -> Null -> Absorb -> 4th Fire overflows MaxHP and instant-kills!
+                bNf125.PartyFireArcana(0, 0);
+                if (nf125.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist)
+                    throw new InvalidOperationException($"F#125 1st Fire expected Resist, got {nf125.AffinityOf(Wild3Element.Fire)}");
+                bNf125.PartyFireArcana(0, 0);
+                if (nf125.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Null)
+                    throw new InvalidOperationException($"F#125 2nd Fire expected Null, got {nf125.AffinityOf(Wild3Element.Fire)}");
+                bNf125.PartyFireArcana(0, 0);
+                if (nf125.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Absorb)
+                    throw new InvalidOperationException($"F#125 3rd Fire expected Absorb, got {nf125.AffinityOf(Wild3Element.Fire)}");
+                nf125.Hp = 4990;
+                bNf125.PartyFireArcana(0, 0);
+                if (nf125.Alive || bNf125.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"F#125 Absorb-Overload did not instant-kill Nega Filgaia: hp={nf125.Hp} outcome={bNf125.Outcome}");
+
+                // 10) SCUS_972.03 0x0021CC60 & 0x0024791C: Final Boss M#389 Nega Filgaia elemental orb counter-formations (#552 Vanda -> RFX=999, #549 Oricoflagamus -> MAG=999) + F#46 Janus counter redirect.
+                var nf389 = new Wild3Enemy("Nega Filgaia", 30000, 100, 100, 0, 0, magic: 100, magicDefense: 100, reflex: 100, weakElement: Wild3Element.Fire, monsterId: 389);
+                var b389 = new Wild3Battle(Wild3Battle.NegaFilgaiaFinalFormationId, MakeGimmickWorld(), [nf389], randomSeed: 1, actions: gActs);
+                b389.PartyFireArcana(0, 0);
+                if (b389.LastEnemyCounterActionId != 552 || nf389.Reflex != 999 || nf389.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal)
+                    throw new InvalidOperationException($"M#389 Fire -> #552 Vanda Formation counter failed: act={b389.LastEnemyCounterActionId} RFX={nf389.Reflex} fire={nf389.AffinityOf(Wild3Element.Fire)}");
+                b389.PartyWaterArcana(0, 0);
+                if (b389.LastEnemyCounterActionId != 549 || nf389.Magic != 999)
+                    throw new InvalidOperationException($"M#389 Water -> #549 Oricoflagamus Formation counter failed: act={b389.LastEnemyCounterActionId} MAG={nf389.Magic}");
+
+                var r46 = new Wild3Enemy("Romero", 2000, 20, 10, 0, 0, monsterId: 352)
+                {
+                    AiRules = [new(2, 587, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0)],
+                };
+                var j46 = new Wild3Enemy("Janus", 2000, 40, 10, 0, 0, monsterId: 332)
+                {
+                    AiRules = [new(1, 587, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var d46 = new Wild3Enemy("Dario", 2000, 20, 10, 0, 0, monsterId: 349);
+                var b46c = new Wild3Battle(46, MakeGimmickWorld(), [r46, j46, d46], randomSeed: 1, actions: gActs);
+                b46c.PartyAttack(0, 0);
+                if (b46c.LastEnemyCounterEnemyIndex != 1)
+                    throw new InvalidOperationException($"F#46 Romero slot-2 counter should redirect to Janus (index 1), got {b46c.LastEnemyCounterEnemyIndex}");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

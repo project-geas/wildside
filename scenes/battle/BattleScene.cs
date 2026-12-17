@@ -7472,6 +7472,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _logLabel.Text = actionBanner.Length > 0 ? $"{en.Name}: {actionBanner}" : $"{en.Name} watches carefully.";
             }
         }
+        if (!string.IsNullOrEmpty(battle.LastBossGimmickNotice))
+        {
+            int gIdx = battle.LastBossGimmickEnemyIndex;
+            Vector3 gPos = gIdx >= 0 && gIdx < _cfEnemyPos.Count ? _cfEnemyPos[gIdx] : new Vector3(0f, 0f, EnemyLine);
+            ShowActionName(battle.LastBossGimmickNotice);
+            ShowProjectedPopup("SHIFT!", new Color(1f, 0.78f, 0.32f), gPos);
+            _logLabel.Text = battle.LastBossGimmickNotice;
+            battle.ClearLastBossGimmick();
+        }
         if (battle.LastTransformedEnemyIndex >= 0 && battle.LastTransformedEnemyIndex < battle.Enemies.Count)
         {
             Wild3Enemy shifted = battle.Enemies[battle.LastTransformedEnemyIndex];
