@@ -1137,7 +1137,7 @@ public sealed class Wild3Battle
             return b.Reflex.CompareTo(a.Reflex);
         });
         // SCUS_972.03 0x002E58F1..0x002E590D: Formation Action = Manual orders non-accelerated living party
-        // members sequentially by party slot across the party's RFX turn slots while preserving enemy interleaving.
+        // members by their configured manual turn ranks (0..3) across the party's RFX turn slots while preserving enemy interleaving.
         if (World.BattleManualActionOrder)
         {
             var manualSlotPositions = new List<int>(World.Party.Count);
@@ -1152,7 +1152,11 @@ public sealed class Wild3Battle
             }
             if (manualActors.Count > 1)
             {
-                manualActors.Sort((a, b) => a.Index.CompareTo(b.Index));
+                manualActors.Sort((a, b) =>
+                {
+                    int cmp = World.GetManualActionRank(a.Index).CompareTo(World.GetManualActionRank(b.Index));
+                    return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+                });
                 for (int k = 0; k < manualSlotPositions.Count; k++)
                 {
                     int slotIdx = manualSlotPositions[k];

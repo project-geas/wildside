@@ -539,6 +539,10 @@ public sealed class Wild3Executable
     public const uint ParameterSubtitleLabelAddress = 0x002E3728;
     public const int ParameterSubtitleLabelCount = 10;
 
+    /// <summary>Retail Camp Item &amp; Sandcraft Formation help lines (<c>SCUS_972.03 0x002E2360..0x002E2384</c>): 10 entries (Use, Move, Sort, Consumables/Gear/Event priority, Sandcraft configuration).</summary>
+    public const uint CampItemMenuHelpAddress = 0x002E2360;
+    public const int CampItemMenuHelpCount = 10;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -679,6 +683,9 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 10-entry Character Parameter subtitle labels (<c>(Defense)</c>..<c>(Accuracy)</c>) from <see cref="ParameterSubtitleLabelAddress"/>.</summary>
     public IReadOnlyList<string> ParameterSubtitleLabels { get; }
+
+    /// <summary>Decoded 10-entry Camp Item &amp; Sandcraft Formation help strings from <see cref="CampItemMenuHelpAddress"/>.</summary>
+    public IReadOnlyList<string> CampItemMenuHelps { get; }
 
     /// <summary>Resolves the retail <c>SCUS_972.03 0x002DD210</c> description for battle action <paramref name="actionId"/> via <see cref="Wild3ActionRecord.DescriptionIndex"/> (<c>+0x2E</c>).</summary>
     public string ResolveActionDescription(int actionId)
@@ -1788,6 +1795,7 @@ public sealed class Wild3Executable
         LuckRatingLabels = ReadPointerStringTable(bytes, LuckRatingLabelAddress, LuckRatingLabelCount);
         SandcraftLoadLabels = ReadPointerStringTable(bytes, SandcraftLoadLabelAddress, SandcraftLoadLabelCount);
         ParameterSubtitleLabels = ReadPointerStringTable(bytes, ParameterSubtitleLabelAddress, ParameterSubtitleLabelCount);
+        CampItemMenuHelps = ReadPointerStringTable(bytes, CampItemMenuHelpAddress, CampItemMenuHelpCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

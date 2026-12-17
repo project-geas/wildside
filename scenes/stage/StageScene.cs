@@ -529,6 +529,10 @@ public partial class StageScene : Node3D
     private string RetailMenuHelp(int index, string fallback) =>
         _content.Executable is { MenuHelps: { } helps } && index >= 0 && index < helps.Count && helps[index].Length > 0
             ? helps[index] : fallback;
+
+    private string RetailCampItemHelp(int index, string fallback) =>
+        _content.Executable is { CampItemMenuHelps: { } helps } && index >= 0 && index < helps.Count && helps[index].Length > 0
+            ? helps[index] : fallback;
     public bool PrologueSelectOpen => _prologuePanel is { Visible: true } && !_prologueTaken;
 
     // the choice is taken but the heading stays over the dark scene through Enter Name, as the longplay shows
@@ -868,8 +872,10 @@ public partial class StageScene : Node3D
     private int _campStatusView; // 0=Character, 1=Sandcraft, 2=Lombardia (SCUS_972.03 0x002E34F8..0x002E3500)
     private int _campCharSubTab; // 0=Parameter, 1=Personal Skill, 2=Arcana, 3=ARM Specs (SCUS_972.03 0x002E3504..0x002E3510)
     private int _campSaveSlot;
-    private int _campSystemSubMode; // 0=Main System/Saves, 1=ControllerCustomize (0x002E3624), 2=AdjustScreen (0x002E3664)
+    private int _campSystemSubMode; // 0=Main System/Saves, 1=ControllerCustomize (0x002E3624), 2=AdjustScreen (0x002E3664), 3=Interactive System Window (0x002E36BC)
     private int _campSystemSubCursor;
+    private int _campSystemMenuCursor;
+    private bool _campSystemReturnToMenu;
     private bool _campManualPsOpen;
     private int _campManualPsCursor;
     private bool _campMediumMenuOpen;
@@ -882,6 +888,8 @@ public partial class StageScene : Node3D
     private bool _campItemMenuOpen;
     private int _campItemMenuCursor;
     private int _campItemMoveSource = -1;
+    private bool _campFormationOpen;
+    private int _campFormationCursor;
     private byte[]? _draftControllerBindings;
     private bool _draftControllerCustomize;
     private int _draftScreenOffsetX;
@@ -3563,12 +3571,14 @@ public partial class StageScene : Node3D
         _audio?.FadeMusic(_campPanel.Visible ? _content.EffectiveBgmVolumeLinear * 0.5f : _content.EffectiveBgmVolumeLinear, ticks: 1);
         _audio?.AdvancePresentation();
         _campSystemSubMode = 0;
+        _campSystemReturnToMenu = false;
         _campManualPsOpen = false;
         _campMediumMenuOpen = false;
         _campGearMenuOpen = false;
         _campBestiaryOpen = false;
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
+        _campFormationOpen = false;
         if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
         ApplyFieldScreenOffset();
         PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
@@ -3735,7 +3745,8 @@ public partial class StageScene : Node3D
     {
         Wild3ItemCategory next = _content.World.CycleItemSortPriority();
         _campItemMoveSource = -1;
-        _campStatus = $"Items sorted by {next}.";
+        int helpIdx = next switch { Wild3ItemCategory.Gear => 4, Wild3ItemCategory.EventItems => 5, _ => 3 };
+        _campStatus = RetailCampItemHelp(helpIdx, $"Items sorted by {next}.");
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return next;
@@ -3825,12 +3836,14 @@ public partial class StageScene : Node3D
     public int CycleCampPage(int delta)
     {
         _campSystemSubMode = 0;
+        _campSystemReturnToMenu = false;
         _campManualPsOpen = false;
         _campMediumMenuOpen = false;
         _campGearMenuOpen = false;
         _campBestiaryOpen = false;
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
+        _campFormationOpen = false;
         _campPage = ((_campPage + delta) % 4 + 4) % 4;
         _campStatus = "";
         RefreshCampMenu();
@@ -4090,6 +4103,7 @@ public partial class StageScene : Node3D
         if (!anyNeedsHelp)
         {
             _campStatus = "Party HP is full and status is clear.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return 0;
         }
@@ -4100,8 +4114,13 @@ public partial class StageScene : Node3D
             _campStatus = healed > 0
                 ? $"Used {iName} on {_content.World.Party[target].Name} (+{healed} HP)."
                 : $"Used {iName} to cure {_content.World.Party[target].Name}.";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         }
-        else _campStatus = "No usable healing/revive item in inventory.";
+        else
+        {
+            _campStatus = "No usable healing/revive item in inventory.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+        }
         RefreshCampMenu();
         return healed;
     }
@@ -4110,6 +4129,7 @@ public partial class StageScene : Node3D
     public int CycleCampSaveSlot(int delta)
     {
         _campSaveSlot = ((_campSaveSlot + delta) % RetailContent.SaveSlotCount + RetailContent.SaveSlotCount) % RetailContent.SaveSlotCount;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshCampMenu();
         return _campSaveSlot;
     }
@@ -4812,10 +4832,11 @@ public partial class StageScene : Node3D
     {
         if (!CampMenuOpen) OpenCampMenuOnPage(0);
         else _campPage = 0;
+        _campFormationOpen = false;
         _campItemMenuOpen = true;
         _campItemMenuCursor = 0;
         _campItemMoveSource = -1;
-        _campStatus = RetailMenuHelp(6, "Use items.");
+        _campStatus = RetailCampItemHelp(0, "Apply the effects of the selected item.");
         PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         RefreshCampMenu();
     }
@@ -4853,7 +4874,7 @@ public partial class StageScene : Node3D
             _campItemMoveSource = cur;
             int id = held[cur];
             string nm = _content.Catalog is { } cat && id < cat.ItemNames.Count && cat.ItemNames[id].Length > 0 ? cat.ItemNames[id] : $"Item #{id}";
-            _campStatus = $"{moveLbl}: choose destination for {nm}.";
+            _campStatus = $"{RetailCampItemHelp(1, "Manually rearrange items yourself.")} ({nm})";
             PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return true;
@@ -4908,6 +4929,107 @@ public partial class StageScene : Node3D
         PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
+    }
+
+    /// <summary>True while Camp Page 0's interactive retail Formation Manager (<c>SCUS_972.03 0x002E35B0 / 0x002E4288</c>) is open.</summary>
+    public bool CampFormationOpen => CampMenuOpen && _campPage == 0 && _campFormationOpen;
+
+    /// <summary>Current highlighted row in Camp Page 0's Formation Manager (<c>0</c> = Action Turn, <c>1..Party.Count</c> = Drifter).</summary>
+    public int CampFormationCursor => _campFormationCursor;
+
+    /// <summary>Opens the retail interactive Camp Formation sub-screen (<c>SCUS_972.03 0x002E35B0</c>) on Camp Page 0.</summary>
+    public void OpenCampFormationManager()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(0);
+        else _campPage = 0;
+        _campItemMenuOpen = false;
+        _campItemMoveSource = -1;
+        _campFormationOpen = true;
+        _campFormationCursor = 0;
+        _campStatus = RetailMenuHelp(32, "Change turn order.");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Closes Camp Page 0's interactive Formation Manager.</summary>
+    public void CloseCampFormationManager()
+    {
+        _campFormationOpen = false;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Moves the cursor across Action Turn (<c>0</c>) and party members (<c>1..Party.Count</c>) in Camp Formation Manager.</summary>
+    public int MoveCampFormationCursor(int delta)
+    {
+        int totalRows = 1 + _content.World.Party.Count;
+        _campFormationCursor = ((_campFormationCursor + delta) % totalRows + totalRows) % totalRows;
+        _campStatus = _campFormationCursor == 0
+            ? RetailMenuHelp(32, "Change turn order.")
+            : RetailMenuHelp(31, "Change order of characters.");
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campFormationCursor;
+    }
+
+    /// <summary>Confirms the highlighted row in Camp Formation Manager (toggles Action Turn on row 0 or Front/Back Row on a Drifter row).</summary>
+    public bool ConfirmCampFormationAction()
+    {
+        if (!CampFormationOpen) return false;
+        if (_campFormationCursor == 0)
+        {
+            ToggleCampActionOrder();
+            return true;
+        }
+        int idx = _campFormationCursor - 1;
+        if (idx < 0 || idx >= _content.World.Party.Count) return false;
+        bool back = _content.World.ToggleBackRow(idx);
+        _campStatus = $"{_content.World.Party[idx].Name} moved to {(back ? "BACK" : "FRONT")} Row.";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return true;
+    }
+
+    /// <summary>Rotates the highlighted Drifter's bijective Manual Action Order rank (<c>1st..4th</c>) or toggles Action Turn on row 0.</summary>
+    public int CycleCampFormationOrder(int delta)
+    {
+        if (!CampFormationOpen) return -1;
+        if (_campFormationCursor == 0)
+        {
+            ToggleCampActionOrder();
+            return _content.World.BattleManualActionOrder ? 1 : 0;
+        }
+        int idx = _campFormationCursor - 1;
+        if (idx < 0 || idx >= _content.World.Party.Count) return -1;
+        int rank = _content.World.CycleManualActionRank(idx, delta);
+        _campStatus = $"{_content.World.Party[idx].Name}: Action Order #{rank + 1} ({RetailMenuHelp(32, "Change turn order.")})";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return rank;
+    }
+
+    /// <summary>Cycles the highlighted Drifter's Sandcraft crew station (<c>Helmsman..Deckmate</c>) inside Camp Formation Manager.</summary>
+    public string CycleCampFormationSandcraftStation()
+    {
+        if (!CampFormationOpen) return "";
+        if (!_content.World.IsTransportUnlocked(Wild3Transport.Sandcraft))
+        {
+            _campStatus = "Sandcraft is not yet unlocked.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return "";
+        }
+        int idx = _campFormationCursor > 0 ? Math.Clamp(_campFormationCursor - 1, 0, Math.Max(0, _content.World.Party.Count - 1))
+            : Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (idx < 0 || idx >= _content.World.Party.Count) return "";
+        int nextSt = _content.World.CycleSandcraftStation(idx);
+        string stName = _content.Executable is { SandcraftDockLabels.Count: > 6 } && _content.Executable.SandcraftDockLabels[3 + nextSt].Length > 0
+            ? _content.Executable.SandcraftDockLabels[3 + nextSt]
+            : _content.World.GetSandcraftStationName(idx);
+        _campStatus = $"{_content.World.Party[idx].Name}: {stName} — {RetailCampItemHelp(9, "Change configuration of Sandcraft.")}";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return stName;
     }
 
     /// <summary>True while Camp Page 1's retail 3-Slot Guardian Medium Manager (<c>SCUS_972.03 0x002E3448 / 0x004DD5C0</c>) is open.</summary>
@@ -5389,6 +5511,154 @@ public partial class StageScene : Node3D
     /// <summary>True when Camp Page 3's retail Adjust Screen sub-screen (<c>SCUS_972.03 0x002E3664</c>) is open.</summary>
     public bool CampAdjustScreenOpen => CampMenuOpen && _campPage == 3 && _campSystemSubMode == 2;
 
+    /// <summary>True while Camp Page 3's interactive retail System Window (<c>SCUS_972.03 0x002E36BC / MenuHelps[43..51]</c>) is open.</summary>
+    public bool CampSystemMenuOpen => CampMenuOpen && _campPage == 3 && _campSystemSubMode == 3;
+
+    /// <summary>Current highlighted row (<c>0..9</c>) in Camp Page 3's interactive System Window.</summary>
+    public int CampSystemMenuCursor => _campSystemMenuCursor;
+
+    private const int CampSystemMenuRowCount = 10;
+
+    /// <summary>Opens the retail interactive System Window (<c>SCUS_972.03 0x002E36BC</c>) on Camp Page 3.</summary>
+    public void OpenCampSystemMenu()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(3);
+        else _campPage = 3;
+        _campSystemReturnToMenu = false;
+        _campSystemSubMode = 3;
+        _campSystemMenuCursor = 0;
+        _campStatus = RetailMenuHelp(43, "Read save data from Memory Card (PS2).");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Closes Camp Page 3's interactive System Window.</summary>
+    public void CloseCampSystemMenu()
+    {
+        _campSystemReturnToMenu = false;
+        _campSystemSubMode = 0;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Moves the cursor across the 10 retail System Window settings on Camp Page 3.</summary>
+    public int MoveCampSystemMenuCursor(int delta)
+    {
+        if (!CampSystemMenuOpen) return _campSystemMenuCursor;
+        _campSystemMenuCursor = ((_campSystemMenuCursor + delta) % CampSystemMenuRowCount + CampSystemMenuRowCount) % CampSystemMenuRowCount;
+        _campStatus = _campSystemMenuCursor <= 8
+            ? RetailMenuHelp(43 + _campSystemMenuCursor, "Change system setting.")
+            : RetailMenuHelp(13, "Configure Auto Battle settings.");
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campSystemMenuCursor;
+    }
+
+    /// <summary>Toggles or steps the highlighted Camp System Window row left (<paramref name="right"/> = false) or right (<paramref name="right"/> = true).</summary>
+    public bool ToggleCampSystemMenuRow(bool right)
+    {
+        if (!CampSystemMenuOpen) return false;
+        Wild3World w = _content.World;
+        switch (_campSystemMenuCursor)
+        {
+            case 0:
+                CycleCampSaveSlot(right ? 1 : -1);
+                return true;
+            case 1:
+                w.ControllerCustomize = right;
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 2:
+                w.SoundMono = right;
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 3:
+                w.CompassOff = right;
+                UpdateCompassHud();
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 4:
+                w.BattleSpeed = right ? 3 : 2;
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 5:
+                w.BattleCommandFixed = right;
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 6:
+                w.CursorMemory = right;
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 7:
+                w.ScreenCustomize = right;
+                ApplyFieldScreenOffset();
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 8:
+                w.ScreenSaverOff = right;
+                if (w.ScreenSaverOff) ResetIdleScreenSaver();
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 9:
+                CycleCampAutoBattleMode();
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    /// <summary>Confirms the highlighted Camp System Window row (executes Load, opens Controller Customize / Adjust Screen, or toggles binary settings).</summary>
+    public bool ConfirmCampSystemMenuRow()
+    {
+        if (!CampSystemMenuOpen) return false;
+        switch (_campSystemMenuCursor)
+        {
+            case 0:
+                return LoadFromCamp();
+            case 1:
+                _campSystemReturnToMenu = true;
+                OpenCampControllerCustomize();
+                return true;
+            case 2:
+                ToggleCampSoundMono();
+                return true;
+            case 3:
+                ToggleCampCompassOff();
+                return true;
+            case 4:
+                _content.World.BattleSpeed = _content.World.BattleSpeed >= 3 ? 2 : 3;
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshCampMenu();
+                return true;
+            case 5:
+                ToggleCampBattleCommandFixed();
+                return true;
+            case 6:
+                ToggleCampCursorMemory();
+                return true;
+            case 7:
+                _campSystemReturnToMenu = true;
+                OpenCampAdjustScreen();
+                return true;
+            case 8:
+                ToggleCampScreenSaverOff();
+                return true;
+            case 9:
+                CycleCampAutoBattleMode();
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>Current cursor row in the active Camp Page 3 System sub-screen.</summary>
     public int CampSystemSubCursor => _campSystemSubCursor;
 
@@ -5541,7 +5811,8 @@ public partial class StageScene : Node3D
                     return true;
                 case 12: // Save and Quit
                     _content.World.ControllerCustomize = _content.World.HasCustomControllerBindings;
-                    _campSystemSubMode = 0;
+                    _campSystemSubMode = _campSystemReturnToMenu ? 3 : 0;
+                    _campSystemReturnToMenu = false;
                     _campStatus = $"{RetailCtrlCustomizeLabel(12, "Save and Quit")} ({(_content.World.ControllerCustomize ? "Customize" : "Normal")}).";
                     PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                     RefreshCampMenu();
@@ -5578,7 +5849,8 @@ public partial class StageScene : Node3D
                 case 3: // Save and Quit
                     _content.World.ScreenCustomize = _content.World.ScreenOffsetX != 0 || _content.World.ScreenOffsetY != 0;
                     ApplyFieldScreenOffset();
-                    _campSystemSubMode = 0;
+                    _campSystemSubMode = _campSystemReturnToMenu ? 3 : 0;
+                    _campSystemReturnToMenu = false;
                     _campStatus = $"{RetailAdjustScreenLabel(3, "Save and Quit")} ({_content.World.ScreenOffsetX:+0;-0;0}, {_content.World.ScreenOffsetY:+0;-0;0}).";
                     PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
                     RefreshCampMenu();
@@ -5608,7 +5880,16 @@ public partial class StageScene : Node3D
             ApplyFieldScreenOffset();
             _campStatus = RetailAdjustScreenLabel(4, "Quit w/o Saving");
         }
-        _campSystemSubMode = 0;
+        if (_campSystemSubMode == 3)
+        {
+            _campSystemReturnToMenu = false;
+            _campSystemSubMode = 0;
+        }
+        else
+        {
+            _campSystemSubMode = _campSystemReturnToMenu ? 3 : 0;
+            _campSystemReturnToMenu = false;
+        }
         PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
         RefreshCampMenu();
     }
@@ -5870,7 +6151,41 @@ public partial class StageScene : Node3D
                 lines.Add("------------------------------------------------------------------------");
                 if (desc.Length > 0) lines.Add(desc);
             }
+            string itemCtxHelp = _campItemMoveSource >= 0
+                ? RetailCampItemHelp(1, "Manually rearrange items yourself.")
+                : RetailCampItemHelp(0, "Apply the effects of the selected item.");
+            lines.Add($"  {itemCtxHelp}");
             lines.Add($"[U/D] Select  [O] {Ci(1, "Use")}  [Sq/M] {Ci(2, "Move")}  [L1/R1] Target Drifter  [S] {Ci(3, "Sort")}  [X] Back");
+        }
+        else if (_campPage == 0 && _campFormationOpen) // INTERACTIVE RETAIL FORMATION MANAGER (0x002E35B0 / 0x002E4288)
+        {
+            var fmLbls = _content.Executable?.FormationMenuLabels;
+            string Fm(int idx, string fb) => fmLbls is not null && idx < fmLbls.Count && fmLbls[idx].Length > 0 ? fmLbls[idx] : fb;
+            var scLbls = _content.Executable?.SandcraftDockLabels;
+            string ScSt(int st) => scLbls is not null && 3 + st < scLbls.Count && scLbls[3 + st].Length > 0
+                ? scLbls[3 + st]
+                : Wild3World.SandcraftStationNames[Math.Clamp(st, 0, 3)];
+            bool scUnlocked = _content.World.IsTransportUnlocked(Wild3Transport.Sandcraft);
+            string orderVal = _content.World.BattleManualActionOrder ? "Manual" : "RFX Order";
+            lines.Add($"=== {Fm(0, "Formation").ToUpperInvariant()} ({Fm(1, "Switch")} / {Fm(2, "Action Turn")}) ===");
+            lines.Add($"{(_campFormationCursor == 0 ? ">>" : "  ")} {Fm(2, "Action Turn"),-16}: [{orderVal}]");
+            lines.Add("------------------------------------------------------------------------");
+            for (int i = 0; i < _content.World.Party.Count; i++)
+            {
+                Wild3PartyMember m = _content.World.Party[i];
+                string mark = _campFormationCursor == i + 1 ? ">>" : "  ";
+                string rowTag = m.BackRow ? "BACK " : "FRONT";
+                int rank = _content.World.GetManualActionRank(i) + 1;
+                string rankTag = _content.World.BattleManualActionOrder ? $"Order:#{rank}" : $"(Manual:#{rank})";
+                string scTag = scUnlocked ? $"   Sandcraft:[{ScSt(_content.World.GetSandcraftStation(i))}]" : "";
+                lines.Add($"{mark} {m.Name,-10} Row:[{rowTag}]   {rankTag,-12}   RFX:{m.Rfx,3}{scTag}");
+            }
+            lines.Add("------------------------------------------------------------------------");
+            string fmHelp = _campFormationCursor == 0
+                ? RetailMenuHelp(32, "Change turn order.")
+                : (scUnlocked ? RetailCampItemHelp(9, "Change configuration of Sandcraft.") : RetailMenuHelp(31, "Change order of characters."));
+            lines.Add($"  {fmHelp}");
+            lines.Add("[U/D] Select  [O] Toggle Row / Order  [L/R] Manual Order #1-4  [Sq/C] Sandcraft Crew  [X] Back");
         }
         else if (_campPage == 0) // STATUS & ITEMS (Character / Sandcraft / Lombardia)
         {
@@ -6090,7 +6405,7 @@ public partial class StageScene : Node3D
                 lines.Add($"Tool: {toolName}{(toolDesc.Length > 0 ? $" - {toolDesc}" : "")}   |   Action Turn: {orderTag} [F]");
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add($"[O] Heal  [I] Item Bag  [R1] Boost  [Sel] Row  [L1] Swap  [F] Order  [L2] Reload  [R2] Tent  [D] Dup  [S] Sort  [T] Tab  [V] Veh  [Sq] Inn({_content.World.RetailInnCost()}G)");
+            lines.Add($"[O] Heal  [I] Item Bag  [F] Formation  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [D] Dup  [S] Sort  [T] Tab  [V] Veh  [Sq] Inn({_content.World.RetailInnCost()}G)");
             }
         }
         else if (_campPage == 1 && _campMediumMenuOpen && _content.World.Party.Count > 0) // INTERACTIVE 3-SLOT GUARDIAN MEDIUM MANAGER (0x002E3448 / 0x004DD5C0)
@@ -6404,6 +6719,38 @@ public partial class StageScene : Node3D
             lines.Add("------------------------------------------------------------------------");
             lines.Add("[L/R] Adjust X  [U/D] Row / Adjust Y (on row 0)  [O] Confirm  [X] Quit w/o Saving");
         }
+        else if (_campSystemSubMode == 3) // INTERACTIVE RETAIL SYSTEM WINDOW (SCUS_972.03 0x002E36BC / MenuHelps[43..51])
+        {
+            var sysLbls = _content.Executable?.SystemSettingLabels;
+            string SysT(int tripleIdx, int off, string fb) =>
+                sysLbls is not null && tripleIdx * 3 + off < sysLbls.Count && sysLbls[tripleIdx * 3 + off].Length > 0
+                    ? sysLbls[tripleIdx * 3 + off] : fb;
+            string loadLbl = _content.Executable is { MemoryCardLabels.Count: > 1 } && _content.Executable.MemoryCardLabels[1].Length > 0
+                ? _content.Executable.MemoryCardLabels[1] : "Load";
+            Wild3World w = _content.World;
+            string[] rowTexts =
+            [
+                $"{loadLbl,-18} Slot {_campSaveSlot / RetailContent.SaveFilesPerCard + 1}-{_campSaveSlot % RetailContent.SaveFilesPerCard + 1:D2}  ([O] Load / [L/R] Slot)",
+                $"{SysT(0, 0, "Controller"),-18} {(w.ControllerCustomize ? $"  {SysT(0, 1, "Normal"),-10} [{SysT(0, 2, "Customize")}]" : $"[{SysT(0, 1, "Normal")}]   {SysT(0, 2, "Customize")}")}   ([O] Edit)",
+                $"{SysT(1, 0, "Sound"),-18} {(w.SoundMono ? $"  {SysT(1, 1, "Stereo"),-10} [{SysT(1, 2, "Mono")}]" : $"[{SysT(1, 1, "Stereo")}]   {SysT(1, 2, "Mono")}")}",
+                $"{SysT(2, 0, "Compass"),-18} {(w.CompassOff ? $"  {SysT(2, 1, "ON"),-10} [{SysT(2, 2, "OFF")}]" : $"[{SysT(2, 1, "ON")}]   {SysT(2, 2, "OFF")}")}",
+                $"{SysT(3, 0, "Battle Speed"),-18} {(w.BattleSpeed >= 3 ? $"  {SysT(3, 1, "Normal"),-10} [{SysT(3, 2, "Turbo")}]" : $"[{SysT(3, 1, "Normal")}]   {SysT(3, 2, "Turbo")}")}",
+                $"{SysT(4, 0, "Battle Command"),-18} {(w.BattleCommandFixed ? $"  {SysT(4, 1, "Neutral"),-10} [{SysT(4, 2, "Fixed")}]" : $"[{SysT(4, 1, "Neutral")}]   {SysT(4, 2, "Fixed")}")}",
+                $"{SysT(5, 0, "Cursor"),-18} {(w.CursorMemory ? $"  {SysT(5, 1, "Return"),-10} [{SysT(5, 2, "Memory")}]" : $"[{SysT(5, 1, "Return")}]   {SysT(5, 2, "Memory")}")}",
+                $"{SysT(6, 0, "Screen"),-18} {(w.ScreenCustomize ? $"  {SysT(6, 1, "Normal"),-10} [{SysT(6, 2, "Customize")}]" : $"[{SysT(6, 1, "Normal")}]   {SysT(6, 2, "Customize")}")}   ([O] Adjust)",
+                $"{SysT(7, 0, "Screen Saver"),-18} {(w.ScreenSaverOff ? $"  {SysT(7, 1, "ON"),-10} [{SysT(7, 2, "OFF")}]" : $"[{SysT(7, 1, "ON")}]   {SysT(7, 2, "OFF")}")}",
+                $"{"Auto Battle",-18} {(w.AutoBattleEnabled ? "ON" : "OFF")} ({Wild3World.AutoBattleModeName(w.AutoBattleMode)})",
+            ];
+            lines.Add("=== SYSTEM WINDOW ===");
+            for (int r = 0; r < rowTexts.Length; r++)
+                lines.Add($"{(r == _campSystemMenuCursor ? ">>" : "  ")} {rowTexts[r]}");
+            lines.Add("------------------------------------------------------------------------");
+            string sysHelp = _campSystemMenuCursor <= 8
+                ? RetailMenuHelp(43 + _campSystemMenuCursor, "Change system setting.")
+                : RetailMenuHelp(13, "Configure Auto Battle settings.");
+            lines.Add($"  {sysHelp}");
+            lines.Add("[U/D] Select  [L/R] Toggle  [O] Confirm / Edit  [X] Back");
+        }
         else // SYSTEM & MEMORY CARD SAVES
         {
             int spd = Math.Clamp(_content.World.BattleSpeed, 1, 3);
@@ -6443,7 +6790,7 @@ public partial class StageScene : Node3D
             if (_content.World.StoryBeat == Wild3StoryBeat.GameCleared)
                 lines.Add(RetailMenuHelp(56, "New Game EX: Start a New Game with current level and Gella."));
             string l2Tag = _content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "[L2] New Game EX" : "[L2] EX Unlock";
-            lines.Add($"[O] Save  [L1] AutoReload  [R1] Speed  {l2Tag}  [R2] Theater  [Sq] Shop  [Sel] Title");
+            lines.Add($"[O] Save  [Y] System  [L1] AutoReload  [R1] Speed  {l2Tag}  [R2] Theater  [Sq] Shop  [Sel] Title");
         }
         if (_campStatus.Length > 0) lines.Add(_campStatus);
         _campLabel.Text = string.Join("\n", lines);
@@ -7048,6 +7395,18 @@ public partial class StageScene : Node3D
         }
         if (_campPanel is { Visible: true })
         {
+            if (_campPage == 0 && _campFormationOpen)
+            {
+                if (@event.IsActionPressed("ps_cross")) { CloseCampFormationManager(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_up")) { MoveCampFormationCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_down")) { MoveCampFormationCursor(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_left")) { CycleCampFormationOrder(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_right")) { CycleCampFormationOrder(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle")) { ConfirmCampFormationAction(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_square") || @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.C }) { CycleCampFormationSandcraftStation(); GetViewport().SetInputAsHandled(); return; }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
             if (_campPage == 0 && _campItemMenuOpen)
             {
                 if (@event.IsActionPressed("ps_cross"))
@@ -7128,7 +7487,13 @@ public partial class StageScene : Node3D
             if (_campPage == 3 && _campSystemSubMode != 0)
             {
                 if (@event.IsActionPressed("ps_cross")) { CancelCampSystemSubScreen(); GetViewport().SetInputAsHandled(); return; }
-                if (@event.IsActionPressed("ps_circle")) { ConfirmCampSystemSubAction(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle"))
+                {
+                    if (_campSystemSubMode == 3) ConfirmCampSystemMenuRow();
+                    else ConfirmCampSystemSubAction();
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
                 if (_campSystemSubMode == 1)
                 {
                     if (@event.IsActionPressed("ps_up")) { MoveCampSystemSubCursor(-1); GetViewport().SetInputAsHandled(); return; }
@@ -7142,6 +7507,14 @@ public partial class StageScene : Node3D
                     if (@event.IsActionPressed("ps_right")) { AdjustCampScreenBy(2, 0); GetViewport().SetInputAsHandled(); return; }
                     if (@event.IsActionPressed("ps_up")) { MoveCampSystemSubCursor(-1); GetViewport().SetInputAsHandled(); return; }
                     if (@event.IsActionPressed("ps_down")) { MoveCampSystemSubCursor(1); GetViewport().SetInputAsHandled(); return; }
+                }
+                else if (_campSystemSubMode == 3)
+                {
+                    if (@event.IsActionPressed("ps_up")) { MoveCampSystemMenuCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_down")) { MoveCampSystemMenuCursor(1); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_left")) { ToggleCampSystemMenuRow(right: false); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_right")) { ToggleCampSystemMenuRow(right: true); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_square") && _campSystemMenuCursor is 1 or 7) { ConfirmCampSystemMenuRow(); GetViewport().SetInputAsHandled(); return; }
                 }
                 GetViewport().SetInputAsHandled();
                 return;
@@ -7251,7 +7624,7 @@ public partial class StageScene : Node3D
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.V }) { CycleCampStatusView(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.T }) { CycleCampCharacterSubTab(); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F }) { ToggleCampActionOrder(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F }) { OpenCampFormationManager(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.C }) { CycleCampSandcraftStation(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
@@ -7282,6 +7655,7 @@ public partial class StageScene : Node3D
                 if (sysKey.Keycode == Key.Key8) { CycleCampMemberTactic(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key9) { ToggleCampControllerCustomize(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key0) { ToggleCampScreenCustomize(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.Y) { OpenCampSystemMenu(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.C) { OpenCampControllerCustomize(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.S) { OpenCampAdjustScreen(); GetViewport().SetInputAsHandled(); return; }
             }

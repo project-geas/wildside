@@ -4659,6 +4659,29 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 GetViewport().SetInputAsHandled();
             }
+            else if (_uiMode == BattleUiMode.FormationSubMenu && Battle is not { IsSandcraftBattle: true } && _subMenuItems.Count > 0
+                && (@event.IsActionPressed("ps_left") || @event.IsActionPressed("ps_right") || @event.IsActionPressed("ps_square")))
+            {
+                int slotParam = _subMenuItems[_subMenuIndex].Param;
+                if (slotParam == -1)
+                {
+                    _content.World.BattleManualActionOrder = !_content.World.BattleManualActionOrder;
+                    _logLabel.Text = $"Battle Action Order set to {(_content.World.BattleManualActionOrder ? "Manual" : "RFX Order")}.";
+                    OpenFormationSubMenu();
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshView();
+                }
+                else if (slotParam >= 0 && slotParam < _content.World.Party.Count)
+                {
+                    int delta = @event.IsActionPressed("ps_left") ? -1 : 1;
+                    int rank = _content.World.CycleManualActionRank(slotParam, delta);
+                    _logLabel.Text = $"{_content.World.Party[slotParam].Name}: Action Order #{rank + 1} ({RetailMenuHelp(32, "Change turn order.")})";
+                    OpenFormationSubMenu();
+                    PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshView();
+                }
+                GetViewport().SetInputAsHandled();
+            }
             else if (_uiMode == BattleUiMode.AutoBattleSubMenu && @event.IsActionPressed("ps_square") && _subMenuItems.Count > 0)
             {
                 int slotParam = _subMenuItems[_subMenuIndex].Param;
@@ -5558,7 +5581,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else
             {
                 string row = m.BackRow ? "BACK" : "FRONT";
-                _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{row}]", Wild3BattleCommandKind.Guard, i, false, orderCharHint));
+                string ord = _content.World.BattleManualActionOrder ? $" [#{_content.World.GetManualActionRank(i) + 1}]" : "";
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} [{row}]{ord}", Wild3BattleCommandKind.Guard, i, false, orderCharHint));
             }
         }
         string orderLabel = _content.World.BattleManualActionOrder ? "Manual" : "RFX Order";
