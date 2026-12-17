@@ -875,6 +875,10 @@ public partial class StageScene : Node3D
     private bool _campMediumMenuOpen;
     private int _campMediumCursor;
     private int _campMediumEditSlot;
+    private bool _campGearMenuOpen;
+    private int _campGearCursor;
+    private int _campGearMediumId;
+    private bool _campBestiaryOpen;
     private bool _campItemMenuOpen;
     private int _campItemMenuCursor;
     private int _campItemMoveSource = -1;
@@ -3561,6 +3565,8 @@ public partial class StageScene : Node3D
         _campSystemSubMode = 0;
         _campManualPsOpen = false;
         _campMediumMenuOpen = false;
+        _campGearMenuOpen = false;
+        _campBestiaryOpen = false;
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
         if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
@@ -3821,6 +3827,8 @@ public partial class StageScene : Node3D
         _campSystemSubMode = 0;
         _campManualPsOpen = false;
         _campMediumMenuOpen = false;
+        _campGearMenuOpen = false;
+        _campBestiaryOpen = false;
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
         _campPage = ((_campPage + delta) % 4 + 4) % 4;
@@ -4704,6 +4712,7 @@ public partial class StageScene : Node3D
         _campStatus = refund > 0
             ? $"Refunded {refund} Gella from {_content.World.Party[leader].ArmName} upgrades!"
             : "No ARM upgrades to refund.";
+        PlayRetailUiSfx(refund > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return refund;
     }
@@ -4715,6 +4724,7 @@ public partial class StageScene : Node3D
         _campStatus = ok
             ? $"Used Migrant Seal! Migrant Level raised to Lv{_content.World.MigrantLevel}/{Wild3World.MaxMigrantLevel}!"
             : (_content.World.MigrantLevel >= Wild3World.MaxMigrantLevel ? $"Migrant Level is already maxed (Lv{Wild3World.MaxMigrantLevel}/{Wild3World.MaxMigrantLevel})!" : "No Migrant Seals in inventory.");
+        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
     }
@@ -4725,6 +4735,7 @@ public partial class StageScene : Node3D
         if (id < 0)
         {
             _campStatus = "Defeat a monster first to claim its Bestiary bounty.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
         }
@@ -4734,6 +4745,7 @@ public partial class StageScene : Node3D
         _campStatus = claimed
             ? $"Bounty claimed for {mName}: +{reward} Gella, +1 EX File Key!"
             : $"Bounty for {mName} was already claimed.";
+        PlayRetailUiSfx(claimed ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return claimed;
     }
@@ -4743,6 +4755,7 @@ public partial class StageScene : Node3D
     {
         _content.World.ReloadAllParty();
         _campStatus = "Reloaded all party ARMs!";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
     }
 
@@ -4987,6 +5000,147 @@ public partial class StageScene : Node3D
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return true;
+    }
+
+    /// <summary>True while Camp Page 1's interactive retail Medium Gear Installation sub-screen (<c>0x002E7A88</c>) is open.</summary>
+    public bool CampGearMenuOpen => CampMenuOpen && _campPage == 1 && _campGearMenuOpen;
+
+    /// <summary>Current highlighted held Gear index in Camp Page 1's Medium Gear Installation sub-screen.</summary>
+    public int CampGearCursor => _campGearCursor;
+
+    /// <summary>Target Guardian Medium (<c>0..11</c>) currently edited in Camp Page 1's Medium Gear Installation sub-screen.</summary>
+    public int CampGearMediumId => _campGearMediumId;
+
+    /// <summary>Opens Camp Page 1's interactive retail Medium Gear Installation sub-screen (<c>SCUS_972.03 0x002E7A88</c>).</summary>
+    public void OpenCampGearManager(int targetMediumId = -1)
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(1);
+        else _campPage = 1;
+        _campManualPsOpen = false;
+        _campMediumMenuOpen = false;
+        _campGearMenuOpen = true;
+        _campGearCursor = 0;
+        if (targetMediumId >= 0 && targetMediumId < Wild3Catalog.GuardianCount)
+            _campGearMediumId = targetMediumId;
+        else
+        {
+            int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+            int eq = li < _content.World.Party.Count ? _content.World.Party[li].EquippedMediumId : 0;
+            _campGearMediumId = eq >= 0 ? eq : 0;
+        }
+        _campStatus = RetailMenuHelp(2, "Attach a new personal skill to the medium.");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Closes Camp Page 1's Medium Gear Installation sub-screen.</summary>
+    public void CloseCampGearManager()
+    {
+        _campGearMenuOpen = false;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+    }
+
+    private List<int> GetHeldInstallableGears()
+    {
+        var list = new List<int>();
+        if (_content.Executable is not { } exe) return list;
+        for (int id = 37; id <= 91; id++)
+            if (_content.World.GetItemCount(id) > 0 && exe.ResolveGearPersonalSkillId(id) >= 0)
+                list.Add(id);
+        return list;
+    }
+
+    /// <summary>Moves the Gear cursor inside Camp Page 1's Medium Gear Installation sub-screen.</summary>
+    public int MoveCampGearCursor(int delta)
+    {
+        List<int> gears = GetHeldInstallableGears();
+        if (gears.Count == 0) { _campGearCursor = 0; return 0; }
+        _campGearCursor = ((_campGearCursor + delta) % gears.Count + gears.Count) % gears.Count;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campGearCursor;
+    }
+
+    /// <summary>Switches the target Guardian Medium (<c>0..11</c>) inside Camp Page 1's Medium Gear Installation sub-screen.</summary>
+    public int CycleCampGearMedium(int delta)
+    {
+        _campGearMediumId = ((_campGearMediumId + delta) % Wild3Catalog.GuardianCount + Wild3Catalog.GuardianCount) % Wild3Catalog.GuardianCount;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return _campGearMediumId;
+    }
+
+    /// <summary>Attaches the currently highlighted held Gear to <see cref="CampGearMediumId"/>.</summary>
+    public int AttachSelectedCampGear()
+    {
+        if (_content.Executable is not { } exe) return -1;
+        List<int> gears = GetHeldInstallableGears();
+        if (gears.Count == 0)
+        {
+            _campStatus = "No Gear items in inventory to attach.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return -1;
+        }
+        int gearId = gears[Math.Clamp(_campGearCursor, 0, gears.Count - 1)];
+        int psId = _content.World.AttachGearToMedium(_campGearMediumId, gearId, exe);
+        if (psId < 0)
+        {
+            _campStatus = "Cannot attach Gear (slots full or max rank reached).";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return -1;
+        }
+        string medName = _content.Catalog?.GuardianSummary(_campGearMediumId) ?? $"Medium #{_campGearMediumId}";
+        string gName = _content.Catalog is { } cg && gearId < cg.ItemNames.Count && cg.ItemNames[gearId].Length > 0 ? cg.ItemNames[gearId] : $"Gear #{gearId}";
+        string psName = _content.Catalog?.FormatPersonalSkillName(psId) ?? $"PS #{psId}";
+        _campStatus = $"Attached {gName} ({psName}) to {medName}!";
+        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        RefreshCampMenu();
+        return psId;
+    }
+
+    /// <summary>Removes the last attached Gear from <see cref="CampGearMediumId"/> and returns it to inventory.</summary>
+    public int RemoveGearFromSelectedCampMedium()
+    {
+        IReadOnlyList<Wild3MediumGearEntry> attached = _content.World.GetMediumAttachedGears(_campGearMediumId);
+        if (attached.Count == 0)
+        {
+            _campStatus = "No Gear attached to this Medium.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return -1;
+        }
+        int removed = _content.World.RemoveGearFromMedium(_campGearMediumId, attached.Count - 1);
+        string medName = _content.Catalog?.GuardianSummary(_campGearMediumId) ?? $"Medium #{_campGearMediumId}";
+        string gName = _content.Catalog is { } cg && removed >= 0 && removed < cg.ItemNames.Count && cg.ItemNames[removed].Length > 0 ? cg.ItemNames[removed] : $"Gear #{removed}";
+        _campStatus = $"Removed {gName} from {medName}.";
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+        return removed;
+    }
+
+    /// <summary>True while Camp Page 2's interactive 440-entry retail Monster Bestiary Browser is open.</summary>
+    public bool CampBestiaryOpen => CampMenuOpen && _campPage == 2 && _campBestiaryOpen;
+
+    /// <summary>Opens Camp Page 2's interactive 440-entry retail Monster Bestiary Browser (<c>BTL/BTLMON.BIN</c>).</summary>
+    public void OpenCampBestiaryBrowser()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(2);
+        else _campPage = 2;
+        _campBestiaryOpen = true;
+        _campStatus = $"Monster Bestiary ({_content.World.DefeatedMonsterCount}/{Wild3MonsterArchive.EntryCount} recorded).";
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Closes Camp Page 2's Monster Bestiary Browser.</summary>
+    public void CloseCampBestiaryBrowser()
+    {
+        _campBestiaryOpen = false;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
     }
 
     /// <summary>True while Camp Page 1's retail Manual Personal Skill allocation sub-screen (<c>SCUS_972.03 0x002E3578 / 0x004DDBF0</c>) is open.</summary>
@@ -5492,25 +5646,31 @@ public partial class StageScene : Node3D
             _ = scenes.ChangeScene(Scenes.Startup.Startup.TitleScene);
     }
 
-    /// <summary>Cycles through defeated monsters recorded in the 440-entry retail Bestiary.</summary>
-    public int CycleCampBestiary(int delta)
+    private List<int> GetDefeatedBestiaryMonsters()
     {
         var found = new List<int>();
         for (int id = 0; id < Wild3MonsterArchive.EntryCount; id++)
-            if (_content.World.HasDefeatedMonster(id)) found.Add(id);
-        if (found.Count == 0) { RefreshCampMenu(); return -1; }
+            if (_content.World.HasDefeatedMonster(id) && _content.LoadMonsterStats(id) is not null)
+                found.Add(id);
+        return found;
+    }
+
+    /// <summary>Cycles through defeated monsters recorded in the 440-entry retail Bestiary.</summary>
+    public int CycleCampBestiary(int delta)
+    {
+        List<int> found = GetDefeatedBestiaryMonsters();
+        if (found.Count == 0) { PlayRetailUiSfx(Wild3Executable.UiErrorSfxId); RefreshCampMenu(); return -1; }
         _campBestiaryCursor = ((_campBestiaryCursor + delta) % found.Count + found.Count) % found.Count;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshCampMenu();
         return found[_campBestiaryCursor];
     }
 
     private int ResolveSelectedBestiaryMonster()
     {
-        var found = new List<int>();
-        for (int id = 0; id < Wild3MonsterArchive.EntryCount; id++)
-            if (_content.World.HasDefeatedMonster(id)) found.Add(id);
+        List<int> found = GetDefeatedBestiaryMonsters();
         if (found.Count == 0) return -1;
-        return found[_campBestiaryCursor % found.Count];
+        return found[Math.Clamp(_campBestiaryCursor, 0, found.Count - 1)];
     }
 
     public int CycleCampMedium()
@@ -5983,7 +6143,49 @@ public partial class StageScene : Node3D
                 lines.Add($"{mark} {gName,-18} {ownerTag,-14} G:{gearCnt}/{Wild3World.MaxGearSlotsPerMedium}  {statTag}");
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add($"[U/D] Medium  [L/R] Slot  [O] {invLbl}  [Sq] {relLbl}  [L1/R1] Drifter  [X] Back");
+            lines.Add($"[U/D] Medium  [L/R] Slot  [O] {invLbl}  [Sq] {relLbl}  [G] Gears  [L1/R1] Drifter  [X] Back");
+        }
+        else if (_campPage == 1 && _campGearMenuOpen && _content.Executable is { } exeGear) // INTERACTIVE MEDIUM GEAR INSTALLATION (0x002E7A88)
+        {
+            string medName = _content.Catalog?.GuardianSummary(_campGearMediumId) ?? $"Medium #{_campGearMediumId}";
+            IReadOnlyList<Wild3MediumGearEntry> attached = _content.World.GetMediumAttachedGears(_campGearMediumId);
+            string attStr = attached.Count == 0
+                ? "None"
+                : string.Join(", ", attached.Select(e =>
+                {
+                    string gn = _content.Catalog is { } cg && e.GearItemId < cg.ItemNames.Count && cg.ItemNames[e.GearItemId].Length > 0 ? cg.ItemNames[e.GearItemId] : $"Gear #{e.GearItemId}";
+                    string pn = _content.Catalog?.FormatPersonalSkillName(e.PersonalSkillId) ?? $"PS #{e.PersonalSkillId}";
+                    return $"{gn} ({pn})";
+                }));
+            lines.Add($"=== MEDIUM GEAR INSTALL — {medName} ({attached.Count}/{Wild3World.MaxGearSlotsPerMedium}) [L/R] ===");
+            lines.Add($"Attached: {attStr}");
+            lines.Add("");
+            List<int> gears = GetHeldInstallableGears();
+            _campGearCursor = gears.Count > 0 ? Math.Clamp(_campGearCursor, 0, gears.Count - 1) : 0;
+            if (gears.Count == 0)
+            {
+                lines.Add("  (No installable Gear items in inventory)");
+            }
+            else
+            {
+                int start = Math.Clamp(_campGearCursor - 3, 0, Math.Max(0, gears.Count - 8));
+                int end = Math.Min(gears.Count, start + 8);
+                for (int r = start; r < end; r++)
+                {
+                    int gid = gears[r];
+                    string mark = r == _campGearCursor ? ">>" : "  ";
+                    string gn = _content.Catalog is { } cg && gid < cg.ItemNames.Count && cg.ItemNames[gid].Length > 0 ? cg.ItemNames[gid] : $"Gear #{gid}";
+                    int psId = exeGear.ResolveGearPersonalSkillId(gid);
+                    string pn = _content.Catalog?.FormatPersonalSkillName(psId) ?? $"PS #{psId}";
+                    lines.Add($"{mark} {gn,-20} x{_content.World.GetItemCount(gid),2}   -> {pn}");
+                }
+                int selGid = gears[_campGearCursor];
+                int selPs = exeGear.ResolveGearPersonalSkillId(selGid);
+                string psDesc = _content.Catalog?.ResolvePersonalSkillDescription(selPs) ?? "";
+                lines.Add("------------------------------------------------------------------------");
+                if (psDesc.Length > 0) lines.Add(psDesc);
+            }
+            lines.Add("[U/D] Select Gear  [L/R] Medium  [O] Attach  [Sq] Remove  [X] Back");
         }
         else if (_campPage == 1 && _campManualPsOpen && _content.World.Party.Count > 0) // MANUAL PERSONAL SKILL ALLOCATION (0x002E3578 / 0x004DDBF0)
         {
@@ -6066,6 +6268,45 @@ public partial class StageScene : Node3D
             }
             lines.Add("------------------------------------------------------------------------");
             lines.Add("[U/D] Drifter  [O] Upgrade  [1-5] SHT/HIT/BLT/WGT/CRT  [R/R2] Refund  [M] Mediums  [P] Manual PS  [K] Reset PS  [L1] Auto PS");
+        }
+        else if (_campPage == 2 && _campBestiaryOpen) // INTERACTIVE 440-ENTRY MONSTER BESTIARY BROWSER (BTL/BTLMON.BIN)
+        {
+            List<int> found = GetDefeatedBestiaryMonsters();
+            lines.Add($"=== MONSTER BESTIARY ({found.Count}/{Wild3MonsterArchive.EntryCount} RECORDED) ===");
+            if (found.Count == 0)
+            {
+                lines.Add("  (No monsters defeated yet)");
+            }
+            else
+            {
+                _campBestiaryCursor = Math.Clamp(_campBestiaryCursor, 0, found.Count - 1);
+                int start = Math.Clamp(_campBestiaryCursor - 3, 0, Math.Max(0, found.Count - 7));
+                int end = Math.Min(found.Count, start + 7);
+                for (int r = start; r < end; r++)
+                {
+                    int mid = found[r];
+                    string mark = r == _campBestiaryCursor ? ">>" : "  ";
+                    string nm = _content.Catalog is { } cM && mid < cM.MonsterNames.Count && cM.MonsterNames[mid].Length > 0 ? cM.MonsterNames[mid] : $"Monster #{mid}";
+                    string claimedTag = _content.World.IsBountyClaimed(mid % 64) ? "[CLAIMED]" : "[BOUNTY]";
+                    string lvHp = _content.LoadMonsterStats(mid) is { } rowSt ? $"Lv{rowSt.Level,-3} HP:{rowSt.MaxHp,-5}" : "";
+                    lines.Add($"{mark} #{mid:D3} {nm,-22} {lvHp} {claimedTag}");
+                }
+                int selId = found[_campBestiaryCursor];
+                if (_content.LoadMonsterStats(selId) is { } st)
+                {
+                    string affSum = st.Affinities.FormatRetailSummary(_content.Executable?.AnalyzeAndMediumLabels);
+                    string d1 = st.DropItemId >= 0 && _content.Catalog is { } c1 && st.DropItemId < c1.ItemNames.Count && c1.ItemNames[st.DropItemId].Length > 0 ? c1.ItemNames[st.DropItemId] : "-";
+                    string d2 = st.RareDropItemId >= 0 && _content.Catalog is { } c2 && st.RareDropItemId < c2.ItemNames.Count && c2.ItemNames[st.RareDropItemId].Length > 0 ? $" / Rare:{c2.ItemNames[st.RareDropItemId]}" : "";
+                    string s1 = st.StealItemId >= 0 && _content.Catalog is { } c3 && st.StealItemId < c3.ItemNames.Count && c3.ItemNames[st.StealItemId].Length > 0 ? c3.ItemNames[st.StealItemId] : "-";
+                    string s2 = st.StealItem2Id >= 0 && _content.Catalog is { } c4 && st.StealItem2Id < c4.ItemNames.Count && c4.ItemNames[st.StealItem2Id].Length > 0 ? $" / {c4.ItemNames[st.StealItem2Id]}" : "";
+                    lines.Add("------------------------------------------------------------------------");
+                    lines.Add($"  EXP:{st.Exp}  Gella:{st.Gella}G  ATT:{st.Atp} DEF:{st.Dfp} MAG:{st.Mag} MGR:{st.Mgr} RFX:{st.Rfx} AIM:{st.Aim} EVA:{st.Eva}");
+                    lines.Add($"  Affinities: {(affSum.Length > 0 ? affSum : "None")}");
+                    lines.Add($"  Drop: {d1}{d2}   |   Steal: {s1}{s2}");
+                }
+            }
+            lines.Add("------------------------------------------------------------------------");
+            lines.Add("[U/D] Browse Monster  [O] Claim Bounty  [X] Back");
         }
         else if (_campPage == 2) // SECRET GARDEN & SIDE-QUESTS
         {
@@ -6846,8 +7087,30 @@ public partial class StageScene : Node3D
                 if (@event.IsActionPressed("ps_right")) { CycleCampMediumSlot(1); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_circle")) { InvokeSelectedCampMedium(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_square")) { ReleaseCampMediumSlot(); GetViewport().SetInputAsHandled(); return; }
+                if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.G }) { OpenCampGearManager(_campMediumCursor); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_l1")) { _content.World.CycleLeader(-1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_r1")) { _content.World.CycleLeader(1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (_campPage == 1 && _campGearMenuOpen)
+            {
+                if (@event.IsActionPressed("ps_cross")) { CloseCampGearManager(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_up")) { MoveCampGearCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_down")) { MoveCampGearCursor(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_left")) { CycleCampGearMedium(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_right")) { CycleCampGearMedium(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle")) { AttachSelectedCampGear(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_square")) { RemoveGearFromSelectedCampMedium(); GetViewport().SetInputAsHandled(); return; }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (_campPage == 2 && _campBestiaryOpen)
+            {
+                if (@event.IsActionPressed("ps_cross")) { CloseCampBestiaryBrowser(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_up")) { CycleCampBestiary(-1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_down")) { CycleCampBestiary(1); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle")) { ClaimSelectedBestiaryBounty(); GetViewport().SetInputAsHandled(); return; }
                 GetViewport().SetInputAsHandled();
                 return;
             }
@@ -6941,6 +7204,12 @@ public partial class StageScene : Node3D
                     GetViewport().SetInputAsHandled();
                     return;
                 }
+                if (questKey.Keycode == Key.B)
+                {
+                    OpenCampBestiaryBrowser();
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
                 if (questKey.Keycode == Key.X)
                 {
                     ToggleCampMenu();
@@ -6990,6 +7259,7 @@ public partial class StageScene : Node3D
                 if (p1Key.Keycode == Key.A) { CycleCampPersonalSkillAutoCategory(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.E) { DeleteCampEnemyPowers(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.G) { AttachHeldGearToLeaderMedium(); GetViewport().SetInputAsHandled(); return; }
+                if (p1Key.Keycode == Key.H) { OpenCampGearManager(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.U) { RemoveGearFromLeaderMedium(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.M) { OpenCampMediumManager(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.P) { OpenCampManualPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
