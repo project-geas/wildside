@@ -1081,6 +1081,21 @@ public partial class StageSceneContracts : Node
             if (!scene.EncounterWarningActive || !scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnGreenBefore)
                 throw new InvalidOperationException("A green \"!\" must cancel for nothing.");
             rc.World.MigrantLevel = savedMigrant;
+            // a red "!" (shortfall exceeds ECN gauge) cannot cancel and surfaces retail BattleCombatMessages[23] ("Insufficient MTC!")
+            {
+                int savedEcn = rc.World.EncounterGauge;
+                rc.World.MigrantLevel = 1;
+                rc.World.EncounterGauge = 0;
+                for (int frame = 0; frame < 4200 && !scene.EncounterWarningActive; frame++) scene.RecordFieldStep(4f);
+                if (!scene.EncounterWarningActive || scene.TryCancelEncounter()
+                    || scene.LastEncounterNotice != "Insufficient MTC!"
+                    || scene.LastEncounterSfxId != Wild3Executable.UiErrorSfxId)
+                    throw new InvalidOperationException($"Red \"!\" cancel failed to emit Insufficient MTC!: warn={scene.EncounterWarningActive} notice='{scene.LastEncounterNotice}' sfx=0x{scene.LastEncounterSfxId:X}");
+                rc.World.MigrantLevel = Wild3World.MaxMigrantLevel;
+                scene.TryCancelEncounter();
+                rc.World.MigrantLevel = savedMigrant;
+                rc.World.EncounterGauge = savedEcn;
+            }
             rc.World.UnlockTransport(Wild3Transport.Lombardia);
             if (scene.CycleFieldTransport() != Wild3Transport.Lombardia)
                 throw new InvalidOperationException("StageScene.CycleFieldTransport did not mount Lombardia.");
@@ -5134,6 +5149,25 @@ public partial class StageSceneContracts : Node
                     qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
                     if (!qBattle.BattleLogText.Contains("Arcana is sealed!", StringComparison.Ordinal))
                         throw new InvalidOperationException($"OpenArcanaSubMenu under AntiArcanaZone did not emit retail notice: {qBattle.BattleLogText}");
+                }
+                // Live BattleScene Gremlin (#122) ARM jamming, Leprechaun (#121) Arcana/Enemy Power seal, and Buer (81) opening notice.
+                {
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 854, Wild3Battle.GremlinMonsterId);
+                    if (qBattle.Battle is not { IsArmJammed: true })
+                        throw new InvalidOperationException("Live Gremlin formation 854 did not report IsArmJammed.");
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, Wild3Battle.LeprechaunMonsterId);
+                    if (qBattle.Battle is not { IsArcanaSealedByEnemy: true, IsArcanaSealed: true })
+                        throw new InvalidOperationException("Live Leprechaun formation 1062 did not report IsArcanaSealed.");
+                    qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
+                    if (!qBattle.BattleLogText.Contains("Arcana is sealed!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Live Leprechaun OpenArcanaSubMenu did not emit retail notice: {qBattle.BattleLogText}");
+                    rcVeh.World.Party[0].SetCopiedEnemyPowers([353]);
+                    qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
+                    if (!qBattle.BattleLogText.Contains("Enemy power is sealed!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Live Leprechaun Enemy Power OpenArcanaSubMenu did not emit retail notice: {qBattle.BattleLogText}");
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.BuerFormationId, 198);
+                    if (!qBattle.BattleLogText.Contains("Buer is frightened by the light streaming from the entrance!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Live Buer formation 81 did not emit retail entrance-light notice: {qBattle.BattleLogText}");
                 }
                 qBattle.QueueFree();
 

@@ -3239,7 +3239,36 @@ public partial class StageContracts : Node
                 || !executable.Actions[662].IsEnrageOrPartyDrain)
                 throw new InvalidOperationException("Retail SCUS_972.03 Battle Field Zone / Multi-Enemy Combo / Guard Stance / Enrage flags mismatch.");
 
-                        GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
+            // Retail SCUS_972.03 SpecialFormula table (0x004DB580 / 0x0020F0B0), Flags0 & 0x40 telegraphs,
+            // Gremlin (#122) / Leprechaun (#121) / Buer (#198) formations & notices.
+            {
+                int msgOnlyCount = 0;
+                for (int ai = 0; ai < executable.Actions.Count; ai++)
+                    if (executable.Actions[ai].IsMessageOnly) msgOnlyCount++;
+                if (msgOnlyCount != 32 || !executable.Actions[335].IsMessageOnly || !executable.Actions[781].IsMessageOnly)
+                    throw new InvalidOperationException($"Expected 32 Flags0 & 0x40 telegraph actions, got {msgOnlyCount}.");
+                if (executable.Actions[549].SpecialFormula != 14 || executable.Actions[436].SpecialFormula != 17
+                    || executable.Actions[423].SpecialFormula != 19 || executable.Actions[247].SpecialFormula != 20
+                    || executable.Actions[405].SpecialFormula != 21 || executable.Actions[332].SpecialFormula != 22
+                    || executable.Actions[488].SpecialFormula != 23 || executable.Actions[489].SpecialFormula != 24
+                    || executable.Actions[495].SpecialFormula != 25 || executable.Actions[380].SpecialFormula != 26
+                    || executable.Actions[337].SpecialFormula != 27 || executable.Actions[454].SpecialFormula != 28
+                    || executable.Actions[442].SpecialFormula != 29 || executable.Actions[503].SpecialFormula != 30
+                    || executable.Actions[505].SpecialFormula != 31 || executable.Actions[353].SpecialFormula != 32
+                    || executable.Actions[465].SpecialFormula != 33 || executable.Actions[466].SpecialFormula != 34)
+                    throw new InvalidOperationException("Retail SCUS_972.03 SpecialFormula IDs mismatch.");
+                IReadOnlyList<int> buerSlots = executable.FormationMonsters(Wild3Battle.BuerFormationId);
+                IReadOnlyList<int> gremSlots = executable.FormationMonsters(854);
+                IReadOnlyList<int> lepSlots = executable.FormationMonsters(1062);
+                if (!buerSlots.Contains(198) || !gremSlots.Contains(Wild3Battle.GremlinMonsterId) || !lepSlots.Contains(Wild3Battle.LeprechaunMonsterId))
+                    throw new InvalidOperationException("Retail Buer (81) / Gremlin (854) / Leprechaun (1062) formations mismatch.");
+                if (executable.BattleCommandNotices[5] != "The ARM is jammed!"
+                    || executable.BattleCombatMessages[23] != "Insufficient MTC!"
+                    || !executable.BattleCombatMessages[56].Contains("Buer is frightened", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Retail ARM-jammed / Insufficient MTC / Buer strings mismatch.");
+            }
+
+                                    GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
                 + $"the disc's scripts use {scan.Usages.Count} opcodes of {Wild3Interpreter.OpcodeCount}; "
