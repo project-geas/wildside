@@ -2003,7 +2003,7 @@ public sealed class Wild3Battle
             }
             if (member.RegenerationRank > 0 && !member.Status.HasFlag(Wild3Status.Disease))
             {
-                member.Hp = Math.Min(member.MaxHp, member.Hp + RetailRegenerationHeal(member.MaxHp, member.RegenerationRank));
+                member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + RetailRegenerationHeal(member.MaxHp, member.RegenerationRank));
                 if (memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 41);
             }
         }
@@ -2503,7 +2503,7 @@ public sealed class Wild3Battle
     {
         if (target.Hp > 0 || target.ResurrectionRank <= 0 || target.Fp <= 0) return false;
         if (_random.Next(32) >= RetailResurrectionThreshold(target.ResurrectionRank, LuckTierOf(target))) return false;
-        target.Hp = RetailResurrectionHp(target.MaxHp, target.Fp);
+        target.Hp = Math.Min(EffectiveBattleMaxHp(target), RetailResurrectionHp(target.MaxHp, target.Fp));
         target.Status &= ~Wild3Status.Fallen;
         LastAttackResurrected = true;
         _log.Add($"{target.Name}'s Resurrection restored {target.Hp} HP!");
@@ -3027,7 +3027,7 @@ public sealed class Wild3Battle
             foreach (Wild3PartyMember m in World.Party)
             {
                 if (m.Hp > 0) continue;
-                m.Hp = RetailReviveFruitHp(m.MaxHp);
+                m.Hp = Math.Min(EffectiveBattleMaxHp(m), RetailReviveFruitHp(m.MaxHp));
                 m.Status = Wild3Status.None;
                 revivedHp += m.Hp;
             }
@@ -3114,7 +3114,7 @@ public sealed class Wild3Battle
             {
                 int before = m.Hp;
                 m.KoCount = 0;
-                m.Hp = m.MaxHp;
+                m.Hp = EffectiveBattleMaxHp(m);
                 m.Status = Wild3Status.None;
                 total += m.Hp - before;
             }
@@ -3150,7 +3150,7 @@ public sealed class Wild3Battle
             if (member.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) continue;
             if (itemId == Wild3ItemIds.Nectar) { member.Status = Wild3Status.None; member.KoCount = 0; }
             int before = member.Hp;
-            member.Hp = Math.Min(member.MaxHp, member.Hp + heal);
+            member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + heal);
             totalHealed += member.Hp - before;
         }
         Turn++;
@@ -3581,7 +3581,7 @@ public sealed class Wild3Battle
                     if (m.Hp <= 0) continue;
                     int heal = Math.Max(1, m.MaxHp * 40 / 100 + bonus);
                     int before = m.Hp;
-                    m.Hp = Math.Min(m.MaxHp, m.Hp + heal);
+                    m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + heal);
                     totalHeal += m.Hp - before;
                 }
                 Turn++;
@@ -3639,7 +3639,7 @@ public sealed class Wild3Battle
                     if (m.Hp <= 0) continue;
                     int heal = Math.Max(1, m.MaxHp * 35 / 100 + World.LombardiaLevel * 15);
                     int before = m.Hp;
-                    m.Hp = Math.Min(m.MaxHp, m.Hp + heal);
+                    m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + heal);
                     totalHeal += m.Hp - before;
                 }
                 Turn++;
@@ -5830,7 +5830,7 @@ public sealed class Wild3Battle
             GainForcePoints(actor, 25);
         // SCUS_972.03 0x001517A0..0x00151820: #52 Life Charge heals (maxHp * 5 * rank) / 100 on Defend
         if (actor.LifeChargeRank > 0 && !actor.Status.HasFlag(Wild3Status.Disease))
-            actor.Hp = Math.Min(actor.MaxHp, actor.Hp + RetailLifeChargeHeal(actor.MaxHp, actor.LifeChargeRank));
+            actor.Hp = Math.Min(EffectiveBattleMaxHp(actor), actor.Hp + RetailLifeChargeHeal(actor.MaxHp, actor.LifeChargeRank));
         Turn++;
     }
 
@@ -5866,14 +5866,14 @@ public sealed class Wild3Battle
         {
             // SCUS_972.03 Action #165, Case 15 (0x0021128C..0x002113DC): -9999 full HP restore + revives KO'd allies (0x201320) + cures all statuses
             bool anyNeed = false;
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp <= 0 || m.Hp < m.MaxHp || m.Status != Wild3Status.None) { anyNeed = true; break; }
+            foreach (Wild3PartyMember m in World.Party) if (m.Hp <= 0 || m.Hp < EffectiveBattleMaxHp(m) || m.Status != Wild3Status.None) { anyNeed = true; break; }
             if (!anyNeed) return 0;
             World.SetItemCount(itemId, qty - 1);
             int totalHealed = 0;
             foreach (Wild3PartyMember m in World.Party)
             {
                 int b = Math.Max(0, m.Hp);
-                m.Hp = m.MaxHp;
+                m.Hp = EffectiveBattleMaxHp(m);
                 m.Status = Wild3Status.None;
                 totalHealed += m.Hp - b;
             }
@@ -5886,7 +5886,7 @@ public sealed class Wild3Battle
             Wild3PartyMember fallen = World.Party[targetMember];
             if (fallen.Hp > 0) return 0;
             World.SetItemCount(itemId, qty - 1);
-            fallen.Hp = RetailReviveFruitHp(fallen.MaxHp);
+            fallen.Hp = Math.Min(EffectiveBattleMaxHp(fallen), RetailReviveFruitHp(fallen.MaxHp));
             fallen.Status = Wild3Status.None;
             Turn++;
             return fallen.Hp;
@@ -5897,11 +5897,11 @@ public sealed class Wild3Battle
         Wild3PartyMember target = World.Party[targetMember];
         if (target.Hp <= 0) return 0;
         if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
-        if (target.Hp >= target.MaxHp && (itemId != Wild3ItemIds.Nectar || (target.Status == Wild3Status.None && target.KoCount == 0))) return 0;
+        if (target.Hp >= EffectiveBattleMaxHp(target) && (itemId != Wild3ItemIds.Nectar || (target.Status == Wild3Status.None && target.KoCount == 0))) return 0;
         World.SetItemCount(itemId, qty - 1);
         if (itemId == Wild3ItemIds.Nectar) target.KoCount = 0; // SCUS_972.03 0x0020EF60..0x0020F030: clears KO Max HP penalty
         int before = target.Hp;
-        target.Hp = Math.Min(target.MaxHp, target.Hp + heal);
+        target.Hp = Math.Min(EffectiveBattleMaxHp(target), target.Hp + heal);
         if (itemId == Wild3ItemIds.Nectar) target.Status = Wild3Status.None;
         Turn++;
         return target.Hp - before;
@@ -6012,7 +6012,7 @@ public sealed class Wild3Battle
         World.ContinueCount++;
         foreach (Wild3PartyMember member in World.Party)
         {
-            member.Hp = member.MaxHp;
+            member.Hp = EffectiveBattleMaxHp(member);
             member.Mp = member.MaxMp;
             member.Bullets = member.MaxBullets;
             member.Status = Wild3Status.None;
@@ -7940,7 +7940,7 @@ public sealed class Wild3Battle
         {
             Wild3PartyMember a = World.Party[memberIndex];
             if (a.Hp > 0 && !a.Status.HasFlag(Wild3Status.Disease))
-                a.Hp = Math.Min(a.MaxHp, a.Hp + Math.Max(1, dmg / 2));
+                a.Hp = Math.Min(EffectiveBattleMaxHp(a), a.Hp + Math.Max(1, dmg / 2));
         }
         return dmg;
     }
@@ -8622,11 +8622,11 @@ public sealed class Wild3Battle
                     member.ApplyLevelUp(World.StatsFor(member));
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
                 // Retail VIT auto-recovery + #58 Lifebringer (SCUS_972.03 0x00234A70..0x00234BC0; blocked by Disease).
-                if (member.Hp < member.MaxHp && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
+                if (member.Hp < EffectiveBattleMaxHp(member) && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
                 {
                     (int vitSpent, int recovered) = RetailVitRecovery(member.Hp, member.MaxHp, member.Vit, member.LifebringerRank);
                     member.Vit -= vitSpent;
-                    member.Hp = Math.Min(member.MaxHp, member.Hp + recovered);
+                    member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + recovered);
                     LastVitRecoveredHp += recovered;
                 }
                 if (member.ClearMindRank > 0) member.Vit = Math.Min(100, member.Vit + member.ClearMindRank * 5);

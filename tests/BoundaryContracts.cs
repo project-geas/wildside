@@ -6611,8 +6611,23 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"#146 Corpse Ring must clamp living HP to 1 at battle start: hp={wCr.Party[0].Hp}.");
                 wCr.Party[0].Fp = 50;
                 bCr.PartyHealArcana(0, 0, 12);
+                wCr.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wCr.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+                wCr.SetItemCount(Wild3ItemIds.Ambrosia, 2);
+                bCr.PartyUseItem(Wild3ItemIds.HealBerry, 0, 0);
+                bCr.PartyMystic(0, Wild3ItemIds.HealBerry);
+                wCr.Party[0].Hp = 0;
+                bCr.PartyUseItem(Wild3ItemIds.ReviveFruit, 0, 0);
                 if (wCr.Party[0].Hp != 1)
-                    throw new InvalidOperationException($"#146 Corpse Ring must clamp PartyHealArcana to 1 HP: hp={wCr.Party[0].Hp}.");
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp ReviveFruit to 1 HP: hp={wCr.Party[0].Hp}.");
+                wCr.Party[0].Hp = 0;
+                bCr.PartyUseItem(Wild3ItemIds.Ambrosia, 0, 0);
+                if (wCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp Ambrosia to 1 HP: hp={wCr.Party[0].Hp}.");
+                wCr.Party[0].Fp = 50;
+                bCr.PartyMystic(0, Wild3ItemIds.Ambrosia);
+                if (wCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"#146 Corpse Ring must clamp all battle healing and revives to 1 HP: hp={wCr.Party[0].Hp}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
