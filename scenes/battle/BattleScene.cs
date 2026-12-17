@@ -1007,6 +1007,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>Whether the System window is open over the battle.</summary>
     public bool SystemWindowOpen => _systemWindow?.Visible == true;
+    private bool _systemAdjustScreenOpen;
+    private int _battleDraftScreenOx, _battleDraftScreenOy;
+    private bool _battleDraftScreenCustom;
+    /// <summary>True while Battle System Window's interactive retail Adjust Screen (<c>0x002E3664</c>) editor is active.</summary>
+    public bool SystemAdjustScreenOpen => SystemWindowOpen && _systemAdjustScreenOpen;
 
     /// <summary>The System window's rows: its label and its two choices (Load, the first, is not offered in battle).</summary>
     private static readonly (string Label, string Left, string Right)[] SystemRows =
@@ -1145,6 +1150,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     {
         if (_systemWindow is null) return;
         _systemWindow.Visible = !_systemWindow.Visible;
+        _systemAdjustScreenOpen = false;
         if (_systemWindow.Visible) { _systemRow = 1; RefreshSystemWindow(); }
         RefreshInteractiveUi();
     }
@@ -1153,6 +1159,41 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private bool SystemWindowInput(InputEvent @event)
     {
         if (!SystemWindowOpen) return false;
+        if (_systemAdjustScreenOpen)
+        {
+            var lbls = _content.Executable?.AdjustScreenLabels;
+            string Lbl(int idx, string fb) => lbls is not null && idx < lbls.Count && lbls[idx].Length > 0 ? lbls[idx] : fb;
+            if (@event.IsActionPressed("ps_left")) { _content.World.AdjustScreenOffset(-2, 0); LayStatusOverPicture(); PlayBattleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (@event.IsActionPressed("ps_right")) { _content.World.AdjustScreenOffset(2, 0); LayStatusOverPicture(); PlayBattleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (@event.IsActionPressed("ps_up")) { _content.World.AdjustScreenOffset(0, -2); LayStatusOverPicture(); PlayBattleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (@event.IsActionPressed("ps_down")) { _content.World.AdjustScreenOffset(0, 2); LayStatusOverPicture(); PlayBattleUiSfx(Wild3Executable.UiCursorSfxId); }
+            else if (@event.IsActionPressed("ps_triangle")) { _content.World.ResetScreenOffsetToDefault(); LayStatusOverPicture(); PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId); }
+            else if (@event.IsActionPressed("ps_circle"))
+            {
+                _content.World.ScreenCustomize = _content.World.ScreenOffsetX != 0 || _content.World.ScreenOffsetY != 0;
+                LayStatusOverPicture();
+                _systemAdjustScreenOpen = false;
+                PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshSystemWindow();
+                if (_logLabel is not null) _logLabel.Text = $"{Lbl(3, "Save and Quit")} ({_content.World.ScreenOffsetX:+0;-0;0}, {_content.World.ScreenOffsetY:+0;-0;0})";
+                return true;
+            }
+            else if (@event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_select"))
+            {
+                _content.World.ScreenOffsetX = _battleDraftScreenOx;
+                _content.World.ScreenOffsetY = _battleDraftScreenOy;
+                _content.World.ScreenCustomize = _battleDraftScreenCustom;
+                LayStatusOverPicture();
+                _systemAdjustScreenOpen = false;
+                PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+                RefreshSystemWindow();
+                if (_logLabel is not null) _logLabel.Text = Lbl(4, "Quit w/o Saving");
+                return true;
+            }
+            if (_logLabel is not null)
+                _logLabel.Text = $"{Lbl(0, "Adjust Screen")}: X={_content.World.ScreenOffsetX:+0;-0;0}, Y={_content.World.ScreenOffsetY:+0;-0;0} ([D-Pad] Move  [Tri] {Lbl(1, "Default Position")}  [O] {Lbl(3, "Save and Quit")}  [X] {Lbl(4, "Quit w/o Saving")})";
+            return true;
+        }
         if (@event.IsActionPressed("ps_up"))
         {
             _systemRow = _systemRow <= 1 ? SystemRows.Length - 1 : _systemRow - 1;
@@ -1192,7 +1233,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else
             {
-                _content.World.AdjustScreenOffset(0, 0);
+                _battleDraftScreenOx = _content.World.ScreenOffsetX;
+                _battleDraftScreenOy = _content.World.ScreenOffsetY;
+                _battleDraftScreenCustom = _content.World.ScreenCustomize;
+                _systemAdjustScreenOpen = true;
+                _content.World.ScreenCustomize = true;
                 LayStatusOverPicture();
                 var lbls = _content.Executable?.AdjustScreenLabels;
                 string adj = lbls is { Count: > 0 } && lbls[0].Length > 0 ? lbls[0] : "Adjust Screen";

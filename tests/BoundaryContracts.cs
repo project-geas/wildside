@@ -5297,6 +5297,15 @@ public partial class BoundaryContracts : Node
                 if (!anSum.Contains("Weakness:Fire", StringComparison.Ordinal) || !anSum.Contains("Halved:Earth", StringComparison.Ordinal)
                     || !anSum.Contains("Resistant:Dark", StringComparison.Ordinal) || !anSum.Contains("Absorbed:Water", StringComparison.Ordinal))
                     throw new InvalidOperationException($"FormatRetailAffinitySummary mismatch: {anSum}");
+                wSysReload.Party[0].Hp = 100;
+                wSysReload.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                if (!wSysReload.UseItemOutOfBattle(Wild3ItemIds.HealBerry, 0, out string healOut)
+                    || wSysReload.Party[0].Hp <= 100 || wSysReload.GetItemCount(Wild3ItemIds.HealBerry) != 1)
+                    throw new InvalidOperationException($"UseItemOutOfBattle HealBerry failed: {healOut}");
+                wSysReload.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                if (!wSysReload.UseItemOutOfBattle(Wild3ItemIds.Moonstone, 0, out string gearOut)
+                    || wSysReload.Party[0].EquippedGearId != Wild3ItemIds.Moonstone)
+                    throw new InvalidOperationException($"UseItemOutOfBattle Gear equip failed: {gearOut}");
                 if (wSysReload.HasCustomControllerBindings || wSysReload.ScreenOffsetX != 0 || wSysReload.ScreenOffsetY != 0)
                     throw new InvalidOperationException("Wild3World.Clear() did not reset ControllerCustomize/AdjustScreen.");
             }

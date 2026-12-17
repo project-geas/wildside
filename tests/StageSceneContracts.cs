@@ -4807,6 +4807,24 @@ public partial class StageSceneContracts : Node
                 exScene.CloseCampManualPersonalSkills();
                 exScene.ToggleCampMenu();
 
+                // Interactive Camp Page 0 Item Inventory (0x002E3390 / 0x002DFB88)
+                rcVeh.World.ItemSortPriority = Wild3ItemCategory.Consumables;
+                rcVeh.World.ActiveLeaderIndex = 0;
+                rcVeh.World.Party[0].Status = Wild3Status.None;
+                rcVeh.World.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                rcVeh.World.Party[0].Hp = Math.Max(1, rcVeh.World.Party[0].MaxHp - 50);
+                exScene.OpenCampItemInventory();
+                if (!exScene.CampItemMenuOpen
+                    || !exScene.CampMenuText.Contains("ITEM (Use / Sort:", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Heal Berry", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Item Inventory sub-screen failed: {exScene.CampMenuText}");
+                int hpBeforeItem = rcVeh.World.Party[0].Hp;
+                // Advance cursor if another lower-ID item precedes HealBerry (item 0 is first in Consumables)
+                if (!exScene.UseSelectedCampItem() || rcVeh.World.Party[0].Hp <= hpBeforeItem)
+                    throw new InvalidOperationException($"Camp Item Inventory UseSelectedCampItem did not heal active leader: {exScene.CampMenuText}");
+                exScene.CloseCampItemInventory();
+                exScene.ToggleCampMenu();
+
                 RemoveChild(exScene);
                 exScene.Free();
             }
