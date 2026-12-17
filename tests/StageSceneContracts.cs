@@ -2200,6 +2200,56 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[0] != 1)
                     throw new InvalidOperationException($"t09.bin hook 7 expected V[0]=1, got {overlayContent.World.ScriptRegisters[0]}.");
+                // Wave 13 final state-mutating local stage hooks: d50 #60, t99 #1/#2/#3/#5/#7/#9/#13, t06 #5, d09 #7, d12 #13, d17 #4, d22 #6, d24 #9, d25 #3, e03 #3.
+                scene.Load("d50.bin");
+                overlayContent.World.ScriptRegisters[1] = 0;
+                scene.HandleLocalStageHook(60, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 1)
+                    throw new InvalidOperationException("d50.bin hook 60 did not set V[1]=1.");
+                scene.Load("t99.bin");
+                overlayContent.World.ScriptRegisters[0] = 0;
+                overlayContent.World.ScriptRegisters[1] = 0;
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                scene.HandleLocalStageHook(5, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1 || overlayContent.World.ScriptRegisters[1] != 1 || overlayContent.World.ScriptRegisters[3] != 20000 || overlayContent.World.ScriptRegisters[9] != 3600)
+                    throw new InvalidOperationException("t99.bin hooks 3/5/13 did not set attract registers.");
+                scene.Load("t06.bin");
+                scene.HandleLocalStageHook(5, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[1] != 32 || overlayContent.World.ScriptRegisters[6] != 128 || overlayContent.World.ScriptRegisters[10] != 60)
+                    throw new InvalidOperationException("t06.bin hook 5 did not initialize Humphrey's Peak registers.");
+                scene.Load("d09.bin");
+                overlayContent.World[629] = 0;
+                scene.HandleLocalStageHook(7, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[629] != 1)
+                    throw new InvalidOperationException("d09.bin hook 7 did not set Flag[629].");
+                scene.Load("d12.bin");
+                overlayContent.World[428] = 0;
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[428] != 1)
+                    throw new InvalidOperationException("d12.bin hook 13 did not set Flag[428].");
+                scene.Load("d22.bin");
+                overlayContent.World[622] = 0;
+                overlayContent.World.ScriptRegisters[20] = 0;
+                overlayContent.World.ScriptRegisters[22] = 1;
+                scene.HandleLocalStageHook(6, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[20] == 0)
+                    throw new InvalidOperationException("d22.bin hook 6 did not set pressure-plate bit in V[20].");
+                scene.Load("d24.bin");
+                overlayContent.World.ScriptRegisters[15] = 99999;
+                scene.HandleLocalStageHook(9, 15, 0, 0, 0, 0, 0);
+                if (Math.Abs(overlayContent.World.ScriptRegisters[15]) > 4096)
+                    throw new InvalidOperationException($"d24.bin hook 9 PS2 angle out of range: {overlayContent.World.ScriptRegisters[15]}.");
+                scene.Load("d25.bin", 831);
+                overlayContent.World.ScriptRegisters[25] = 0;
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[25] != 1)
+                    throw new InvalidOperationException("d25.bin hook 3 did not set V[25]=1 on slice 831.");
+                scene.Load("e03.bin");
+                overlayContent.World.ScriptRegisters[29] = 0;
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[29] != 2)
+                    throw new InvalidOperationException("e03.bin hook 3 did not set V[29]=2.");
                 scene.Load("d09.bin");
                 overlayContent.World[84] = 0;
                 overlayContent.World.ScriptRegisters[20] = 7;
