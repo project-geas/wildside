@@ -3825,13 +3825,42 @@ public partial class StageScene : Node3D
     public void OpenShop(Wild3Shop? shop = null) => OpenShopKind(0, shop);
 
     /// <summary>Opens the interactive retail Shop overlay directly on <paramref name="kind"/> (0=Town Item Shop, 1=Black Market, 2=Gear, 3=Remedy).</summary>
-    public void OpenShopKind(int kind, Wild3Shop? shop = null)
+    private bool _shopSellMode;
+    private string _shopVoiceBuyPrompt = "";
+    private string _shopVoiceSellPrompt = "";
+
+    /// <summary>True when <c>OpSubsystem 3</c> opened the shop in retail Sell mode (<c>V[1] == 1</c>).</summary>
+    public bool ShopSellMode => _shopSellMode;
+
+    /// <summary>Reads a retail town-voiced prompt pointer from script register <c>V[reg]</c> (stripping leading <c>@</c> / control bytes).</summary>
+    private string ReadScriptVoiceString(int regIndex)
+    {
+        int addr = ReadScriptRegister(regIndex);
+        if (addr <= 0 || _eventVm is null) return "";
+        string raw = _eventVm.ReadImageString(addr);
+        if (raw.Length == 0) return "";
+        var sb = new System.Text.StringBuilder(raw.Length);
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char c = raw[i];
+            if (i == 0 && c == '@') continue;
+            if (c >= ' ' && c < '') sb.Append(c);
+        }
+        return sb.ToString().Trim();
+    }
+
+    public void OpenShopKind(int kind, Wild3Shop? shop = null, bool sellMode = false, bool captureScriptPrompts = false)
     {
         if (_shopPanel is null) return;
         _shopKind = ((kind % 4) + 4) % 4;
+        _shopSellMode = sellMode;
+        _shopVoiceBuyPrompt = captureScriptPrompts ? ReadScriptVoiceString(60) : "";
+        _shopVoiceSellPrompt = captureScriptPrompts ? ReadScriptVoiceString(61) : "";
         _activeShop = shop ?? BuildShopForKind(_shopKind);
         _selectedShopIndex = 0;
-        _shopStatus = "";
+        _shopStatus = sellMode && _shopVoiceSellPrompt.Length > 0
+            ? _shopVoiceSellPrompt
+            : (!sellMode && _shopVoiceBuyPrompt.Length > 0 ? _shopVoiceBuyPrompt : "");
         if (_campPanel is { Visible: true })
         {
             _campPanel.Visible = false;
@@ -3938,11 +3967,14 @@ public partial class StageScene : Node3D
         var listings = shop.DescribeStock(catalog);
         string tabs = string.Join("  ", ShopNames.Select((n, idx) => idx == _shopKind ? $">>{n}<<" : n));
         string shopTitle = ShopNames[_shopKind].ToUpperInvariant();
+        string buyOrSellTag = _shopSellMode
+            ? (_content.Executable is { ShopAndServiceLabels.Count: > 1 } ? _content.Executable.ShopAndServiceLabels[1] : "Sell Item")
+            : (_content.Executable is { ShopAndServiceLabels.Count: > 0 } ? _content.Executable.ShopAndServiceLabels[0] : "Buy Item");
         var lines = new List<string>
         {
             _shopKind == 1
-                ? $"=== FILGAIA {shopTitle} ===  Gella: {_content.World.Gella}G  Fossils: {_content.World.GetItemCount(Wild3ItemIds.DragonFossil)}  [F] Appraise [B] 2->Dup"
-                : $"=== FILGAIA {shopTitle} ===   Gella: {_content.World.Gella}G",
+                ? $"=== FILGAIA {shopTitle} ({buyOrSellTag}) ===  Gella: {_content.World.Gella}G  Fossils: {_content.World.GetItemCount(Wild3ItemIds.DragonFossil)}  [F] Appraise [B] 2->Dup"
+                : $"=== FILGAIA {shopTitle} ({buyOrSellTag}) ===   Gella: {_content.World.Gella}G",
             tabs,
             "--------------------------------------------------------------",
         };
@@ -6001,8 +6033,8 @@ public partial class StageScene : Node3D
             if (@event.IsActionPressed("ps_right")) { CycleShopKind(1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_up")) { SelectShopItem(-1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_down")) { SelectShopItem(1); GetViewport().SetInputAsHandled(); return; }
-            if (@event.IsActionPressed("ps_circle")) { BuySelectedShopItem(); GetViewport().SetInputAsHandled(); return; }
-            if (@event.IsActionPressed("ps_r1")) { BuySelectedShopBulk(5); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_circle")) { if (_shopSellMode) SellSelectedShopItem(); else BuySelectedShopItem(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_r1")) { if (_shopSellMode) SellSelectedShopBulk(5); else BuySelectedShopBulk(5); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_square")) { SellSelectedShopItem(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1")) { SellSelectedShopBulk(5); GetViewport().SetInputAsHandled(); return; }
             if (_shopKind == 1 && @event is InputEventKey { Pressed: true } bmKey)

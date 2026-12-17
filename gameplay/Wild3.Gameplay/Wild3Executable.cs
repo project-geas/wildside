@@ -474,6 +474,22 @@ public sealed class Wild3Executable
     public const uint SandcraftDockLabelAddress = 0x002E4280;
     public const int SandcraftDockLabelCount = 9;
 
+    /// <summary>Retail Memory Card Save/Load UI labels (<c>SCUS_972.03 0x002E40DC</c>): 20 entries (Save, Load, New Game, Save Data Management..Start a new game?).</summary>
+    public const uint MemoryCardLabelAddress = 0x002E40DC;
+    public const int MemoryCardLabelCount = 20;
+
+    /// <summary>Retail Memory Card Copy/Delete management UI labels (<c>SCUS_972.03 0x002E4234</c>): 9 entries (Please select a process., Copy, Delete..Failed to delete saved data.).</summary>
+    public const uint MemoryCardManageLabelAddress = 0x002E4234;
+    public const int MemoryCardManageLabelCount = 9;
+
+    /// <summary>Retail Camp Personal Skill allocation labels (<c>SCUS_972.03 0x002E3578</c>): 7 entries (PS points, /, Manual, Auto, Reset, Points required:, Points remaining:).</summary>
+    public const uint PersonalSkillMenuLabelAddress = 0x002E3578;
+    public const int PersonalSkillMenuLabelCount = 7;
+
+    /// <summary>Retail Formation menu labels (<c>SCUS_972.03 0x002E35B0</c>): 3 entries (Formation, Switch, Action Turn).</summary>
+    public const uint FormationMenuLabelAddress = 0x002E35B0;
+    public const int FormationMenuLabelCount = 3;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -566,6 +582,18 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 9-entry Sandcraft Dock extra UI labels from <see cref="SandcraftDockLabelAddress"/>.</summary>
     public IReadOnlyList<string> SandcraftDockLabels { get; }
+
+    /// <summary>Decoded 20-entry Memory Card Save/Load UI labels from <see cref="MemoryCardLabelAddress"/>.</summary>
+    public IReadOnlyList<string> MemoryCardLabels { get; }
+
+    /// <summary>Decoded 9-entry Memory Card Copy/Delete management labels from <see cref="MemoryCardManageLabelAddress"/>.</summary>
+    public IReadOnlyList<string> MemoryCardManageLabels { get; }
+
+    /// <summary>Decoded 7-entry Camp Personal Skill allocation labels from <see cref="PersonalSkillMenuLabelAddress"/>.</summary>
+    public IReadOnlyList<string> PersonalSkillMenuLabels { get; }
+
+    /// <summary>Decoded 3-entry Formation menu labels from <see cref="FormationMenuLabelAddress"/>.</summary>
+    public IReadOnlyList<string> FormationMenuLabels { get; }
 
     /// <summary>Formats retail stat/Arcana effect message <paramref name="index"/> from <see cref="BattleStatEffectMessages"/>, substituting <c>%%</c> tokens with <paramref name="args"/>.</summary>
     public string FormatBattleStatEffectMessage(int index, params string[] args)
@@ -1639,6 +1667,10 @@ public sealed class Wild3Executable
         NameEntryAndGardenLabels = ReadPointerStringTable(bytes, NameEntryAndGardenLabelAddress, NameEntryAndGardenLabelCount);
         MediumGunnerTrainLabels = ReadPointerStringTable(bytes, MediumGunnerTrainLabelAddress, MediumGunnerTrainLabelCount);
         SandcraftDockLabels = ReadPointerStringTable(bytes, SandcraftDockLabelAddress, SandcraftDockLabelCount);
+        MemoryCardLabels = ReadPointerStringTable(bytes, MemoryCardLabelAddress, MemoryCardLabelCount);
+        MemoryCardManageLabels = ReadPointerStringTable(bytes, MemoryCardManageLabelAddress, MemoryCardManageLabelCount);
+        PersonalSkillMenuLabels = ReadPointerStringTable(bytes, PersonalSkillMenuLabelAddress, PersonalSkillMenuLabelCount);
+        FormationMenuLabels = ReadPointerStringTable(bytes, FormationMenuLabelAddress, FormationMenuLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

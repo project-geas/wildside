@@ -5375,7 +5375,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
         }
         string orderLabel = _content.World.BattleManualActionOrder ? "Manual" : "RFX Order";
-        _subMenuItems.Add(new SubMenuEntry($"Action: [{orderLabel}]", Wild3BattleCommandKind.Guard, -1, false,
+        string actionTurnLbl = _content.Executable is { FormationMenuLabels.Count: > 2 } && _content.Executable.FormationMenuLabels[2].Length > 0
+            ? _content.Executable.FormationMenuLabels[2] : "Action Turn";
+        _subMenuItems.Add(new SubMenuEntry($"{actionTurnLbl}: [{orderLabel}]", Wild3BattleCommandKind.Guard, -1, false,
             RetailMenuHelp(32, "Change turn order.")));
         _subMenuIndex = Math.Clamp(_subMenuIndex, 0, Math.Max(0, _subMenuItems.Count - 1));
         _uiMode = BattleUiMode.FormationSubMenu;

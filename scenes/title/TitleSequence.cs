@@ -484,9 +484,12 @@ public partial class TitleSequence : Control
     private void RefreshSaveManager()
     {
         if (_savePanelLabel is null || _content is null) return;
+        string smTitle = _content.Executable is { MemoryCardLabels.Count: > 3 } && _content.Executable.MemoryCardLabels[3].Length > 0
+            ? _content.Executable.MemoryCardLabels[3].ToUpperInvariant()
+            : "SAVE DATA MANAGEMENT";
         var lines = new List<string>
         {
-            "SAVE DATA MANAGEMENT - MEMORY CARD (PS2)",
+            $"{smTitle} - MEMORY CARD (PS2)",
             "----------------------------------------",
         };
         Wild3SaveSummary? selectedInfo = null;
