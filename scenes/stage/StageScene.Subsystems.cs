@@ -60,6 +60,10 @@ public partial class StageScene
         _content.Executable is { MemoryCardLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
             ? labels[index] : fallback;
 
+    private string RetailMemCardManageLabel(int index, string fallback) =>
+        _content.Executable is { MemoryCardManageLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
+
     private string ScriptVoiceOr(int slot, string fallback) =>
         slot >= 0 && slot < _scriptVoicePrompts.Length && _scriptVoicePrompts[slot].Length > 0
             ? _scriptVoicePrompts[slot] : fallback;
@@ -308,6 +312,28 @@ public partial class StageScene
     public bool TertiarySubsystemAction(bool advanceCycle = false)
     {
         if (!SubsystemOverlayOpen) return false;
+        if (_activeSubsystemId == 2)
+        {
+            int slot = Math.Clamp(_subsystemSelection, 0, RetailContent.SaveSlotCount - 1);
+            if (!advanceCycle)
+            {
+                int dst = (slot + 1) % RetailContent.SaveSlotCount;
+                bool copied = _content.CopySaveSlot(slot, dst);
+                _subsystemStatus = copied
+                    ? $"{RetailMemCardManageLabel(5, "Copying saved data.")} (Slot {slot + 1} -> Slot {dst + 1})"
+                    : $"{RetailMemCardManageLabel(7, "Failed to copy saved data.")} (Slot {slot + 1} empty)";
+                PlayRetailUiSfx(copied ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+                RefreshSubsystemOverlay();
+                return copied;
+            }
+            bool deleted = _content.DeleteSaveSlot(slot);
+            _subsystemStatus = deleted
+                ? $"{RetailMemCardManageLabel(6, "Deleting saved data.")} (Slot {slot + 1})"
+                : $"{RetailMemCardManageLabel(8, "Failed to delete saved data.")} (Slot {slot + 1} empty)";
+            PlayRetailUiSfx(deleted ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+            RefreshSubsystemOverlay();
+            return deleted;
+        }
         if (_activeSubsystemId == 6)
         {
             if (advanceCycle)
@@ -841,7 +867,8 @@ public partial class StageScene
                         lines.Add($"{mark} Slot {sl + 1:D2}: [Empty]");
                 }
                 lines.Add("");
-                lines.Add("[Up/Dn] Slot  [Lt/Rt/Sq] Save/Load  [O] Confirm  [Tri] Exit");
+                lines.Add(RetailMemCardManageLabel(0, "Please select a process."));
+                lines.Add($"[Up/Dn] Slot  [Lt/Rt/Sq] {RetailMemCardLabel(0, "Save")}/{RetailMemCardLabel(1, "Load")}  [O] Confirm  [L1] {RetailMemCardManageLabel(1, "Copy")}  [R1] {RetailMemCardManageLabel(2, "Delete")}  [Tri] Exit");
                 break;
             }
 

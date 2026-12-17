@@ -174,6 +174,8 @@ public sealed partial class SettingsDialog : AcceptDialog
         _content.World.ScreenSaverOff = false;
         _content.World.ControllerCustomize = false;
         _content.World.ScreenCustomize = false;
+        _content.World.ResetControllerBindingsToDefault();
+        _content.World.ResetScreenOffsetToDefault();
         if (GetParent() is TitleSequence ts) ts.SyncAudioVolumes();
         RefreshAudioGameplay();
     }

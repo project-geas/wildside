@@ -5251,6 +5251,46 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("World.Clear() did not clear EX File lifetime counters.");
             }
 
+            // Save v34 retail Controller Customize (0x002E3624) & Adjust Screen (0x002E3664) state
+            {
+                var wSys = new Wild3World(64);
+                if (wSys.GetEffectiveInputAction(Wild3ControllerAction.Menu) != "ps_triangle"
+                    || wSys.GetEffectiveInputAction(Wild3ControllerAction.UseTools) != "ps_square"
+                    || wSys.EffectiveScreenOffset != (0, 0))
+                    throw new InvalidOperationException("Wild3World default Controller/Screen settings mismatch.");
+
+                if (!wSys.SwapControllerBinding(Wild3ControllerAction.Menu, (int)Wild3ControllerAction.UseTools)
+                    || !wSys.ControllerCustomize
+                    || !wSys.HasCustomControllerBindings
+                    || wSys.GetEffectiveInputAction(Wild3ControllerAction.Menu) != "ps_square"
+                    || wSys.GetEffectiveInputAction(Wild3ControllerAction.UseTools) != "ps_triangle")
+                    throw new InvalidOperationException("Wild3World.SwapControllerBinding bijective swap failed.");
+
+                wSys.ControllerCustomize = false;
+                if (wSys.GetEffectiveInputAction(Wild3ControllerAction.Menu) != "ps_triangle")
+                    throw new InvalidOperationException("Controller Normal mode must restore default identity action mapping.");
+                wSys.ControllerCustomize = true;
+
+                wSys.AdjustScreenOffset(12, -50); // Y clamps to -32
+                if (!wSys.ScreenCustomize || wSys.ScreenOffsetX != 12 || wSys.ScreenOffsetY != -Wild3World.MaxScreenOffset
+                    || wSys.EffectiveScreenOffset != (12, -Wild3World.MaxScreenOffset))
+                    throw new InvalidOperationException($"Wild3World.AdjustScreenOffset clamping failed: ({wSys.ScreenOffsetX},{wSys.ScreenOffsetY}).");
+
+                byte[] v34Bytes = wSys.SaveToBytes();
+                var wSysReload = new Wild3World(64);
+                wSysReload.LoadFromBytes(v34Bytes);
+                if (!wSysReload.ControllerCustomize
+                    || wSysReload.GetEffectiveInputAction(Wild3ControllerAction.Menu) != "ps_square"
+                    || wSysReload.GetEffectiveInputAction(Wild3ControllerAction.UseTools) != "ps_triangle"
+                    || !wSysReload.ScreenCustomize
+                    || wSysReload.EffectiveScreenOffset != (12, -Wild3World.MaxScreenOffset))
+                    throw new InvalidOperationException("Save v34 ControllerCustomize/AdjustScreen round-trip mismatch.");
+
+                wSysReload.Clear();
+                if (wSysReload.HasCustomControllerBindings || wSysReload.ScreenOffsetX != 0 || wSysReload.ScreenOffsetY != 0)
+                    throw new InvalidOperationException("Wild3World.Clear() did not reset ControllerCustomize/AdjustScreen.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

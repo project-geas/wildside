@@ -502,6 +502,14 @@ public sealed class Wild3Executable
     public const uint ResultsAndStatusLabelAddress = 0x002E34D4;
     public const int ResultsAndStatusLabelCount = 22;
 
+    /// <summary>Retail Camp Item &amp; Skill Menu labels (<c>SCUS_972.03 0x002E3390</c>): 9 entries (Item, Use, Move, Sort, Consumables, Gear, Event Items, Skill, FP Required).</summary>
+    public const uint CampItemMenuLabelAddress = 0x002E3390;
+    public const int CampItemMenuLabelCount = 9;
+
+    /// <summary>Retail Force Ability Menu labels (<c>SCUS_972.03 0x002E33B8</c>): 3 entries (Force Ability, FP Cost, All).</summary>
+    public const uint ForceAbilityMenuLabelAddress = 0x002E33B8;
+    public const int ForceAbilityMenuLabelCount = 3;
+
     /// <summary>Decoded Foot/Horseback battle command cross cells (0..4 Encounter Cross, 5..9 Fight Cross) from <see cref="FootCommandCrossAddress"/>.</summary>
     public IReadOnlyList<Wild3CommandCrossCell> FootCommandCross { get; }
 
@@ -615,6 +623,12 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 22-entry Results, Status, &amp; ARM Spec labels from <see cref="ResultsAndStatusLabelAddress"/>.</summary>
     public IReadOnlyList<string> ResultsAndStatusLabels { get; }
+
+    /// <summary>Decoded 9-entry Camp Item &amp; Skill Menu labels from <see cref="CampItemMenuLabelAddress"/>.</summary>
+    public IReadOnlyList<string> CampItemMenuLabels { get; }
+
+    /// <summary>Decoded 3-entry Force Ability Menu labels from <see cref="ForceAbilityMenuLabelAddress"/>.</summary>
+    public IReadOnlyList<string> ForceAbilityMenuLabels { get; }
 
     /// <summary>Formats retail stat/Arcana effect message <paramref name="index"/> from <see cref="BattleStatEffectMessages"/>, substituting <c>%%</c> tokens with <paramref name="args"/>.</summary>
     public string FormatBattleStatEffectMessage(int index, params string[] args)
@@ -1695,6 +1709,8 @@ public sealed class Wild3Executable
         ControllerCustomizeLabels = ReadPointerStringTable(bytes, ControllerCustomizeLabelAddress, ControllerCustomizeLabelCount);
         AdjustScreenLabels = ReadPointerStringTable(bytes, AdjustScreenLabelAddress, AdjustScreenLabelCount);
         ResultsAndStatusLabels = ReadPointerStringTable(bytes, ResultsAndStatusLabelAddress, ResultsAndStatusLabelCount);
+        CampItemMenuLabels = ReadPointerStringTable(bytes, CampItemMenuLabelAddress, CampItemMenuLabelCount);
+        ForceAbilityMenuLabels = ReadPointerStringTable(bytes, ForceAbilityMenuLabelAddress, ForceAbilityMenuLabelCount);
         StageChanges = Wild3StageSlots.ReadChanges(
             bytes.AsSpan(SegmentOffset, SegmentSize),
             LoadAddress,

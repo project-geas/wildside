@@ -1117,7 +1117,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             case 4: w.BattleSpeed = right ? 3 : 2; break;
             case 5: w.BattleCommandFixed = right; break;
             case 6: w.CursorMemory = right; break;
-            case 7: w.ScreenCustomize = right; break;
+            case 7: w.ScreenCustomize = right; LayStatusOverPicture(); break;
             case 8: w.ScreenSaverOff = right; break;
         }
     }
@@ -1177,6 +1177,29 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             SetSystemRight(_systemRow, !SystemRight(_systemRow));
             PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+        }
+        else if (@event.IsActionPressed("ps_square") && _systemRow is 1 or 7)
+        {
+            if (_systemRow == 1)
+            {
+                _content.World.ControllerCustomize = true;
+                var lbls = _content.Executable?.ControllerCustomizeLabels;
+                string act0 = lbls is { Count: > 0 } && lbls[0].Length > 0 ? lbls[0] : "Menu";
+                string act1 = lbls is { Count: > 1 } && lbls[1].Length > 0 ? lbls[1] : "Use Tools";
+                if (_logLabel is not null)
+                    _logLabel.Text = $"{act0}: {_content.World.GetConfiguredControllerButtonName(Wild3ControllerAction.Menu)} | {act1}: {_content.World.GetConfiguredControllerButtonName(Wild3ControllerAction.UseTools)}";
+                PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+            }
+            else
+            {
+                _content.World.AdjustScreenOffset(0, 0);
+                LayStatusOverPicture();
+                var lbls = _content.Executable?.AdjustScreenLabels;
+                string adj = lbls is { Count: > 0 } && lbls[0].Length > 0 ? lbls[0] : "Adjust Screen";
+                if (_logLabel is not null)
+                    _logLabel.Text = $"{adj}: X={_content.World.ScreenOffsetX:+0;-0;0}, Y={_content.World.ScreenOffsetY:+0;-0;0}";
+                PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+            }
         }
         else if (@event.IsActionPressed("ps_cross") || @event.IsActionPressed("ps_select"))
         {
@@ -1559,7 +1582,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Color green = Color.Color8(3, 63, 0);
         root.AddChild(new Polygon2D { Polygon = [new(65f, 44f), new(65f, 18f), new(68f, 16f), new(148f, 16f), new(168f, 44f)], Color = StatusEdge });
         root.AddChild(new ColorRect { Color = StatusLight, Position = new Vector2(68f, 41f), Size = new Vector2(92f, 2f), MouseFilter = MouseFilterEnum.Ignore });
-        Text("Results", 73f, 31f, 90f, StatusLight, false, 18);
+        var rsLbls = _content.Executable?.ResultsAndStatusLabels;
+        string Rs(int idx, string fb) => rsLbls is not null && idx < rsLbls.Count && rsLbls[idx].Length > 0 ? rsLbls[idx] : fb;
+        Text(Rs(0, "Results"), 73f, 31f, 90f, StatusLight, false, 18);
         if (page == 1)
         {
             if (battle.LeveledUpMembers.Count > 0) PlayBattleUiSfx(Wild3Executable.LevelUpFanfareSfxId);
@@ -1567,8 +1592,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Box(65f, 113f, 277f, 241f);
             Box(283f, 44f, 515f, 241f);
             Box(65f, 247f, 515f, 285f);
-            Text("EXP", 80f, 65f, 80f, green, false, 18);
-            Text("Gella", 80f, 87f, 80f, green, false, 18);
+            Text(Rs(1, "EXP"), 80f, 65f, 80f, green, false, 18);
+            Text(Rs(2, "Gella"), 80f, 87f, 80f, green, false, 18);
             Text(battle.LastBaseExp.ToString(CultureInfo.InvariantCulture), 180f, 65f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
             Text(battle.LastGainedGella.ToString(CultureInfo.InvariantCulture), 180f, 87f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
             Text("EXP BONUS RATE", 80f, 136f, 190f, green, true, 15);
@@ -1582,7 +1607,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Label rateLabel = Text(rate, 180f, 158f + i * 21f, 85f, StatusInk, true, 15, HorizontalAlignment.Right);
                 rateLabel.Name = $"ResultsBonusRate{i}";
             }
-            Text("Items", 296f, 67f, 100f, green, false, 17);
+            Text(Rs(3, "Items"), 296f, 67f, 100f, green, false, 17);
             int row = 0;
             if (_content.Catalog is { } catalog)
                 foreach (IGrouping<int, int> drop in battle.DroppedItems.GroupBy(id => id))
@@ -1595,7 +1620,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (++row >= 6) break;
                 }
             // no item: the longplay's list reads "Nothing" (1402 s), in the item names' column
-            if (row == 0) Text("Nothing", 296f, 98f, 150f, StatusInk, false, 17);
+            if (row == 0) Text(Rs(6, "Nothing"), 296f, 98f, 150f, StatusInk, false, 17);
             if (battle.LastBattleChestOutcome is { Notice.Length: > 0 } chestOutcome)
             {
                 Color chestCol = !chestOutcome.Opened || !chestOutcome.HadTrap || chestOutcome.Disarmed ? green : Color.Color8(165, 32, 24);
@@ -1816,7 +1841,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Vector2 vp = GetViewport()?.GetVisibleRect().Size ?? new Vector2(1280f, 720f);
         float frameWidth = vp.Y * 4f / 3f;
         _statusLayer.Scale = new Vector2(frameWidth / 640f, vp.Y / 448f);
-        _statusLayer.Position = new Vector2((vp.X - frameWidth) * 0.5f, 0f);
+        var (ox, oy) = _content?.World.EffectiveScreenOffset ?? (0, 0);
+        _statusLayer.Position = new Vector2((vp.X - frameWidth) * 0.5f + ox * _statusLayer.Scale.X, oy * _statusLayer.Scale.Y);
     }
 
     /// <summary>
@@ -5296,7 +5322,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (_statusSubTab == 1) // Personal Skill
             {
                 List<(Wild3PersonalSkill Skill, int Rank, int RecordIndex)> learnedPs = _content.World.GetLearnedPersonalSkills(_activeMember);
-                _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Personal Skills (PS Points: {m.PsPoints})", Wild3BattleCommandKind.Guard, 0, false,
+                var psLbls = _content.Executable?.PersonalSkillMenuLabels;
+                string psPtsLbl = psLbls is { Count: > 0 } && psLbls[0].Length > 0 ? psLbls[0] : "PS points";
+                string psRemLbl = psLbls is { Count: > 6 } && psLbls[6].Length > 0 ? psLbls[6] : "Points remaining:";
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} — Personal Skills ({psPtsLbl} / {psRemLbl} {m.PsPoints})", Wild3BattleCommandKind.Guard, 0, false,
                     RetailMenuHelp(1, "Assign PS points to various skills associated with the medium.")));
                 if (learnedPs.Count == 0)
                 {
@@ -5345,9 +5374,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else // ARM Specs
             {
-                _subMenuItems.Add(new SubMenuEntry($"{m.Name} — {m.ArmName} (Pwr:{m.ArmPowerRating})", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs"));
-                _subMenuItems.Add(new SubMenuEntry($"  ATT Bonus: +{m.ArmPower} (SHT Lv{m.ShotLevel})  AIM Bonus: +{m.ArmAim} (HIT Lv{m.HitLevel})", Wild3BattleCommandKind.Guard, 0, false, "ARM shot & accuracy specs"));
-                _subMenuItems.Add(new SubMenuEntry($"  Bullets: {m.Bullets}/{m.MaxBullets} (BLT Lv{m.BulletLevel})  Weight: Lv{m.WeightLevel}  Critical: Lv{m.CritLevel}  ({m.ArmUpgradeLevel}/15)", Wild3BattleCommandKind.Guard, 0, false, "ARM chamber, weight & critical specs"));
+                var rsArm = _content.Executable?.ResultsAndStatusLabels;
+                string RsArm(int idx, string fb) => rsArm is not null && idx < rsArm.Count && rsArm[idx].Length > 0 ? rsArm[idx] : fb;
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name} — {RsArm(15, "ARM Specs")}: {m.ArmName} (Pwr:{m.ArmPowerRating})", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs"));
+                _subMenuItems.Add(new SubMenuEntry($"  {RsArm(17, "(ATT Bonus)")}: +{m.ArmPower} (SHT Lv{m.ShotLevel})  {RsArm(18, "(AIM Bonus)")}: +{m.ArmAim} (HIT Lv{m.HitLevel})", Wild3BattleCommandKind.Guard, 0, false, "ARM shot & accuracy specs"));
+                _subMenuItems.Add(new SubMenuEntry($"  {RsArm(19, "(Bullets)")}: {m.Bullets}/{m.MaxBullets} (BLT Lv{m.BulletLevel})  {RsArm(20, "(Weight)")}: Lv{m.WeightLevel}  {RsArm(21, "(Critical)")}: Lv{m.CritLevel}  ({m.ArmUpgradeLevel}/15)", Wild3BattleCommandKind.Guard, 0, false, "ARM chamber, weight & critical specs"));
             }
         }
         _subMenuIndex = 0;
@@ -6873,7 +6904,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 : "";
             _cmdHeaderLabel.Text = _uiMode switch
             {
-                BattleUiMode.ForceSubMenu => $"FORCE ABILITY{rangeSuffix}",
+                BattleUiMode.ForceSubMenu => $"{(_content.Executable is { ForceAbilityMenuLabels.Count: > 0 } && _content.Executable.ForceAbilityMenuLabels[0].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[0].ToUpperInvariant() : "FORCE ABILITY")}{rangeSuffix}",
                 BattleUiMode.ArcanaSubMenu => $"{(Battle is { IsSandcraftBattle: true } ? "ARMAMENT" : Battle is { IsLombardiaBattle: true } ? "DRAGON ARM" : actor.HasCopiedEnemyPowers ? "ENEMY POWER" : "ARCANA")}{rangeSuffix}",
                 BattleUiMode.ItemSubMenu => $"ITEMS{rangeSuffix}",
                 BattleUiMode.MysticItemSubMenu => $"MYSTIC ITEM [25 FP]{rangeSuffix}",

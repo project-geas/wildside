@@ -4015,7 +4015,7 @@ public partial class StageSceneContracts : Node
                 if (uiTabScene.CycleCampStatusView() != 0)
                     throw new InvalidOperationException($"Camp Status View did not wrap back to Character (0), got {uiTabScene.CampStatusView}");
                 // Camp Page 0 Character Status 4 retail sub-tabs (0x002E3504..0x002E3510: Parameter / Personal Skill / Arcana / ARM Specs)
-                if (uiTabScene.CycleCampCharacterSubTab() != 1 || !uiTabScene.CampMenuText.Contains("PS Points remaining", StringComparison.Ordinal))
+                if (uiTabScene.CycleCampCharacterSubTab() != 1 || !uiTabScene.CampMenuText.Contains("PS points", StringComparison.Ordinal) || !uiTabScene.CampMenuText.Contains("Points remaining:", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Character Sub-Tab 1 (Personal Skill) mismatch: tab={uiTabScene.CampCharacterSubTab}");
                 if (uiTabScene.CycleCampCharacterSubTab() != 2 || !uiTabScene.CampMenuText.Contains("Arcana", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Character Sub-Tab 2 (Arcana) mismatch: tab={uiTabScene.CampCharacterSubTab}");
@@ -4718,14 +4718,31 @@ public partial class StageSceneContracts : Node
                     exScene.CloseShop();
                 }
 
-                exScene.OpenRetailSubsystem(2); // Memory Card retail 0x002E40DC labels
-                if (!exScene.SubsystemBodyText.Contains("SAVE DATA MANAGEMENT", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Memory Card overlay missing retail 0x002E40DC Save Data Management header: {exScene.SubsystemBodyText}");
+                exScene.OpenRetailSubsystem(2); // Memory Card retail 0x002E40DC & 0x002E4234 labels
+                if (!exScene.SubsystemBodyText.Contains("SAVE DATA MANAGEMENT", StringComparison.Ordinal)
+                    || !exScene.SubsystemBodyText.Contains("Please select a process.", StringComparison.Ordinal)
+                    || !exScene.SubsystemBodyText.Contains("[L1] Copy", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Memory Card overlay missing retail 0x002E40DC/0x002E4234 labels: {exScene.SubsystemBodyText}");
                 exScene.CloseRetailSubsystem(cancelled: true);
+
+                exScene.OpenCampMenuOnPage(0);
+                exScene.CycleCampCharacterSubTab(); // 0 -> 1 Personal Skill (0x002E3578)
+                if (!exScene.CampMenuText.Contains("PS points", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Points remaining:", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Page 0 Personal Skill tab missing retail 0x002E3578 labels: {exScene.CampMenuText}");
+                exScene.CycleCampCharacterSubTab(); // 1 -> 2 Arcana
+                exScene.CycleCampCharacterSubTab(); // 2 -> 3 ARM Specs (0x002E34D4)
+                if (!exScene.CampMenuText.Contains("(ATT Bonus)", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("(Critical)", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Page 0 ARM Specs tab missing retail 0x002E34D4 labels: {exScene.CampMenuText}");
+                exScene.CycleCampCharacterSubTab(); // 3 -> 0 Parameter
 
                 exScene.OpenCampMenuOnPage(3);
                 bool prevCtrl = rcVeh.World.ControllerCustomize;
                 bool prevScr = rcVeh.World.ScreenCustomize;
+                byte[] prevBindings = rcVeh.World.SnapshotControllerBindings();
+                int prevOx = rcVeh.World.ScreenOffsetX;
+                int prevOy = rcVeh.World.ScreenOffsetY;
                 rcVeh.World.ControllerCustomize = false;
                 rcVeh.World.ScreenCustomize = false;
                 if (!exScene.ToggleCampControllerCustomize() || !rcVeh.World.ControllerCustomize
@@ -4734,8 +4751,45 @@ public partial class StageSceneContracts : Node
                 if (!exScene.ToggleCampScreenCustomize() || !rcVeh.World.ScreenCustomize
                     || !exScene.CampMenuText.Contains("[0] Screen: Customize", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Page 3 ToggleCampScreenCustomize failed: {exScene.CampMenuText}");
+
+                // Interactive retail Controller Customize sub-screen (0x002E3624) + live remapped field input
+                exScene.OpenCampControllerCustomize();
+                if (!exScene.CampControllerCustomizeOpen
+                    || !exScene.CampMenuText.Contains("Use Tools", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Save and Quit", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Controller Customize sub-screen failed: {exScene.CampMenuText}");
+                exScene.CycleCampControllerBinding(1); // Menu -> Square, UseTools -> Triangle
+                // Move cursor to row 12 (Save and Quit) and confirm
+                for (int step = 0; step < 12; step++) exScene.MoveCampSystemSubCursor(1);
+                exScene.ConfirmCampSystemSubAction();
+                if (exScene.CampControllerCustomizeOpen || !rcVeh.World.ControllerCustomize
+                    || rcVeh.World.GetEffectiveInputAction(Wild3ControllerAction.Menu) != "ps_square")
+                    throw new InvalidOperationException("Camp Controller Customize Save and Quit did not commit remapped Menu -> ps_square.");
+                exScene.ToggleCampMenu(); // close camp; now ps_square should re-open camp via live remapped input!
+                exScene._UnhandledInput(new InputEventAction { Action = "ps_square", Pressed = true });
+                if (!exScene.CampMenuOpen)
+                    throw new InvalidOperationException("Live remapped ControllerCustomize Menu=ps_square did not open Camp Menu.");
+
+                // Interactive retail Adjust Screen sub-screen (0x002E3664) + live HUD offset shift
+                exScene.OpenCampAdjustScreen();
+                if (!exScene.CampAdjustScreenOpen
+                    || !exScene.CampMenuText.Contains("Adjust Screen", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Default Position", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Adjust Screen sub-screen failed: {exScene.CampMenuText}");
+                exScene.AdjustCampScreenBy(8, -6);
+                if (exScene.AppliedFieldScreenOffset != new Vector2(8f, -6f))
+                    throw new InvalidOperationException($"AdjustCampScreenBy did not shift field HUD offset live: got {exScene.AppliedFieldScreenOffset}.");
+                for (int step = 0; step < 3; step++) exScene.MoveCampSystemSubCursor(1); // row 3 = Save and Quit
+                exScene.ConfirmCampSystemSubAction();
+                if (exScene.CampAdjustScreenOpen || rcVeh.World.EffectiveScreenOffset != (8, -6))
+                    throw new InvalidOperationException("Camp Adjust Screen Save and Quit did not commit (8, -6).");
+
+                rcVeh.World.SetControllerBindings(prevBindings);
+                rcVeh.World.ScreenOffsetX = prevOx;
+                rcVeh.World.ScreenOffsetY = prevOy;
                 rcVeh.World.ControllerCustomize = prevCtrl;
                 rcVeh.World.ScreenCustomize = prevScr;
+                exScene.ApplyFieldScreenOffset();
                 exScene.ToggleCampMenu();
 
                 RemoveChild(exScene);
