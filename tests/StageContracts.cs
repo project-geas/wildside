@@ -3125,6 +3125,26 @@ public partial class StageContracts : Node
                 || executable.ForceAbilityMenuLabels[2] != "All")
                 throw new InvalidOperationException($"Retail 0x002E33B8 ForceAbilityMenuLabels mismatch: count={executable.ForceAbilityMenuLabels.Count}.");
 
+            if (executable.LombardiaAndTopMenuLabels.Count != Wild3Executable.LombardiaAndTopMenuLabelCount
+                || executable.LombardiaAndTopMenuLabels[0] != "Gatling"
+                || executable.LombardiaAndTopMenuLabels[15] != "(Apply crew's attack.)"
+                || executable.LombardiaAndTopMenuLabels[23] != "Action")
+                throw new InvalidOperationException($"Retail 0x002E33C8 LombardiaAndTopMenuLabels mismatch: count={executable.LombardiaAndTopMenuLabels.Count}.");
+
+            if (executable.AnalyzeAndMediumLabels.Count != Wild3Executable.AnalyzeAndMediumLabelCount
+                || executable.AnalyzeAndMediumLabels[0] != "Halved"
+                || executable.AnalyzeAndMediumLabels[2] != "Weakness"
+                || executable.AnalyzeAndMediumLabels[17] != "Invoke"
+                || executable.AnalyzeAndMediumLabels[29] != "Release"
+                || executable.AnalyzeAndMediumLabels[34] != "Extension")
+                throw new InvalidOperationException($"Retail 0x002E3448 AnalyzeAndMediumLabels mismatch: count={executable.AnalyzeAndMediumLabels.Count}.");
+
+            if (executable.EnemyPowerLabels.Count != Wild3Executable.EnemyPowerLabelCount
+                || executable.EnemyPowerLabels[0] != "Enemy Power"
+                || executable.EnemyPowerLabels[1] != "Delete Enemy Power"
+                || executable.EnemyPowerLabels[2] != "Guard")
+                throw new InvalidOperationException($"Retail 0x002E3604 EnemyPowerLabels mismatch: count={executable.EnemyPowerLabels.Count}.");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "
