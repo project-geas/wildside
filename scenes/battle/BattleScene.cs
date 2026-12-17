@@ -6179,6 +6179,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     TriggerRetailActionVfx(eor.ActionId, vPos);
                     eorNotice = $"{eName} retaliated with {eor.ActionName} on {victim.Name} for {eor.Damage}!";
                 }
+                else if (eor.ActionName.Length > 0)
+                {
+                    ShowActionName(eor.ActionName);
+                    TriggerGlowLightFx(ePos, new Color(0.95f, 0.72f, 0.35f, 0.90f));
+                    eorNotice = $"{eName}: {eor.ActionName}";
+                }
             }
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
                 if (_content.World.Party[pi].Hp > 0)
@@ -7129,6 +7135,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 ShowProjectedPopup("MALFUNCTION!", new Color(1.0f, 0.55f, 0.30f), ePos);
                 _logLabel.Text = $"{RetailBattleCombatMessage(57, "Malfunction confirmed... {Fortress of the Gods} restricted.")} {RetailBattleCombatMessage(55, "Malfunction protection system initiating... Power at 0%.")}";
             }
+            else if (battle.LastTiamatFinalDisasterHits > 0)
+            {
+                TriggerFirePillarFx(vPos);
+                ShowActionName(actionBanner.Length > 0 ? actionBanner : "Final Disaster");
+                ShowProjectedPopup(dmg > 0 ? $"{dmg}" : $"FINAL DISASTER x{battle.LastTiamatFinalDisasterHits}!", new Color(1.0f, 0.42f, 0.28f), vPos);
+                _logLabel.Text = $"{en.Name} unleashed {(actionBanner.Length > 0 ? actionBanner : "Final Disaster")} x{battle.LastTiamatFinalDisasterHits} for {dmg}!";
+            }
             else if (battle.LastNegaFilgaiaElementGroup is >= 0 and <= 3)
             {
                 int g = battle.LastNegaFilgaiaElementGroup;
@@ -7303,6 +7316,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void TriggerEnemyHitFx(int enemyIdx, int dmg, bool critical, string summary)
     {
         if (Battle is not { } battle || enemyIdx < 0 || enemyIdx >= battle.Enemies.Count) return;
+        if (battle.LastEnemyCoverInterceptorIndex >= 0 && battle.LastEnemyCoverInterceptorIndex < battle.Enemies.Count)
+        {
+            int coverIdx = battle.LastEnemyCoverInterceptorIndex;
+            int protIdx = battle.LastEnemyCoverProtectedIndex;
+            string coverSkill = battle.LastEnemyCoverSkillName.Length > 0 ? battle.LastEnemyCoverSkillName : "Auto Defender";
+            string protName = protIdx >= 0 && protIdx < battle.Enemies.Count ? battle.Enemies[protIdx].Name : battle.Enemies[enemyIdx].Name;
+            enemyIdx = coverIdx;
+            Vector3 cPos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
+            TriggerGuardShieldFx(cPos);
+            ShowActionName(coverSkill);
+            summary = $"{coverSkill}! {battle.Enemies[coverIdx].Name} covered {protName}! {summary}";
+        }
         Vector3 ePos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
         ShowProjectedPopup(critical ? $"CRIT {dmg}!" : $"{dmg}", critical ? new Color(1f, 0.88f, 0.22f) : new Color(1f, 0.96f, 0.78f), ePos);
         PlayMonsterSfx(battle.Enemies[enemyIdx].MonsterId, slot: 1, fallbackBattleSfx: critical ? 2 : 1);
