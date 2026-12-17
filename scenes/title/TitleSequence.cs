@@ -525,10 +525,12 @@ public partial class TitleSequence : Control
             lines.Add($"Selected Slot {SelectedSaveSlot + 1}: Empty Memory Card Block");
             lines.Add("Ready for New Save Data or Slot Copy.");
         }
-        if (_saveManagerStatus.Length > 0) lines.Add(_saveManagerStatus);
+        var mgmt = _content.Executable?.MemoryCardManageLabels;
+        string Mgmt(int idx, string fb) => mgmt is not null && idx < mgmt.Count && mgmt[idx].Length > 0 ? mgmt[idx] : fb;
+        lines.Add(_saveManagerStatus.Length > 0 ? _saveManagerStatus : Mgmt(0, "Please select a process."));
         lines.Add("----------------------------------------");
         string exPrompt = selectedInfo is { GameCleared: true } ? "  [L1] New Game EX" : "";
-        lines.Add($"[U/D] Slot  [O] Load{exPrompt}  [Sq] Copy  [Tri] Del  [X] Back");
+        lines.Add($"[U/D] Slot  [O] Load{exPrompt}  [Sq] {Mgmt(1, "Copy")}  [Tri] {Mgmt(2, "Delete")}  [X] Back");
         _savePanelLabel.Text = string.Join("\n", lines);
     }
 
@@ -537,9 +539,12 @@ public partial class TitleSequence : Control
     {
         int dst = (SelectedSaveSlot + 1) % RetailContent.SaveSlotCount;
         bool copied = _content.CopySaveSlot(SelectedSaveSlot, dst);
+        var mgmt = _content.Executable?.MemoryCardManageLabels;
+        string copyOk = mgmt is { Count: > 5 } && mgmt[5].Length > 0 ? mgmt[5] : "Copying saved data.";
+        string copyFail = mgmt is { Count: > 7 } && mgmt[7].Length > 0 ? mgmt[7] : "Failed to copy saved data.";
         _saveManagerStatus = copied
-            ? $"Copied Slot {SelectedSaveSlot + 1} -> Slot {dst + 1}."
-            : $"Slot {SelectedSaveSlot + 1} is empty - nothing to copy.";
+            ? $"{copyOk} (Slot {SelectedSaveSlot + 1} -> Slot {dst + 1})"
+            : $"{copyFail} (Slot {SelectedSaveSlot + 1} empty)";
         Highlight();
         if (SaveManagerOpen) RefreshSaveManager();
         return copied;
@@ -586,9 +591,12 @@ public partial class TitleSequence : Control
     public bool DeleteSelectedSaveSlot()
     {
         bool deleted = _content.DeleteSaveSlot(SelectedSaveSlot);
+        var mgmt = _content.Executable?.MemoryCardManageLabels;
+        string delOk = mgmt is { Count: > 6 } && mgmt[6].Length > 0 ? mgmt[6] : "Deleting saved data.";
+        string delFail = mgmt is { Count: > 8 } && mgmt[8].Length > 0 ? mgmt[8] : "Failed to delete saved data.";
         _saveManagerStatus = deleted
-            ? $"Deleted Slot {SelectedSaveSlot + 1}."
-            : $"Slot {SelectedSaveSlot + 1} is already empty.";
+            ? $"{delOk} (Slot {SelectedSaveSlot + 1})"
+            : $"{delFail} (Slot {SelectedSaveSlot + 1} empty)";
         Highlight();
         if (SaveManagerOpen) RefreshSaveManager();
         return deleted;

@@ -868,6 +868,14 @@ public partial class StageScene : Node3D
     private int _campStatusView; // 0=Character, 1=Sandcraft, 2=Lombardia (SCUS_972.03 0x002E34F8..0x002E3500)
     private int _campCharSubTab; // 0=Parameter, 1=Personal Skill, 2=Arcana, 3=ARM Specs (SCUS_972.03 0x002E3504..0x002E3510)
     private int _campSaveSlot;
+    private int _campSystemSubMode; // 0=Main System/Saves, 1=ControllerCustomize (0x002E3624), 2=AdjustScreen (0x002E3664)
+    private int _campSystemSubCursor;
+    private byte[]? _draftControllerBindings;
+    private bool _draftControllerCustomize;
+    private int _draftScreenOffsetX;
+    private int _draftScreenOffsetY;
+    private bool _draftScreenCustomize;
+    private Vector2 _appliedFieldScreenOffset = Vector2.Zero;
     private int _campBestiaryCursor;
 
     /// <summary>Selected Memory Card save slot (0..2) on Camp Page 3.</summary>
@@ -3542,7 +3550,9 @@ public partial class StageScene : Node3D
         _campPanel.Visible = !_campPanel.Visible;
         _audio?.FadeMusic(_campPanel.Visible ? _content.EffectiveBgmVolumeLinear * 0.5f : _content.EffectiveBgmVolumeLinear, ticks: 1);
         _audio?.AdvancePresentation();
+        _campSystemSubMode = 0;
         if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
+        ApplyFieldScreenOffset();
         PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         EnsureMenuVisibleAboveFade(_campPanel);
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
@@ -3794,6 +3804,7 @@ public partial class StageScene : Node3D
     /// <summary>Switches between the 4 Camp Menu pages (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
     public int CycleCampPage(int delta)
     {
+        _campSystemSubMode = 0;
         _campPage = ((_campPage + delta) % 4 + 4) % 4;
         _campStatus = "";
         RefreshCampMenu();
@@ -4932,6 +4943,47 @@ public partial class StageScene : Node3D
         return _content.World.ScreenSaverOff;
     }
 
+    /// <summary>True when Camp Page 3's retail Controller Customize sub-screen (<c>SCUS_972.03 0x002E3624</c>) is open.</summary>
+    public bool CampControllerCustomizeOpen => CampMenuOpen && _campPage == 3 && _campSystemSubMode == 1;
+
+    /// <summary>True when Camp Page 3's retail Adjust Screen sub-screen (<c>SCUS_972.03 0x002E3664</c>) is open.</summary>
+    public bool CampAdjustScreenOpen => CampMenuOpen && _campPage == 3 && _campSystemSubMode == 2;
+
+    /// <summary>Current cursor row in the active Camp Page 3 System sub-screen.</summary>
+    public int CampSystemSubCursor => _campSystemSubCursor;
+
+    /// <summary>Pixel offset currently applied to field UI panels from retail Adjust Screen (<see cref="Wild3World.EffectiveScreenOffset"/>).</summary>
+    public Vector2 AppliedFieldScreenOffset => _appliedFieldScreenOffset;
+
+    private string RetailCtrlCustomizeLabel(int index, string fallback) =>
+        _content?.Executable is { ControllerCustomizeLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
+
+    private string RetailAdjustScreenLabel(int index, string fallback) =>
+        _content?.Executable is { AdjustScreenLabels: { } labels } && index >= 0 && index < labels.Count && labels[index].Length > 0
+            ? labels[index] : fallback;
+
+    private bool IsFieldActionPressed(InputEvent @event, Wild3ControllerAction action) =>
+        @event.IsActionPressed(_content.World.GetEffectiveInputAction(action));
+
+    /// <summary>Applies <see cref="Wild3World.EffectiveScreenOffset"/> onto anchored field HUD and menu panels idempotently.</summary>
+    public void ApplyFieldScreenOffset()
+    {
+        var (ox, oy) = _content?.World.EffectiveScreenOffset ?? (0, 0);
+        Vector2 target = new Vector2(ox, oy);
+        Vector2 delta = target - _appliedFieldScreenOffset;
+        if (delta == Vector2.Zero) return;
+        foreach (Control? c in new Control?[] { _campPanel, _shopPanel, _worldMapPanel, _puzzlePanel, _subsystemPanel, _compassPanel, _compassPortraitFrame, _fieldCounters, _ecnGauge, _dialoguePanel })
+        {
+            if (c is null) continue;
+            c.OffsetLeft += delta.X;
+            c.OffsetRight += delta.X;
+            c.OffsetTop += delta.Y;
+            c.OffsetBottom += delta.Y;
+        }
+        _appliedFieldScreenOffset = target;
+    }
+
     public bool ToggleCampControllerCustomize()
     {
         _content.World.ControllerCustomize = !_content.World.ControllerCustomize;
@@ -4948,6 +5000,7 @@ public partial class StageScene : Node3D
     public bool ToggleCampScreenCustomize()
     {
         _content.World.ScreenCustomize = !_content.World.ScreenCustomize;
+        ApplyFieldScreenOffset();
         string lbl = _content.Executable is { SystemSettingLabels.Count: > 20 } ? _content.Executable.SystemSettingLabels[18] : "Screen";
         string val = _content.Executable is { SystemSettingLabels.Count: > 20 }
             ? _content.Executable.SystemSettingLabels[_content.World.ScreenCustomize ? 20 : 19]
@@ -4956,6 +5009,168 @@ public partial class StageScene : Node3D
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         RefreshCampMenu();
         return _content.World.ScreenCustomize;
+    }
+
+    /// <summary>Opens the retail Controller Customize sub-screen (<c>SCUS_972.03 0x002E3624</c>) on Camp Page 3.</summary>
+    public void OpenCampControllerCustomize()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(3);
+        else _campPage = 3;
+        _draftControllerBindings = _content.World.SnapshotControllerBindings();
+        _draftControllerCustomize = _content.World.ControllerCustomize;
+        _campSystemSubMode = 1;
+        _campSystemSubCursor = 0;
+        _campStatus = RetailMenuHelp(25, "Customize controller settings.");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Opens the retail Adjust Screen sub-screen (<c>SCUS_972.03 0x002E3664</c>) on Camp Page 3.</summary>
+    public void OpenCampAdjustScreen()
+    {
+        if (!CampMenuOpen) OpenCampMenuOnPage(3);
+        else _campPage = 3;
+        _draftScreenOffsetX = _content.World.ScreenOffsetX;
+        _draftScreenOffsetY = _content.World.ScreenOffsetY;
+        _draftScreenCustomize = _content.World.ScreenCustomize;
+        _campSystemSubMode = 2;
+        _campSystemSubCursor = 0;
+        _campStatus = RetailMenuHelp(29, "Adjust the screen position.");
+        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Moves the cursor inside the active Camp Page 3 Controller Customize or Adjust Screen sub-screen.</summary>
+    public void MoveCampSystemSubCursor(int delta)
+    {
+        int count = _campSystemSubMode == 1 ? Wild3Executable.ControllerCustomizeLabelCount
+            : _campSystemSubMode == 2 ? Wild3Executable.AdjustScreenLabelCount : 0;
+        if (count <= 0) return;
+        _campSystemSubCursor = (_campSystemSubCursor + delta + count) % count;
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>Bijectively cycles the DualShock 2 button assigned to the selected Controller Customize action.</summary>
+    public bool CycleCampControllerBinding(int delta)
+    {
+        if (!CampControllerCustomizeOpen || _campSystemSubCursor is < 0 or >= Wild3World.ControllerActionCount) return false;
+        Wild3ControllerAction action = (Wild3ControllerAction)_campSystemSubCursor;
+        int curBtn = _content.World.GetConfiguredControllerButton(action);
+        int nextBtn = (curBtn + delta + Wild3World.ControllerActionCount) % Wild3World.ControllerActionCount;
+        bool changed = _content.World.SwapControllerBinding(action, nextBtn);
+        string actName = RetailCtrlCustomizeLabel(_campSystemSubCursor, action.ToString());
+        _campStatus = $"{actName} -> {_content.World.GetConfiguredControllerButtonName(action)}";
+        PlayRetailUiSfx(changed ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+        RefreshCampMenu();
+        return changed;
+    }
+
+    /// <summary>Nudges the retail Adjust Screen display position by (<paramref name="dx"/>, <paramref name="dy"/>) pixels and applies it live.</summary>
+    public bool AdjustCampScreenBy(int dx, int dy)
+    {
+        if (!CampAdjustScreenOpen) return false;
+        _content.World.AdjustScreenOffset(dx, dy);
+        ApplyFieldScreenOffset();
+        _campStatus = $"{RetailAdjustScreenLabel(0, "Adjust Screen")}: X={_content.World.ScreenOffsetX:+0;-0;0}, Y={_content.World.ScreenOffsetY:+0;-0;0}";
+        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        RefreshCampMenu();
+        return true;
+    }
+
+    /// <summary>Confirms the highlighted row in Controller Customize or Adjust Screen (<c>Default Position</c>, <c>Saved Position</c>, <c>Save and Quit</c>, <c>Quit w/o Saving</c>).</summary>
+    public bool ConfirmCampSystemSubAction()
+    {
+        if (CampControllerCustomizeOpen)
+        {
+            if (_campSystemSubCursor < Wild3World.ControllerActionCount)
+                return CycleCampControllerBinding(1);
+            switch (_campSystemSubCursor)
+            {
+                case 10: // Default Position
+                    _content.World.ResetControllerBindingsToDefault();
+                    _campStatus = $"{RetailCtrlCustomizeLabel(10, "Default Position")} restored.";
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshCampMenu();
+                    return true;
+                case 11: // Saved Position
+                    if (_draftControllerBindings is not null) _content.World.SetControllerBindings(_draftControllerBindings);
+                    _campStatus = $"{RetailCtrlCustomizeLabel(11, "Saved Position")} restored.";
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshCampMenu();
+                    return true;
+                case 12: // Save and Quit
+                    _content.World.ControllerCustomize = _content.World.HasCustomControllerBindings;
+                    _campSystemSubMode = 0;
+                    _campStatus = $"{RetailCtrlCustomizeLabel(12, "Save and Quit")} ({(_content.World.ControllerCustomize ? "Customize" : "Normal")}).";
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshCampMenu();
+                    return true;
+                default: // 13: Quit w/o Saving
+                    CancelCampSystemSubScreen();
+                    return true;
+            }
+        }
+        if (CampAdjustScreenOpen)
+        {
+            switch (_campSystemSubCursor)
+            {
+                case 0: // Adjust Screen -> jump to Save and Quit
+                    _campSystemSubCursor = 3;
+                    PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+                    RefreshCampMenu();
+                    return true;
+                case 1: // Default Position
+                    _content.World.ResetScreenOffsetToDefault();
+                    ApplyFieldScreenOffset();
+                    _campStatus = $"{RetailAdjustScreenLabel(1, "Default Position")} (0, 0).";
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshCampMenu();
+                    return true;
+                case 2: // Saved Position
+                    _content.World.ScreenOffsetX = _draftScreenOffsetX;
+                    _content.World.ScreenOffsetY = _draftScreenOffsetY;
+                    ApplyFieldScreenOffset();
+                    _campStatus = $"{RetailAdjustScreenLabel(2, "Saved Position")} ({_draftScreenOffsetX:+0;-0;0}, {_draftScreenOffsetY:+0;-0;0}).";
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshCampMenu();
+                    return true;
+                case 3: // Save and Quit
+                    _content.World.ScreenCustomize = _content.World.ScreenOffsetX != 0 || _content.World.ScreenOffsetY != 0;
+                    ApplyFieldScreenOffset();
+                    _campSystemSubMode = 0;
+                    _campStatus = $"{RetailAdjustScreenLabel(3, "Save and Quit")} ({_content.World.ScreenOffsetX:+0;-0;0}, {_content.World.ScreenOffsetY:+0;-0;0}).";
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshCampMenu();
+                    return true;
+                default: // 4: Quit w/o Saving
+                    CancelCampSystemSubScreen();
+                    return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Discards unsaved Controller Customize or Adjust Screen edits and returns to Camp Page 3.</summary>
+    public void CancelCampSystemSubScreen()
+    {
+        if (_campSystemSubMode == 1)
+        {
+            if (_draftControllerBindings is not null) _content.World.SetControllerBindings(_draftControllerBindings);
+            _content.World.ControllerCustomize = _draftControllerCustomize;
+            _campStatus = RetailCtrlCustomizeLabel(13, "Quit w/o Saving");
+        }
+        else if (_campSystemSubMode == 2)
+        {
+            _content.World.ScreenOffsetX = _draftScreenOffsetX;
+            _content.World.ScreenOffsetY = _draftScreenOffsetY;
+            _content.World.ScreenCustomize = _draftScreenCustomize;
+            ApplyFieldScreenOffset();
+            _campStatus = RetailAdjustScreenLabel(4, "Quit w/o Saving");
+        }
+        _campSystemSubMode = 0;
+        PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
     }
 
     /// <summary>Advances the field idle screen-saver clock by <paramref name="seconds"/> and updates dimmer visibility.</summary>
@@ -5232,8 +5447,12 @@ public partial class StageScene : Node3D
             {
                 int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
                 Wild3PartyMember m = _content.World.Party[li];
+                IReadOnlyList<string>? rsLbls = _content.Executable?.ResultsAndStatusLabels;
+                IReadOnlyList<string>? psLbls = _content.Executable?.PersonalSkillMenuLabels;
+                string Rs(int idx, string fb) => rsLbls is not null && idx < rsLbls.Count && rsLbls[idx].Length > 0 ? rsLbls[idx] : fb;
+                string PsLbl(int idx, string fb) => psLbls is not null && idx < psLbls.Count && psLbls[idx].Length > 0 ? psLbls[idx] : fb;
                 IReadOnlyList<string>? tabLabels = _content.Executable?.StatusSubTabLabels;
-                string Tab(int idx, string fb) => tabLabels is { Count: > 3 } && tabLabels[idx].Length > 0 ? tabLabels[idx] : fb;
+                string Tab(int idx, string fb) => Rs(12 + idx, tabLabels is { Count: > 3 } && tabLabels[idx].Length > 0 ? tabLabels[idx] : fb);
                 string cBar = string.Join("  ", new[]
                 {
                     _campCharSubTab == 0 ? $"[{Tab(0, "Parameter")}]" : Tab(0, "Parameter"),
@@ -5248,7 +5467,7 @@ public partial class StageScene : Node3D
                     string m1 = m.MediumSlot1 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot1) ?? "-") : "-";
                     string m2 = m.MediumSlot2 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot2) ?? "-") : "-";
                     string psAutoHelp = RetailMenuHelp(15 + (int)_content.World.PersonalSkillAutoCategory, "Activate all personal skills evenly.");
-                    lines.Add($"{m.Name} Lv{m.Level}  PS Points remaining: {m.PsPoints}   Auto: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp}");
+                    lines.Add($"{m.Name} Lv{m.Level}  {PsLbl(0, "PS points")} ({PsLbl(6, "Points remaining:")} {m.PsPoints})   {PsLbl(3, "Auto")}: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp}");
                     lines.Add($"  Mediums: [{m0}] [{m1}] [{m2}]");
                     List<(Wild3PersonalSkill Skill, int Rank, int RecordIndex)> learnedPs = _content.World.GetLearnedPersonalSkills(li);
                     if (learnedPs.Count == 0)
@@ -5299,9 +5518,9 @@ public partial class StageScene : Node3D
                 }
                 else // ARM Specs
                 {
-                    lines.Add($"{m.Name} — ARM Specs: {m.ArmName}  (Upgrades: {m.ArmUpgradeLevel}/15, Power:{m.ArmPowerRating})");
-                    lines.Add($"  ATT Bonus: +{m.ArmPower} (SHT Lv{m.ShotLevel})   AIM Bonus: +{m.ArmAim} (HIT Lv{m.HitLevel})");
-                    lines.Add($"  Bullets: {m.Bullets}/{m.MaxBullets} (BLT Lv{m.BulletLevel})   Weight: Lv{m.WeightLevel}   Critical: Lv{m.CritLevel}");
+                    lines.Add($"{m.Name} — {Rs(15, "ARM Specs")}: {m.ArmName}  (Upgrades: {m.ArmUpgradeLevel}/15, Power:{m.ArmPowerRating})");
+                    lines.Add($"  {Rs(17, "(ATT Bonus)")}: +{m.ArmPower} (SHT Lv{m.ShotLevel})   {Rs(18, "(AIM Bonus)")}: +{m.ArmAim} (HIT Lv{m.HitLevel})");
+                    lines.Add($"  {Rs(19, "(Bullets)")}: {m.Bullets}/{m.MaxBullets} (BLT Lv{m.BulletLevel})   {Rs(20, "(Weight)")}: Lv{m.WeightLevel}   {Rs(21, "(Critical)")}: Lv{m.CritLevel}");
                     lines.Add($"  Base Params: ATT {m.Attack}  DEF {m.Defense}  MAG {m.SpellPower}  MGR {m.SpellDefense}  RFX {m.Rfx}  AIM {m.Aim}  EVA {m.Eva}");
                 }
                 lines.Add("------------------------------------------------------------------------");
@@ -5336,7 +5555,15 @@ public partial class StageScene : Node3D
                 if (held.Count > 0)
                 {
                     lines.Add("------------------------------------------------------------------------");
-                    lines.Add($"Items [Sort:{_content.World.ItemSortPriority} - S]: " + string.Join(", ", held));
+                    var ciLbls = _content.Executable?.CampItemMenuLabels;
+                    string Ci(int idx, string fb) => ciLbls is not null && idx < ciLbls.Count && ciLbls[idx].Length > 0 ? ciLbls[idx] : fb;
+                    string sortCatLbl = _content.World.ItemSortPriority switch
+                    {
+                        Wild3ItemCategory.Gear => Ci(5, "Gear"),
+                        Wild3ItemCategory.EventItems => Ci(6, "Event Items"),
+                        _ => Ci(4, "Consumables"),
+                    };
+                    lines.Add($"{Ci(0, "Item")} [{Ci(3, "Sort")}:{sortCatLbl} - S]: " + string.Join(", ", held));
                     string itemDesc = catalog.FormatItemDescription(firstItemId);
                     if (itemDesc.Length > 0)
                         lines.Add($"  {catalog.ItemNames[firstItemId]}: {itemDesc}");
@@ -5399,8 +5626,11 @@ public partial class StageScene : Node3D
                             }));
                         lines.Add($"         Medium Gear ({mg.Count}/{Wild3World.MaxGearSlotsPerMedium}): {mgStr}  ([G] Attach  [U] Remove)");
                     }
+                    var psMenuLbls = _content.Executable?.PersonalSkillMenuLabels;
+                    string psAutoTag = psMenuLbls is { Count: > 3 } && psMenuLbls[3].Length > 0 ? psMenuLbls[3] : "Auto";
+                    string psPtsTag = psMenuLbls is { Count: > 0 } && psMenuLbls[0].Length > 0 ? psMenuLbls[0] : "PS points";
                     string psAutoHelp = RetailMenuHelp(15 + (int)_content.World.PersonalSkillAutoCategory, "Activate all personal skills evenly.");
-                    lines.Add($"         PS Auto: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp} ([A] Cycle  [L1] Auto-Allocate)");
+                    lines.Add($"         {psPtsTag} {psAutoTag}: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp} ([A] Cycle  [L1] Auto-Allocate)");
                 }
             }
             lines.Add("------------------------------------------------------------------------");
@@ -5462,6 +5692,43 @@ public partial class StageScene : Node3D
             lines.Add("------------------------------------------------------------------------");
             lines.Add("[O] Garden  [L1] Tend  [R1] Bestiary  [L2] Bounty  [R2] Seal  [Sq] Ride  [A] Abyss  [P] Puzzle");
         }
+        else if (_campSystemSubMode == 1) // CONTROLLER CUSTOMIZE (SCUS_972.03 0x002E3624)
+        {
+            string ctrlHdr = _content.Executable is { SystemSettingLabels.Count: > 2 }
+                ? $"{_content.Executable.SystemSettingLabels[0]} — {_content.Executable.SystemSettingLabels[2]}"
+                : "Controller — Customize";
+            lines.Add($"=== {ctrlHdr.ToUpperInvariant()} ===");
+            for (int r = 0; r < Wild3World.ControllerActionCount; r++)
+            {
+                string mark = r == _campSystemSubCursor ? ">>" : "  ";
+                string actLbl = RetailCtrlCustomizeLabel(r, ((Wild3ControllerAction)r).ToString());
+                string btnLbl = _content.World.GetConfiguredControllerButtonName((Wild3ControllerAction)r);
+                lines.Add($"{mark} {actLbl,-22} [{btnLbl}]");
+            }
+            lines.Add("------------------------------------------------------------------------");
+            for (int r = Wild3World.ControllerActionCount; r < Wild3Executable.ControllerCustomizeLabelCount; r++)
+            {
+                string mark = r == _campSystemSubCursor ? ">>" : "  ";
+                lines.Add($"{mark} {RetailCtrlCustomizeLabel(r, r == 12 ? "Save and Quit" : "Quit w/o Saving")}");
+            }
+            lines.Add("[U/D] Select  [L/R or O] Swap Button / Confirm  [X] Quit w/o Saving");
+        }
+        else if (_campSystemSubMode == 2) // ADJUST SCREEN (SCUS_972.03 0x002E3664)
+        {
+            string adjHdr = RetailAdjustScreenLabel(0, "Adjust Screen");
+            lines.Add($"=== {adjHdr.ToUpperInvariant()} ===");
+            lines.Add($"Current Offset: X={_content.World.ScreenOffsetX:+0;-0;0}px, Y={_content.World.ScreenOffsetY:+0;-0;0}px   (Range: -{Wild3World.MaxScreenOffset}..+{Wild3World.MaxScreenOffset})");
+            lines.Add("");
+            for (int r = 0; r < Wild3Executable.AdjustScreenLabelCount; r++)
+            {
+                string mark = r == _campSystemSubCursor ? ">>" : "  ";
+                string lbl = RetailAdjustScreenLabel(r, r == 0 ? "Adjust Screen" : "Save and Quit");
+                string suffix = r == 0 ? $"  (X={_content.World.ScreenOffsetX:+0;-0;0}, Y={_content.World.ScreenOffsetY:+0;-0;0})" : "";
+                lines.Add($"{mark} {lbl}{suffix}");
+            }
+            lines.Add("------------------------------------------------------------------------");
+            lines.Add("[L/R] Adjust X  [U/D] Row / Adjust Y (on row 0)  [O] Confirm  [X] Quit w/o Saving");
+        }
         else // SYSTEM & MEMORY CARD SAVES
         {
             int spd = Math.Clamp(_content.World.BattleSpeed, 1, 3);
@@ -5473,8 +5740,8 @@ public partial class StageScene : Node3D
             string autoTag = _content.World.AutoBattleEnabled ? "ON" : "OFF";
             lines.Add($"[7] Auto Battle: {autoTag} ({Wild3World.AutoBattleModeName(_content.World.AutoBattleMode)})   [8] {leadName} Tactic: {Wild3World.AutoBattleTacticName(_content.World.GetAutoBattleTactic(leadSlot))}");
             string ctrlTag = _content.World.ControllerCustomize ? "Customize" : "Normal";
-            string scrTag = _content.World.ScreenCustomize ? "Customize" : "Normal";
-            lines.Add($"[9] Controller: {ctrlTag}   [0] Screen: {scrTag}");
+            string scrTag = _content.World.ScreenCustomize ? $"Customize ({_content.World.ScreenOffsetX:+0;-0;0},{_content.World.ScreenOffsetY:+0;-0;0})" : "Normal";
+            lines.Add($"[9] Controller: {ctrlTag} ([C] Edit)   [0] Screen: {scrTag} ([S] Adjust)");
             lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             string svLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[3] : "Number of saves: ";
             string ctLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[4] : "Number of continues: ";
@@ -6097,14 +6364,36 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_triangle"))
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.Menu))
         {
+            if (_campSystemSubMode != 0) CancelCampSystemSubScreen();
             ToggleCampMenu();
             GetViewport().SetInputAsHandled();
             return;
         }
         if (_campPanel is { Visible: true })
         {
+            if (_campPage == 3 && _campSystemSubMode != 0)
+            {
+                if (@event.IsActionPressed("ps_cross")) { CancelCampSystemSubScreen(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_circle")) { ConfirmCampSystemSubAction(); GetViewport().SetInputAsHandled(); return; }
+                if (_campSystemSubMode == 1)
+                {
+                    if (@event.IsActionPressed("ps_up")) { MoveCampSystemSubCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_down")) { MoveCampSystemSubCursor(1); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_left")) { CycleCampControllerBinding(-1); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_right")) { CycleCampControllerBinding(1); GetViewport().SetInputAsHandled(); return; }
+                }
+                else if (_campSystemSubMode == 2)
+                {
+                    if (@event.IsActionPressed("ps_left")) { AdjustCampScreenBy(-2, 0); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_right")) { AdjustCampScreenBy(2, 0); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_up")) { MoveCampSystemSubCursor(-1); GetViewport().SetInputAsHandled(); return; }
+                    if (@event.IsActionPressed("ps_down")) { MoveCampSystemSubCursor(1); GetViewport().SetInputAsHandled(); return; }
+                }
+                GetViewport().SetInputAsHandled();
+                return;
+            }
             if (@event.IsActionPressed("ps_left")) { CycleCampPage(-1); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true } campKey)
             {
@@ -6229,6 +6518,8 @@ public partial class StageScene : Node3D
                 if (sysKey.Keycode == Key.Key8) { CycleCampMemberTactic(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key9) { ToggleCampControllerCustomize(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key0) { ToggleCampScreenCustomize(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.C) { OpenCampControllerCustomize(); GetViewport().SetInputAsHandled(); return; }
+                if (sysKey.Keycode == Key.S) { OpenCampAdjustScreen(); GetViewport().SetInputAsHandled(); return; }
             }
             if (_campPage == 3 && @event.IsActionPressed("ps_select")) { ReturnToTitle(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1"))
@@ -6317,7 +6608,7 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_select"))
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.DisplayMap))
         {
             StartRandomBattle();
             GetViewport().SetInputAsHandled();
@@ -6335,25 +6626,25 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_l1"))
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.RotateMapLeft))
         {
             CycleFieldLeader(-1);
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_r1"))
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.RotateMapRight))
         {
             CycleFieldLeader(1);
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_l2"))
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.FixCharacter))
         {
             PingFilgaiaSearch();
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_r2"))
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.SelectTools))
         {
             ToggleWorldMap();
             GetViewport().SetInputAsHandled();
@@ -6365,24 +6656,24 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_square"))
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.UseTools))
         {
             UseFieldTool();
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (_encounterWarningActive && @event.IsActionPressed("ps_circle"))
+        if (_encounterWarningActive && IsFieldActionPressed(@event, Wild3ControllerAction.Confirm))
         {
             if (!TryCancelEncounter()) StartRandomBattle();
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (InOverworld && @event.IsActionPressed("ps_circle") && TryEnterNearbyOverworldLandmark().Length > 0)
+        if (InOverworld && IsFieldActionPressed(@event, Wild3ControllerAction.Confirm) && TryEnterNearbyOverworldLandmark().Length > 0)
         {
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (@event.IsActionPressed("ps_circle") && _field.Actors.TryGetValue("0", out Node3D? walker)
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.Confirm) && _field.Actors.TryGetValue("0", out Node3D? walker)
             && (PushNearestPuzzleBlock3D() || StartTouchedEvent(walker.Position, true)))
             GetViewport().SetInputAsHandled();
     }

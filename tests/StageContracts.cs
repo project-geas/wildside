@@ -3110,6 +3110,21 @@ public partial class StageContracts : Node
                 || executable.ResultsAndStatusLabels[21] != "(Critical)")
                 throw new InvalidOperationException($"Retail 0x002E34D4 ResultsAndStatusLabels mismatch: count={executable.ResultsAndStatusLabels.Count}.");
 
+            if (executable.CampItemMenuLabels.Count != Wild3Executable.CampItemMenuLabelCount
+                || executable.CampItemMenuLabels[0] != "Item"
+                || executable.CampItemMenuLabels[3] != "Sort"
+                || executable.CampItemMenuLabels[4] != "Consumables"
+                || executable.CampItemMenuLabels[5] != "Gear"
+                || executable.CampItemMenuLabels[6] != "Event Items"
+                || executable.CampItemMenuLabels[8] != "FP Required")
+                throw new InvalidOperationException($"Retail 0x002E3390 CampItemMenuLabels mismatch: count={executable.CampItemMenuLabels.Count}.");
+
+            if (executable.ForceAbilityMenuLabels.Count != Wild3Executable.ForceAbilityMenuLabelCount
+                || executable.ForceAbilityMenuLabels[0] != "Force Ability"
+                || executable.ForceAbilityMenuLabels[1] != "FP Cost"
+                || executable.ForceAbilityMenuLabels[2] != "All")
+                throw new InvalidOperationException($"Retail 0x002E33B8 ForceAbilityMenuLabels mismatch: count={executable.ForceAbilityMenuLabels.Count}.");
+
                         GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

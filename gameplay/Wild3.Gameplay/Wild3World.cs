@@ -563,6 +563,21 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
 /// </summary>
 /// <summary>Retail Auto Battle global preference (<c>SCUS_972.03 0x002E35A0..0x002E35A8</c>).</summary>
 /// <summary>Retail Personal Skill Auto-Allocation categories (<c>SCUS_972.03 0x002E3610..0x002E3620</c>).</summary>
+/// <summary>Retail customizable DualShock 2 field actions (<c>SCUS_972.03 0x002E3624</c> indices <c>0..9</c>).</summary>
+public enum Wild3ControllerAction
+{
+    Menu = 0,
+    UseTools = 1,
+    Confirm = 2,
+    Cancel = 3,
+    SelectTools = 4,
+    DisplayMap = 5,
+    RotateMapRight = 6,
+    RotateMapLeft = 7,
+    FixCharacter = 8,
+    SelectCharacter = 9,
+}
+
 public enum Wild3PersonalSkillAutoCategory : byte
 {
     Average = 0,
@@ -592,7 +607,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 33;
+    private const int SaveVersion = 34;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -3345,6 +3360,142 @@ public sealed class Wild3World(int valueCount)
     public bool ScreenCustomize { get; set; }
     public bool ScreenSaverOff { get; set; }
 
+    /// <summary>Number of customizable controller actions in retail <c>SCUS_972.03 0x002E3624</c> (Menu..Select Character).</summary>
+    public const int ControllerActionCount = 10;
+
+    /// <summary>Maximum horizontal/vertical pixel shift for retail Adjust Screen (<c>SCUS_972.03 0x002E3664</c>).</summary>
+    public const int MaxScreenOffset = 32;
+
+    /// <summary>Godot input action names corresponding to retail DualShock 2 button slots <c>0..9</c>.</summary>
+    public static readonly string[] ControllerButtonActionNames =
+        ["ps_triangle", "ps_square", "ps_circle", "ps_cross", "ps_r2", "ps_select", "ps_r1", "ps_l1", "ps_l2", "ps_start"];
+
+    /// <summary>Player-facing DualShock 2 button names corresponding to slots <c>0..9</c>.</summary>
+    public static readonly string[] ControllerButtonDisplayNames =
+        ["Triangle", "Square", "Circle", "Cross", "R2", "Select", "R1", "L1", "L2", "Start"];
+
+    private readonly byte[] _controllerBindings = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    private int _screenOffsetX;
+    private int _screenOffsetY;
+
+    /// <summary>Saved horizontal screen adjustment in pixels (<c>-32..+32</c>) for retail Adjust Screen.</summary>
+    public int ScreenOffsetX
+    {
+        get => _screenOffsetX;
+        set => _screenOffsetX = Math.Clamp(value, -MaxScreenOffset, MaxScreenOffset);
+    }
+
+    /// <summary>Saved vertical screen adjustment in pixels (<c>-32..+32</c>) for retail Adjust Screen.</summary>
+    public int ScreenOffsetY
+    {
+        get => _screenOffsetY;
+        set => _screenOffsetY = Math.Clamp(value, -MaxScreenOffset, MaxScreenOffset);
+    }
+
+    /// <summary>Active screen offset applied to UI/presentation when <see cref="ScreenCustomize"/> is enabled; <c>(0, 0)</c> in Normal mode.</summary>
+    public (int X, int Y) EffectiveScreenOffset => ScreenCustomize ? (_screenOffsetX, _screenOffsetY) : (0, 0);
+
+    /// <summary>True if any configured controller action differs from the retail Normal layout.</summary>
+    public bool HasCustomControllerBindings
+    {
+        get
+        {
+            for (int i = 0; i < ControllerActionCount; i++)
+                if (_controllerBindings[i] != i) return true;
+            return false;
+        }
+    }
+
+    /// <summary>Returns the configured button slot (<c>0..9</c>) for <paramref name="action"/> regardless of Normal/Customize toggle.</summary>
+    public int GetConfiguredControllerButton(Wild3ControllerAction action)
+    {
+        int idx = (int)action;
+        return idx is >= 0 and < ControllerActionCount ? _controllerBindings[idx] : 0;
+    }
+
+    /// <summary>Returns the active button slot (<c>0..9</c>) for <paramref name="action"/> (custom layout when <see cref="ControllerCustomize"/> is true, Normal identity otherwise).</summary>
+    public int GetEffectiveControllerButton(Wild3ControllerAction action)
+    {
+        int idx = (int)action;
+        if (idx is < 0 or >= ControllerActionCount) return 0;
+        return ControllerCustomize ? _controllerBindings[idx] : idx;
+    }
+
+    /// <summary>Returns the Godot input action name (e.g. <c>ps_triangle</c>) currently bound to <paramref name="action"/>.</summary>
+    public string GetEffectiveInputAction(Wild3ControllerAction action) =>
+        ControllerButtonActionNames[GetEffectiveControllerButton(action)];
+
+    /// <summary>Returns the DualShock 2 button label currently configured for <paramref name="action"/>.</summary>
+    public string GetConfiguredControllerButtonName(Wild3ControllerAction action) =>
+        ControllerButtonDisplayNames[GetConfiguredControllerButton(action)];
+
+    /// <summary>Bijectively assigns <paramref name="newButtonSlot"/> (<c>0..9</c>) to <paramref name="action"/>, swapping with whichever action previously held that button.</summary>
+    public bool SwapControllerBinding(Wild3ControllerAction action, int newButtonSlot)
+    {
+        int idx = (int)action;
+        if (idx is < 0 or >= ControllerActionCount || newButtonSlot is < 0 or >= ControllerActionCount) return false;
+        byte prev = _controllerBindings[idx];
+        byte target = (byte)newButtonSlot;
+        if (prev == target) return false;
+        for (int i = 0; i < ControllerActionCount; i++)
+        {
+            if (_controllerBindings[i] == target)
+            {
+                _controllerBindings[i] = prev;
+                break;
+            }
+        }
+        _controllerBindings[idx] = target;
+        ControllerCustomize = true;
+        return true;
+    }
+
+    /// <summary>Returns a snapshot of the 10 configured button slots for draft/revert operations.</summary>
+    public byte[] SnapshotControllerBindings()
+    {
+        byte[] copy = new byte[ControllerActionCount];
+        Array.Copy(_controllerBindings, copy, ControllerActionCount);
+        return copy;
+    }
+
+    /// <summary>Restores a validated permutation of button slots <c>0..9</c>.</summary>
+    public bool SetControllerBindings(ReadOnlySpan<byte> bindings)
+    {
+        if (bindings.Length != ControllerActionCount) return false;
+        int seenMask = 0;
+        for (int i = 0; i < ControllerActionCount; i++)
+        {
+            byte b = bindings[i];
+            if (b >= ControllerActionCount) return false;
+            int bit = 1 << b;
+            if ((seenMask & bit) != 0) return false;
+            seenMask |= bit;
+        }
+        for (int i = 0; i < ControllerActionCount; i++) _controllerBindings[i] = bindings[i];
+        return true;
+    }
+
+    /// <summary>Resets all 10 controller bindings to the retail Normal DualShock 2 layout.</summary>
+    public void ResetControllerBindingsToDefault()
+    {
+        for (int i = 0; i < ControllerActionCount; i++) _controllerBindings[i] = (byte)i;
+    }
+
+    /// <summary>Nudges the retail Adjust Screen offset by (<paramref name="dx"/>, <paramref name="dy"/>) pixels and activates <see cref="ScreenCustomize"/>.</summary>
+    public void AdjustScreenOffset(int dx, int dy)
+    {
+        ScreenOffsetX = _screenOffsetX + dx;
+        ScreenOffsetY = _screenOffsetY + dy;
+        ScreenCustomize = true;
+    }
+
+    /// <summary>Resets retail Adjust Screen offset to <c>(0, 0)</c>.</summary>
+    public void ResetScreenOffsetToDefault()
+    {
+        _screenOffsetX = 0;
+        _screenOffsetY = 0;
+    }
+
     /// <summary>
     /// Retail Battle Formation Action Order (<c>SCUS_972.03 0x002E58F1..0x002E590D</c>):
     /// <c>false</c> = <c>RFX Order</c> (default), <c>true</c> = <c>Manual</c> party roster order.
@@ -4051,6 +4202,8 @@ public sealed class Wild3World(int valueCount)
         OpenedDoors = 0;
         BattleSpeed = 2;
         ControllerCustomize = SoundMono = CompassOff = BattleCommandFixed = CursorMemory = ScreenCustomize = ScreenSaverOff = BattleManualActionOrder = false;
+        ResetControllerBindingsToDefault();
+        ResetScreenOffsetToDefault();
         AutoBattleEnabled = false;
         AutoBattleMode = Wild3AutoBattleMode.Manual;
         for (int i = 0; i < 4; i++) { _autoBattleTactics[i] = Wild3AutoBattleTactic.Shoot; _sandcraftCrewStations[i] = i; }
@@ -4301,6 +4454,9 @@ public sealed class Wild3World(int valueCount)
             writer.Write((byte)ai);
             writer.Write(_arcanaNames[ai]!);
         }
+        writer.Write(_controllerBindings);
+        writer.Write((sbyte)Math.Clamp(_screenOffsetX, -MaxScreenOffset, MaxScreenOffset));
+        writer.Write((sbyte)Math.Clamp(_screenOffsetY, -MaxScreenOffset, MaxScreenOffset));
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -4676,6 +4832,15 @@ public sealed class Wild3World(int valueCount)
                     if (idx < _arcanaNames.Length && n.Length is > 0 and <= MaxArcanaNameLength) _arcanaNames[idx] = n;
                 }
             }
+        }
+        ResetControllerBindingsToDefault();
+        ResetScreenOffsetToDefault();
+        if (version >= 34 && stream.Position + ControllerActionCount + 2 <= bodyEnd)
+        {
+            byte[] savedBindings = reader.ReadBytes(ControllerActionCount);
+            if (!SetControllerBindings(savedBindings)) ResetControllerBindingsToDefault();
+            ScreenOffsetX = reader.ReadSByte();
+            ScreenOffsetY = reader.ReadSByte();
         }
     }
 

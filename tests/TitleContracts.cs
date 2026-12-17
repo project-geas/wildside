@@ -359,6 +359,10 @@ public partial class TitleContracts : Node
             screen.DeleteSelectedSaveSlot();
             if (screen.CopySelectedSaveSlot())
                 throw new InvalidOperationException("CopySelectedSaveSlot should return false on an empty slot.");
+            if (!screen.SavePanelText.Contains("Failed to copy saved data.", StringComparison.Ordinal)
+                || !screen.SavePanelText.Contains("[Sq] Copy", StringComparison.Ordinal)
+                || !screen.SavePanelText.Contains("[Tri] Delete", StringComparison.Ordinal))
+                throw new InvalidOperationException($"TitleSequence Save Manager missing retail 0x002E4234 MemoryCardManageLabels: {screen.SavePanelText}");
             screen.CloseSaveManager();
 
             // Phase 265: SettingsDialog.ResetAudioGameplayDefaults and RetailContent.CopySaveSlot aliased-slot guard.
