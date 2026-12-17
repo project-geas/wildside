@@ -2949,6 +2949,25 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("RemoveGearFromMedium did not refund Lion Shield or clear Defender rank.");
             }
 
+            // Retail System Window labels (0x002E36BC), BattleStatEffectMessages (0x002DE720), & BattleBarrierMessages (0x002DE8AC).
+            if (executable.SystemSettingLabels.Count != Wild3Executable.SystemSettingLabelCount
+                || executable.SystemSettingLabels[0] != "Controller"
+                || executable.SystemSettingLabels[9] != "Battle Speed"
+                || executable.SystemSettingLabels[11] != "Turbo"
+                || executable.SystemSettingLabels[12] != "Battle Command"
+                || executable.SystemSettingLabels[24] != "Loading")
+                throw new InvalidOperationException($"Retail 0x002E36BC SystemSettingLabels mismatch: count={executable.SystemSettingLabels.Count}.");
+            if (executable.BattleStatEffectMessages.Count != Wild3Executable.BattleStatEffectMessageCount
+                || executable.BattleStatEffectMessages[0] != "ATT"
+                || executable.BattleStatEffectMessages[8] != "Resistance to status ailments is halved!"
+                || executable.FormatBattleStatEffectMessage(27, "Virginia") != "Prolonged Virginia's Arcana effect!"
+                || executable.FormatBattleStatEffectMessage(28, "250", "Jet") != "A barrier absorbing 250 damage points shields Jet!")
+                throw new InvalidOperationException($"Retail 0x002DE720 BattleStatEffectMessages mismatch: count={executable.BattleStatEffectMessages.Count}.");
+            if (executable.BattleBarrierMessages.Count != Wild3Executable.BattleBarrierMessageCount
+                || executable.BattleBarrierMessages[0] != " doubled ATT damage!"
+                || executable.BattleBarrierMessages[2] != " is shielded by a barrier that reduces ATT damage!")
+                throw new InvalidOperationException($"Retail 0x002DE8AC BattleBarrierMessages mismatch: count={executable.BattleBarrierMessages.Count}.");
+
             if (executable.ExFileLabels.Count != Wild3Executable.ExFileLabelCount
                 || executable.ExFileLabels[0] != "EX File"
                 || executable.ExFileLabels[3] != "Number of saves: "
