@@ -390,7 +390,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             FogDensity = fogDensity,
         };
         ActiveBattleMapFogEnabled = fogEnabled;
-        _arenaSubViewport.AddChild(new WorldEnvironment { Environment = godotEnv });
+        _arenaWorldEnv = new WorldEnvironment { Environment = godotEnv };
+        _baseArenaAmbient = godotEnv.AmbientLightColor;
+        _baseArenaBgColor = godotEnv.BackgroundColor;
+        _arenaSubViewport.AddChild(_arenaWorldEnv);
         var shader = new Shader { Code = BattleMapShader };
         Shader? additiveShader = null;
         var pictures = new ImageTexture?[map.Textures.Count];
@@ -523,7 +526,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         ActiveBattleMapProgramKind = _content.LoadBattleMapProgram(mapId)?.Kind ?? Wild3BattleMapProgramArchive.KindAerialSky;
 
         ImageTexture skyTex = ImageTexture.CreateFromImage(Image.CreateFromData(skyTextures[0].Width, skyTextures[0].Height, false, Image.Format.Rgba8, skyTextures[0].RgbaPixels));
-        _arenaSubViewport.AddChild(new WorldEnvironment
+        _arenaWorldEnv = new WorldEnvironment
         {
             Environment = new Godot.Environment
             {
@@ -532,7 +535,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 AmbientLightSource = Godot.Environment.AmbientSource.Color,
                 AmbientLightColor = new Color(0.75f, 0.85f, 0.98f),
             },
-        });
+        };
+        _baseArenaAmbient = _arenaWorldEnv.Environment.AmbientLightColor;
+        _baseArenaBgColor = _arenaWorldEnv.Environment.BackgroundColor;
+        _arenaSubViewport.AddChild(_arenaWorldEnv);
         var root = new Node3D { Name = "BattleMap" };
         for (int i = 1; i < skyTextures.Count && i <= 4; i++)
         {
@@ -2587,6 +2593,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private Sprite3D? _partySpellAura3D;
     private float _partyAuraTimer;
     private float _summonTimer;
+    private WorldEnvironment? _arenaWorldEnv;
+    private Color _baseArenaAmbient = new(0.65f, 0.65f, 0.65f);
+    private Color _baseArenaBgColor = Colors.Black;
+    private float _dramaticOverlayTimer;
+    public bool LastActionUsedDramaticOverlay { get; private set; }
+    public bool DramaticOverlayActive => _dramaticOverlayTimer > 0f;
     public bool SummonFxActive => _summonTimer > 0f;
     public bool ActionVfx3DActive => _actionVfxTimer > 0f && _activeActionVfxFrames.Length > 0;
     public int LastBattleEffectOdtIndex { get; private set; } = -1;
@@ -2826,7 +2838,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             GroundHorizonColor = new Color(0.82f, 0.56f, 0.32f),
             GroundBottomColor = new Color(0.46f, 0.30f, 0.18f),
         };
-        _arenaSubViewport.AddChild(new WorldEnvironment
+        _arenaWorldEnv = new WorldEnvironment
         {
             Environment = new Godot.Environment
             {
@@ -2840,7 +2852,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 FogDensity = 0.0055f,
                 FogSkyAffect = 0.35f,
             },
-        });
+        };
+        _baseArenaAmbient = new Color(0.85f, 0.80f, 0.72f);
+        _baseArenaBgColor = new Color(0.72f, 0.44f, 0.26f);
+        _arenaSubViewport.AddChild(_arenaWorldEnv);
         var floorMat = _arenaFloorMat = new StandardMaterial3D
         {
             AlbedoColor = new Color(0.84f, 0.60f, 0.36f),
@@ -6753,6 +6768,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         ShowProjectedPopup(targetsAlly ? "BUFF!" : "EFFECT!", targetsAlly ? new Color(0.55f, 0.90f, 1.0f) : new Color(0.95f, 0.75f, 1.0f), fxPos);
                         _logLabel.Text = battle.LastCopiedPowerSummary.Length > 0 ? battle.LastCopiedPowerSummary : $"{actor.Name} used {epName}!";
                     }
+                    else if (battle.LastPartyArcanaReflectedDamage > 0)
+                    {
+                        Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
+                        TriggerGuardShieldFx(tPos);
+                        ShowProjectedPopup($"REFLECT -{battle.LastPartyArcanaReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), casterPos);
+                        PlayBattleSfx(1);
+                        _logLabel.Text = battle.LastCopiedPowerSummary.Length > 0 ? battle.LastCopiedPowerSummary : $"{battle.Enemies[tgt].Name} reflected {epName}!";
+                    }
                     else if (battle.LastAttackNullifiedByTrait)
                     {
                         TriggerGuardShieldFx(tPos);
@@ -9838,6 +9861,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (_skillBannerPanel is not null) _skillBannerPanel.Visible = false;
             }
         }
+        UpdateBattleArenaLighting(dt);
         if (_summonTimer > 0f && _summonPillar3D is not null)
         {
             _summonTimer -= dt;
@@ -10182,8 +10206,60 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// (<c>SCUS_972.03 0x00468950</c> -> <c>BattleEffectOdtIndex</c>): animates its 3D <c>216</c>/<c>213</c> mesh
     /// when present (65 retail 3D effects) and swaps the impact/aura sprites to its 8bpp CSM1 VFX sheet (189 entries).
     /// </summary>
+    private void UpdateBattleArenaLighting(float dt)
+    {
+        if (_dramaticOverlayTimer > 0f) _dramaticOverlayTimer = MathF.Max(0f, _dramaticOverlayTimer - dt);
+        if (_arenaWorldEnv is null || !GodotObject.IsInstanceValid(_arenaWorldEnv) || _arenaWorldEnv.Environment is not { } env) return;
+        Color targetAmbient = _baseArenaAmbient;
+        Color targetBg = _baseArenaBgColor;
+        Wild3BattleFieldZone zone = Battle?.ActiveFieldZone ?? Wild3BattleFieldZone.None;
+        if (zone != Wild3BattleFieldZone.None)
+        {
+            Color zoneTint = zone switch
+            {
+                Wild3BattleFieldZone.WaterZone => new Color(0.35f, 0.62f, 0.96f),
+                Wild3BattleFieldZone.FlamingZone => new Color(0.96f, 0.45f, 0.24f),
+                Wild3BattleFieldZone.FreezingZone => new Color(0.55f, 0.86f, 0.98f),
+                Wild3BattleFieldZone.ThunderZone => new Color(0.74f, 0.56f, 0.96f),
+                Wild3BattleFieldZone.ContaminatedCrust => new Color(0.76f, 0.62f, 0.34f),
+                Wild3BattleFieldZone.AntiArcanaZone => new Color(0.48f, 0.42f, 0.66f),
+                Wild3BattleFieldZone.DefenseField => new Color(0.68f, 0.72f, 0.82f),
+                Wild3BattleFieldZone.ResistanceField => new Color(0.62f, 0.82f, 0.76f),
+                Wild3BattleFieldZone.HasteField => new Color(0.92f, 0.84f, 0.50f),
+                _ => targetAmbient,
+            };
+            targetAmbient = targetAmbient.Lerp(zoneTint, 0.28f);
+            targetBg = targetBg.Lerp(zoneTint.Darkened(0.35f), 0.25f);
+        }
+        if (_dramaticOverlayTimer > 0f)
+        {
+            float dim = Math.Clamp(_dramaticOverlayTimer * 2.5f, 0f, 1f) * 0.52f;
+            targetAmbient = targetAmbient.Darkened(dim);
+            targetBg = targetBg.Darkened(dim);
+            env.AmbientLightEnergy = 1.0f - dim * 0.45f;
+        }
+        else
+        {
+            env.AmbientLightEnergy = env.AmbientLightSource == Godot.Environment.AmbientSource.Sky ? 1.05f : 1.0f;
+        }
+        env.AmbientLightColor = targetAmbient;
+        if (env.BackgroundMode == Godot.Environment.BGMode.Color)
+            env.BackgroundColor = targetBg;
+    }
+
     public void TriggerRetailActionVfx(int actionId, Vector3 targetPos)
     {
+        LastActionUsedDramaticOverlay = false;
+        if (_content.Executable?.Action(actionId) is { UsesDramaticOverlay: true })
+        {
+            // SCUS_972.03 0x001E1B74 -> 0x001E13A0: +0x2A dramatic boss/high-tier spells dim arena lighting and frame a wide dramatic shot.
+            LastActionUsedDramaticOverlay = true;
+            _dramaticOverlayTimer = MathF.Max(_dramaticOverlayTimer, 0.95f);
+            _actionCamEye = new Vector3(-18f, 14f, PartyRing + 22f);
+            _actionCamLook = new Vector3(0f, 7f, EnemyLine);
+            _actionCamTimer = MathF.Max(_actionCamTimer, 0.95f);
+            UpdateBattleArenaLighting(0f);
+        }
         int odtIndex = _content.ResolveActionBattleEffectOdtIndex(actionId);
         if (odtIndex < 0) return;
         LastBattleEffectOdtIndex = odtIndex;

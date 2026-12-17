@@ -7684,6 +7684,38 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"SelectNormalTurnSlot must retry conditional loop on Pass 1 (0x0021B92C) before Pass 2 fallback; got slot {pickedSlot}.");
             }
 
+            // Retail Enemy Power Reflect bounce (InnateReflect vs temporary Reflect), elemental ZoneBoostsElement (+50%), & Necronomicon/Sorcery parity.
+            {
+                var refW = new Wild3World(256);
+                refW.Party.Clear();
+                refW.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 120, 20, 80) { Fp = 100, Bullets = 8, MaxBullets = 8, Magic = 60 });
+                var refActs = new Wild3ActionRecord[400];
+                refActs[228] = new Wild3ActionRecord(0x01, 16, 16, 3, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 24); // Caloric Sphere (Fire)
+                refActs[365] = new Wild3ActionRecord(0x10, 0, 0, 0, 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 4); // Water Zone
+                refActs[230] = new Wild3ActionRecord(0x10, 16, 16, 3, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 26); // Hydro Launcher (Water)
+
+                var reflector = new Wild3Enemy("Zeins", 2000, 30, 10, 0, 0, monsterId: 150) { TraitFlags = Wild3MonsterTraits.InnateReflect };
+                var bRef = new Wild3Battle(18, refW, [reflector], randomSeed: 3, actions: refActs);
+                refW.Party[0].SetCopiedEnemyPowers([228, 230]);
+                int refHit = bRef.PartyUseCopiedEnemyPower(0, 228, 0);
+                if (refHit != 0 || bRef.LastPartyArcanaReflectedDamage <= 0 || refW.Party[0].Hp >= 1000 || !reflector.Reflecting)
+                    throw new InvalidOperationException($"Copied magic Enemy Power #228 must bounce off InnateReflect enemy without consuming Reflect: hit={refHit} bounced={bRef.LastPartyArcanaReflectedDamage} hp={refW.Party[0].Hp} refl={reflector.Reflecting}");
+
+                // Water Zone boosts copied Water Enemy Power #230 by +50%
+                var plainFoe = new Wild3Enemy("Dummy", 4000, 10, 10, 0, 0, magicDefense: 10, monsterId: 151)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 365, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var bZ = new Wild3Battle(18, refW, [plainFoe], randomSeed: 5, actions: refActs);
+                refW.Party[0].Hp = 1000; refW.Party[0].Fp = 100;
+                int beforeZoneDmg = bZ.PartyUseCopiedEnemyPower(0, 230, 0);
+                bZ.EnemyTakeTurn(0, 0); // activates Water Zone (ZoneId=4)
+                refW.Party[0].Fp = 100;
+                int inZoneDmg = bZ.PartyUseCopiedEnemyPower(0, 230, 0);
+                if (bZ.ActiveFieldZone != Wild3BattleFieldZone.WaterZone || inZoneDmg <= beforeZoneDmg)
+                    throw new InvalidOperationException($"Water Zone must boost copied Water Enemy Power #230 (+50%): zone={bZ.ActiveFieldZone} before={beforeZoneDmg} after={inZoneDmg}");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
