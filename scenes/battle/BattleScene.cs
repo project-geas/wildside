@@ -910,9 +910,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         var parts = new List<string>(3);
         if ((buffBits & 0x0080) != 0) parts.Add($"{enemyName} is shielded by Reflect!");
         if ((buffBits & 0x0002) != 0) parts.Add($"{enemyName}'s {Stat(1, "DEF")} {Stat(15, "increased")}{Stat(17, " by 50%.")}");
+        if ((buffBits & 0x0004) != 0) parts.Add($"{enemyName}'s {Stat(2, "MAG")} {Stat(15, "increased")}{Stat(17, " by 50%.")}");
         if ((buffBits & 0x0008) != 0) parts.Add($"{enemyName}'s {Stat(3, "MGR")} {Stat(15, "increased")}{Stat(17, " by 50%.")}");
         if ((buffBits & 0x0010) != 0) parts.Add($"{enemyName}'s {Stat(4, "EVA")} {Stat(15, "increased")}{Stat(18, " by 100%.")}");
         if ((buffBits & 0x0020) != 0) parts.Add($"{enemyName}'s {Stat(5, "RFX")} {Stat(15, "increased")}{Stat(17, " by 50%.")}");
+        if ((buffBits & 0x4000) != 0) parts.Add($"{enemyName}'s {Stat(6, "HIT")} {Stat(15, "increased")}{Stat(17, " by 50%.")}");
         if ((buffBits & 0x0001) != 0) parts.Add($"{enemyName}{RetailBattleCombatMessage(19, "'s ability surged!")}");
         return parts.Count > 0 ? string.Join(" ", parts) : $"{enemyName}{RetailBattleCombatMessage(19, "'s ability surged!")}";
     }
@@ -7421,8 +7423,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (battle.LastEnemyAppliedDebuffBits != 0)
             {
-                ShowProjectedPopup("DEBUFF!", new Color(0.95f, 0.55f, 0.45f), vPos);
+                string debPop = battle.LastEnemyAppliedDebuffBits == 0x0040 ? "LCK DOWN!" : "DEBUFF!";
+                ShowProjectedPopup(debPop, new Color(0.95f, 0.55f, 0.45f), vPos);
                 _logLabel.Text = FormatRetailPartyDebuffMessage(victim.Name, battle.LastEnemyAppliedDebuffBits);
+            }
+            else if (battle.LastEnemyActionId == 753 && en.Airborne)
+            {
+                ShowProjectedPopup("FLOATING!", new Color(0.70f, 0.92f, 1.0f), ePos);
+                _logLabel.Text = $"{en.Name}: {battle.LastEnemyActionName}";
             }
             else if (battle.LastEnemyInflictedStatus != Wild3Status.None)
             {

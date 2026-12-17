@@ -6808,6 +6808,71 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"RightHalf+LeftHalf must combine into TapedPhoto: msg={photoMsg}.");
             }
 
+            // Retail #467 Great Booster (0x403F MAG+AIM buffs), SF=9 (#385 Will-o'-the-Wisp), #491/#562 Unlucky cumulative Luck down, and exact Flags1 & 0x40 mode shifts (#225/#226/#580/#753/#781).
+            {
+                var wModes = new Wild3World(64);
+                wModes.Party.Add(new Wild3PartyMember("Virginia", 40, 2500, 180, 90, 60, 6) { Drifter = 0, Hp = 2500 });
+                var actions = new Wild3ActionRecord[800];
+                actions[225] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x40, Flags1: 0x40, Kind: 2, NameId: 225, SpecialFormula: 0, ActionSubKind: 2, BuffBits: 0x0002, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 6, SfxBankId: 0);
+                actions[226] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x40, Flags1: 0x40, Kind: 2, NameId: 226, SpecialFormula: 0, ActionSubKind: 2, BuffBits: 0x0010, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 6, SfxBankId: 0);
+                actions[385] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x01, Flags1: 0x00, Kind: 1, NameId: 385, SpecialFormula: 9, ActionSubKind: 0, BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 1, SfxBankId: 0);
+                actions[467] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x00, Kind: 2, NameId: 467, SpecialFormula: 0, ActionSubKind: 0, BuffBits: 0x403F, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 0, SfxBankId: 0);
+                actions[491] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x00, Kind: 2, NameId: 491, SpecialFormula: 0, ActionSubKind: 3, BuffBits: 0, DebuffBits: 0x0040, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 1, SfxBankId: 0);
+                actions[580] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x40, Kind: 2, NameId: 580, SpecialFormula: 0, ActionSubKind: 0, BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 1, SfxBankId: 0);
+                actions[753] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x40, Flags1: 0x40, Kind: 2, NameId: 753, SpecialFormula: 0, ActionSubKind: 0, BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 1, SfxBankId: 0);
+                actions[781] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x40, Flags1: 0x40, Kind: 2, NameId: 781, SpecialFormula: 0, ActionSubKind: 0, BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 6, SfxBankId: 0);
+
+                static Wild3MonsterAiRule AlwaysUse(int actId) => new(0, actId, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0);
+                var dario = new Wild3Enemy("Dario", 500, 40, 20, 40, 10, weakElement: Wild3Element.Fire, monsterId: 349) { AiRules = [AlwaysUse(225)] };
+                var romero = new Wild3Enemy("Romero", 500, 40, 20, 40, 10, weakElement: Wild3Element.Ice, monsterId: 352) { AiRules = [AlwaysUse(226)] };
+                var wisp = new Wild3Enemy("Will-o'-the-Wisp", 500, 40, 20, 90, 10, monsterId: 108) { AiRules = [AlwaysUse(385)] };
+                var pumpkin = new Wild3Enemy("Great Pumpkin", 500, 40, 20, 80, 10, monsterId: 78, magic: 80, aim: 100) { AiRules = [AlwaysUse(467)] };
+                var melchom = new Wild3Enemy("Melchom", 500, 40, 20, 40, 10, monsterId: 103) { AiRules = [AlwaysUse(491)] };
+                var doppel = new Wild3Enemy("Doppelganger", 500, 40, 20, 40, 10, monsterId: 135) { AiRules = [AlwaysUse(580)] };
+                var fungus = new Wild3Enemy("Moss Fungus", 500, 40, 20, 40, 10, monsterId: 406) { AiRules = [AlwaysUse(753)] };
+                var chamel = new Wild3Enemy("Black Chameleon", 500, 40, 20, 40, 10, weakElement: Wild3Element.Fire, monsterId: 106) { AiRules = [AlwaysUse(781)] };
+                var bModes = new Wild3Battle(0, wModes, [dario, romero, wisp, pumpkin, melchom, doppel, fungus, chamel], randomSeed: 7, actions: actions);
+
+                bModes.EnemyTakeTurn(0, 0); // #225 Zips up.: DEF+, must NOT shift weakness
+                if (!dario.DefenseBoosted || dario.WeakElement != Wild3Element.Fire || bModes.LastEnemyShiftedWeakness != Wild3Element.None)
+                    throw new InvalidOperationException("#225 Zips up. must boost DEF without shifting elemental weakness.");
+
+                bModes.EnemyTakeTurn(1, 0); // #226 Loses nerve.: EVA+ (BuffBits 0x0010), must NOT shift weakness
+                if (!romero.EvaBoosted || romero.DefenseHalved || romero.WeakElement != Wild3Element.Ice || bModes.LastEnemyShiftedWeakness != Wild3Element.None)
+                    throw new InvalidOperationException("#226 Loses nerve. must boost EVA (0x0010) without shifting elemental weakness.");
+
+                int wispDmg = bModes.EnemyTakeTurn(2, 0); // #385 SF=9 Will-o'-the-Wisp magic
+                if (wispDmg <= 0)
+                    throw new InvalidOperationException($"#385 SF=9 Will-o'-the-Wisp must deal >0 living-ally-scaled magic damage: got {wispDmg}.");
+
+                bModes.EnemyTakeTurn(3, 0); // #467 Great Booster 0x403F
+                if (!pumpkin.Charged || !pumpkin.DefenseBoosted || !pumpkin.MagicBoosted || !pumpkin.MagicDefenseBoosted
+                    || !pumpkin.EvaBoosted || !pumpkin.SpeedBoosted || !pumpkin.AimBoosted
+                    || pumpkin.EffectiveMagic != 120 || pumpkin.EffectiveAim != 150)
+                    throw new InvalidOperationException("#467 Great Booster (0x403F) must boost ATT, DEF, MAG, MGR, EVA, RFX, and AIM.");
+
+                bModes.PartyLuckUpArcana(0, 0, fpCost: 0); // Luck +1
+                bModes.EnemyTakeTurn(4, 0); // #491 Unlucky -> back to 0 (not forced -1)
+                if (bModes.GetMemberLuckDelta(0) != 0)
+                    throw new InvalidOperationException($"First #491 Unlucky after Hox Pox (+1) must step Luck delta to 0: got {bModes.GetMemberLuckDelta(0)}.");
+                bModes.EnemyTakeTurn(4, 0); // #491 Unlucky -> -1
+                bModes.EnemyTakeTurn(4, 0); // #491 Unlucky -> -2
+                if (bModes.GetMemberLuckDelta(0) != -2)
+                    throw new InvalidOperationException($"Cumulative #491 Unlucky must step Luck delta to -2: got {bModes.GetMemberLuckDelta(0)}.");
+
+                bModes.EnemyTakeTurn(5, 0); // #580 Install Data clones Virginia's stats
+                if (doppel.Attack < wModes.Party[0].Attack || doppel.Magic < wModes.Party[0].SpellPower || doppel.Defense < wModes.Party[0].Defense || doppel.MagicDefense < wModes.Party[0].SpellDefense)
+                    throw new InvalidOperationException($"#580 Install Data must mirror target Drifter stats: atk={doppel.Attack} mag={doppel.Magic}.");
+
+                bModes.EnemyTakeTurn(6, 0); // #753 Float lifts Moss Fungus airborne
+                if (!fungus.Airborne || fungus.WeakElement != Wild3Element.None)
+                    throw new InvalidOperationException("#753 Float must set Airborne=true without shifting weakness.");
+
+                bModes.EnemyTakeTurn(7, 0); // #781 Switched elemental weakness! still shifts weakness
+                if (chamel.WeakElement == Wild3Element.Fire || bModes.LastEnemyShiftedWeakness == Wild3Element.None)
+                    throw new InvalidOperationException("#781 Switched elemental weakness! must shift Black Chameleon's weakness.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
