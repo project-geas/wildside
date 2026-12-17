@@ -595,20 +595,68 @@ public partial class StageScene
         return true;
     }
 
+    private string FormatExExtraLabel(Wild3ExUnlock extra) => extra switch
+    {
+        Wild3ExUnlock.SoundTest => "Sound Test (Music Box)",
+        Wild3ExUnlock.MonsterEncyclopedia => "Monster Encyclopedia",
+        Wild3ExUnlock.ArtGallery => "Art Gallery",
+        Wild3ExUnlock.EventTheater => "Event Theater",
+        Wild3ExUnlock.MiniGames => "Mini-Games",
+        Wild3ExUnlock.ExtraBosses => "Extra Bosses",
+        Wild3ExUnlock.NewGamePlus => _content.Executable is { ExFileLabels.Count: > 9 } && _content.Executable.ExFileLabels[9].Length > 0
+            ? _content.Executable.ExFileLabels[9] : "New Game EX",
+        Wild3ExUnlock.Costumes => "Alternate Costumes",
+        _ => extra.ToString(),
+    };
+
     private bool ConfirmExFileUnlock()
     {
         if (_subsystemSelection < 0 || _subsystemSelection >= ExFileUnlockOrder.Length) return false;
         Wild3ExUnlock extra = ExFileUnlockOrder[_subsystemSelection];
+        string label = FormatExExtraLabel(extra);
         if (_content.World.UnlockedExExtras.HasFlag(extra))
         {
-            _subsystemStatus = $"{extra} is already unlocked.";
-            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
-            RefreshSubsystemOverlay();
-            return false;
+            switch (extra)
+            {
+                case Wild3ExUnlock.SoundTest:
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    OpenRetailSubsystem(4, fromScript: _subsystemOpenedByScript);
+                    return true;
+                case Wild3ExUnlock.Costumes:
+                    _content.World.ToggleAlternateCostumes();
+                    SyncFieldAvatarAppearance();
+                    _subsystemStatus = $"{label}: {(_content.World.AlternateCostumesActive ? "ON" : "OFF")}!";
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshSubsystemOverlay();
+                    return true;
+                case Wild3ExUnlock.EventTheater:
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    CloseRetailSubsystem(cancelled: false);
+                    PlayIntermissionMovie(_intermissionGalleryIndex++ % 4);
+                    return true;
+                case Wild3ExUnlock.NewGamePlus:
+                    if (_content.World.StoryBeat == Wild3StoryBeat.GameCleared)
+                    {
+                        _content.World.StartNewGamePlus();
+                        _subsystemStatus = $"{label} started! Party Level, Gella, EX Keys & Bestiary carried over.";
+                        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                        RefreshSubsystemOverlay();
+                        return true;
+                    }
+                    _subsystemStatus = $"{label} requires Game Cleared status.";
+                    PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+                    RefreshSubsystemOverlay();
+                    return false;
+                default:
+                    _subsystemStatus = $"{label} is unlocked.";
+                    PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                    RefreshSubsystemOverlay();
+                    return true;
+            }
         }
         bool ok = _content.World.UnlockExExtra(extra);
         _subsystemStatus = ok
-            ? $"Unlocked EX File extra: {extra}!"
+            ? $"Unlocked EX File extra: {label}!"
             : "Need at least 1 EX File Key to unlock.";
         PlayRetailUiSfx(ok ? Wild3Executable.ItemGetSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
@@ -750,7 +798,9 @@ public partial class StageScene
                     }
                 }
                 lines.Add("");
-                lines.Add("[Up/Dn] Stat  [Lt/Rt] Drifter  [O] Tune Up  [Sq] Initialize Upgrade  [Tri] Exit");
+                string upgLbl = _content.Executable is { ShopAndServiceLabels.Count: > 10 } ? _content.Executable.ShopAndServiceLabels[8] : "Upgrade";
+                string initLbl = _content.Executable is { ShopAndServiceLabels.Count: > 10 } ? _content.Executable.ShopAndServiceLabels[9] : "Initialize Upgrade";
+                lines.Add($"[Up/Dn] Stat  [Lt/Rt] Drifter  [O] {upgLbl}  [Sq] {initLbl}  [Tri] Exit");
                 break;
             }
 
@@ -773,7 +823,9 @@ public partial class StageScene
 
             case 6:
             {
-                string modeLabel = _subsystemMode == 0 ? "PARTS RESEARCH" : "EQUIP & LOADOUT";
+                string partsLbl = _content.Executable is { ShopAndServiceLabels.Count: > 19 } ? _content.Executable.ShopAndServiceLabels[17] : "Parts";
+                string settingLbl = _content.Executable is { ShopAndServiceLabels.Count: > 19 } ? _content.Executable.ShopAndServiceLabels[18] : "Setting";
+                string modeLabel = _subsystemMode == 0 ? $"{partsLbl.ToUpperInvariant()} RESEARCH" : $"{settingLbl.ToUpperInvariant()} & LOADOUT";
                 int fossils = _content.World.GetItemCount(Wild3ItemIds.DragonFossil);
                 lines.Add($"=== SANDCRAFT: {modeLabel} ===   Dragon Fossils: {fossils}");
                 if (_content.Executable is { } exe)
@@ -881,10 +933,14 @@ public partial class StageScene
                     Wild3ExUnlock extra = ExFileUnlockOrder[i];
                     string mark = i == _subsystemSelection ? ">" : " ";
                     bool open = _content.World.UnlockedExExtras.HasFlag(extra);
-                    lines.Add($"{mark} {extra,-22} {(open ? "[UNLOCKED]" : "[1 EX Key]")}");
+                    string exLabel = FormatExExtraLabel(extra);
+                    string state = !open
+                        ? "[1 EX Key]"
+                        : (extra == Wild3ExUnlock.Costumes ? $"[ON/OFF: {(_content.World.AlternateCostumesActive ? "ON" : "OFF")}]" : "[OPEN]");
+                    lines.Add($"{mark} {exLabel,-24} {state}");
                 }
                 lines.Add("");
-                lines.Add("[Up/Dn] Extra  [O] Unlock (1 EX Key)  [Tri] Exit");
+                lines.Add("[Up/Dn] Extra  [O] Unlock / Activate  [Tri] Exit");
                 break;
             }
         }
