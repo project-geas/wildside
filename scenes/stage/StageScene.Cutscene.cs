@@ -2411,8 +2411,8 @@ public partial class StageScene
             }
             else if (hook == 19)
             {
-                // STG/STGEVTP.BIN outmap.bin hook 19 (0x8b5af0): Filgaia Lombardia flight/landing state (0x6682F8 != 0) -> V[0].
-                WriteScriptRegister(0, _content.World.ActiveTransport == Wild3Transport.Lombardia ? 1 : 0);
+                // STG/STGEVTP.BIN outmap.bin hook 19 (0x8b5af0): Filgaia Sandcraft active state (0x6682F8 != 0, matching SCUS_972.03 0x001F7AD8 -> Map 3) -> V[0].
+                WriteScriptRegister(0, _content.World.ActiveTransport == Wild3Transport.Sandcraft ? 1 : 0);
             }
             else if (hook == 20)
             {
@@ -2481,8 +2481,8 @@ public partial class StageScene
             }
             else if (hook == 34)
             {
-                // STG/STGEVTP.BIN outmap.bin hook 34 (0x8b7d90): Filgaia Sandcraft active state (0x668318 != 0) -> V[0].
-                WriteScriptRegister(0, _content.World.ActiveTransport == Wild3Transport.Sandcraft ? 1 : 0);
+                // STG/STGEVTP.BIN outmap.bin hook 34 (0x8b7d90): Filgaia Horse mounted state (0x668318 != 0, matching SCUS_972.03 0x001F7B18 -> 0x2EF4A0) -> V[0].
+                WriteScriptRegister(0, _content.World.ActiveTransport == Wild3Transport.Horse ? 1 : 0);
             }
             else if (hook == 35)
             {

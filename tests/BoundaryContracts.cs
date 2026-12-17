@@ -7190,6 +7190,30 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"F#46 Romero slot-2 counter should redirect to Janus (index 1), got {b46c.LastEnemyCounterEnemyIndex}");
             }
 
+            // Retail SCUS_972.03 0x0044E350 FormationCombatMode (+9>>5) & FormationLinearCorridor (+11>>5 bit 0) parity.
+            {
+                var fw = new Wild3World(256);
+                fw.Party.Clear();
+                fw.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 80, 40, 40));
+                fw.SetTransport(Wild3Transport.Foot);
+                var bSand = new Wild3Battle(82, fw, [new Wild3Enemy("SandBoss", 500, 20, 10, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                if (!bSand.IsSandcraftBattle || bSand.IsLombardiaBattle || bSand.IsHorsebackBattle || bSand.EffectiveBattleTransport != Wild3Transport.Sandcraft)
+                    throw new InvalidOperationException("FormationCombatMode.Sandcraft must force Sandcraft combat even when field ActiveTransport is Foot.");
+                var bLomb = new Wild3Battle(99, fw, [new Wild3Enemy("SkyBoss", 500, 20, 10, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Lombardia);
+                if (!bLomb.IsLombardiaBattle || bLomb.IsSandcraftBattle || bLomb.IsHorsebackBattle || bLomb.EffectiveBattleTransport != Wild3Transport.Lombardia)
+                    throw new InvalidOperationException("FormationCombatMode.Lombardia must force Lombardia aerial combat even when field ActiveTransport is Foot.");
+                var bHorse = new Wild3Battle(63, fw, [new Wild3Enemy("Diobarg", 500, 20, 10, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Horseback);
+                if (!bHorse.IsHorsebackBattle || bHorse.IsSandcraftBattle || bHorse.IsLombardiaBattle || bHorse.EffectiveBattleTransport != Wild3Transport.Horse)
+                    throw new InvalidOperationException("FormationCombatMode.Horseback must force Horseback combat even when field ActiveTransport is Foot.");
+
+                // Linear-corridor battles (SCUS_972.03 0x0016561C / 0x00233624, e.g. F#32 Opening Train) must never spawn post-battle treasure chests.
+                var linEnemy = new Wild3Enemy("Bandit", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100);
+                var bLin = new Wild3Battle(32, fw, [linEnemy], isBossBattle: false, chestTrapId: 1, chestTrapRate: 100, isLinearCorridorBattle: true);
+                bLin.PartyAttack(0, 0);
+                if (bLin.Outcome != Wild3BattleOutcome.Victory || bLin.HasPendingBattleChest)
+                    throw new InvalidOperationException("Linear-corridor battle (BattleModeFlags & 0x1) must suppress post-battle treasure chest spawns.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
