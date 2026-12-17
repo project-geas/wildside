@@ -7505,7 +7505,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (dmg > 0)
             {
-                ShowProjectedPopup($"-{dmg}", new Color(1.0f, 0.36f, 0.28f), vPos);
+                ShowProjectedPopup(battle.LastEnemyActionHitCount > 1 ? $"-{dmg} ({battle.LastEnemyActionHitCount} HITS!)" : $"-{dmg}", new Color(1.0f, 0.36f, 0.28f), vPos);
                 if (battle.LastEnemyActionId >= 0)
                     TriggerRetailActionVfx(battle.LastEnemyActionId, vPos);
                 if (battle.LastEnemyActionId >= 0 && PlayActionSfx(battle.LastEnemyActionId, fallbackBattleSfx: -1))

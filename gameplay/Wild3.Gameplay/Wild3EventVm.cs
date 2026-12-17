@@ -1666,6 +1666,7 @@ public sealed class Wild3EventVm
                     int aid = ResolveHookActorSlot(v1);
                     if (aid >= 0 && aid < _actorShadowFlags.Length)
                         _actorShadowFlags[aid] = v2 != 0;
+                    context.Host.SetActorShadow(aid, v2 != 0);
                 }
                 break;
             case 2026:

@@ -52,6 +52,9 @@ public interface IWildArmsHost
     /// <summary>Shows or hides an actor in the active scene.</summary>
     void SetActorVisible(int actor, bool visible) { }
 
+    /// <summary>Shows or hides an actor's ground shadow (Hook <c>2148</c>, <c>SCUS_972.03 0x001BBA30</c>).</summary>
+    void SetActorShadow(int actor, bool visible) { }
+
     /// <summary>Places an actor directly at a 3D position and 3-axis rotation.</summary>
     void PlaceActor(in WildArmsActorPlacement placement) { }
 

@@ -3564,6 +3564,18 @@ public partial class StageContracts : Node
                 Wild3MonsterMesh[] m9Volcannon = monArchOh.DecodeMeshAnimation(monFsOh, 9, clipIndex: 13 * 2, sampleCount: 4);
                 if (m9Hurt.Length == 0 || m9Death.Length == 0 || m9Bite.Length == 0 || m9Breath.Length == 0 || m9Volcannon.Length == 0)
                     throw new InvalidOperationException($"Unclamped BTLMON.BIN sub[33..41] animation decode failed for M9 Pyrodrake.");
+                // Retail BTL/BTLMON.BIN ActionSlot +0x22 multi-hit strike counts & +0x24 first 60Hz impact frames (77 multi-hit monster skills).
+                Wild3MonsterStats st18 = monArchOh.DecodeFormStats(monFsOh, 18, 0)!.Value;
+                Wild3MonsterStats st74 = monArchOh.DecodeFormStats(monFsOh, 74, 0)!.Value;
+                Wild3MonsterStats st88 = monArchOh.DecodeFormStats(monFsOh, 88, 0)!.Value;
+                Wild3MonsterStats st140mh = monArchOh.DecodeFormStats(monFsOh, 140, 0)!.Value;
+                if (st18.AiRules is not { Length: >= 1 } || st18.AiRules[0].HitCount != 2 || st18.AiRules[0].FirstImpactFrame != 40
+                    || st74.AiRules is not { Length: >= 2 } || st74.AiRules[1].HitCount != 6 || st74.AiRules[1].FirstImpactFrame != 24
+                    || st88.AiRules is not { Length: >= 1 } || st88.AiRules[0].HitCount != 5 || st88.AiRules[0].FirstImpactFrame != 40
+                    || st140mh.AiRules is not { Length: >= 1 } || st140mh.AiRules[0].HitCount != 7 || st140mh.AiRules[0].FirstImpactFrame != 60)
+                {
+                    throw new InvalidOperationException($"BTLMON.BIN ActionSlot +0x22/+0x24 multi-hit timeline mismatch on M18/M74/M88/M140.");
+                }
             }
 
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "

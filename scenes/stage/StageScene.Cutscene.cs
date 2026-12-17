@@ -626,6 +626,7 @@ public partial class StageScene
     private void WireCutsceneHostEvents(Wild3Host host)
     {
         host.ActorVisibilityRequested += HandleScriptActorVisible;
+        host.ActorShadowRequested += HandleScriptActorShadow;
         host.ActorPlaceRequested += HandleScriptActorPlace;
         host.ActorTrackRequested += HandleScriptActorTrack;
         host.ActorLookRequested += HandleScriptActorLook;
@@ -748,6 +749,13 @@ public partial class StageScene
                 Mesh = mesh,
                 Position = new Vector3(-c.X, -b.Position.Y, -c.Z),
             });
+            root.AddChild(new MeshInstance3D
+            {
+                Name = "NpcGroundShadow",
+                Mesh = new QuadMesh { Size = new Vector2(28f, 28f), Orientation = PlaneMesh.OrientationEnum.Y },
+                Position = new Vector3(0f, 0.45f, 0f),
+                MaterialOverride = GetSoftShadowMaterial(),
+            });
         }
         _field!.AddChild(root);
         return root;
@@ -771,6 +779,16 @@ public partial class StageScene
         };
         ApplySliceCharacterLightTint(npcMesh, isObject: true);
         root.AddChild(npcMesh);
+        float shSize = Math.Clamp(MathF.Max(nb.Size.X, nb.Size.Z) * 0.9f, 20f, 52f);
+        bool shVis = _eventVm is null || !_eventVm.HasActorShadowFlag(actorId);
+        root.AddChild(new MeshInstance3D
+        {
+            Name = "NpcGroundShadow",
+            Mesh = new QuadMesh { Size = new Vector2(shSize, shSize), Orientation = PlaneMesh.OrientationEnum.Y },
+            Position = new Vector3(0f, 0.45f, 0f),
+            MaterialOverride = GetSoftShadowMaterial(),
+            Visible = shVis,
+        });
         _field.AddChild(root);
         _scriptNpcFrames[root] = frames;
         _scriptNpcModels[root] = model;
@@ -947,6 +965,15 @@ public partial class StageScene
         });
         _field.AddChild(root);
         return root;
+    }
+
+    private void HandleScriptActorShadow(int actorId, bool shadowBitSet)
+    {
+        if (ResolveOrSpawnScriptActor(actorId) is not { } node) return;
+        // SCUS_972.03 0x001BBA30 (Hook 2148): bit 0x4000 hides/suppresses actor ground shadow when V[2] != 0 and restores it when V[2] == 0.
+        bool visible = !shadowBitSet;
+        if (node.GetNodeOrNull<MeshInstance3D>("NpcGroundShadow") is { } npcSh) npcSh.Visible = visible;
+        if (node.GetNodeOrNull<MeshInstance3D>("DrifterAvatar/DrifterGroundShadow") is { } drSh) drSh.Visible = visible;
     }
 
     private void HandleScriptActorVisible(int actorId, bool visible)
