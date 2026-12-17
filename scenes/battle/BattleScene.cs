@@ -6604,11 +6604,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case Wild3BattleCommandKind.Attack:
                 {
                     int dmg = battle.PartyAttack(step.ActorIndex, tgt);
-                    if (dmg == 0 && actor.Bullets == 0)
+                    if (dmg == 0 && battle.LastAttackNullifiedByTrait)
+                    {
+                        TriggerGuardShieldFx(tPos);
+                        ShowProjectedPopup("IMMUNE!", new Color(0.65f, 0.72f, 0.85f), tPos);
+                        PlayBattleSfx(0);
+                        _logLabel.Text = $"{battle.Enemies[tgt].Name} nullified {actor.Name}'s physical attack!";
+                    }
+                    else if (dmg == 0 && actor.Bullets == 0)
                     {
                         battle.PartyReload(step.ActorIndex);
                         ShowProjectedPopup("RELOAD!", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = $"{actor.Name} reloads ARM ({actor.Bullets}/{actor.MaxBullets})!";
+                    }
+                    else if (battle.LastAttackCriticalInstantKo)
+                    {
+                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} scored a Critical Instant KO on {battle.Enemies[tgt].Name}!");
+                        ShowProjectedPopup("INSTANT KO!", new Color(1f, 0.90f, 0.25f), tPos);
                     }
                     else
                     {
@@ -6702,11 +6714,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int epDmg = battle.PartyUseCopiedEnemyPower(step.ActorIndex, step.Param, tgt);
                     if (epDmg > 0)
                     {
-                        string epLog = $"{actor.Name} unleashed {epName} for {epDmg}!";
+                        string epLog = battle.LastDrainBackfireDamage > 0
+                            ? $"{actor.Name}'s {epName} backfired on Undead for -{battle.LastDrainBackfireDamage} HP!"
+                            : $"{actor.Name} unleashed {epName} for {epDmg}!";
                         PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
                         TriggerRetailActionVfx(step.Param, tPos);
                         TriggerEnemyHitFx(tgt, epDmg, battle.LastElementalAffinity == Wild3Affinity.Weak, epLog);
+                        if (battle.LastDrainBackfireDamage > 0)
+                        {
+                            Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
+                            ShowProjectedPopup($"-{battle.LastDrainBackfireDamage}", new Color(1.0f, 0.32f, 0.28f), casterPos);
+                        }
                         _logLabel.Text = epLog;
+                    }
+                    else if (battle.LastAttackNullifiedByTrait)
+                    {
+                        TriggerGuardShieldFx(tPos);
+                        ShowProjectedPopup("IMMUNE!", new Color(0.65f, 0.72f, 0.85f), tPos);
+                        PlayBattleSfx(0);
+                        _logLabel.Text = $"{battle.Enemies[tgt].Name} nullified {actor.Name}'s {epName}!";
                     }
                     else
                     {
@@ -6782,13 +6808,29 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             PlayBattleSfx(1);
                             _logLabel.Text = res.Summary;
                         }
+                        else if (battle.LastAttackNullifiedByTrait)
+                        {
+                            TriggerGuardShieldFx(tPos);
+                            ShowProjectedPopup("IMMUNE!", new Color(0.65f, 0.72f, 0.85f), tPos);
+                            PlayBattleSfx(0);
+                            _logLabel.Text = res.Summary;
+                        }
                         else if (res.Magnitude > 0)
                         {
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerRetailActionVfx(arcanaActionId, tPos);
                             TriggerElementalSheetFx(spell.Element, isHeal: false, tPos);
                             TriggerEnemyHitFx(tgt, res.Magnitude, battle.LastElementalAffinity == Wild3Affinity.Weak, res.Summary);
-                            _logLabel.Text = FormatRetailArcanaSummary(actor, spell, res, tgt, allyIdx);
+                            if (battle.LastDrainBackfireDamage > 0)
+                            {
+                                Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
+                                ShowProjectedPopup($"-{battle.LastDrainBackfireDamage}", new Color(1.0f, 0.32f, 0.28f), casterPos);
+                                _logLabel.Text = $"{actor.Name}'s {spell.Name} backfired on Undead for -{battle.LastDrainBackfireDamage} HP!";
+                            }
+                            else
+                            {
+                                _logLabel.Text = FormatRetailArcanaSummary(actor, spell, res, tgt, allyIdx);
+                            }
                         }
                         else
                         {

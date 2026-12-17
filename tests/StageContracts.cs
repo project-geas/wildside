@@ -3411,6 +3411,33 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException($"M#36 retail Analyze summary missing Active group: {m36Summary}");
             }
 
+            // Retail BTL/BTLMON.BIN sub-block 7 byte +0xA8 combat traits decoding (SCUS_972.03 0x0016FC9C / 0x00204B64 / 0x0020CDD4 / 0x00213E5C).
+            {
+                string monPathTr = Path.Combine(root, "disc", Wild3MonsterArchive.File);
+                using FileStream monFsTr = File.OpenRead(monPathTr);
+                var monArchTr = new Wild3MonsterArchive(program, monFsTr.Length);
+                Wild3MonsterStats m10 = monArchTr.DecodeFormStats(monFsTr, 10, 0)!.Value;
+                Wild3MonsterStats m136 = monArchTr.DecodeFormStats(monFsTr, 136, 0)!.Value;
+                Wild3MonsterStats m143 = monArchTr.DecodeFormStats(monFsTr, 143, 0)!.Value;
+                Wild3MonsterStats m172 = monArchTr.DecodeFormStats(monFsTr, 172, 0)!.Value;
+                Wild3MonsterStats m256 = monArchTr.DecodeFormStats(monFsTr, 256, 0)!.Value;
+                Wild3MonsterStats m387f0 = monArchTr.DecodeFormStats(monFsTr, 387, 0)!.Value;
+                Wild3MonsterStats m387f1 = monArchTr.DecodeFormStats(monFsTr, 387, 1)!.Value;
+                Wild3MonsterStats m397 = monArchTr.DecodeFormStats(monFsTr, 397, 0)!.Value;
+                if (!m10.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune)
+                    || !m136.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune)
+                    || !m143.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalGuard)
+                    || !m172.TraitFlags.HasFlag(Wild3MonsterTraits.UndeadBody)
+                    || !m256.TraitFlags.HasFlag(Wild3MonsterTraits.InnateReflect)
+                    || !m387f0.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune)
+                    || !m387f1.TraitFlags.HasFlag(Wild3MonsterTraits.MagicImmune)
+                    || !m397.TraitFlags.HasFlag(Wild3MonsterTraits.Armored))
+                {
+                    throw new InvalidOperationException(
+                        $"BTLMON.BIN +0xA8 trait decode mismatch: M10={m10.TraitFlags} M136={m136.TraitFlags} M143={m143.TraitFlags} M172={m172.TraitFlags} M256={m256.TraitFlags} M387f0={m387f0.TraitFlags} M387f1={m387f1.TraitFlags} M397={m397.TraitFlags}");
+                }
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

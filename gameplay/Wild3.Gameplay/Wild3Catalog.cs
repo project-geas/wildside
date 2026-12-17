@@ -412,6 +412,8 @@ public sealed class Wild3Catalog
                 BronzeRate = s.BronzeRate,
                 AmnesiaRate = s.AmnesiaRate,
                 MiseryRate = s.MiseryRate,
+                TraitFlags = s.TraitFlags,
+                Reflecting = s.TraitFlags.HasFlag(Wild3MonsterTraits.InnateReflect),
             };
         int tier = 1 + (id / 32);
         return new Wild3Enemy(name, maxHp: 45 + tier * 20, attack: 10 + tier * 3, defense: 4 + tier * 2, gellaReward: 25 + tier * 15, expReward: 20 + tier * 12, monsterId: id);

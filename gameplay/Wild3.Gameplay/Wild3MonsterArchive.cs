@@ -52,6 +52,28 @@ public enum Wild3Affinity : byte
     Active100 = 6,
 }
 
+/// <summary>
+/// Retail monster combat trait bitfield decoded from <c>BTL/BTLMON.BIN</c> sub-block 7 byte <c>+0xA8</c>
+/// (<c>SCUS_972.03 0x0014972C / 0x0014DA08 / 0x0016FC9C / 0x00204B64 / 0x0020CDD4 / 0x00213E5C / 0x002140F8</c>).
+/// </summary>
+[Flags]
+public enum Wild3MonsterTraits : byte
+{
+    None = 0,
+    /// <summary>Bit 0 (<c>0x01</c>): permanent innate Reflect barrier (<c>0x0016FC9C</c>, Zeins / Bandersnatch / Leonhardt / Nega Filgaia).</summary>
+    InnateReflect = 0x01,
+    /// <summary>Bit 1 (<c>0x02</c>): complete magic/Arcana immunity (<c>0x00204BC4 / 0x0020CE50</c>, Spirit Servant f1 / Balazs shell).</summary>
+    MagicImmune = 0x02,
+    /// <summary>Bit 2 (<c>0x04</c>): physical guard/invulnerability (<c>0x0014972C / 0x0020CDD4</c>, Gasnoid / Siegfried f1 / Chameleon Man stealth).</summary>
+    PhysicalGuard = 0x04,
+    /// <summary>Bit 3 (<c>0x08</c>): complete physical/ARM immunity (<c>0x00204B64 / 0x0020CDEC</c>, Thunderdrake / Slimes / Ose / Spirit Servant f0 / Balazs shell).</summary>
+    PhysicalImmune = 0x08,
+    /// <summary>Bit 4 (<c>0x10</c>): armored earth-shell trait (<c>Sandcrab</c> / <c>Scorpius</c> / <c>Rock Buster</c> / <c>Wendigo</c> / <c>Ragu O Ragla</c>).</summary>
+    Armored = 0x10,
+    /// <summary>Bit 5 (<c>0x20</c>): Undead body (<c>0x00213E5C / 0x002140F8</c>, 25 Undead monsters — reverses <c>DrainsHp</c> onto attacker and grants Critical Instant-KO immunity).</summary>
+    UndeadBody = 0x20,
+}
+
 /// <summary>Explicit per-element retail affinities for a monster (zero dictionaries).</summary>
 public readonly record struct Wild3ElementAffinities(
     Wild3Affinity Fire = Wild3Affinity.Normal,
@@ -364,7 +386,8 @@ public readonly record struct Wild3MonsterStats(
     int AmnesiaRate = 100,
     int MiseryRate = 100,
     Wild3MonsterAiRule[]? AiRules = null,
-    int FormIndex = 0);
+    int FormIndex = 0,
+    Wild3MonsterTraits TraitFlags = Wild3MonsterTraits.None);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -617,6 +640,9 @@ public sealed class Wild3MonsterArchive
         int bronzeRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x84, 2)) : 100;
         int amnesiaRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x8A, 2)) : 100;
         int miseryRate = s.Length >= 0x8E ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x8C, 2)) : 100;
+        // SCUS_972.03 0x0014972C / 0x0016FC9C / 0x00204B64 / 0x0020CDD4 / 0x00213E5C / 0x002140F8:
+        // BTLMON.BIN sub-block 7 byte +0xA8 combat trait bitfield (InnateReflect/MagicImmune/PhysicalGuard/PhysicalImmune/Armored/UndeadBody).
+        var traitFlags = s.Length > 0xA8 ? (Wild3MonsterTraits)s[0xA8] : Wild3MonsterTraits.None;
 
         return new Wild3MonsterStats(
             monsterId, hp, exp, gella, Math.Max(1, level), atp, dfp, mag, mgr, aim, eva, rfx,
@@ -628,7 +654,7 @@ public sealed class Wild3MonsterArchive
             undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
             diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
-            aiRules.ToArray(), formIndex);
+            aiRules.ToArray(), formIndex, traitFlags);
     }
 
     /// <summary>
