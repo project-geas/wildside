@@ -5368,6 +5368,14 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Solo Jet CycleActiveTool did not advance drifter 1 slot: tool={wSoloJet.ActiveTool} s0={wSoloJet.GetActiveToolSlot(0)} s1={wSoloJet.GetActiveToolSlot(1)}.");
                 if (wSoloJet.SetActiveToolSlot(1, 2) != Wild3Tool.Detector || wSoloJet.ActiveTool != Wild3Tool.Detector)
                     throw new InvalidOperationException($"SetActiveToolSlot(1, 2) did not equip Detector: got {wSoloJet.ActiveTool}.");
+
+                // Retail EX File extra formatting
+                wSoloJet.AwardExFileKey(2);
+                wSoloJet.UnlockExExtra(Wild3ExUnlock.SoundTest);
+                wSoloJet.UnlockExExtra(Wild3ExUnlock.NewGamePlus);
+                string exSummary = wSoloJet.FormatUnlockedExExtras();
+                if (!exSummary.Contains("Sound Test (Music Box)", StringComparison.Ordinal) || !exSummary.Contains("New Game EX", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"FormatUnlockedExExtras mismatch: {exSummary}");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

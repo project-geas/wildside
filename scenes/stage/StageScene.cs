@@ -533,6 +533,13 @@ public partial class StageScene : Node3D
     private string RetailCampItemHelp(int index, string fallback) =>
         _content.Executable is { CampItemMenuHelps: { } helps } && index >= 0 && index < helps.Count && helps[index].Length > 0
             ? helps[index] : fallback;
+
+    private string RetailPersonalSkillAutoLabel(Wild3PersonalSkillAutoCategory cat)
+    {
+        int idx = (int)cat;
+        return _content.Executable is { PersonalSkillAutoLabels: { } lbl } && idx >= 0 && idx < lbl.Count && lbl[idx].Length > 0
+            ? lbl[idx] : cat.ToString();
+    }
     public bool PrologueSelectOpen => _prologuePanel is { Visible: true } && !_prologueTaken;
 
     // the choice is taken but the heading stays over the dark scene through Enter Name, as the longplay shows
@@ -6410,7 +6417,7 @@ public partial class StageScene : Node3D
                     string m1 = m.MediumSlot1 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot1) ?? "-") : "-";
                     string m2 = m.MediumSlot2 >= 0 ? (_content.Catalog?.GuardianSummary(m.MediumSlot2) ?? "-") : "-";
                     string psAutoHelp = RetailMenuHelp(15 + (int)_content.World.PersonalSkillAutoCategory, "Activate all personal skills evenly.");
-                    lines.Add($"{m.Name} Lv{m.Level}  {PsLbl(0, "PS points")} ({PsLbl(6, "Points remaining:")} {m.PsPoints})   {PsLbl(3, "Auto")}: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp}");
+                    lines.Add($"{m.Name} Lv{m.Level}  {PsLbl(0, "PS points")} ({PsLbl(6, "Points remaining:")} {m.PsPoints})   {PsLbl(3, "Auto")}: [{RetailPersonalSkillAutoLabel(_content.World.PersonalSkillAutoCategory)}] - {psAutoHelp}");
                     lines.Add($"  Mediums: [{m0}] [{m1}] [{m2}]");
                     List<(Wild3PersonalSkill Skill, int Rank, int RecordIndex)> learnedPs = _content.World.GetLearnedPersonalSkills(li);
                     if (learnedPs.Count == 0)
@@ -6641,7 +6648,7 @@ public partial class StageScene : Node3D
             List<Wild3PersonalSkillOption> opts = _content.World.GetAvailablePersonalSkills(li, _content.Executable?.PersonalSkills);
             _campManualPsCursor = opts.Count > 0 ? Math.Clamp(_campManualPsCursor, 0, opts.Count - 1) : 0;
             lines.Add($"=== {m.Name.ToUpperInvariant()} — {Ps(0, "PS points").ToUpperInvariant()} ({Ps(2, "Manual")}) ===");
-            lines.Add($"{Ps(6, "Points remaining:")} {m.PsPoints}   |   {Ps(3, "Auto")}: {_content.World.PersonalSkillAutoCategory}   |   [K] {Ps(4, "Reset")}");
+            lines.Add($"{Ps(6, "Points remaining:")} {m.PsPoints}   |   {Ps(3, "Auto")}: {RetailPersonalSkillAutoLabel(_content.World.PersonalSkillAutoCategory)}   |   [K] {Ps(4, "Reset")}");
             lines.Add("");
             int start = Math.Clamp(_campManualPsCursor - 4, 0, Math.Max(0, opts.Count - 10));
             int end = Math.Min(opts.Count, start + 10);
@@ -6708,7 +6715,7 @@ public partial class StageScene : Node3D
                     string psAutoTag = psMenuLbls is { Count: > 3 } && psMenuLbls[3].Length > 0 ? psMenuLbls[3] : "Auto";
                     string psPtsTag = psMenuLbls is { Count: > 0 } && psMenuLbls[0].Length > 0 ? psMenuLbls[0] : "PS points";
                     string psAutoHelp = RetailMenuHelp(15 + (int)_content.World.PersonalSkillAutoCategory, "Activate all personal skills evenly.");
-                    lines.Add($"         {psPtsTag} {psAutoTag}: [{_content.World.PersonalSkillAutoCategory}] - {psAutoHelp} ([A] Cycle  [L1] Auto-Allocate)");
+                    lines.Add($"         {psPtsTag} {psAutoTag}: [{RetailPersonalSkillAutoLabel(_content.World.PersonalSkillAutoCategory)}] - {psAutoHelp} ([A] Cycle  [L1] Auto-Allocate)");
                 }
             }
             lines.Add("------------------------------------------------------------------------");
@@ -6894,7 +6901,7 @@ public partial class StageScene : Node3D
             string ctrlTag = _content.World.ControllerCustomize ? "Customize" : "Normal";
             string scrTag = _content.World.ScreenCustomize ? $"Customize ({_content.World.ScreenOffsetX:+0;-0;0},{_content.World.ScreenOffsetY:+0;-0;0})" : "Normal";
             lines.Add($"[9] Controller: {ctrlTag} ([C] Edit)   [0] Screen: {scrTag} ([S] Adjust)");
-            lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.UnlockedExExtras}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
+            lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.FormatUnlockedExExtras(_content.Executable)}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             string svLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[3] : "Number of saves: ";
             string ctLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[4] : "Number of continues: ";
             string goLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[5] : "Number of game overs: ";
