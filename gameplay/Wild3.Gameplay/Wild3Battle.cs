@@ -717,6 +717,8 @@ public sealed class Wild3Battle
     public int LastEnemyDrainedFp { get; private set; }
     /// <summary>Total HP healed by the enemy on the most recent enemy turn.</summary>
     public int LastEnemyHealedHp { get; private set; }
+    /// <summary>Enemy index targeted by the last single-ally enemy heal/buff (e.g. Humpty -> Dumpty or Blue Book -> Spartoi), or -1.</summary>
+    public int LastEnemyAllyTargetIndex { get; private set; } = -1;
     /// <summary>Retail <c>BuffBits</c> applied by the enemy on the most recent enemy turn.</summary>
     public ushort LastEnemyAppliedBuffBits { get; private set; }
     /// <summary>Retail <c>DebuffBits</c> applied to the party on the most recent enemy turn.</summary>
@@ -851,6 +853,7 @@ public sealed class Wild3Battle
         LastEnemyDrainedExp = 0;
         LastEnemyDrainedFp = 0;
         LastEnemyHealedHp = 0;
+        LastEnemyAllyTargetIndex = -1;
         LastEnemyAppliedBuffBits = 0;
         LastEnemyAppliedDebuffBits = 0;
         LastEnemyErasedPartyBuffs = false;
@@ -3813,6 +3816,12 @@ public sealed class Wild3Battle
                 allyTargets.Add(actor);
             }
 
+            if (allyTargets.Count == 1)
+            {
+                for (int ei = 0; ei < Enemies.Count; ei++)
+                    if (ReferenceEquals(Enemies[ei], allyTargets[0])) { LastEnemyAllyTargetIndex = ei; break; }
+            }
+
             // Healing (Flags0 & 0x02, ActionSubKind == 5, or SCUS_972.03 0x004DB580 SpecialFormula 10/14/17/28/29).
             if (rec.IsHeal || rec.SpecialFormula is 10 or 14 or 17 or 28 or 29)
             {
@@ -4898,8 +4907,14 @@ public sealed class Wild3Battle
             if (drifterIdx >= 0 && drifterIdx < World.Party.Count)
             {
                 var knownActionIds = new HashSet<int>();
-                foreach (Wild3ArcanaSpell sp in Wild3Catalog.ResolveMemberArcana(World.Party[drifterIdx], World))
-                    knownActionIds.Add(sp.ActionId);
+                Wild3PartyMember mirrored = World.Party[drifterIdx];
+                for (int slot = 0; slot < 3; slot++)
+                {
+                    int medId = mirrored.GetMediumSlot(slot);
+                    if (medId < 0) continue;
+                    foreach (int actId in Wild3Catalog.ResolveRetailMediumArcanaActionIds(medId))
+                        knownActionIds.Add(actId);
+                }
                 var eligible = new List<int>(actor.AiRules.Count);
                 for (int i = 0; i < actor.AiRules.Count; i++)
                 {

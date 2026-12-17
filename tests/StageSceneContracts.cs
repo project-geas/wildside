@@ -5211,6 +5211,26 @@ public partial class StageSceneContracts : Node
                         if (trapWarnLbl is null || trapWarnLbl.Text != expectedWarn)
                             throw new InvalidOperationException($"BattleChestWindow trap warning mismatch: got='{trapWarnLbl?.Text}' expected='{expectedWarn}'");
                     }
+                    // Live retail-disc F#311 (Humpty & Dumpty) & F#67 (Ring Keeper) post-AI boss override check
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 311, 127);
+                    if (qBattle.Battle is { Enemies.Count: >= 2 } hdLive)
+                    {
+                        hdLive.Enemies[1].Hp = Math.Max(1, hdLive.Enemies[1].MaxHp / 4);
+                        hdLive.EnemyTakeTurn(0, 0);
+                        if (hdLive.LastEnemyActionId != 436 || hdLive.Enemies[1].Hp != hdLive.Enemies[1].MaxHp || hdLive.LastEnemyAllyTargetIndex != 1)
+                            throw new InvalidOperationException($"Live F#311 Humpty -> Dumpty Critical Heal mismatch: act={hdLive.LastEnemyActionId} hp={hdLive.Enemies[1].Hp}/{hdLive.Enemies[1].MaxHp} ally={hdLive.LastEnemyAllyTargetIndex}");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 67, 267);
+                    if (qBattle.Battle is { Enemies.Count: >= 1 } rkLive)
+                    {
+                        rkLive.Enemies[0].Hp = Math.Max(1, rkLive.Enemies[0].MaxHp / 4);
+                        rkLive.EnemyTakeTurn(0, 0);
+                        if (rkLive.LastEnemyActionId != 404 || !rkLive.BattleFlagBit0Set)
+                            throw new InvalidOperationException($"Live F#67 Ring Keeper Anti-Arcana Zone mismatch: act={rkLive.LastEnemyActionId} flag={rkLive.BattleFlagBit0Set}");
+                        rkLive.EnemyTakeTurn(0, 0);
+                        if (rkLive.LastEnemyActionId == 404)
+                            throw new InvalidOperationException("Live F#67 Ring Keeper spammed Anti-Arcana Zone while BattleFlagBit0Set was active.");
+                    }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

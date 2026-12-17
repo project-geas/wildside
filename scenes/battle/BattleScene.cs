@@ -7159,9 +7159,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (battle.LastEnemyHealedHp > 0)
             {
-                ShowProjectedPopup($"+{battle.LastEnemyHealedHp} HP", new Color(0.35f, 0.96f, 0.55f), ePos);
-                TriggerGlowLightFx(ePos, new Color(0.45f, 1.0f, 0.62f, 0.90f));
-                _logLabel.Text = $"{en.Name} recovers {battle.LastEnemyHealedHp} HP!";
+                int allyIdx = battle.LastEnemyAllyTargetIndex >= 0 && battle.LastEnemyAllyTargetIndex < battle.Enemies.Count
+                    ? battle.LastEnemyAllyTargetIndex : step.ActorIndex;
+                Wild3Enemy allyEn = battle.Enemies[allyIdx];
+                Vector3 allyPos = allyIdx >= 0 && allyIdx < _cfEnemyPos.Count ? _cfEnemyPos[allyIdx] : ePos;
+                ShowProjectedPopup($"+{battle.LastEnemyHealedHp} HP", new Color(0.35f, 0.96f, 0.55f), allyPos);
+                TriggerGlowLightFx(allyPos, new Color(0.45f, 1.0f, 0.62f, 0.90f));
+                _logLabel.Text = $"{allyEn.Name} recovers {battle.LastEnemyHealedHp} HP!";
             }
             else if (battle.LastFortressRestricted)
             {
@@ -7194,10 +7198,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (battle.LastEnemyAppliedBuffBits != 0)
             {
-                if ((battle.LastEnemyAppliedBuffBits & 0x008A) != 0) TriggerGuardShieldFx(ePos);
-                else TriggerGlowLightFx(ePos, new Color(1.0f, 0.78f, 0.32f, 0.90f));
-                ShowProjectedPopup((battle.LastEnemyAppliedBuffBits & 0x0080) != 0 ? "REFLECT!" : "BUFF!", new Color(1.0f, 0.82f, 0.34f), ePos);
-                _logLabel.Text = FormatRetailEnemyBuffMessage(en.Name, battle.LastEnemyAppliedBuffBits);
+                int allyIdx = battle.LastEnemyAllyTargetIndex >= 0 && battle.LastEnemyAllyTargetIndex < battle.Enemies.Count
+                    ? battle.LastEnemyAllyTargetIndex : step.ActorIndex;
+                Wild3Enemy allyEn = battle.Enemies[allyIdx];
+                Vector3 allyPos = allyIdx >= 0 && allyIdx < _cfEnemyPos.Count ? _cfEnemyPos[allyIdx] : ePos;
+                if ((battle.LastEnemyAppliedBuffBits & 0x008A) != 0) TriggerGuardShieldFx(allyPos);
+                else TriggerGlowLightFx(allyPos, new Color(1.0f, 0.78f, 0.32f, 0.90f));
+                ShowProjectedPopup((battle.LastEnemyAppliedBuffBits & 0x0080) != 0 ? "REFLECT!" : "BUFF!", new Color(1.0f, 0.82f, 0.34f), allyPos);
+                _logLabel.Text = FormatRetailEnemyBuffMessage(allyEn.Name, battle.LastEnemyAppliedBuffBits);
             }
             else if (battle.LastEnemyErasedPartyBuffs)
             {
