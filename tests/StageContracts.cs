@@ -3268,6 +3268,31 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("Retail ARM-jammed / Insufficient MTC / Buer strings mismatch.");
             }
 
+            // Retail SCUS_972.03 0x002EFEB0 12-entry Battle Chest Trap Preview table + BattleCommandNotices[2/7]
+            {
+                if (executable.BattleChestTrapPreviewIndices.Count != Wild3Executable.BattleChestTrapPreviewCount
+                    || executable.BattleChestTrapPreviewIndices[0] != 62
+                    || executable.BattleChestTrapPreviewIndices[2] != 63
+                    || executable.BattleChestTrapPreviewIndices[4] != 64
+                    || executable.BattleChestTrapPreviewIndices[6] != 65
+                    || executable.BattleChestTrapPreviewIndices[8] != 66
+                    || executable.BattleChestTrapPreviewIndices[10] != 67
+                    || executable.BattleChestTrapPreviewIndices[11] != 62)
+                    throw new InvalidOperationException("Retail 0x002EFEB0 BattleChestTrapPreviewIndices mismatch.");
+                if (executable.FormatBattleChestTrapWarning(0) != "Booby trap is set."
+                    || executable.FormatBattleChestTrapWarning(2) != "Poison gas trap is set."
+                    || executable.FormatBattleChestTrapWarning(4) != "Amnesia gas trap is set."
+                    || executable.FormatBattleChestTrapWarning(6) != "Disease gas trap is set."
+                    || executable.FormatBattleChestTrapWarning(8) != "Misery gas trap is set."
+                    || executable.FormatBattleChestTrapWarning(10) != "Energy drain trap is set."
+                    || executable.FormatBattleChestTrapWarning(11) != "Booby trap is set.")
+                    throw new InvalidOperationException($"FormatBattleChestTrapWarning mismatch: 0={executable.FormatBattleChestTrapWarning(0)} 11={executable.FormatBattleChestTrapWarning(11)}");
+                if (executable.BattleCommandNotices[2] != "Heartbroken..."
+                    || executable.BattleCommandNotices[7] != "Only available through the power of a priest."
+                    || executable.BattleCombatMessages[61] != "Treasure chest exploded.")
+                    throw new InvalidOperationException("Retail BattleCommandNotices[2/7] or BattleCombatMessages[61] mismatch.");
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

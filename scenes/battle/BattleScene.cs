@@ -798,9 +798,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (isVehicle) return true;
             if (_activeMember < 0 || _activeMember >= _content.World.Party.Count) return false;
             Wild3PartyMember act = _content.World.Party[_activeMember];
-            return !act.Status.HasFlag(Wild3Status.Amnesia)
+            return !act.Status.HasFlag(Wild3Status.Misery)
+                && !act.Status.HasFlag(Wild3Status.Amnesia)
                 && Battle is not { IsArcanaSealed: true }
                 && (act.HasCopiedEnemyPowers || GetActiveMemberArcana().Count > 0);
+        }
+        if (cell == 4)
+        {
+            if (isVehicle) return true;
+            if (_activeMember >= 0 && _activeMember < _content.World.Party.Count
+                && _content.World.Party[_activeMember].Status.HasFlag(Wild3Status.Misery))
+                return false; // SCUS_972.03 0x00222750..0x0022277C: Misery seals Force with "Heartbroken..."
+            return true;
         }
         return true;
     }
@@ -984,9 +993,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (_crossLevel == 0 && next == 1)
             {
                 bool veh = Battle is { IsSandcraftBattle: true } or { IsLombardiaBattle: true };
+                // SCUS_972.03 0x00189100..0x0018914C: Flag[100] clear -> "Only available through the power of a priest."
                 _logLabel.Text = veh
                     ? RetailBattleNotice(12, "It's sealed!")
-                    : RetailBattleNotice(0, "No mediums invoked.");
+                    : (_content.World[100] == 0 && _content.World.CountEquippedMediums() == 0
+                        ? RetailBattleNotice(7, "Only available through the power of a priest.")
+                        : RetailBattleNotice(0, "No mediums invoked."));
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
             else if (_crossLevel == 0 && next == 3)
@@ -1004,12 +1016,20 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _logLabel.Text = RetailBattleNotice(5, "The ARM is jammed!");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
+            else if (_crossLevel == 1 && next == 4 && _activeMember >= 0 && _activeMember < _content.World.Party.Count
+                && _content.World.Party[_activeMember].Status.HasFlag(Wild3Status.Misery))
+            {
+                _logLabel.Text = RetailBattleNotice(2, "Heartbroken...");
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            }
             else if (_crossLevel == 1 && next == 2 && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
                 Wild3PartyMember act = _content.World.Party[_activeMember];
-                _logLabel.Text = act.Status.HasFlag(Wild3Status.Amnesia) || Battle is { IsArcanaSealed: true }
-                    ? (act.HasCopiedEnemyPowers ? RetailBattleNotice(4, "Enemy power is sealed!") : RetailBattleNotice(3, "Arcana is sealed!"))
-                    : RetailBattleNotice(0, "No mediums invoked.");
+                _logLabel.Text = act.Status.HasFlag(Wild3Status.Misery)
+                    ? RetailBattleNotice(2, "Heartbroken...")
+                    : act.Status.HasFlag(Wild3Status.Amnesia) || Battle is { IsArcanaSealed: true }
+                        ? (act.HasCopiedEnemyPowers ? RetailBattleNotice(4, "Enemy power is sealed!") : RetailBattleNotice(3, "Arcana is sealed!"))
+                        : RetailBattleNotice(0, "No mediums invoked.");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
             if (_crossLevel == 1) _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
@@ -1674,21 +1694,31 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             root.AddChild(l);
             return l;
         }
-        Label titleLbl = ChestText(promptText, 160f, 266f, 320f, StatusInk, 19);
+        // SCUS_972.03 0x002322E0..0x002323B0 & 0x002EFEB0: preview the active trap ("<TrapName> trap is set.") before Open/Leave
+        string trapWarning = Battle.ChestTrapRate > 0
+            ? (_content.Executable?.FormatBattleChestTrapWarning(Battle.ChestTrapId) ?? "")
+            : "";
+        Label titleLbl = ChestText(promptText, 160f, 260f, 320f, StatusInk, 18);
         titleLbl.Name = "BattleChestPromptLabel";
-        ChestText(openText, 212f, 304f, 120f, Color.Color8(3, 63, 0), 19);
-        ChestText(leaveText, 368f, 304f, 120f, StatusInk, 19);
+        if (trapWarning.Length > 0)
+        {
+            Label trapWarnLbl = ChestText(trapWarning, 160f, 282f, 320f, Color.Color8(165, 32, 24), 16);
+            trapWarnLbl.Name = "BattleChestTrapWarningLabel";
+        }
+        float choiceY = trapWarning.Length > 0 ? 312f : 304f;
+        ChestText(openText, 212f, choiceY, 120f, Color.Color8(3, 63, 0), 19);
+        ChestText(leaveText, 368f, choiceY, 120f, StatusInk, 19);
 
         if (_bevelCursorTex is not null)
         {
-            _chestOpenCursor = new TextureRect { Name = "ChestOpenCursor", Texture = _bevelCursorTex, Position = new Vector2(184f, 306f), Size = new Vector2(20f, 20f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
-            _chestLeaveCursor = new TextureRect { Name = "ChestLeaveCursor", Texture = _bevelCursorTex, Position = new Vector2(340f, 306f), Size = new Vector2(20f, 20f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
+            _chestOpenCursor = new TextureRect { Name = "ChestOpenCursor", Texture = _bevelCursorTex, Position = new Vector2(184f, choiceY + 2f), Size = new Vector2(20f, 20f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
+            _chestLeaveCursor = new TextureRect { Name = "ChestLeaveCursor", Texture = _bevelCursorTex, Position = new Vector2(340f, choiceY + 2f), Size = new Vector2(20f, 20f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, MouseFilter = MouseFilterEnum.Ignore };
             root.AddChild(_chestOpenCursor);
             root.AddChild(_chestLeaveCursor);
         }
         if (_content.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is { } circTex)
-            root.AddChild(new TextureRect { Texture = circTex, Position = new Vector2(160f, 348f), Size = new Vector2(38f, 16f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
-        ChestText("Select", 204f, 344f, 120f, Color.Color8(3, 63, 0), 15);
+            root.AddChild(new TextureRect { Texture = circTex, Position = new Vector2(160f, 352f), Size = new Vector2(38f, 16f), ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize, StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered, TextureFilter = TextureFilterEnum.Nearest, MouseFilter = MouseFilterEnum.Ignore });
+        ChestText("Select", 204f, 348f, 120f, Color.Color8(3, 63, 0), 15);
 
         _statusLayer.AddChild(root);
         _battleChestWindow = root;
@@ -1825,7 +1855,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (battle.LastBattleChestOutcome is { Notice.Length: > 0 } chestOutcome)
             {
                 Color chestCol = !chestOutcome.Opened || !chestOutcome.HadTrap || chestOutcome.Disarmed ? green : Color.Color8(165, 32, 24);
-                Label chestLbl = Text(chestOutcome.Notice, 80f, 266f, 270f, chestCol, true, 14);
+                string resultsChestText = chestOutcome.Exploded
+                    ? RetailBattleCombatMessage(61, chestOutcome.Notice)
+                    : chestOutcome.Notice;
+                Label chestLbl = Text(resultsChestText, 80f, 266f, 270f, chestCol, true, 14);
                 chestLbl.Name = "ResultsChestNotice";
             }
             if (_content.LoadButtonPromptTexture(Wild3ButtonPrompt.Circle) is { } nextBtnTex)
@@ -5421,6 +5454,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, RetailVehicleActionDescription(vAid, vName)));
                 }
             }
+            else if (actor.Status.HasFlag(Wild3Status.Misery))
+            {
+                _logLabel.Text = RetailBattleNotice(2, "Heartbroken...");
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                return;
+            }
             else if (actor.Status.HasFlag(Wild3Status.Amnesia) || battle.IsArcanaSealed)
             {
                 _logLabel.Text = actor.HasCopiedEnemyPowers
@@ -6072,6 +6111,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void StartAnimatedRoundExecution()
     {
         if (Battle is not { } battle) return;
+        // SCUS_972.03 0x00248ED0: round-start scripted boss actions (F#85 Humbaba, F#91/92/93 Zeins Prepare Intercepts).
+        var roundStartBossEvents = battle.ExecuteRoundStartBossMechanics();
+        if (roundStartBossEvents.Count > 0)
+        {
+            Wild3RoundStartBossEvent firstRs = roundStartBossEvents[0];
+            ShowActionName(firstRs.ActionName);
+            foreach (Wild3RoundStartBossEvent rs in roundStartBossEvents)
+            {
+                Vector3 rsPos = rs.EnemyIndex >= 0 && rs.EnemyIndex < _cfEnemyPos.Count ? _cfEnemyPos[rs.EnemyIndex] : new Vector3(0f, 0f, EnemyLine);
+                if (rs.ActionId == 446) TriggerGuardShieldFx(rsPos);
+                else TriggerGlowLightFx(rsPos, new Color(0.75f, 0.35f, 0.95f, 0.90f));
+            }
+            string rsActor = firstRs.EnemyIndex >= 0 && firstRs.EnemyIndex < battle.Enemies.Count ? battle.Enemies[firstRs.EnemyIndex].Name : "Enemy";
+            _logLabel.Text = $"{rsActor}: {firstRs.ActionName}!";
+        }
         // Order animated round steps directly from Wild3Battle.GetTurnOrder() so Quick/Slow, #34 SOS RFX Boost,
         // Horseback 1.25x RFX, Accelerator, and Preemptive/Ambush/Surrounded initiative match retail turn order.
         var steps = new List<BattleExecStep>();
@@ -7120,9 +7174,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (battle.LastEnemyHealedHp > 0)
             {
-                ShowProjectedPopup($"+{battle.LastEnemyHealedHp} HP", new Color(0.35f, 0.96f, 0.55f), ePos);
-                TriggerGlowLightFx(ePos, new Color(0.45f, 1.0f, 0.62f, 0.90f));
-                _logLabel.Text = $"{en.Name} recovers {battle.LastEnemyHealedHp} HP!";
+                int allyIdx = battle.LastEnemyAllyTargetIndex >= 0 && battle.LastEnemyAllyTargetIndex < battle.Enemies.Count
+                    ? battle.LastEnemyAllyTargetIndex : step.ActorIndex;
+                Wild3Enemy allyEn = battle.Enemies[allyIdx];
+                Vector3 allyPos = allyIdx >= 0 && allyIdx < _cfEnemyPos.Count ? _cfEnemyPos[allyIdx] : ePos;
+                ShowProjectedPopup($"+{battle.LastEnemyHealedHp} HP", new Color(0.35f, 0.96f, 0.55f), allyPos);
+                TriggerGlowLightFx(allyPos, new Color(0.45f, 1.0f, 0.62f, 0.90f));
+                _logLabel.Text = $"{allyEn.Name} recovers {battle.LastEnemyHealedHp} HP!";
             }
             else if (battle.LastFortressRestricted)
             {
@@ -7155,10 +7213,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (battle.LastEnemyAppliedBuffBits != 0)
             {
-                if ((battle.LastEnemyAppliedBuffBits & 0x008A) != 0) TriggerGuardShieldFx(ePos);
-                else TriggerGlowLightFx(ePos, new Color(1.0f, 0.78f, 0.32f, 0.90f));
-                ShowProjectedPopup((battle.LastEnemyAppliedBuffBits & 0x0080) != 0 ? "REFLECT!" : "BUFF!", new Color(1.0f, 0.82f, 0.34f), ePos);
-                _logLabel.Text = FormatRetailEnemyBuffMessage(en.Name, battle.LastEnemyAppliedBuffBits);
+                int allyIdx = battle.LastEnemyAllyTargetIndex >= 0 && battle.LastEnemyAllyTargetIndex < battle.Enemies.Count
+                    ? battle.LastEnemyAllyTargetIndex : step.ActorIndex;
+                Wild3Enemy allyEn = battle.Enemies[allyIdx];
+                Vector3 allyPos = allyIdx >= 0 && allyIdx < _cfEnemyPos.Count ? _cfEnemyPos[allyIdx] : ePos;
+                if ((battle.LastEnemyAppliedBuffBits & 0x008A) != 0) TriggerGuardShieldFx(allyPos);
+                else TriggerGlowLightFx(allyPos, new Color(1.0f, 0.78f, 0.32f, 0.90f));
+                ShowProjectedPopup((battle.LastEnemyAppliedBuffBits & 0x0080) != 0 ? "REFLECT!" : "BUFF!", new Color(1.0f, 0.82f, 0.34f), allyPos);
+                _logLabel.Text = FormatRetailEnemyBuffMessage(allyEn.Name, battle.LastEnemyAppliedBuffBits);
             }
             else if (battle.LastEnemyErasedPartyBuffs)
             {
@@ -7303,6 +7365,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void TriggerEnemyHitFx(int enemyIdx, int dmg, bool critical, string summary)
     {
         if (Battle is not { } battle || enemyIdx < 0 || enemyIdx >= battle.Enemies.Count) return;
+        if (battle.LastBossInterceptRedirectedEnemyIndex >= 0
+            && battle.LastBossInterceptRedirectedEnemyIndex < battle.Enemies.Count
+            && battle.LastBossInterceptActionId >= 0)
+        {
+            enemyIdx = battle.LastBossInterceptRedirectedEnemyIndex;
+            Vector3 guardPos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
+            ShowActionName(battle.LastBossInterceptActionName);
+            TriggerGuardShieldFx(guardPos);
+            summary = $"{battle.Enemies[enemyIdx].Name}: {battle.LastBossInterceptActionName}! {summary}";
+        }
         Vector3 ePos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
         ShowProjectedPopup(critical ? $"CRIT {dmg}!" : $"{dmg}", critical ? new Color(1f, 0.88f, 0.22f) : new Color(1f, 0.96f, 0.78f), ePos);
         PlayMonsterSfx(battle.Enemies[enemyIdx].MonsterId, slot: 1, fallbackBattleSfx: critical ? 2 : 1);
@@ -7325,6 +7397,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             bool died = !battle.Enemies[enemyIdx].Alive;
             _enemyAnimClip[enemyIdx] = died ? Wild3MonsterAnimClip.Death : Wild3MonsterAnimClip.Hurt;
             _enemyAnimTimer[enemyIdx] = died ? 0.65f : 0.45f;
+        }
+        var bossDeathEffects = battle.DrainBossDeathEffects();
+        if (bossDeathEffects.Count > 0)
+        {
+            Wild3BossDeathEffect bde = bossDeathEffects[^1];
+            Vector3 nfPos = bde.AffectedEnemyIndex >= 0 && bde.AffectedEnemyIndex < _cfEnemyPos.Count
+                ? _cfEnemyPos[bde.AffectedEnemyIndex] : new Vector3(0f, 0f, EnemyLine);
+            TriggerGlowLightFx(nfPos, new Color(0.55f, 0.92f, 1.0f, 0.92f));
+            string grpName = RetailBattleCombatMessage(48 + bde.ElementGroupIndex, bde.ElementGroupLabel);
+            string statNorm = $"{RetailBattleCombatMessage(45, "Nega Filgaia's ")}{bde.StatLabel}{RetailBattleCombatMessage(47, " returned to normal!")}";
+            string resLost = RetailBattleCombatMessage(53, $"Loses resistance to {grpName} element.", grpName);
+            summary = $"{statNorm} {resLost}";
         }
         _logLabel.Text = summary;
     }

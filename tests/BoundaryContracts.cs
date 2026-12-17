@@ -5757,6 +5757,469 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Chameleon Man did not fire #441 Backstab on BattleCounter[0]==1: act={bCham.LastEnemyActionId} c0={bCham.GetBattleCounter(0)}");
             }
 
+            // Retail SCUS_972.03 0x00222750..0x0022277C: Misery ("Heartbroken...") seals BOTH Force and Arcana/Enemy Power and Auto-Battle skips them.
+            {
+                var wHb = new Wild3World(256);
+                wHb.Party.Add(new Wild3PartyMember("Virginia", 12, 400, 100, 30, 20, maxBullets: 6)
+                {
+                    Bullets = 6,
+                    Status = Wild3Status.Misery,
+                });
+                wHb.Party[0].SetMediumSlot(0, 0);
+                wHb.Party[0].SetCopiedEnemyPowers([360]);
+                wHb.SetItemCount(0, 3);
+                var hbEnemy = new Wild3Enemy("Gob", 300, 20, 5, 10, 10, 10);
+                var bHb = new Wild3Battle(1, wHb, [hbEnemy], randomSeed: 7);
+                if (bHb.PartyArcana(0, 0, 10) != 0)
+                    throw new InvalidOperationException("Misery did not block PartyArcana.");
+                if (bHb.PartyUseCopiedEnemyPower(0, 360, 0) != 0)
+                    throw new InvalidOperationException("Misery did not block PartyUseCopiedEnemyPower.");
+                var hbArcRes = bHb.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Cremate, "Cremate", 10, Wild3Element.Fire, false, false), 0);
+                if (hbArcRes.Succeeded || !hbArcRes.Summary.Contains("Heartbroken...", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Misery ExecuteArcanaSpell mismatch: ok={hbArcRes.Succeeded} msg={hbArcRes.Summary}");
+                if (bHb.PartyGatling(0, 0) != 0 || bHb.PartyRetailGatling(0, 0) != 0 || bHb.PartyLockOn(0, 0) != 0
+                    || bHb.PartyMystic(0, 0) != 0 || bHb.PartySummonGuardian(0, 0) != 0 || bHb.PartyAccelerator(0)
+                    || bHb.PartyValiant(0, 0) != 0 || bHb.PartyHyper(0) || bHb.PartyDivide(0) != 0 || bHb.PartyFullGuard(0))
+                    throw new InvalidOperationException("Misery did not block all Force abilities.");
+                wHb.AutoBattleMode = Wild3AutoBattleMode.Manual;
+                wHb.SetAutoBattleTactic(0, Wild3AutoBattleTactic.ForceAbility);
+                var autoForce = bHb.PlanAutoBattleRound();
+                if (autoForce.Count != 1 || autoForce[0].Kind != Wild3BattleCommandKind.Attack)
+                    throw new InvalidOperationException($"Auto-Battle ForceAbility under Misery should fall back to Shoot/Attack, got {autoForce.FirstOrDefault().Kind}");
+                wHb.SetAutoBattleTactic(0, Wild3AutoBattleTactic.Arcana);
+                var autoArc = bHb.PlanAutoBattleRound();
+                if (autoArc.Count != 1 || autoArc[0].Kind != Wild3BattleCommandKind.Attack)
+                    throw new InvalidOperationException($"Auto-Battle Arcana under Misery should fall back to Shoot/Attack, got {autoArc.FirstOrDefault().Kind}");
+                wHb.Party[0].Status = Wild3Status.None;
+                if (bHb.PartyArcana(0, 0, 10) <= 0)
+                    throw new InvalidOperationException("Clearing Misery did not restore PartyArcana.");
+            }
+
+            // Retail 0x002480A0 post-AI boss & monster overrides, 0x0058E8B0 BattleFlagBit0 zone sync,
+            // 0x0021A0E0/0x0021A4A0 specific buff/debuff AI rules, and Todd #370 end-of-round Healing Factor.
+            {
+                static Wild3World MakeAiWorld()
+                {
+                    var w = new Wild3World(256);
+                    w.Party.Add(new Wild3PartyMember("Virginia", 15, 2000, 50, 20, 20, 6) { Fp = 100, Bullets = 6 });
+                    w.Party.Add(new Wild3PartyMember("Jet", 15, 2000, 50, 20, 20, 6) { Fp = 50, Bullets = 6 });
+                    return w;
+                }
+
+                var acts = new Wild3ActionRecord[790];
+                acts[1] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[25] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[26] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 0, 0, SpecialFormula: 0, BuffBits: 0x0002, TargetScope: 0);
+                acts[29] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[30] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[40] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 0, 0, SpecialFormula: 0, BuffBits: 0x0020, TargetScope: 0);
+                acts[227] = new Wild3ActionRecord(0, 0, 0, 3, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+                acts[228] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[229] = new Wild3ActionRecord(0, 0, 0, 4, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+                acts[230] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[231] = new Wild3ActionRecord(0, 0, 0, 4, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+                acts[233] = new Wild3ActionRecord(0, 0, 0, 4, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+                acts[235] = new Wild3ActionRecord(0, 0, 0, 4, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+                acts[238] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[242] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[243] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[244] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[245] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[249] = new Wild3ActionRecord(0, 0, 0, 4, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[252] = new Wild3ActionRecord(0, 0, 0, 5, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[342] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[344] = new Wild3ActionRecord(0, 0, 0, 3, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[350] = new Wild3ActionRecord(0, 0, 0, 3, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[352] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 10, TargetScope: 0);
+                acts[358] = new Wild3ActionRecord(0, 0, 0, 3, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[361] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 0, 0, SpecialFormula: 0, StatusBits: 0x020A, TargetScope: 1);
+                acts[365] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x20, 0, 0, SpecialFormula: 0, TargetScope: 6);
+                acts[368] = new Wild3ActionRecord(0, 0, 0, 3, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+                acts[387] = new Wild3ActionRecord(0, 0, 0, 0, 0x40, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 6);
+                acts[402] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+                acts[404] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x20, 0, 0, SpecialFormula: 0, TargetScope: 6);
+                acts[427] = new Wild3ActionRecord(0, 0, 0, 4, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[436] = new Wild3ActionRecord(0, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 17, TargetScope: 0);
+                acts[495] = new Wild3ActionRecord(0, 0, 0, 2, 0x81, 0x00, 0, 0, SpecialFormula: 25, TargetScope: 1);
+                acts[598] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[645] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[691] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[759] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 0, 0, SpecialFormula: 0, DebuffBits: 0x0002, TargetScope: 1);
+
+                // 1) BattleFlagBit0Set synced with ActiveFieldZone + F#67 Ring Keeper suppresses Anti-Arcana Zone once active
+                var wZone = MakeAiWorld();
+                var rk = new Wild3Enemy("Ring Keeper", 4800, 40, 20, 10, 10, monsterId: 267)
+                {
+                    Hp = 2000,
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 645, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(1, 243, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(2, 404, 100, Wild3MonsterAiCondition.SelfHpPercentRange, 0, 50, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bRk = new Wild3Battle(67, wZone, [rk], randomSeed: 1, actions: acts);
+                bRk.EnemyTakeTurn(0, 0);
+                if (bRk.LastEnemyActionId != 404 || bRk.ActiveFieldZone != Wild3BattleFieldZone.AntiArcanaZone || !bRk.BattleFlagBit0Set)
+                    throw new InvalidOperationException($"Ring Keeper zone sync failed: act={bRk.LastEnemyActionId} zone={bRk.ActiveFieldZone} flag={bRk.BattleFlagBit0Set}");
+                bRk.EnemyTakeTurn(0, 0);
+                if (bRk.LastEnemyActionId == 404)
+                    throw new InvalidOperationException("Ring Keeper spammed Anti-Arcana Zone while BattleFlagBit0Set was active.");
+                wZone.Party[0].Fp = 100;
+                bRk.PartyResetArcana(0);
+                if (bRk.BattleFlagBit0Set || bRk.ActiveFieldZone != Wild3BattleFieldZone.None)
+                    throw new InvalidOperationException("PartyResetArcana did not clear BattleFlagBit0Set and ActiveFieldZone.");
+
+                // 2) Blue Book (#234) + Spartoi (#172) retail Quicken -> SelfHasSpecificBuff(5) Geist Gust combo
+                var wCombo = MakeAiWorld();
+                var bb = new Wild3Enemy("Blue Book", 60, 15, 5, 10, 10, monsterId: 234)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 40, 100, Wild3MonsterAiCondition.AllyMonsterIdAlive, 172, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(1, 30, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(2, 29, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var sp = new Wild3Enemy("Spartoi", 128, 25, 10, 10, 10, monsterId: 172)
+                {
+                    DefenseBoosted = true,
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 342, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(1, 344, 100, Wild3MonsterAiCondition.SelfHasSpecificBuff, 5, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bCombo = new Wild3Battle(1, wCombo, [bb, sp], randomSeed: 3, actions: acts);
+                bCombo.EnemyTakeTurn(1, 0);
+                if (bCombo.LastEnemyActionId != 342)
+                    throw new InvalidOperationException($"Spartoi with DEF+ only should use #342 Slash, got #{bCombo.LastEnemyActionId}");
+                bCombo.EnemyTakeTurn(0, 0);
+                if (bCombo.LastEnemyActionId != 40 || !sp.SpeedBoosted || bCombo.LastEnemyAllyTargetIndex != 1)
+                    throw new InvalidOperationException($"Blue Book Quicken -> Spartoi failed: act={bCombo.LastEnemyActionId} spRfx={sp.SpeedBoosted} ally={bCombo.LastEnemyAllyTargetIndex}");
+                bCombo.EnemyTakeTurn(0, 0);
+                if (bCombo.LastEnemyActionId is not (30 or 29))
+                    throw new InvalidOperationException($"Blue Book should redirect away from Quicken when all Spartoi are hasted, got #{bCombo.LastEnemyActionId}");
+                bCombo.EnemyTakeTurn(1, 0);
+                if (bCombo.LastEnemyActionId != 344)
+                    throw new InvalidOperationException($"Hasted Spartoi should trigger SelfHasSpecificBuff(5) #344 Geist Gust, got #{bCombo.LastEnemyActionId}");
+
+                // 3) PartyHasSpecificDebuff(1 = DEF-/Fragile) for Gamygyn (#167 -> #495 Devour)
+                var wGam = MakeAiWorld();
+                var gam = new Wild3Enemy("Gamygyn", 300, 30, 10, 10, 10, monsterId: 167)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 495, 100, Wild3MonsterAiCondition.PartyHasSpecificDebuff, 1, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(1, 342, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bGam = new Wild3Battle(1, wGam, [gam], randomSeed: 2, actions: acts);
+                bGam.EnemyTakeTurn(0, 0);
+                if (bGam.LastEnemyActionId != 342)
+                    throw new InvalidOperationException($"Gamygyn without party Fragile should use #342, got #{bGam.LastEnemyActionId}");
+                bGam.ExecuteEnemyAction(0, 0, 759);
+                bGam.EnemyTakeTurn(0, 0);
+                if (bGam.LastEnemyActionId != 495)
+                    throw new InvalidOperationException($"Gamygyn with party DEF-/Fragile should trigger #495 Devour, got #{bGam.LastEnemyActionId}");
+
+                // 4) Todd (#370) DeathOrScripted Healing Factor with CounterKind=OnPhysical(0) + F#311 Humpty -> Dumpty Critical Heal
+                var wHd = MakeAiWorld();
+                var humpty = new Wild3Enemy("Humpty", 3600, 30, 20, 10, 10, monsterId: 127)
+                {
+                    Hp = 2000,
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 436, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(1, 26, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var dumpty = new Wild3Enemy("Dumpty", 3600, 30, 20, 10, 10, monsterId: 128)
+                {
+                    Hp = 1000,
+                    AiRules = [new Wild3MonsterAiRule(0, 229, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0)],
+                };
+                var bHd = new Wild3Battle(311, wHd, [humpty, dumpty], randomSeed: 5, actions: acts);
+                if (bHd.ExecuteEndOfRoundMonsterMechanics().Count != 0)
+                    throw new InvalidOperationException("Humpty (#127) must not self-regenerate during end-of-round mechanics.");
+                bHd.EnemyTakeTurn(0, 0);
+                if (bHd.LastEnemyActionId != 436 || dumpty.Hp != dumpty.MaxHp || bHd.LastEnemyAllyTargetIndex != 1)
+                    throw new InvalidOperationException($"F#311 Humpty -> Dumpty Critical Heal failed: act={bHd.LastEnemyActionId} dumptyHp={dumpty.Hp} ally={bHd.LastEnemyAllyTargetIndex}");
+
+                var todd = new Wild3Enemy("Todd", 1820, 30, 15, 10, 10, monsterId: 370)
+                {
+                    Hp = 1000,
+                    AiRules = [new Wild3MonsterAiRule(2, 352, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0)],
+                };
+                var bTodd = new Wild3Battle(62, MakeAiWorld(), [todd], randomSeed: 4, actions: acts);
+                var toddEvs = bTodd.ExecuteEndOfRoundMonsterMechanics();
+                if (toddEvs.Count != 1 || toddEvs[0].ActionId != 352 || todd.Hp <= 1000)
+                    throw new InvalidOperationException($"Todd (#370) end-of-round #352 Healing Factor failed: count={toddEvs.Count} hp={todd.Hp}");
+
+                // 5) F#46 Janus Trinity guard, F#66 Asgard Wide Barrier (#402), F#107 Nebiros cycle, M#411 Doppelganger, M#381 Nega Filgaia clone
+                var romero = new Wild3Enemy("Romero", 300, 20, 10, 10, 10, monsterId: 352) { Hp = 0 };
+                var janus46 = new Wild3Enemy("Janus", 520, 30, 10, 10, 10, monsterId: 332)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(2, 249, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(3, 227, 100, Wild3MonsterAiCondition.BattleTurnEquals, 99, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var dario = new Wild3Enemy("Dario", 300, 20, 10, 10, 10, monsterId: 349);
+                var bF46 = new Wild3Battle(46, MakeAiWorld(), [romero, janus46, dario], randomSeed: 1, actions: acts);
+                bF46.EnemyTakeTurn(1, 0);
+                if (bF46.LastEnemyActionId != 227)
+                    throw new InvalidOperationException($"F#46 Janus with KO'd Romero should override Trinity -> #227 Multiblast, got #{bF46.LastEnemyActionId}");
+
+                var asgard66 = new Wild3Enemy("Asgard", 4500, 40, 25, 10, 10, monsterId: 344)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(3, 645, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(4, 402, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var melody66 = new Wild3Enemy("Melody", 2800, 20, 15, 10, 10, monsterId: 326);
+                var bF66 = new Wild3Battle(66, MakeAiWorld(), [asgard66, melody66], randomSeed: 1, actions: acts);
+                bF66.SetBattleCounter(0, 1);
+                bF66.EnemyTakeTurn(0, 0);
+                if (bF66.LastEnemyActionId != 402 || !asgard66.DefenseBoosted || !melody66.MagicDefenseBoosted)
+                    throw new InvalidOperationException($"F#66 Asgard Wide Barrier failed: act={bF66.LastEnemyActionId} asgDef={asgard66.DefenseBoosted} melMgr={melody66.MagicDefenseBoosted}");
+
+                var nebiros = new Wild3Enemy("Nebiros", 20000, 40, 20, 10, 10, monsterId: 158)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 229, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(1, 231, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(2, 233, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(3, 235, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bNeb = new Wild3Battle(107, MakeAiWorld(), [nebiros], randomSeed: 1, actions: acts);
+                int[] expectedNeb = [229, 231, 233, 235];
+                for (int k = 0; k < 4; k++)
+                {
+                    bNeb.EnemyTakeTurn(0, 0);
+                    if (bNeb.LastEnemyActionId != expectedNeb[k])
+                        throw new InvalidOperationException($"F#107 Nebiros turn {k} expected #{expectedNeb[k]}, got #{bNeb.LastEnemyActionId}");
+                }
+
+                var wDop = MakeAiWorld();
+                wDop.Party[0].SetMediumSlot(0, 8);
+                wDop.Party[0].SetMediumSlot(1, -1);
+                wDop.Party[0].SetMediumSlot(2, -1);
+                var dop = new Wild3Enemy("Virginia?", 1000, 20, 10, 10, 10, monsterId: 411)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(1, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(2, 25, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(3, 29, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bDop = new Wild3Battle(1, wDop, [dop], randomSeed: 7, actions: acts);
+                for (int k = 0; k < 10; k++)
+                {
+                    bDop.EnemyTakeTurn(0, 0);
+                    if (bDop.LastEnemyActionId == 29)
+                        throw new InvalidOperationException("M#411 Drifter Doppelganger cast unequipped Arcana #29 Pressure.");
+                }
+
+                var nfClone = new Wild3Enemy("Nega Filgaia", 5800, 40, 20, 10, 10, weakElement: Wild3Element.Ice, monsterId: 381)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 228, 100, Wild3MonsterAiCondition.BattleTurnModuloEquals, 1, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(6, 238, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bNfClone = new Wild3Battle(122, MakeAiWorld(), [nfClone], randomSeed: 1, actions: acts);
+                bNfClone.EnemyTakeTurn(0, 0);
+                if (bNfClone.LastEnemyActionId != 238)
+                    throw new InvalidOperationException($"M#381 Nega Filgaia Ice clone expected #238 Arctic Lance, got #{bNfClone.LastEnemyActionId}");
+            }
+
+            // Retail SCUS_972.03 boss combat lifecycle: 0x00249170 cover/intercepts & Tiamat Final Disaster,
+            // 0x00248ED0 round-start boss actions, 0x0024A360 end-of-round phase shifts, and 0x0024A940 on-death & F#128 4-orb unseals.
+            {
+                static Wild3World MakeBossWorld()
+                {
+                    var w = new Wild3World(1024);
+                    w.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 120, 40, 80, 6) { Fp = 100, Bullets = 6 });
+                    w.Party.Add(new Wild3PartyMember("Jet", 30, 3000, 120, 40, 80, 6) { Fp = 100, Bullets = 6 });
+                    return w;
+                }
+
+                var acts = new Wild3ActionRecord[790];
+                acts[1] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 1);
+                acts[243] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+                acts[361] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 0, 0, SpecialFormula: 0, StatusBits: 0x020A, TargetScope: 1);
+                acts[400] = new Wild3ActionRecord(0, 0, 0, 0, 0x40, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 6);
+                acts[501] = new Wild3ActionRecord(0, 0, 0, 0, 0x40, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 6);
+                for (int fd = 572; fd <= 578; fd++)
+                    acts[fd] = new Wild3ActionRecord(0, 0, 0, 3, 0x01, 0x00, 0, 0, SpecialFormula: 0, TargetScope: 5);
+
+                // A) F#47 Janus (#681 Oops, sorry!) redirects attack on Janus (1) -> Romero (0) or Dario (2)
+                var rom47 = new Wild3Enemy("Romero", 820, 20, 10, 0, 0, monsterId: 353);
+                var jan47 = new Wild3Enemy("Janus", 999, 25, 10, 0, 0, monsterId: 333);
+                var dar47 = new Wild3Enemy("Dario", 910, 20, 10, 0, 0, monsterId: 350);
+                var b47 = new Wild3Battle(47, MakeBossWorld(), [rom47, jan47, dar47], randomSeed: 1, actions: acts);
+                b47.PartyAttack(0, 1);
+                if (b47.LastBossInterceptActionId != 681 || jan47.Hp != 999 || (rom47.Hp == 820 && dar47.Hp == 910))
+                    throw new InvalidOperationException($"F#47 Janus intercept failed: act={b47.LastBossInterceptActionId} janHp={jan47.Hp} romHp={rom47.Hp} darHp={dar47.Hp}");
+
+                // B) F#66 Asgard + Melody (#682 Auto Defender) redirects Melody (1) -> Asgard (0); stops when Asgard KO
+                var asg66 = new Wild3Enemy("Asgard", 4500, 30, 10, 0, 0, monsterId: 344);
+                var mel66 = new Wild3Enemy("Melody", 4800, 25, 10, 0, 0, monsterId: 326);
+                var b66 = new Wild3Battle(66, MakeBossWorld(), [asg66, mel66], randomSeed: 1, actions: acts);
+                b66.PartyAttack(0, 1);
+                if (b66.LastBossInterceptActionId != 682 || b66.LastBossInterceptRedirectedEnemyIndex != 0 || mel66.Hp != 4800 || asg66.Hp >= 4500)
+                    throw new InvalidOperationException($"F#66 Asgard Auto Defender failed: act={b66.LastBossInterceptActionId} redir={b66.LastBossInterceptRedirectedEnemyIndex} melHp={mel66.Hp}");
+                asg66.Hp = 0;
+                b66.PartyAttack(0, 1);
+                if (b66.LastBossInterceptActionId != -1 || mel66.Hp >= 4800)
+                    throw new InvalidOperationException($"F#66 Melody should be hittable after Asgard KO: act={b66.LastBossInterceptActionId} melHp={mel66.Hp}");
+
+                // C) F#89 Sadas Jr. + Sadas (#683) redirects Sadas Jr. (0) -> Sadas (1)
+                var sjr = new Wild3Enemy("Sadas Jr.", 2000, 20, 10, 0, 0, monsterId: 294);
+                var sad = new Wild3Enemy("Sadas", 3000, 25, 10, 0, 0, monsterId: 295);
+                var b89 = new Wild3Battle(89, MakeBossWorld(), [sjr, sad], randomSeed: 1, actions: acts);
+                b89.PartyAttack(0, 0);
+                if (b89.LastBossInterceptActionId != 683 || b89.LastBossInterceptRedirectedEnemyIndex != 1 || sjr.Hp != 2000 || sad.Hp >= 3000)
+                    throw new InvalidOperationException($"F#89 Sadas intercept failed: act={b89.LastBossInterceptActionId} sjrHp={sjr.Hp} sadHp={sad.Hp}");
+
+                // D) F#126 Spirit Servants (physical -> 0, magic -> 2 on Turn % 3 != 0) & F#127 Messengers (physical only -> 0)
+                var s0 = new Wild3Enemy("Spirit Servant", 3000, 20, 10, 0, 0, monsterId: 387);
+                var nf126 = new Wild3Enemy("Nega Filgaia", 9000, 30, 10, 0, 0, monsterId: 385);
+                var s2 = new Wild3Enemy("Spirit Servant", 3000, 20, 10, 0, 0, monsterId: 387);
+                var b126 = new Wild3Battle(126, MakeBossWorld(), [s0, nf126, s2], randomSeed: 1, actions: acts);
+                b126.PartyAttack(0, 1); // Turn starts at 1 (1 % 3 != 0) -> redirects physical to Servant 0
+                if (b126.LastBossInterceptActionId != 684 || b126.LastBossInterceptRedirectedEnemyIndex != 0)
+                    throw new InvalidOperationException($"F#126 physical Sacrifice failed: act={b126.LastBossInterceptActionId} redir={b126.LastBossInterceptRedirectedEnemyIndex}");
+                b126.PartyArcana(0, 1, 10, Wild3Element.Fire); // Turn=2 (2 % 3 != 0) -> redirects magic to Servant 2
+                if (b126.LastBossInterceptActionId != 684 || b126.LastBossInterceptRedirectedEnemyIndex != 2)
+                    throw new InvalidOperationException($"F#126 magic Sacrifice failed: act={b126.LastBossInterceptActionId} redir={b126.LastBossInterceptRedirectedEnemyIndex}");
+
+                var m0 = new Wild3Enemy("Messenger", 3000, 20, 10, 0, 0, monsterId: 388);
+                var nf127 = new Wild3Enemy("Nega Filgaia", 9000, 30, 10, 0, 0, monsterId: 386);
+                var m2 = new Wild3Enemy("Messenger", 3000, 20, 10, 0, 0, monsterId: 388);
+                var b127 = new Wild3Battle(127, MakeBossWorld(), [m0, nf127, m2], randomSeed: 1, actions: acts);
+                b127.PartyAttack(0, 1);
+                if (b127.LastBossInterceptActionId != 684 || b127.LastBossInterceptRedirectedEnemyIndex != 0)
+                    throw new InvalidOperationException($"F#127 physical Sacrifice failed: act={b127.LastBossInterceptActionId} redir={b127.LastBossInterceptRedirectedEnemyIndex}");
+                b127.PartyArcana(0, 1, 10, Wild3Element.Fire);
+                if (b127.LastBossInterceptActionId != -1 || nf127.Hp >= 9000)
+                    throw new InvalidOperationException($"F#127 magic should bypass Messenger Sacrifice: act={b127.LastBossInterceptActionId} nfHp={nf127.Hp}");
+
+                // E) M#309 Tiamat slot 7 chains unlocked Final Disaster slots from World[891..897]
+                var wTia = MakeBossWorld();
+                wTia[891 + 0] = 1;
+                wTia[891 + 5] = 1;
+                var tiamat = new Wild3Enemy("Tiamat", 36000, 40, 20, 0, 0, monsterId: 309)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 573, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(5, 572, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new Wild3MonsterAiRule(7, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bTia = new Wild3Battle(115, wTia, [tiamat], randomSeed: 1, actions: acts);
+                bTia.EnemyTakeTurn(0, 0);
+                if (bTia.LastTiamatDisasterActionIds.Count != 2 || bTia.LastTiamatDisasterActionIds[0] != 572 || bTia.LastTiamatDisasterActionIds[1] != 573)
+                    throw new InvalidOperationException($"M#309 Tiamat Final Disaster chain failed: [{string.Join(",", bTia.LastTiamatDisasterActionIds)}]");
+
+                // F) Round-start F#85 Humbaba & F#92 Luranaire Zein + F#92 on-death BattleCounter[0]=2 -> Phantom Hazard
+                var z0 = new Wild3Enemy("Luranaire Zein", 100, 20, 10, 0, 0, monsterId: 257)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(1, 243, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnAnyAttack, 100, 0),
+                        new Wild3MonsterAiRule(2, 501, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var z1 = new Wild3Enemy("Luranaire Zein", 100, 20, 10, 0, 0, monsterId: 257);
+                var z2 = new Wild3Enemy("Luranaire Zein", 100, 20, 10, 0, 0, monsterId: 257);
+                var b92 = new Wild3Battle(92, MakeBossWorld(), [z0, z1, z2], randomSeed: 1, actions: acts);
+                if (b92.ExecuteRoundStartBossMechanics().Count != 3)
+                    throw new InvalidOperationException("F#92 should emit 3 Prepare Intercepts at round start while all 3 Zeins live.");
+                z1.Hp = 1; z2.Hp = 1;
+                b92.PartyAttack(0, 1);
+                b92.PartyAttack(0, 2);
+                if (b92.GetBattleCounter(0) != 2 || b92.ExecuteRoundStartBossMechanics().Count != 0)
+                    throw new InvalidOperationException($"F#92 on-death counter failed: c0={b92.GetBattleCounter(0)}");
+                b92.EnemyTakeTurn(0, 0);
+                if (b92.LastEnemyActionId != 243)
+                    throw new InvalidOperationException($"F#92 last surviving Zein should cast #243 Phantom Hazard, got #{b92.LastEnemyActionId}");
+
+                // G) End-of-round: F#59 Titan 1.1x ATT/MAG ramp, F#61 Asgard 3-turn barrier decay, M#199 Decarabia form flip
+                var titan = new Wild3Enemy("Mono-eye Titan", 5000, 100, 20, 0, 0, magic: 80, monsterId: 275);
+                var b59 = new Wild3Battle(59, MakeBossWorld(), [titan], randomSeed: 1, actions: acts);
+                b59.ExecuteEndOfRoundMonsterMechanics();
+                if (titan.Attack != 110 || titan.Magic != 88)
+                    throw new InvalidOperationException($"F#59 Titan 1.1x ramp failed: ATT={titan.Attack} MAG={titan.Magic}");
+
+                var asg61 = new Wild3Enemy("Asgard", 2600, 40, 120, 0, 0, magicDefense: 100, monsterId: 343)
+                {
+                    AiRules = [new Wild3MonsterAiRule(3, 400, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0)],
+                };
+                var b61 = new Wild3Battle(61, MakeBossWorld(), [asg61], randomSeed: 1, actions: acts);
+                b61.EnemyTakeTurn(0, 0); // casts #400 High-power barrier erected. -> BattleCounter[0]=1
+                if (b61.GetBattleCounter(0) != 1 || b61.GetBattleCounter(2) != 120)
+                    throw new InvalidOperationException($"F#61 Asgard barrier counter init failed: c0={b61.GetBattleCounter(0)} c2={b61.GetBattleCounter(2)}");
+                b61.ExecuteEndOfRoundMonsterMechanics();
+                b61.ExecuteEndOfRoundMonsterMechanics();
+                if (b61.GetBattleCounter(0) != 1 || b61.GetBattleCounter(1) != 2)
+                    throw new InvalidOperationException("F#61 Asgard barrier expired prematurely before 3 rounds.");
+                b61.ExecuteEndOfRoundMonsterMechanics();
+                if (b61.GetBattleCounter(0) != 0 || b61.GetBattleCounter(1) != 0)
+                    throw new InvalidOperationException("F#61 Asgard barrier did not expire after 3 rounds.");
+
+                var decForms = new Wild3MonsterStats[]
+                {
+                    new(199, 730, 100, 50, 20, 180, 999, 170, 0, 40, 40, 20, -1, 0, -1, 0, Wild3Element.None, Wild3Element.None, default, []),
+                    new(199, 730, 100, 50, 20, 180, 0, 170, 999, 40, 40, 20, -1, 0, -1, 0, Wild3Element.None, Wild3Element.None, default, []),
+                };
+                var decarabia = new Wild3Enemy("Decarabia", 730, 180, 999, 50, 100, magic: 170, magicDefense: 0, monsterId: 199) { Forms = decForms };
+                var bDec = new Wild3Battle(1, MakeBossWorld(), [decarabia], randomSeed: 1, actions: acts);
+                bDec.ExecuteEndOfRoundMonsterMechanics();
+                if (decarabia.CurrentFormIndex != 1 || decarabia.Defense != 0 || decarabia.MagicDefense != 999)
+                    throw new InvalidOperationException($"M#199 Decarabia EOR form flip 0->1 failed: form={decarabia.CurrentFormIndex} DEF={decarabia.Defense} MGR={decarabia.MagicDefense}");
+                bDec.ExecuteEndOfRoundMonsterMechanics();
+                if (decarabia.CurrentFormIndex != 0 || decarabia.Defense != 999 || decarabia.MagicDefense != 0)
+                    throw new InvalidOperationException($"M#199 Decarabia EOR form flip 1->0 failed: form={decarabia.CurrentFormIndex} DEF={decarabia.Defense} MGR={decarabia.MagicDefense}");
+
+                // H) F#128 Final Boss Nega Filgaia + 4 Elemental Orbs (Vanda, Krukmer, Matricaria, Oricoflagamus)
+                var nfFinal = new Wild3Enemy("Nega Filgaia", 30000, 400, 280, 0, 0, magic: 420, magicDefense: 230, reflex: 130, monsterId: 389);
+                var orb1 = new Wild3Enemy("Vanda", 10, 100, 10, 0, 0, monsterId: 409);
+                var orb2 = new Wild3Enemy("Krukmer", 10, 100, 10, 0, 0, monsterId: 410);
+                var orb3 = new Wild3Enemy("Matricaria", 10, 100, 10, 0, 0, monsterId: 436);
+                var orb4 = new Wild3Enemy("Oricoflagamus", 10, 100, 10, 0, 0, monsterId: 437);
+                var b128 = new Wild3Battle(128, MakeBossWorld(), [nfFinal, orb1, orb2, orb3, orb4], randomSeed: 1, actions: acts);
+                if (nfFinal.Reflex != 260 || nfFinal.MagicDefense != 460 || nfFinal.Defense != 560 || nfFinal.Magic != 840
+                    || nfFinal.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist || nfFinal.AffinityOf(Wild3Element.Dark) != Wild3Affinity.Resist)
+                    throw new InvalidOperationException($"F#128 initial 4-orb seal failed: RFX={nfFinal.Reflex} MGR={nfFinal.MagicDefense} DEF={nfFinal.Defense} MAG={nfFinal.Magic}");
+                b128.PartyAttack(0, 1); // destroy Vanda
+                var eff1 = b128.DrainBossDeathEffects();
+                if (eff1.Count != 1 || eff1[0].StatLabel != "RFX" || nfFinal.Reflex != 130
+                    || nfFinal.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal || nfFinal.AffinityOf(Wild3Element.Wind) != Wild3Affinity.Normal)
+                    throw new InvalidOperationException($"F#128 Vanda unseal failed: count={eff1.Count} RFX={nfFinal.Reflex} fire={nfFinal.AffinityOf(Wild3Element.Fire)}");
+                b128.PartyAttack(0, 2); // destroy Krukmer
+                var eff2 = b128.DrainBossDeathEffects();
+                if (eff2.Count != 1 || eff2[0].StatLabel != "MGR" || nfFinal.MagicDefense != 230 || nfFinal.AffinityOf(Wild3Element.Light) != Wild3Affinity.Normal)
+                    throw new InvalidOperationException($"F#128 Krukmer unseal failed: MGR={nfFinal.MagicDefense}");
+                b128.PartyAttack(0, 3); // destroy Matricaria
+                var eff3 = b128.DrainBossDeathEffects();
+                if (eff3.Count != 1 || eff3[0].StatLabel != "DEF" || nfFinal.Defense != 280 || nfFinal.AffinityOf(Wild3Element.Ice) != Wild3Affinity.Normal)
+                    throw new InvalidOperationException($"F#128 Matricaria unseal failed: DEF={nfFinal.Defense}");
+                b128.PartyAttack(0, 4); // destroy Oricoflagamus
+                var eff4 = b128.DrainBossDeathEffects();
+                if (eff4.Count != 1 || eff4[0].StatLabel != "MAG" || nfFinal.Magic != 420 || nfFinal.AffinityOf(Wild3Element.Dark) != Wild3Affinity.Normal)
+                    throw new InvalidOperationException($"F#128 Oricoflagamus unseal failed: MAG={nfFinal.Magic}");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

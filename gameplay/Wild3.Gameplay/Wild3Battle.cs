@@ -95,6 +95,20 @@ public readonly record struct Wild3EndOfRoundMonsterEvent(
     int Damage,
     int HealedHp);
 
+/// <summary>Retail round-start scripted boss action (<c>SCUS_972.03 0x00248ED0</c>: <c>F#85 Humbaba</c>, <c>F#91/92/93 Zeins</c>).</summary>
+public readonly record struct Wild3RoundStartBossEvent(
+    int EnemyIndex,
+    int ActionId,
+    string ActionName);
+
+/// <summary>Retail on-enemy-death boss seal-break event (<c>SCUS_972.03 0x0024AEE0..0x0024B114</c>: <c>F#128 Nega Filgaia</c> elemental orbs).</summary>
+public readonly record struct Wild3BossDeathEffect(
+    int DeadEnemyIndex,
+    int AffectedEnemyIndex,
+    int ElementGroupIndex,
+    string StatLabel,
+    string ElementGroupLabel);
+
 /// <summary>Result of executing a retail Sandcraft (<c>94..105</c>) or Lombardia (<c>110..117</c>) vehicle combat action.</summary>
 public readonly record struct Wild3VehicleActionOutcome(
     bool Succeeded,
@@ -180,6 +194,22 @@ public sealed class Wild3Enemy(
         DefenseHalved = false;
         MagicDefenseBoosted = true;
         MagicDefenseHalved = false;
+    }
+
+    /// <summary>Applies retail <c>SCUS_972.03 0x0024A428</c> (<c>F#59/F#60</c> Titan) per-round <c>1.1f</c> ATT and MAG ramp.</summary>
+    internal void ScaleTitanAttackAndMagic()
+    {
+        Attack = Math.Min(999, Math.Max(1, (int)(Attack * 1.1f)));
+        Magic = Math.Min(999, Math.Max(0, (int)(Magic * 1.1f)));
+    }
+
+    /// <summary>Updates base combat stats directly for retail boss barrier decay (<c>0x0024A4DC</c>) and <c>F#128</c> orb seals (<c>0x0024AEE0</c>).</summary>
+    internal void SetBaseStats(int? defense = null, int? magic = null, int? magicDefense = null, int? reflex = null)
+    {
+        if (defense.HasValue) Defense = Math.Clamp(defense.Value, 0, 999);
+        if (magic.HasValue) Magic = Math.Clamp(magic.Value, 0, 999);
+        if (magicDefense.HasValue) MagicDefense = Math.Clamp(magicDefense.Value, 0, 999);
+        if (reflex.HasValue) Reflex = Math.Clamp(reflex.Value, 0, 999);
     }
     public int Hp { get; set; } = maxHp;
     public int MaxHp { get; private set; } = maxHp;
@@ -349,9 +379,11 @@ public sealed class Wild3Enemy(
     public bool Reflecting { get; set; }
     public bool Charged { get; set; }
     public bool Countering { get; set; }
+    /// <summary>True while airborne during <c>F#88 Lombardia</c> (<c>SCUS_972.03 0x0024A608..0x0024A6A8</c>, bit <c>0x2000</c>).</summary>
+    public bool Airborne { get; set; }
     public int EffectiveDefense => DefenseHalved ? Defense / 2 : (DefenseBoosted ? Defense * 3 / 2 : Defense);
     public int EffectiveMagicDefense => MagicDefenseHalved ? MagicDefense / 2 : (MagicDefenseBoosted ? MagicDefense * 3 / 2 : MagicDefense);
-    public int EffectiveEva => EvaHalved ? Eva / 2 : (EvaBoosted ? Eva * 2 : Eva);
+    public int EffectiveEva => Airborne ? 999 : (EvaHalved ? Eva / 2 : (EvaBoosted ? Eva * 2 : Eva));
     public int EffectiveReflex => SpeedHalved ? Reflex / 2 : (SpeedBoosted ? Reflex * 3 / 2 : Reflex);
     public bool HasAnyActiveBuff => Charged || Countering || DefenseBoosted || MagicDefenseBoosted || EvaBoosted || SpeedBoosted || Reflecting;
     public void ClearAllBuffs()
@@ -717,6 +749,8 @@ public sealed class Wild3Battle
     public int LastEnemyDrainedFp { get; private set; }
     /// <summary>Total HP healed by the enemy on the most recent enemy turn.</summary>
     public int LastEnemyHealedHp { get; private set; }
+    /// <summary>Enemy index targeted by the last single-ally enemy heal/buff (e.g. Humpty -> Dumpty or Blue Book -> Spartoi), or -1.</summary>
+    public int LastEnemyAllyTargetIndex { get; private set; } = -1;
     /// <summary>Retail <c>BuffBits</c> applied by the enemy on the most recent enemy turn.</summary>
     public ushort LastEnemyAppliedBuffBits { get; private set; }
     /// <summary>Retail <c>DebuffBits</c> applied to the party on the most recent enemy turn.</summary>
@@ -755,6 +789,49 @@ public sealed class Wild3Battle
     /// <summary>Retail monster IDs of Nega Filgaia split halves (<c>0x179</c>/<c>0x17A</c>), retaliating via <c>BattleCounter[0..7]</c> (<c>0x0024A1B4</c>).</summary>
     public const int NegaFilgaiaHalfAMonsterId = 377;
     public const int NegaFilgaiaHalfBMonsterId = 378;
+    /// <summary>Retail monster IDs referenced by <c>SCUS_972.03 0x002480A0</c> post-AI overrides.</summary>
+    public const int HumptyMonsterId = 127, SpartoiMonsterId = 172, BlueBookMonsterId = 234, NegaFilgaiaCloneMonsterId = 381;
+    /// <summary>Retail monster ID range (<c>411..418</c>) for Drifter Doppelgangers (<c>SCUS_972.03 0x00248C90</c>).</summary>
+    public const int DoppelgangerFirstMonsterId = 411, DoppelgangerLastMonsterId = 418;
+    /// <summary>Retail Nebiros formation (<c>107</c>) and Humpty &amp; Dumpty formation (<c>311</c>).</summary>
+    public const int NebirosFormationId = 107, HumptyDumptyFormationId = 311;
+    /// <summary>Retail monster IDs referenced by <c>SCUS_972.03 0x00249238</c>/<c>0x0024A7A4</c>/<c>0x0024A940</c>.</summary>
+    public const int VirsagoMonsterId = 44, DecarabiaMonsterId = 199, DantalionMonsterId = 200, TiamatMonsterId = 309, LeehaltProphetMonsterId = 323, DisasterLuckMonsterId = 431;
+    /// <summary>Retail boss formation IDs with round-start (<c>0x00248ED0</c>), cover/intercept (<c>0x00249170</c>), end-of-round (<c>0x0024A360</c>), or on-death (<c>0x0024A940</c>) hooks.</summary>
+    public const int MonoEyeTitanFormationId = 59, HectoEyeTitanFormationId = 60, HumbabaFormationId = 85, ChameleonManFormationId = 86,
+        LombardiaFormationId = 88, SadasFormationId = 89, EphremZeinFormationId = 91, LuranaireZeinFormationId = 92, ZavergaZeinFormationId = 93,
+        OseFormationId = 98, NegaFilgaiaHalvesFormationId = 119, NegaFilgaiaServantsFormationId = 126, NegaFilgaiaMessengersFormationId = 127,
+        NegaFilgaiaFinalFormationId = 128;
+    /// <summary>Retail action ID of the last boss cover/intercept (<c>681..684</c> from <c>0x00249170</c>), or -1.</summary>
+    public int LastBossInterceptActionId { get; private set; } = -1;
+    /// <summary>Display name of the last boss cover/intercept action, or empty.</summary>
+    public string LastBossInterceptActionName { get; private set; } = "";
+    /// <summary>Original enemy target index before the last boss cover/intercept, or -1.</summary>
+    public int LastBossInterceptOriginalEnemyIndex { get; private set; } = -1;
+    /// <summary>Redirected enemy target index after the last boss cover/intercept, or -1.</summary>
+    public int LastBossInterceptRedirectedEnemyIndex { get; private set; } = -1;
+    private readonly List<int> _lastTiamatDisasterActionIds = [];
+    /// <summary>Retail <c>Final Disaster</c> action IDs (<c>#572..#578</c>) unleashed by <c>M#309 Tiamat</c> on its most recent slot-7 turn.</summary>
+    public IReadOnlyList<int> LastTiamatDisasterActionIds => _lastTiamatDisasterActionIds;
+    private readonly HashSet<int> _processedDeadEnemies = [];
+    private readonly List<Wild3BossDeathEffect> _pendingBossDeathEffects = [];
+
+    /// <summary>Drains pending retail on-enemy-death boss effects (e.g. <c>F#128 Nega Filgaia</c> elemental orb unseals).</summary>
+    public IReadOnlyList<Wild3BossDeathEffect> DrainBossDeathEffects()
+    {
+        if (_pendingBossDeathEffects.Count == 0) return [];
+        var copy = _pendingBossDeathEffects.ToArray();
+        _pendingBossDeathEffects.Clear();
+        return copy;
+    }
+
+    private void ClearLastBossIntercept()
+    {
+        LastBossInterceptActionId = -1;
+        LastBossInterceptActionName = "";
+        LastBossInterceptOriginalEnemyIndex = -1;
+        LastBossInterceptRedirectedEnemyIndex = -1;
+    }
     /// <summary>True while any living Gremlin (<c>#122</c>) jams party ARM commands (<c>SCUS_972.03 0x00198AE0</c>, <c>BattleCommandNotices[5]</c>).</summary>
     public bool IsArmJammed
     {
@@ -764,6 +841,9 @@ public sealed class Wild3Battle
             return false;
         }
     }
+    /// <summary>True when <paramref name="actor"/> is afflicted with <see cref="Wild3Status.Misery"/> (<c>SCUS_972.03 0x00222750..0x0022277C</c>, <c>BattleCommandNotices[2]</c> <c>"Heartbroken..."</c>), sealing both Force and Arcana/Enemy Power.</summary>
+    public static bool IsHeartbroken(Wild3PartyMember actor) => actor.Status.HasFlag(Wild3Status.Misery);
+
     /// <summary>True while any living Leprechaun (<c>#121</c>) seals Arcana &amp; Enemy Power (<c>SCUS_972.03 0x00198BA0</c>, <c>BattleCommandNotices[3]/[4]</c>).</summary>
     public bool IsArcanaSealedByEnemy
     {
@@ -823,6 +903,7 @@ public sealed class Wild3Battle
     {
         if (zone == Wild3BattleFieldZone.None) return;
         ActiveFieldZone = zone;
+        BattleFlagBit0Set = true;
         LastEnemyActivatedZone = zone;
         foreach (Wild3Enemy ally in Enemies)
         {
@@ -841,6 +922,7 @@ public sealed class Wild3Battle
         LastEnemyDrainedExp = 0;
         LastEnemyDrainedFp = 0;
         LastEnemyHealedHp = 0;
+        LastEnemyAllyTargetIndex = -1;
         LastEnemyAppliedBuffBits = 0;
         LastEnemyAppliedDebuffBits = 0;
         LastEnemyErasedPartyBuffs = false;
@@ -947,6 +1029,29 @@ public sealed class Wild3Battle
             foreach (Wild3Enemy enemy in Enemies)
                 if (enemy.MonsterId >= 0 && world.HasDefeatedMonster(enemy.MonsterId)) enemy.Analyzed = true;
         }
+        // SCUS_972.03 0x0024AEE0..0x0024B060: F#128 Final Boss Nega Filgaia + 4 elemental orbs save base RFX/MGR/DEF/MAG in BattleCounter[0..3]
+        // and begin with boosted sealed stats and 8-element resistance until Vanda, Krukmer, Matricaria, and Oricoflagamus are destroyed.
+        if (FormationId == NegaFilgaiaFinalFormationId && Enemies.Count >= 5)
+        {
+            Wild3Enemy nf = Enemies[0];
+            SetBattleCounter(0, nf.Reflex);
+            SetBattleCounter(1, nf.MagicDefense);
+            SetBattleCounter(2, nf.Defense);
+            SetBattleCounter(3, nf.Magic);
+            nf.SetBaseStats(
+                defense: Math.Min(999, Math.Max(nf.Defense * 2, nf.Defense + 1)),
+                magic: Math.Min(999, Math.Max(nf.Magic * 2, nf.Magic + 1)),
+                magicDefense: Math.Min(999, Math.Max(nf.MagicDefense * 2, nf.MagicDefense + 1)),
+                reflex: Math.Min(999, Math.Max(nf.Reflex * 2, nf.Reflex + 1)));
+            nf.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Resist);
+            nf.SetElementAffinity(Wild3Element.Wind, Wild3Affinity.Resist);
+            nf.SetElementAffinity(Wild3Element.Light, Wild3Affinity.Resist);
+            nf.SetElementAffinity(Wild3Element.Thunder, Wild3Affinity.Resist);
+            nf.SetElementAffinity(Wild3Element.Ice, Wild3Affinity.Resist);
+            nf.SetElementAffinity(Wild3Element.Earth, Wild3Affinity.Resist);
+            nf.SetElementAffinity(Wild3Element.Dark, Wild3Affinity.Resist);
+            nf.SetElementAffinity(Wild3Element.Water, Wild3Affinity.Resist);
+        }
         EvaluateOutcome();
     }
 
@@ -974,6 +1079,12 @@ public sealed class Wild3Battle
                     roundAccelerated.Add(cmd.MemberIndex);
                 }
             }
+        }
+
+        foreach (Wild3RoundStartBossEvent rs in ExecuteRoundStartBossMechanics())
+        {
+            string eName = rs.EnemyIndex >= 0 && rs.EnemyIndex < Enemies.Count ? Enemies[rs.EnemyIndex].Name : "Enemy";
+            roundLog.Add($"{eName} used {rs.ActionName}!");
         }
 
         IReadOnlyList<Wild3TurnActor> order = GetTurnOrder();
@@ -1050,7 +1161,7 @@ public sealed class Wild3Battle
                         }
                         else
                         {
-                            roundLog.Add(IsArmJammed ? $"{actor.Name}: The ARM is jammed!" : (actor.Bullets <= 0 ? $"{actor.Name}: No bullets!" : $"{actor.Name}: Insufficient FP!"));
+                            roundLog.Add(IsHeartbroken(actor) ? $"{actor.Name}: Heartbroken..." : IsArmJammed ? $"{actor.Name}: The ARM is jammed!" : (actor.Bullets <= 0 ? $"{actor.Name}: No bullets!" : $"{actor.Name}: Insufficient FP!"));
                         }
                         break;
                     }
@@ -1059,7 +1170,7 @@ public sealed class Wild3Battle
                         if (enemyTarget < 0) break;
                         int dmg = PartyLockOn(turnActor.Index, enemyTarget, cmd.Param > 0 ? cmd.Param : 25);
                         if (dmg > 0) roundLog.Add($"{actor.Name} used {skillLabel("Lock On")} on {Enemies[enemyTarget].Name} for {dmg}!");
-                        else roundLog.Add(IsArmJammed ? $"{actor.Name}: The ARM is jammed!" : (actor.Bullets <= 0 ? $"{actor.Name}: ARM not loaded!" : $"{actor.Name}: Insufficient FP!"));
+                        else roundLog.Add(IsHeartbroken(actor) ? $"{actor.Name}: Heartbroken..." : IsArmJammed ? $"{actor.Name}: The ARM is jammed!" : (actor.Bullets <= 0 ? $"{actor.Name}: ARM not loaded!" : $"{actor.Name}: Insufficient FP!"));
                         break;
                     }
                     case Wild3BattleCommandKind.Extension:
@@ -1084,7 +1195,7 @@ public sealed class Wild3Battle
                         if (PartyAccelerator(turnActor.Index, cmd.Param > 0 ? cmd.Param : 25))
                             roundLog.Add($"{actor.Name} activated {skillLabel("Accelerator")}!");
                         else
-                            roundLog.Add($"{actor.Name}: Insufficient FP!");
+                            roundLog.Add(IsHeartbroken(actor) ? $"{actor.Name}: Heartbroken..." : $"{actor.Name}: Insufficient FP!");
                         break;
                     }
                     case Wild3BattleCommandKind.FullGuard:
@@ -1092,7 +1203,7 @@ public sealed class Wild3Battle
                         if (PartyFullGuard(turnActor.Index))
                             roundLog.Add($"{actor.Name} raised Full Guard!");
                         else
-                            roundLog.Add($"{actor.Name}: Insufficient FP!");
+                            roundLog.Add(IsHeartbroken(actor) ? $"{actor.Name}: Heartbroken..." : $"{actor.Name}: Insufficient FP!");
                         break;
                     }
                     case Wild3BattleCommandKind.FinestArts:
@@ -2377,7 +2488,10 @@ public sealed class Wild3Battle
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
         ClearLastEnemyCounter();
-        if (IsArmJammed || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
+        ClearLastBossIntercept();
+        if (IsArmJammed) return 0;
+        TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
         target.LastAttackerMemberIndex = memberIndex;
         _invisible.Remove(memberIndex);
         if (actor.Bullets <= 0)
@@ -2508,8 +2622,10 @@ public sealed class Wild3Battle
     /// <summary>Wild Arms 3 Force Ability — Gatling: spends <paramref name="fpCost"/> FP to fire every remaining bullet in one burst.</summary>
     public int PartyGatling(int memberIndex, int enemyIndex, int fpCost = 25)
     {
+        ClearLastBossIntercept();
         if (IsArmJammed) return 0;
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
+        TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
         _invisible.Remove(memberIndex);
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
@@ -2562,8 +2678,10 @@ public sealed class Wild3Battle
     /// </summary>
     public int PartyRetailGatling(int memberIndex, int enemyIndex, int? requestedShots = null)
     {
+        ClearLastBossIntercept();
         if (IsArmJammed) return 0;
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || actor.Bullets <= 0) return 0;
+        TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
         int drifter = ResolveDrifterIndex(actor, memberIndex);
         int fpPerBullet = RetailGatlingFpPerBullet(drifter, actor.WeightLevel);
         int maxShots = RetailGatlingShotCount(actor.Fp, actor.Bullets, drifter, actor.WeightLevel);
@@ -2631,9 +2749,10 @@ public sealed class Wild3Battle
     /// </summary>
     public int PartyRetailGatlingTargets(int memberIndex, IReadOnlyList<int> targetEnemyIndices)
     {
+        ClearLastBossIntercept();
         if (IsArmJammed) return 0;
         if (targetEnemyIndices is null || targetEnemyIndices.Count == 0) return 0;
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
         int firstLiving = FirstLivingEnemyIndex();
         if (firstLiving < 0) return 0;
         int drifter = ResolveDrifterIndex(actor, memberIndex);
@@ -2666,6 +2785,7 @@ public sealed class Wild3Battle
         {
             int tIdx = ResolveLivingEnemyTarget(targetEnemyIndices[s]);
             if (tIdx < 0) break;
+            TryResolveBossCoverIntercept(ref tIdx, isPhysical: true);
             lastTargetIdx = tIdx;
             Wild3Enemy target = Enemies[tIdx];
             int effDef = defNull ? 0 : (target.EffectiveDefense);
@@ -2756,7 +2876,7 @@ public sealed class Wild3Battle
     /// <summary>Wild Arms 3 Force Ability — Mystic: spends 25 FP and 1 healing berry, Revive Fruit, Ambrosia, Carrot, Lucky/Gella Card, status remedy, or Elemental Gem across all targets.</summary>
     public int PartyMystic(int memberIndex, int itemId = 0, int fpCost = 25)
     {
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsHeartbroken(actor)) return 0;
         int qty = World.GetItemCount(itemId);
         if (qty <= 0) return 0;
         if (itemId == Wild3ItemIds.ReviveFruit)
@@ -2932,7 +3052,7 @@ public sealed class Wild3Battle
         // a summon spends all FP (the longplay's Force menu reads "FP Cost ALL" at 43 FP, and
         // Gallows's summon at 5:50:16 takes him from 77 to 0); the records allow 1 to 100
         LastSummonHealedParty = false;
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1)) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1) || IsHeartbroken(actor)) return 0;
         int medId = actor.GetMediumSlot(mediumSlot);
         if (medId < 0) return 0;
         int spent = Math.Clamp(actor.Fp, 1, 100);
@@ -3713,7 +3833,7 @@ public sealed class Wild3Battle
     /// single vs all-party scope (<c>+0x1E</c>), status infliction (<c>+0x14/+0x16</c>), drain (<c>Flags0 &amp; 0x80</c>),
     /// enemy self-buffs/healing, and party debuffs.
     /// </summary>
-    private int ExecuteRetailEnemyAction(int enemyIndex, int memberIndex, Wild3ActionRecord rec)
+    private int ExecuteRetailEnemyAction(int enemyIndex, int memberIndex, Wild3ActionRecord rec, int allyEnemyTargetOverride = -1)
     {
         Wild3Enemy actor = Enemies[enemyIndex];
         Wild3Element elem = PrimaryElementOf(rec.ElementBits);
@@ -3742,8 +3862,8 @@ public sealed class Wild3Battle
             return 0;
         }
 
-        // Self / enemy-party buffs, heals, weakness shifts, combine, and escapes (TargetScope 0, 2, 4, 6, 7).
-        if (rec.TargetsSelfOrAllies)
+        // Self / enemy-party buffs, heals, weakness shifts, combine, and escapes (TargetScope 0, 2, 4, 6, 7) plus #402 Wide Barrier.
+        if (rec.TargetsSelfOrAllies || LastEnemyActionId == 402)
         {
             LastAttackEvaded = false;
             LastAttackBlocked = false;
@@ -3770,14 +3890,18 @@ public sealed class Wild3Battle
             }
 
             var allyTargets = new List<Wild3Enemy>(Enemies.Count);
-            if (rec.SpecialFormula == 14)
+            if (allyEnemyTargetOverride >= 0 && allyEnemyTargetOverride < Enemies.Count && Enemies[allyEnemyTargetOverride].Alive)
+            {
+                allyTargets.Add(Enemies[allyEnemyTargetOverride]);
+            }
+            else if (rec.SpecialFormula == 14)
             {
                 // SF = 14 (SCUS_972.03 0x00211120, #549..#552 Formation): full-HP heal + revive KO'd allies.
                 for (int ai = 0; ai < Enemies.Count; ai++)
                     if (!Enemies[ai].AbsorbedByCombine && !_fledEnemies.Contains(ai)) allyTargets.Add(Enemies[ai]);
                 if (allyTargets.Count == 0) allyTargets.Add(actor);
             }
-            else if (rec.TargetsAll)
+            else if (rec.TargetsAll || LastEnemyActionId == 402)
             {
                 foreach (Wild3Enemy ally in Enemies)
                     if (ally.Alive) allyTargets.Add(ally);
@@ -3797,6 +3921,12 @@ public sealed class Wild3Battle
             else
             {
                 allyTargets.Add(actor);
+            }
+
+            if (allyTargets.Count == 1)
+            {
+                for (int ei = 0; ei < Enemies.Count; ei++)
+                    if (ReferenceEquals(Enemies[ei], allyTargets[0])) { LastEnemyAllyTargetIndex = ei; break; }
             }
 
             // Healing (Flags0 & 0x02, ActionSubKind == 5, or SCUS_972.03 0x004DB580 SpecialFormula 10/14/17/28/29).
@@ -3883,6 +4013,19 @@ public sealed class Wild3Battle
                     ally.DefenseHalved = false;
                 }
                 LastEnemyAppliedBuffBits |= 0x0002;
+            }
+
+            // #402 Wide Barrier (Asgard + Melody, F#66): raises DEF & MGR barrier across all living allies.
+            if (LastEnemyActionId == 402)
+            {
+                foreach (Wild3Enemy ally in allyTargets)
+                {
+                    ally.DefenseBoosted = true;
+                    ally.DefenseHalved = false;
+                    ally.MagicDefenseBoosted = true;
+                    ally.MagicDefenseHalved = false;
+                }
+                LastEnemyAppliedBuffBits |= 0x000A;
             }
 
             // #418 Fortress of the Gods: full-shield barrier above 25% HP, malfunction restriction & power-0% below 25% HP.
@@ -4449,6 +4592,20 @@ public sealed class Wild3Battle
             HasLastAttacker: actor.LastAttackerMemberIndex >= 0,
             BattleFlagBit0Set: BattleFlagBit0Set,
             ReadBattleCounter: GetBattleCounter,
+            SelfHasBuffId: id => EnemyHasSpecificBuffId(actor, id),
+            SelfHasDebuffId: id => EnemyHasSpecificDebuffId(actor, id),
+            PartyHasBuffId: id =>
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && PartyMemberHasSpecificBuffId(i, id)) return true;
+                return false;
+            },
+            PartyHasDebuffId: id =>
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && PartyMemberHasSpecificDebuffId(i, id)) return true;
+                return false;
+            },
             SelfHasStatusId: id =>
             {
                 Wild3Status flag = RetailStatusIdToFlag(id);
@@ -4471,6 +4628,59 @@ public sealed class Wild3Battle
             });
     }
 
+    // SCUS_972.03 0x0021A0E0..0x0021A478: per-combatant buff array (-24288(at), 0..14).
+    private static bool EnemyHasSpecificBuffId(Wild3Enemy e, int buffId) => buffId switch
+    {
+        0 => e.Charged,
+        1 => e.DefenseBoosted,
+        2 => e.Charged,
+        3 => e.MagicDefenseBoosted,
+        4 => e.EvaBoosted,
+        5 => e.SpeedBoosted,
+        6 => e.Reflecting,
+        _ => false,
+    };
+
+    // SCUS_972.03 0x0021A4A0..0x0021A730: per-combatant debuff array (-24272(at), 0..8).
+    private static bool EnemyHasSpecificDebuffId(Wild3Enemy e, int debuffId) => debuffId switch
+    {
+        0 => e.AttackHalved,
+        1 => e.DefenseHalved,
+        2 => e.MagicHalved,
+        3 => e.MagicDefenseHalved,
+        4 => e.EvaHalved,
+        5 => e.SpeedHalved,
+        6 => e.AimHalved,
+        8 => e.Cursed,
+        _ => false,
+    };
+
+    private bool PartyMemberHasSpecificBuffId(int idx, int buffId) => buffId switch
+    {
+        0 => _hyper.Contains(idx) || _valiantBuff.Contains(idx),
+        1 => PartyProtected,
+        2 => _inspired.Contains(idx),
+        3 => PartyShielded,
+        4 => _turbulence.Contains(idx),
+        5 => _hasted.Contains(idx),
+        6 => _reflecting.Contains(idx),
+        7 => _statusLockBuff.Contains(idx),
+        8 => _barrierHp.TryGetValue(idx, out int bp) && bp > 0,
+        9 => _permanence.Contains(idx),
+        10 => _luckDelta.TryGetValue(idx, out int ld) && ld > 0,
+        _ => false,
+    };
+
+    private bool PartyMemberHasSpecificDebuffId(int idx, int debuffId) => debuffId switch
+    {
+        1 => _partyFragile.Contains(idx),
+        3 => _partyFeebleMind.Contains(idx),
+        4 => _partyEvaHalved.Contains(idx),
+        5 => _partySlowed.Contains(idx),
+        7 => _luckDelta.TryGetValue(idx, out int ld) && ld < 0,
+        _ => false,
+    };
+
     private static string ResolveEnemySlotName(Wild3Enemy enemy, int slotIndex, int actionId)
     {
         if (slotIndex >= 0 && slotIndex < enemy.Actions.Count) return enemy.Actions[slotIndex];
@@ -4484,12 +4694,157 @@ public sealed class Wild3Battle
     /// Evaluates retail monster counter-attack rules (<c>SCUS_972.03 0x0021C190..0x0021C8F0</c>) after a party action
     /// hits or misses <paramref name="enemyIndex"/>, executing the triggered counter skill without advancing <see cref="Turn"/>.
     /// </summary>
+    private string ResolveRetailSkillName(int actionId, string fallback) =>
+        _catalog is not null && actionId >= 0 && actionId < _catalog.SkillNames.Count && _catalog.SkillNames[actionId].Length > 0
+            ? _catalog.SkillNames[actionId]
+            : fallback;
+
+    /// <summary>
+    /// Retail pre-action boss cover &amp; target-redirect engine (<c>SCUS_972.03 0x00249170..0x00249FC4</c>):
+    /// <c>F#47 Janus</c> (<c>#681 Oops, sorry!</c>), <c>F#66 Asgard</c> (<c>#682 Auto Defender</c>),
+    /// <c>F#89 Sadas</c> (<c>#683 You ain't layin' a finger on him!</c>), and <c>F#126/127 Nega Filgaia</c> (<c>#684 Sacrifice</c>).
+    /// </summary>
+    private bool TryResolveBossCoverIntercept(ref int enemyIndex, bool isPhysical)
+    {
+        if (enemyIndex < 0 || enemyIndex >= Enemies.Count || !Enemies[enemyIndex].Alive) return false;
+        int orig = enemyIndex;
+        int redirected = -1;
+        int actionId = -1;
+        string fallbackName = "";
+
+        switch (FormationId)
+        {
+            // F#47 Janus + Romero + Dario (0x002492CC): single-target attacks on Janus (1) redirect onto conscious Romero (0) or Dario (2).
+            case 47 when orig == 1 && Enemies.Count >= 3:
+            {
+                bool rAlive = IsEnemyConscious(Enemies[0]);
+                bool dAlive = IsEnemyConscious(Enemies[2]);
+                if (rAlive && dAlive) redirected = _random.Next(2) == 0 ? 0 : 2;
+                else if (rAlive) redirected = 0;
+                else if (dAlive) redirected = 2;
+                if (redirected >= 0) { actionId = 681; fallbackName = "Oops, sorry!"; }
+                break;
+            }
+            // F#66 Asgard + Melody (0x00249678): single-target attacks on Melody (1) redirect onto conscious Asgard (0).
+            case 66 when orig == 1 && Enemies.Count >= 2 && IsEnemyConscious(Enemies[0]):
+                redirected = 0;
+                actionId = 682;
+                fallbackName = "Auto Defender";
+                break;
+
+            // F#89 Sadas Jr. + Sadas (0x00249868): single-target attacks on Sadas Jr. (0) redirect onto conscious Sadas (1).
+            case SadasFormationId when orig == 0 && Enemies.Count >= 2 && IsEnemyConscious(Enemies[1]):
+                redirected = 1;
+                actionId = 683;
+                fallbackName = "You ain't layin' a finger on him!";
+                break;
+
+            // F#126 Nega Filgaia + 2 Spirit Servants (0x00249A68): Turn % 3 != 0 redirects physical -> Servant 0, magic -> Servant 2.
+            case NegaFilgaiaServantsFormationId when orig == 1 && Enemies.Count >= 3 && ((Turn + 1) % 3) != 0:
+            {
+                int guardIdx = isPhysical ? 0 : 2;
+                if (IsEnemyConscious(Enemies[guardIdx]))
+                {
+                    redirected = guardIdx;
+                    actionId = 684;
+                    fallbackName = "Sacrifice";
+                }
+                break;
+            }
+            // F#127 Nega Filgaia + 2 Messengers (0x00249D08): physical attacks redirect to conscious Messenger 0, else Messenger 2.
+            case NegaFilgaiaMessengersFormationId when orig == 1 && isPhysical && Enemies.Count >= 3:
+            {
+                if (IsEnemyConscious(Enemies[0])) redirected = 0;
+                else if (IsEnemyConscious(Enemies[2])) redirected = 2;
+                if (redirected >= 0) { actionId = 684; fallbackName = "Sacrifice"; }
+                break;
+            }
+        }
+
+        if (redirected < 0) return false;
+        enemyIndex = redirected;
+        LastBossInterceptActionId = actionId;
+        LastBossInterceptActionName = ResolveRetailSkillName(actionId, fallbackName);
+        LastBossInterceptOriginalEnemyIndex = orig;
+        LastBossInterceptRedirectedEnemyIndex = redirected;
+        _log.Add($"{Enemies[redirected].Name}: {LastBossInterceptActionName}!");
+        return true;
+    }
+
+    /// <summary>
+    /// Executes retail round-start scripted boss actions (<c>SCUS_972.03 0x00248ED0..0x00249164</c>):
+    /// <c>F#85 Humbaba</c> (<c>Turn % 3 == 0</c> -&gt; <c>#438 The stench of death!</c>) and
+    /// <c>F#91/92/93 Zeins</c> (<c>#446 Prepare Intercepts</c>).
+    /// </summary>
+    public IReadOnlyList<Wild3RoundStartBossEvent> ExecuteRoundStartBossMechanics()
+    {
+        if (Outcome != Wild3BattleOutcome.Ongoing) return [];
+        var events = new List<Wild3RoundStartBossEvent>();
+        switch (FormationId)
+        {
+            case HumbabaFormationId when ((Turn + 1) % 3) == 0 && Enemies.Count >= 1 && IsEnemyConscious(Enemies[0]):
+            {
+                string nm = ResolveRetailSkillName(438, "The stench of death!");
+                events.Add(new Wild3RoundStartBossEvent(0, 438, nm));
+                _log.Add($"{Enemies[0].Name}: {nm}");
+                break;
+            }
+            case EphremZeinFormationId when Enemies.Count >= 1 && IsEnemyConscious(Enemies[0]):
+            {
+                string nm = ResolveRetailSkillName(446, "Prepare Intercepts");
+                Enemies[0].Countering = true;
+                events.Add(new Wild3RoundStartBossEvent(0, 446, nm));
+                _log.Add($"{Enemies[0].Name}: {nm}");
+                break;
+            }
+            case LuranaireZeinFormationId when GetBattleCounter(0) < 2:
+            {
+                string nm = ResolveRetailSkillName(446, "Prepare Intercepts");
+                for (int ei = 0; ei < Enemies.Count && ei < 3; ei++)
+                {
+                    if (!IsEnemyConscious(Enemies[ei])) continue;
+                    Enemies[ei].Countering = true;
+                    events.Add(new Wild3RoundStartBossEvent(ei, 446, nm));
+                }
+                if (events.Count > 0) _log.Add($"{Enemies[events[0].EnemyIndex].Name}: {nm}");
+                break;
+            }
+            case ZavergaZeinFormationId when (Turn + 1) != 4:
+            {
+                string nm = ResolveRetailSkillName(446, "Prepare Intercepts");
+                for (int ei = 0; ei < Enemies.Count && ei < 4; ei++)
+                {
+                    if (!IsEnemyConscious(Enemies[ei])) continue;
+                    Enemies[ei].Countering = true;
+                    events.Add(new Wild3RoundStartBossEvent(ei, 446, nm));
+                }
+                if (events.Count > 0) _log.Add($"{Enemies[events[0].EnemyIndex].Name}: {nm}");
+                break;
+            }
+        }
+        return events;
+    }
+
     private void AdvanceRetailBattleCountersAfterEnemyTurn(Wild3Enemy actor)
     {
         if (actor.MonsterId == TatzelwurmMonsterId || FormationId == TatzelwurmFormationId)
             SetBattleCounter(1, LastEnemyActionId == 202 ? 0 : GetBattleCounter(1) + 1);
         else if (actor.MonsterId is ChameleonManMonsterId or SlicksterMonsterId)
             SetBattleCounter(0, GetBattleCounter(0) == 0 ? 1 : 0);
+        else if (FormationId == NebirosFormationId)
+            SetBattleCounter(0, (GetBattleCounter(0) + 1) & 3);
+        else if (FormationId is 61 or 66 && LastEnemyActionId == 400 && GetBattleCounter(0) == 0)
+        {
+            // F#61/66 Asgard High-power barrier erected.: save base DEF/MGR in BattleCounter[2..3] and start 3-turn decay counter.
+            SetBattleCounter(0, 1);
+            SetBattleCounter(1, 0);
+            SetBattleCounter(2, actor.Defense);
+            SetBattleCounter(3, actor.MagicDefense);
+        }
+        else if (FormationId == 71 && LastFortressRestricted)
+            SetBattleCounter(0, 1);
+        else if (FormationId == 78 && LastEnemyActionId == 361)
+            SetBattleCounter(0, 1);
     }
 
     /// <summary>
@@ -4514,13 +4869,14 @@ public sealed class Wild3Battle
                 || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) != Wild3Status.None)
                 continue;
 
-            // 1. End-of-round regeneration from BTLMON.BIN DeathOrScripted non-counter heal rules (Troll/Hyperion #556, Afro #352).
-            if (enemy.Hp < enemy.MaxHp && !enemy.Status.HasFlag(Wild3Status.Disease) && enemy.AiRules.Count > 0)
+            // 1. End-of-round regeneration from BTLMON.BIN DeathOrScripted non-counter heal rules (Troll/Hyperion #556, Afro/Todd #352).
+            // Exclude Humpty (#127), whose DeathOrScripted #436 Critical Heal is invoked by F#311 (0x00248A8C) to heal Dumpty.
+            if (enemy.MonsterId != HumptyMonsterId && enemy.Hp < enemy.MaxHp && !enemy.Status.HasFlag(Wild3Status.Disease) && enemy.AiRules.Count > 0)
             {
                 foreach (Wild3MonsterAiRule rule in enemy.AiRules)
                 {
                     if (rule.Condition != Wild3MonsterAiCondition.DeathOrScripted
-                        || rule.CounterKind != Wild3MonsterCounterKind.None
+                        || rule.CounterChance != 0
                         || rule.ActionId <= 0)
                         continue;
                     if (GetActionRecord(rule.ActionId) is not { } rec
@@ -4566,6 +4922,105 @@ public sealed class Wild3Battle
                 finally
                 {
                     enemy.HitsTakenCount = savedHits;
+                }
+            }
+        }
+        // 3. Retail end-of-round boss & monster state transitions (SCUS_972.03 0x0024A360..0x0024A930).
+        if (Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            switch (FormationId)
+            {
+                // F#59 Mono-eye Titan / F#60 Hecto-eye Titan (0x0024A40C): ATT & MAG ramp x1.10 every round.
+                case MonoEyeTitanFormationId or HectoEyeTitanFormationId when Enemies.Count >= 1 && Enemies[0].Alive:
+                    Enemies[0].ScaleTitanAttackAndMagic();
+                    break;
+
+                // F#61 / F#66 Asgard (0x0024A494): 3-round High-Power Barrier decay restores saved DEF/MGR and reverts Form 0.
+                case 61 or 66 when Enemies.Count >= 1 && Enemies[0].Alive && GetBattleCounter(0) != 0:
+                {
+                    int c1 = GetBattleCounter(1) + 1;
+                    SetBattleCounter(1, c1);
+                    if (c1 >= 3)
+                    {
+                        SetBattleCounter(0, 0);
+                        SetBattleCounter(1, 0);
+                        int savedDef = GetBattleCounter(2);
+                        int savedMgr = GetBattleCounter(3);
+                        if (Enemies[0].Forms.Count >= 2 && Enemies[0].CurrentFormIndex != 0)
+                            Enemies[0].TransformToForm(0, _catalog, refillHp: false);
+                        if (savedDef > 0 || savedMgr > 0)
+                            Enemies[0].SetBaseStats(defense: savedDef > 0 ? savedDef : null, magicDefense: savedMgr > 0 ? savedMgr : null);
+                        Enemies[0].DefenseBoosted = false;
+                        Enemies[0].MagicDefenseBoosted = false;
+                    }
+                    break;
+                }
+
+                // F#81 Buer (0x0024A528): clears BattleCounter[0] and reverts to Form 0.
+                case BuerFormationId when Enemies.Count >= 1 && Enemies[0].Alive && GetBattleCounter(0) == 1:
+                    SetBattleCounter(0, 0);
+                    if (Enemies[0].Forms.Count >= 2 && Enemies[0].CurrentFormIndex != 0)
+                        Enemies[0].TransformToForm(0, _catalog, refillHp: false);
+                    break;
+
+                // F#86 Chameleon Man (0x0024A580): after 2 rounds of stealth, uncloaks and reverts to Form 0.
+                case ChameleonManFormationId when Enemies.Count >= 1 && Enemies[0].Alive && GetBattleCounter(0) == 1:
+                {
+                    int c1 = GetBattleCounter(1) + 1;
+                    SetBattleCounter(1, c1);
+                    if (c1 >= 2)
+                    {
+                        SetBattleCounter(0, 0);
+                        SetBattleCounter(1, 0);
+                        if (Enemies[0].Forms.Count >= 2 && Enemies[0].CurrentFormIndex != 0)
+                            Enemies[0].TransformToForm(0, _catalog, refillHp: false);
+                    }
+                    break;
+                }
+
+                // F#88 Lombardia (0x0024A608): airborne on Turn % 9 == 7, lands on Turn % 9 == 1 (Turn != 1).
+                case LombardiaFormationId when Enemies.Count >= 1 && Enemies[0].Alive:
+                    int rt88 = Turn + 1;
+                    if ((rt88 % 9) == 7) Enemies[0].Airborne = true;
+                    else if ((rt88 % 9) == 1 && rt88 != 1) Enemies[0].Airborne = false;
+                    break;
+
+                // F#98 Ose (0x0024A6B0): counts down BattleCounter[1] and reverts to Form 0 when 0.
+                case OseFormationId when Enemies.Count >= 1 && Enemies[0].Alive && GetBattleCounter(0) == 1:
+                {
+                    int rem = GetBattleCounter(1) - 1;
+                    SetBattleCounter(1, Math.Max(0, rem));
+                    if (rem <= 0)
+                    {
+                        SetBattleCounter(0, 0);
+                        if (Enemies[0].Forms.Count >= 2 && Enemies[0].CurrentFormIndex != 0)
+                            Enemies[0].TransformToForm(0, _catalog, refillHp: false);
+                    }
+                    break;
+                }
+
+                // F#119 Nega Filgaia split halves (0x0024A730): reset BattleCounter[0..7] at round end.
+                case NegaFilgaiaHalvesFormationId:
+                    for (int ci = 0; ci < 8; ci++) SetBattleCounter(ci, 0);
+                    break;
+            }
+
+            // Universal monster end-of-round rules (0x0024A7A4..0x0024A904): Virsago (#44) clears EVA stance; Decarabia (#199) & Dantalion (#200) flip Form 0 <-> 1.
+            for (int ei = 0; ei < Enemies.Count; ei++)
+            {
+                Wild3Enemy e = Enemies[ei];
+                if (!IsEnemyConscious(e)) continue;
+                if (e.MonsterId == VirsagoMonsterId)
+                    e.EvaBoosted = false;
+                else if (e.MonsterId is DecarabiaMonsterId or DantalionMonsterId && e.Forms.Count >= 2)
+                {
+                    int nextForm = e.CurrentFormIndex ^ 1;
+                    if (e.TransformToForm(nextForm, _catalog, refillHp: false))
+                    {
+                        LastTransformedEnemyIndex = ei;
+                        LastTransformedFormIndex = nextForm;
+                        _log.Add($"{e.Name} shifts to Form {nextForm + 1}!");
+                    }
                 }
             }
         }
@@ -4654,6 +5109,195 @@ public sealed class Wild3Battle
             : EnemyAttack(enemyIndex, memberIndex);
     }
 
+    private static bool IsEnemyConscious(Wild3Enemy e) =>
+        e.Alive && !e.Asleep && (e.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze)) == Wild3Status.None;
+
+    private bool IsPartyMemberConscious(int idx) =>
+        idx >= 0 && idx < World.Party.Count && World.Party[idx].Hp > 0
+        && (World.Party[idx].Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze | Wild3Status.Fallen)) == Wild3Status.None;
+
+    private static int FindRuleIndexByRetailSlot(Wild3Enemy actor, int retailSlot)
+    {
+        for (int i = 0; i < actor.AiRules.Count; i++)
+            if (actor.AiRules[i].SlotIndex == retailSlot && actor.AiRules[i].ActionId > 0)
+                return i;
+        return retailSlot >= 0 && retailSlot < actor.AiRules.Count && actor.AiRules[retailSlot].ActionId > 0
+            ? retailSlot : -1;
+    }
+
+    private int CountLivingEnemies()
+    {
+        int n = 0;
+        for (int i = 0; i < Enemies.Count; i++)
+            if (Enemies[i].Alive) n++;
+        return n;
+    }
+
+    /// <summary>
+    /// Retail post-AI-selection boss and monster override engine (<c>SCUS_972.03 0x002480A0..0x00248DEC</c>), invoked
+    /// immediately after <see cref="Wild3MonsterArchive.SelectNormalTurnSlot"/>.
+    /// </summary>
+    private int ApplyPostAiSelectBossOverride(int enemyIndex, int selectedRuleIdx, out int allyEnemyTargetOverride)
+    {
+        allyEnemyTargetOverride = -1;
+        if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return selectedRuleIdx;
+        Wild3Enemy actor = Enemies[enemyIndex];
+        if (actor.AiRules.Count == 0) return selectedRuleIdx;
+        int currentSlot = selectedRuleIdx >= 0 && selectedRuleIdx < actor.AiRules.Count
+            ? actor.AiRules[selectedRuleIdx].SlotIndex : -1;
+        int hpPct = (int)((long)actor.Hp * 100 / Math.Max(1, actor.MaxHp));
+
+        int OverrideSlot(int retailSlot)
+        {
+            int mapped = FindRuleIndexByRetailSlot(actor, retailSlot);
+            return mapped >= 0 ? mapped : selectedRuleIdx;
+        }
+
+        // 1. Formation-specific retail boss AI overrides (SCUS_972.03 0x002480E4..0x00248B14).
+        switch (FormationId)
+        {
+            // F#46 / F#47 Janus, Romero, Dario (0x00248274 / 0x00248314): Trinity (slot 2) requires both Romero & Dario conscious.
+            case 46 when enemyIndex == 1 && currentSlot == 2:
+                if (Enemies.Count < 3 || !IsEnemyConscious(Enemies[0]) || !IsEnemyConscious(Enemies[2]))
+                    return OverrideSlot(3);
+                break;
+            case 47 when enemyIndex == 1 && currentSlot == 2:
+                if (Enemies.Count < 3 || !IsEnemyConscious(Enemies[0]) || !IsEnemyConscious(Enemies[2]))
+                    return OverrideSlot(1);
+                break;
+
+            // F#48/62/69/87 Schrodinger's Family (0x002483B4): Alfred/Timid Boy combo slot 1 requires Shady/Cat (slot 3) conscious.
+            case 48 or 62 or 69 or 87 when enemyIndex == 1 && currentSlot == 1:
+                if (Enemies.Count < 4 || !IsEnemyConscious(Enemies[3]))
+                    return OverrideSlot(0);
+                break;
+
+            // F#50 Demon Janus (0x00248418): Rising Nova (slot 2) chance rises as HP drops (rand % 100 > hpPct).
+            case 50:
+                if (_random.Next(100) > hpPct)
+                    return OverrideSlot(2);
+                break;
+
+            // F#51 Robed Woman (0x00248478): locks onto Eliminate Scanner (slot 0) while Virginia (Party[0]) is conscious.
+            case 51:
+                if (IsPartyMemberConscious(0))
+                    return OverrideSlot(0);
+                break;
+
+            // F#54 King of Angolmois (0x002484BC): below 75% HP, redirects slot 2 (#368 The Seventh Moon) to slot 0 or 1.
+            case 54 when currentSlot == 2 && hpPct < 75:
+                return OverrideSlot(_random.Next(2));
+
+            // F#61 Asgard (0x00248530): BattleCounter[1] != 0 -> Optimize Data (slot 2).
+            case 61 when GetBattleCounter(1) != 0:
+                return OverrideSlot(2);
+
+            // F#66 Asgard + Melody (0x00248544): BattleCounter[0] != 0 on Asgard (index 0) -> Wide Barrier (slot 4).
+            case 66 when enemyIndex == 0 && GetBattleCounter(0) != 0:
+                return OverrideSlot(4);
+
+            // F#67 Ring Keeper (0x00248568): when a field zone is already active, redirect away from Anti-Arcana Zone to slot 0 or 1.
+            case 67 when BattleFlagBit0Set:
+                return OverrideSlot(_random.Next(2));
+
+            // F#71 Asgard + Janus (0x002485A0): BattleCounter[0] != 0 -> Iron Fist (slot 0).
+            case 71 when GetBattleCounter(0) != 0:
+                return OverrideSlot(0);
+
+            // F#78 Malik (0x002485B4): while Party[1] is conscious and BattleCounter[0] == 0 -> Tri-Injury (slot 1).
+            case 78 when IsPartyMemberConscious(1) && GetBattleCounter(0) == 0:
+                return OverrideSlot(1);
+
+            // F#92 Luranaire Zein (0x00248604): BattleCounter[0] == 2 -> Phantom Hazard (slot 1).
+            case 92 when GetBattleCounter(0) == 2:
+                return OverrideSlot(1);
+
+            // F#93 Zaverga Zein (0x0024861C): Turn == 4 with >= 2 living allies -> Paradigm Pollution (slot 1).
+            case 93 when Turn == 4 && CountLivingEnemies() >= 2:
+                return OverrideSlot(1);
+
+            // F#107 Nebiros (0x00248650): selects elemental spell slot 0..3 from BattleCounter[0].
+            case NebirosFormationId:
+                return OverrideSlot(GetBattleCounter(0) & 3);
+
+            // F#311 Humpty & Dumpty (0x00248A8C): when Dumpty (index 1) is conscious and < 50% HP, Humpty casts Critical Heal (slot 0) on Dumpty.
+            case HumptyDumptyFormationId when enemyIndex == 0 && Enemies.Count >= 2:
+            {
+                Wild3Enemy dumpty = Enemies[1];
+                if (IsEnemyConscious(dumpty) && dumpty.Hp < dumpty.MaxHp / 2)
+                {
+                    allyEnemyTargetOverride = 1;
+                    return OverrideSlot(0);
+                }
+                break;
+            }
+        }
+
+        // 2. Universal monster-ID overrides (SCUS_972.03 0x00248B18..0x00248DC8).
+        // M#234 Blue Book (0x00248B9C): Quicken (slot 0) targets a conscious Spartoi (#172) lacking SpeedBoosted; else Refrigerate/Pressure (slot 1/2).
+        if (actor.MonsterId == BlueBookMonsterId && currentSlot == 0)
+        {
+            for (int ei = 0; ei < Enemies.Count; ei++)
+            {
+                Wild3Enemy ally = Enemies[ei];
+                if (ally.MonsterId == SpartoiMonsterId && IsEnemyConscious(ally) && !ally.SpeedBoosted)
+                {
+                    allyEnemyTargetOverride = ei;
+                    return selectedRuleIdx;
+                }
+            }
+            return OverrideSlot(1 + _random.Next(2));
+        }
+
+        // M#411..M#418 Drifter Doppelgangers (0x00248C90): mirror the corresponding Drifter's Attack (slot 1) or equipped Medium Arcana.
+        if (actor.MonsterId is >= DoppelgangerFirstMonsterId and <= DoppelgangerLastMonsterId)
+        {
+            int drifterIdx = (actor.MonsterId - DoppelgangerFirstMonsterId) / 2;
+            if (drifterIdx >= 0 && drifterIdx < World.Party.Count)
+            {
+                var knownActionIds = new HashSet<int>();
+                Wild3PartyMember mirrored = World.Party[drifterIdx];
+                for (int slot = 0; slot < 3; slot++)
+                {
+                    int medId = mirrored.GetMediumSlot(slot);
+                    if (medId < 0) continue;
+                    foreach (int actId in Wild3Catalog.ResolveRetailMediumArcanaActionIds(medId))
+                        knownActionIds.Add(actId);
+                }
+                var eligible = new List<int>(actor.AiRules.Count);
+                for (int i = 0; i < actor.AiRules.Count; i++)
+                {
+                    Wild3MonsterAiRule r = actor.AiRules[i];
+                    if (r.ActionId <= 0) continue;
+                    if (r.SlotIndex == 1 || knownActionIds.Contains(r.ActionId))
+                        eligible.Add(i);
+                }
+                if (eligible.Count > 0)
+                    return eligible[_random.Next(eligible.Count)];
+            }
+        }
+
+        // M#381 Nega Filgaia 4-body elemental clones (0x00248D1C): map active elemental affinity to matching spell slot.
+        if (actor.MonsterId == NegaFilgaiaCloneMonsterId && currentSlot == 0)
+        {
+            int elemSlot = actor.WeakElement switch
+            {
+                Wild3Element.Fire => 0,
+                Wild3Element.Water => 2,
+                Wild3Element.Wind => 3,
+                Wild3Element.Earth => 4,
+                Wild3Element.Thunder => 5,
+                Wild3Element.Ice => 6,
+                Wild3Element.Light => 7,
+                Wild3Element.Dark => 8,
+                _ => -1,
+            };
+            if (elemSlot >= 0) return OverrideSlot(elemSlot);
+        }
+
+        return selectedRuleIdx;
+    }
+
     public int EnemyTakeTurn(int enemyIndex, int memberIndex)
     {
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -4682,14 +5326,41 @@ public sealed class Wild3Battle
         {
             Wild3MonsterAiContext ctx = BuildMonsterAiContext(enemyIndex);
             int ruleIdx = Wild3MonsterArchive.SelectNormalTurnSlot(actor.AiRules, ctx, _random.Next);
+            ruleIdx = ApplyPostAiSelectBossOverride(enemyIndex, ruleIdx, out int allyEnemyTargetOverride);
             if (ruleIdx >= 0 && ruleIdx < actor.AiRules.Count)
             {
                 Wild3MonsterAiRule rule = actor.AiRules[ruleIdx];
+                _lastTiamatDisasterActionIds.Clear();
+                // SCUS_972.03 0x00249238..0x002492BC: M#309 Tiamat slot 7 checks story flags 891..897 and chains unlocked Final Disaster slots 0..6.
+                if (actor.MonsterId == TiamatMonsterId && rule.SlotIndex == 7)
+                {
+                    int totalTiamatDmg = 0;
+                    int savedTurn = Turn;
+                    for (int k = 6; k >= 0; k--)
+                    {
+                        if (Outcome != Wild3BattleOutcome.Ongoing || 891 + k >= World.ValueCount || World[891 + k] == 0) continue;
+                        int fdRuleIdx = FindRuleIndexByRetailSlot(actor, k);
+                        if (fdRuleIdx < 0 || fdRuleIdx >= actor.AiRules.Count) continue;
+                        Wild3MonsterAiRule fdRule = actor.AiRules[fdRuleIdx];
+                        if (GetActionRecord(fdRule.ActionId) is not { } fdRec) continue;
+                        _lastTiamatDisasterActionIds.Add(fdRule.ActionId);
+                        LastEnemyActionId = fdRule.ActionId;
+                        LastEnemyActionName = ResolveEnemySlotName(actor, fdRule.SlotIndex, fdRule.ActionId);
+                        totalTiamatDmg += ExecuteRetailEnemyAction(enemyIndex, memberIndex, fdRec);
+                        Turn = savedTurn;
+                    }
+                    if (_lastTiamatDisasterActionIds.Count > 0)
+                    {
+                        Turn = savedTurn + 1;
+                        AdvanceRetailBattleCountersAfterEnemyTurn(actor);
+                        return totalTiamatDmg;
+                    }
+                }
                 LastEnemyActionId = rule.ActionId;
                 LastEnemyActionName = ResolveEnemySlotName(actor, rule.SlotIndex, rule.ActionId);
                 if (GetActionRecord(rule.ActionId) is { } rec)
                 {
-                    int dealt = ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec);
+                    int dealt = ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec, allyEnemyTargetOverride);
                     AdvanceRetailBattleCountersAfterEnemyTurn(actor);
                     return dealt;
                 }
@@ -4778,11 +5449,13 @@ public sealed class Wild3Battle
     public const int ArcanaPower = 2;
 
     /// <summary>Casts an elemental Force/Arcana skill spending <paramref name="fpCost"/> FP against <paramref name="enemyIndex"/>.</summary>
-    public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None, int? power = null)
+    public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None, int? power = null, bool allowBossIntercept = true)
     {
+        ClearLastBossIntercept();
         if (IsArcanaSealed) return 0;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia)) return 0;
         target.LastAttackerMemberIndex = memberIndex;
         actor.Fp -= effCost;
         LastElementalAffinity = Wild3Affinity.Normal;
@@ -4928,7 +5601,10 @@ public sealed class Wild3Battle
     /// </summary>
     public int PartyLockOn(int memberIndex, int enemyIndex, int fpCost = 25)
     {
-        if (IsArmJammed || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
+        ClearLastBossIntercept();
+        if (IsArmJammed) return 0;
+        TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
         target.LastAttackerMemberIndex = memberIndex;
         actor.Bullets--;
         actor.Fp -= fpCost;
@@ -4965,7 +5641,7 @@ public sealed class Wild3Battle
     {
         if (IsArcanaSealed) return 0;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost)) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia)) return 0;
         actor.Fp -= effCost;
         LastElementalAffinity = Wild3Affinity.Normal;
         int firstAlive = -1;
@@ -5052,6 +5728,7 @@ public sealed class Wild3Battle
         _partySlowed.Clear();
         _fledEnemies.Clear();
         ActiveFieldZone = Wild3BattleFieldZone.None;
+        BattleFlagBit0Set = false;
         ClearLastEnemyTurnEffects();
         LastPartyArcanaReflectedDamage = 0;
         Array.Fill(_coveredBy, -1);
@@ -5082,7 +5759,7 @@ public sealed class Wild3Battle
 
     public int PartyFinestArts(int memberIndex, int enemyIndex)
     {
-        if (IsArmJammed || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || actor.Bullets != 0) return 0;
+        if (IsArmJammed || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || IsHeartbroken(actor) || actor.Bullets != 0) return 0;
         target.LastAttackerMemberIndex = memberIndex;
         _invisible.Remove(memberIndex);
         LastFinestArtsTriggered = true;
@@ -5115,7 +5792,7 @@ public sealed class Wild3Battle
     /// <summary>Wild Arms 3 Force Ability — Replay: spends 50 FP to fire 2 consecutive ARM shots at <paramref name="enemyIndex"/>.</summary>
     public int PartyReplay(int memberIndex, int enemyIndex, int fpCost = 50)
     {
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
         _invisible.Remove(memberIndex);
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
@@ -5368,7 +6045,7 @@ public sealed class Wild3Battle
     /// <summary>Wild Arms 3 Force Ability — Accelerator: spends 25 FP to guarantee first action in <see cref="GetTurnOrder"/>.</summary>
     public bool PartyAccelerator(int memberIndex, int fpCost = 25)
     {
-        if (_accelerated.Contains(memberIndex) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return false;
+        if (_accelerated.Contains(memberIndex) || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsHeartbroken(actor)) return false;
         actor.Fp -= fpCost;
         _accelerated.Add(memberIndex);
         Turn++;
@@ -5378,7 +6055,7 @@ public sealed class Wild3Battle
     /// <summary>Spends Jet's 25-FP Accelerator cost for an <see cref="Wild3QueuedCommand.Accelerated"/> same-turn follow-up action (<c>SCUS_972.03 0x002EF660</c>).</summary>
     public bool TryConsumeAcceleratorCost(int memberIndex, int fpCost = 25)
     {
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return false;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsHeartbroken(actor)) return false;
         actor.Fp -= fpCost;
         return true;
     }
@@ -5386,7 +6063,7 @@ public sealed class Wild3Battle
     /// <summary>Wild Arms 3 Force Ability — Valiant: spends 50 FP to strike with bonus damage proportional to missing HP.</summary>
     public int PartyValiant(int memberIndex, int enemyIndex, int fpCost = 50)
     {
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor)) return 0;
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + MediumBonus(actor).Atp;
         if (_inspired.Contains(memberIndex)) effAtk = effAtk * 3 / 2;
@@ -6014,7 +6691,7 @@ public sealed class Wild3Battle
     {
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
         Wild3PartyMember actor = World.Party[memberIndex];
-        if (actor.Hp <= 0 || actor.Status.HasFlag(Wild3Status.Amnesia) || IsArcanaSealed) return 0;
+        if (actor.Hp <= 0 || IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia) || IsArcanaSealed) return 0;
         bool hasAction = false;
         foreach (int id in actor.CopiedEnemyPowerIds) if (id == actionId) { hasAction = true; break; }
         if (!hasAction) return 0;
@@ -6105,6 +6782,7 @@ public sealed class Wild3Battle
         _partyEvaHalved.Clear();
         _partySlowed.Clear();
         ActiveFieldZone = Wild3BattleFieldZone.None;
+        BattleFlagBit0Set = false;
         foreach (Wild3Enemy e in Enemies)
         {
             e.DefenseHalved = false;
@@ -6143,6 +6821,8 @@ public sealed class Wild3Battle
             return best;
         }
 
+        if (IsHeartbroken(actor))
+            return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, $"{actor.Name}: Heartbroken...");
         if (actor.Status.HasFlag(Wild3Status.Amnesia))
             return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, $"{actor.Name} cannot cast Arcana while afflicted with Amnesia!");
         if (IsArcanaSealedByEnemy || (ActiveFieldZone == Wild3BattleFieldZone.AntiArcanaZone && spell.Kind != Wild3ArcanaKind.Reset))
@@ -6476,7 +7156,7 @@ public sealed class Wild3Battle
                 for (int ei = 0; ei < Enemies.Count; ei++)
                 {
                     if (!Enemies[ei].Alive || Outcome != Wild3BattleOutcome.Ongoing) continue;
-                    int d = PartyArcana(memberIndex, ei, fpCost: 0, element: spell.Element, power: spellPower);
+                    int d = PartyArcana(memberIndex, ei, fpCost: 0, element: spell.Element, power: spellPower, allowBossIntercept: false);
                     totalDmg += d;
                     hits++;
                     if (LastElementalAffinity == Wild3Affinity.Weak) bestAff = Wild3Affinity.Weak;
@@ -6736,7 +7416,7 @@ public sealed class Wild3Battle
     public bool PartyHyper(int memberIndex, int targetMember, int fpCost = 48)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_hyper.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (_hyper.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || IsHeartbroken(a)) return false;
         a.Fp -= effCost;
         _valiantBuff.Remove(targetMember);
         _hyper.Add(targetMember);
@@ -6746,7 +7426,7 @@ public sealed class Wild3Battle
 
     public int PartyDivide(int memberIndex, int fpCost = 25)
     {
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost)) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || IsHeartbroken(a)) return 0;
         int alive = 0; foreach (Wild3Enemy e in Enemies) if (e.Alive) alive++;
         if (alive == 0) return 0;
         a.Fp -= fpCost;
@@ -6761,7 +7441,7 @@ public sealed class Wild3Battle
 
     public int PartyDoubleCommand(int memberIndex, int enemyIndex, int fpCost = 75)
     {
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out _, fpCost) || a.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out _, fpCost) || IsHeartbroken(a) || a.Bullets <= 0) return 0;
         int startTurn = Turn;
         a.Fp -= fpCost;
         int d1 = PartyAttack(memberIndex, enemyIndex);
@@ -6772,7 +7452,7 @@ public sealed class Wild3Battle
 
     public bool PartyFullGuard(int memberIndex)
     {
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a)) return false;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a) || (!IsSandcraftBattle && !IsLombardiaBattle && IsHeartbroken(a))) return false;
         _fullGuarding.Add(memberIndex);
         GainForcePoints(a, 25);
         Turn++; return true;
@@ -7149,7 +7829,7 @@ public sealed class Wild3Battle
     {
         if (f.Actions is null) return false;
         foreach (int a in f.Actions)
-            if (a is 400 or 426 or 427 or 428 or 449 or 724) return true;
+            if (a is 400 or 402 or 426 or 427 or 428 or 449 or 724) return true;
         return false;
     }
 
@@ -7173,7 +7853,7 @@ public sealed class Wild3Battle
         }
         // SCUS_972.03 0x00246B84 / 0x00246BA8: Closes briefly (#426), Annihilator (#427), Anti-Terror Field (#428),
         // High-power barrier (#400), Teardrop (#449) shift Form 0 -> Form 1 preserving HP.
-        if (actionId is 400 or 426 or 427 or 428 or 449 && actor.CurrentFormIndex == 0)
+        if (actionId is 400 or 402 or 426 or 427 or 428 or 449 && actor.CurrentFormIndex == 0)
         {
             if (actor.TransformToForm(1, _catalog, refillHp: false))
             {
@@ -7222,10 +7902,95 @@ public sealed class Wild3Battle
         }
     }
 
+    /// <summary>
+    /// Processes retail on-enemy-death boss hooks (<c>SCUS_972.03 0x0024A940..0x0024B190</c>), updating <c>BattleCounter</c>
+    /// state machines (<c>F#32/46/48/62/66/69/76/80/87/92/97/115</c>) and unsealing <c>F#128 Nega Filgaia</c>'s 4 elemental orbs.
+    /// </summary>
+    private void ProcessRetailOnEnemyDeathHooks()
+    {
+        for (int ei = 0; ei < Enemies.Count; ei++)
+        {
+            if (Enemies[ei].Alive || !_processedDeadEnemies.Add(ei)) continue;
+            Wild3Enemy dead = Enemies[ei];
+            switch (FormationId)
+            {
+                case 32 or 46 when ei == 1:
+                    SetBattleCounter(0, 1);
+                    break;
+                case 48 or 62 or 66 when ei == 0:
+                    SetBattleCounter(0, 1);
+                    break;
+                case 69 or 87:
+                    if (GetBattleCounter(0) == 0) SetBattleCounter(0, ei + 4);
+                    SetBattleCounter(1, Math.Max(0, 4 - CountLivingEnemies()));
+                    break;
+                case 76 when dead.MonsterId == LeehaltProphetMonsterId:
+                    SetBattleCounter(0, 1);
+                    break;
+                case 80:
+                    SetBattleCounter(0, ei + 4);
+                    SetBattleCounter(1, 1);
+                    break;
+                case LombardiaFormationId:
+                    dead.Airborne = false;
+                    break;
+                case LuranaireZeinFormationId:
+                    SetBattleCounter(0, Math.Max(0, 3 - CountLivingEnemies()));
+                    break;
+                case 97:
+                    SetBattleCounter(1, ei + 4);
+                    SetBattleCounter(2, 1);
+                    break;
+                case 115 when dead.MonsterId == DisasterLuckMonsterId:
+                    SetBattleCounter(0, 1);
+                    break;
+                // SCUS_972.03 0x0024AEE0..0x0024B114: F#128 Final Boss Nega Filgaia 4 elemental orbs (1=Vanda, 2=Krukmer, 3=Matricaria, 4=Oricoflagamus).
+                case NegaFilgaiaFinalFormationId when ei is >= 1 and <= 4 && Enemies.Count >= 5 && Enemies[0].Alive:
+                {
+                    Wild3Enemy nf = Enemies[0];
+                    if (ei == 1)
+                    {
+                        nf.SetBaseStats(reflex: GetBattleCounter(0));
+                        nf.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Normal);
+                        nf.SetElementAffinity(Wild3Element.Wind, Wild3Affinity.Normal);
+                        _pendingBossDeathEffects.Add(new Wild3BossDeathEffect(1, 0, 0, "RFX", "Fire/Wind"));
+                        _log.Add("Nega Filgaia's RFX returned to normal! Loses resistance to Fire/Wind element.");
+                    }
+                    else if (ei == 2)
+                    {
+                        nf.SetBaseStats(magicDefense: GetBattleCounter(1));
+                        nf.SetElementAffinity(Wild3Element.Light, Wild3Affinity.Normal);
+                        nf.SetElementAffinity(Wild3Element.Thunder, Wild3Affinity.Normal);
+                        _pendingBossDeathEffects.Add(new Wild3BossDeathEffect(2, 0, 1, "MGR", "Light/Thunder"));
+                        _log.Add("Nega Filgaia's MGR returned to normal! Loses resistance to Light/Thunder element.");
+                    }
+                    else if (ei == 3)
+                    {
+                        nf.SetBaseStats(defense: GetBattleCounter(2));
+                        nf.SetElementAffinity(Wild3Element.Ice, Wild3Affinity.Normal);
+                        nf.SetElementAffinity(Wild3Element.Earth, Wild3Affinity.Normal);
+                        _pendingBossDeathEffects.Add(new Wild3BossDeathEffect(3, 0, 2, "DEF", "Ice/Earth"));
+                        _log.Add("Nega Filgaia's DEF returned to normal! Loses resistance to Ice/Earth element.");
+                    }
+                    else
+                    {
+                        nf.SetBaseStats(magic: GetBattleCounter(3));
+                        nf.SetElementAffinity(Wild3Element.Dark, Wild3Affinity.Normal);
+                        nf.SetElementAffinity(Wild3Element.Water, Wild3Affinity.Normal);
+                        _pendingBossDeathEffects.Add(new Wild3BossDeathEffect(4, 0, 3, "MAG", "Dark/Water"));
+                        _log.Add("Nega Filgaia's MAG returned to normal! Loses resistance to Dark/Water element.");
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
     private void EvaluateOutcome()
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return;
         CheckMultiFormTransitions();
+        ProcessRetailOnEnemyDeathHooks();
         bool anyEnemyAlive = false;
         foreach (Wild3Enemy enemy in Enemies)
             if (enemy.Alive) { anyEnemyAlive = true; break; }
@@ -7569,7 +8334,7 @@ public sealed class Wild3Battle
         {
             spellIndex = -1;
             targetEnemy = defaultTarget;
-            if (m.Status.HasFlag(Wild3Status.Amnesia)) return false;
+            if (IsHeartbroken(m) || m.Status.HasFlag(Wild3Status.Amnesia) || IsArcanaSealed) return false;
             IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(m, World);
             int bestScore = 0;
             for (int si = 0; si < spells.Count; si++)
@@ -7625,7 +8390,7 @@ public sealed class Wild3Battle
                     break;
 
                 case Wild3AutoBattleTactic.Arcana:
-                    if (actor.HasCopiedEnemyPowers && !actor.Status.HasFlag(Wild3Status.Amnesia))
+                    if (actor.HasCopiedEnemyPowers && !IsHeartbroken(actor) && !actor.Status.HasFlag(Wild3Status.Amnesia) && !IsArcanaSealed)
                     {
                         int chosenEp = -1;
                         foreach (int epId in actor.CopiedEnemyPowerIds)
@@ -7644,7 +8409,11 @@ public sealed class Wild3Battle
                     break;
 
                 case Wild3AutoBattleTactic.ForceAbility:
-                    if (actor.Bullets <= 0 && actor.Fp >= 100)
+                    if (IsHeartbroken(actor))
+                    {
+                        planned.Add(BasicShoot(i, actor));
+                    }
+                    else if (actor.Bullets <= 0 && actor.Fp >= 100)
                     {
                         planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.FinestArts, defaultTarget, 0));
                     }
@@ -7673,7 +8442,7 @@ public sealed class Wild3Battle
                 case Wild3AutoBattleTactic.HealSupport:
                 {
                     Wild3QueuedCommand? chosen = null;
-                    IReadOnlyList<Wild3ArcanaSpell> spells = actor.Status.HasFlag(Wild3Status.Amnesia)
+                    IReadOnlyList<Wild3ArcanaSpell> spells = IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia) || IsArcanaSealed
                         ? []
                         : Wild3Catalog.ResolveMemberArcana(actor, World);
                     if (anyKo)

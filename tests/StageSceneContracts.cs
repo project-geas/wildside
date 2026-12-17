@@ -5152,10 +5152,10 @@ public partial class StageSceneContracts : Node
                 }
                 // Live BattleScene Gremlin (#122) ARM jamming, Leprechaun (#121) Arcana/Enemy Power seal, and Buer (81) opening notice.
                 {
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 854, Wild3Battle.GremlinMonsterId);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 854, [Wild3Battle.GremlinMonsterId]);
                     if (qBattle.Battle is not { IsArmJammed: true })
                         throw new InvalidOperationException("Live Gremlin formation 854 did not report IsArmJammed.");
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, Wild3Battle.LeprechaunMonsterId);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, [Wild3Battle.LeprechaunMonsterId]);
                     if (qBattle.Battle is not { IsArcanaSealedByEnemy: true, IsArcanaSealed: true })
                         throw new InvalidOperationException("Live Leprechaun formation 1062 did not report IsArcanaSealed.");
                     qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
@@ -5165,7 +5165,7 @@ public partial class StageSceneContracts : Node
                     qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
                     if (!qBattle.BattleLogText.Contains("Enemy power is sealed!", StringComparison.Ordinal))
                         throw new InvalidOperationException($"Live Leprechaun Enemy Power OpenArcanaSubMenu did not emit retail notice: {qBattle.BattleLogText}");
-                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.BuerFormationId, 198);
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.BuerFormationId, [198]);
                     if (!qBattle.BattleLogText.Contains("Buer is frightened by the light streaming from the entrance!", StringComparison.Ordinal))
                         throw new InvalidOperationException($"Live Buer formation 81 did not emit retail entrance-light notice: {qBattle.BattleLogText}");
                     // Live Troll (#133) end-of-round Restoration from decoded BTL/BTLMON.BIN DeathOrScripted AI rule
@@ -5179,6 +5179,88 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"Live BTLMON Troll #133 end-of-round Restoration failed: count={liveEor.Count} hp={liveTroll.Enemies[0].Hp}/{beforeTrollHp}");
                     }
                 }
+                    // Live retail Misery ("Heartbroken...") Command Cross gating on Force & Arcana + Priest Notice + Chest Trap Warning preview
+                    qBattle.StartEncounter(98);
+                    rcVeh.World.Party[0].SetMediumSlot(0, 0);
+                    rcVeh.World.Party[0].Status = Wild3Status.Misery;
+                    if (qBattle.IsCommandCellOffered(1, 2) || qBattle.IsCommandCellOffered(1, 4))
+                        throw new InvalidOperationException("Misery did not disable both Arcana (cell 2) and Force (cell 4) on BattleScene Command Cross.");
+                    qBattle.OpenArcanaSubMenu(rcVeh.World.Party[0]);
+                    if (!qBattle.BattleLogText.Contains("Heartbroken...", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Misery OpenArcanaSubMenu did not emit Heartbroken notice: {qBattle.BattleLogText}");
+                    rcVeh.World.Party[0].Status = Wild3Status.None;
+                    // Level 0 Medium pre-priest notice when Flag[100] == 0 and no mediums equipped
+                    int prevMed0 = rcVeh.World.Party[0].GetMediumSlot(0);
+                    int prevFlag100 = rcVeh.World[100];
+                    foreach (var pm in rcVeh.World.Party) { pm.SetMediumSlot(0, -1); pm.SetMediumSlot(1, -1); pm.SetMediumSlot(2, -1); }
+                    rcVeh.World[100] = 0;
+                    qBattle.StartEncounter(98);
+                    qBattle._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+                    if (!qBattle.BattleLogText.Contains("power of a priest", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Level 0 Medium pre-priest notice mismatch: {qBattle.BattleLogText}");
+                    rcVeh.World[100] = prevFlag100;
+                    rcVeh.World.Party[0].SetMediumSlot(0, prevMed0);
+                    // Live BattleChestPrompt trap preview ("<TrapName> trap is set." from 0x002EFEB0)
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 1062, [Wild3Battle.LeprechaunMonsterId]);
+                    if (qBattle.Battle is not { ChestTrapRate: > 0 } chestPrevBtl)
+                        throw new InvalidOperationException("Retail Formation 1062 did not report ChestTrapRate > 0.");
+                    {
+                        qBattle.OpenBattleChestPrompt();
+                        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                        Label? trapWarnLbl = qBattle.FindChild("BattleChestTrapWarningLabel", true, false) as Label;
+                        string expectedWarn = rcVeh.Executable?.FormatBattleChestTrapWarning(chestPrevBtl.ChestTrapId) ?? "";
+                        if (trapWarnLbl is null || trapWarnLbl.Text != expectedWarn)
+                            throw new InvalidOperationException($"BattleChestWindow trap warning mismatch: got='{trapWarnLbl?.Text}' expected='{expectedWarn}'");
+                    }
+                    // Live retail-disc F#311 (Humpty & Dumpty) & F#67 (Ring Keeper) post-AI boss override check
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 311, [127, 128]);
+                    if (qBattle.Battle is { Enemies.Count: >= 2 } hdLive)
+                    {
+                        hdLive.Enemies[1].Hp = Math.Max(1, hdLive.Enemies[1].MaxHp / 4);
+                        hdLive.EnemyTakeTurn(0, 0);
+                        if (hdLive.LastEnemyActionId != 436 || hdLive.Enemies[1].Hp != hdLive.Enemies[1].MaxHp || hdLive.LastEnemyAllyTargetIndex != 1)
+                            throw new InvalidOperationException($"Live F#311 Humpty -> Dumpty Critical Heal mismatch: act={hdLive.LastEnemyActionId} hp={hdLive.Enemies[1].Hp}/{hdLive.Enemies[1].MaxHp} ally={hdLive.LastEnemyAllyTargetIndex}");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 67, [267]);
+                    if (qBattle.Battle is { Enemies.Count: >= 1 } rkLive)
+                    {
+                        rkLive.Enemies[0].Hp = Math.Max(1, rkLive.Enemies[0].MaxHp / 4);
+                        rkLive.EnemyTakeTurn(0, 0);
+                        if (rkLive.LastEnemyActionId != 404 || !rkLive.BattleFlagBit0Set)
+                            throw new InvalidOperationException($"Live F#67 Ring Keeper Anti-Arcana Zone mismatch: act={rkLive.LastEnemyActionId} flag={rkLive.BattleFlagBit0Set}");
+                        rkLive.EnemyTakeTurn(0, 0);
+                        if (rkLive.LastEnemyActionId == 404)
+                            throw new InvalidOperationException("Live F#67 Ring Keeper spammed Anti-Arcana Zone while BattleFlagBit0Set was active.");
+                    }
+                    foreach (var pm in rcVeh.World.Party) { pm.Hp = pm.MaxHp; pm.Status = Wild3Status.None; pm.Bullets = pm.MaxBullets; }
+                    // Live retail-disc F#66 Asgard Auto Defender cover, M#199 Decarabia EOR form flip, and F#128 Final Boss 4-Orb unseal
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 66, [344, 326]);
+                    if (qBattle.Battle is { Enemies.Count: >= 2 } asgLive)
+                    {
+                        int melStartHp = asgLive.Enemies[1].Hp;
+                        asgLive.PartyAttack(0, 1);
+                        if (asgLive.LastBossInterceptActionId != 682 || asgLive.LastBossInterceptRedirectedEnemyIndex != 0 || asgLive.Enemies[1].Hp != melStartHp)
+                            throw new InvalidOperationException($"Live F#66 Asgard Auto Defender failed: act={asgLive.LastBossInterceptActionId} redir={asgLive.LastBossInterceptRedirectedEnemyIndex}");
+                    }
+                    qBattle.StartEncounter(199);
+                    if (qBattle.Battle is { Enemies.Count: >= 1 } decLive && decLive.Enemies[0].Forms.Count >= 2)
+                    {
+                        decLive.ExecuteEndOfRoundMonsterMechanics();
+                        if (decLive.Enemies[0].CurrentFormIndex != 1 || decLive.Enemies[0].Defense != 0 || decLive.Enemies[0].MagicDefense != 999)
+                            throw new InvalidOperationException($"Live M#199 Decarabia EOR form flip failed: form={decLive.Enemies[0].CurrentFormIndex} DEF={decLive.Enemies[0].Defense} MGR={decLive.Enemies[0].MagicDefense}");
+                    }
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 128, [389, 409, 410, 436, 437]);
+                    if (qBattle.Battle is { Enemies.Count: >= 5 } nfLive)
+                    {
+                        if (nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist)
+                            throw new InvalidOperationException("Live F#128 Nega Filgaia did not initialize with 8-element orb resistance.");
+                        nfLive.Enemies[1].Hp = 1;
+                        rcVeh.World.Party[0].Fp = 100;
+                        nfLive.PartyArcana(0, 1, 0, Wild3Element.None, power: 50);
+                        var liveSeal = nfLive.DrainBossDeathEffects();
+                        if (liveSeal.Count != 1 || liveSeal[0].StatLabel != "RFX" || nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal)
+                            throw new InvalidOperationException($"Live F#128 Vanda orb unseal failed: count={liveSeal.Count} fire={nfLive.Enemies[0].AffinityOf(Wild3Element.Fire)}");
+                    }
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);
