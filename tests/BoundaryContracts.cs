@@ -6220,6 +6220,26 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"F#128 Oricoflagamus unseal failed: MAG={nfFinal.Magic}");
             }
 
+            // Retail Field Item IDs (Tracker #29, Map Scope #30, Name Tag #35, Ark Scepter #128), Gimel/Relic Coin field saves, & Tracker route readout.
+            {
+                if (Wild3ItemIds.Tracker != 29 || Wild3ItemIds.MapScope != 30 || Wild3ItemIds.NameTag != 35 || Wild3ItemIds.ArkScepter != 128)
+                    throw new InvalidOperationException("Retail Wild3ItemIds constants mismatch.");
+                var wFld = new Wild3World(256);
+                if (wFld.UseFieldSaveCoin(relicCoin: false) || wFld.UseFieldSaveCoin(relicCoin: true))
+                    throw new InvalidOperationException("UseFieldSaveCoin must fail when no coin is held.");
+                wFld.SetItemCount(Wild3ItemIds.GimelCoin, 2);
+                if (!wFld.UseFieldSaveCoin(relicCoin: false) || wFld.GetItemCount(Wild3ItemIds.GimelCoin) != 1)
+                    throw new InvalidOperationException("Gimel Coin field save must consume 1 coin.");
+                wFld.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                if (!wFld.UseFieldSaveCoin(relicCoin: true) || !wFld.UseFieldSaveCoin(relicCoin: true) || wFld.GetItemCount(Wild3ItemIds.RelicCoin) != 1)
+                    throw new InvalidOperationException("Relic Coin field save must be reusable without consumption.");
+                wFld.MarkWorldMapCellExplored(0);
+                wFld.MarkWorldMapCellExplored(1);
+                string tr = wFld.FormatTrackerRouteSummary();
+                if (!tr.Contains("Tracker: Filgaia", StringComparison.Ordinal) || !tr.Contains("2/4096", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"FormatTrackerRouteSummary mismatch: '{tr}'.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
