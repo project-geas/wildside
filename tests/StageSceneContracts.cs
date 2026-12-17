@@ -4852,6 +4852,31 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Camp Medium Manager Release failed: slot1={rcVeh.World.Party[0].GetMediumSlot(1)}.");
                 exScene.CloseCampMediumManager();
 
+                // Interactive Camp Page 1 Medium Gear Installation Manager (0x002E7A88)
+                rcVeh.World.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                rcVeh.World.SetItemCount(38 /* Hazel Sprig */, 1);
+                exScene.OpenCampGearManager(0);
+                if (!exScene.CampGearMenuOpen
+                    || !exScene.CampMenuText.Contains("MEDIUM GEAR INSTALL", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Moonstone", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Gear Manager sub-screen failed: {exScene.CampMenuText}");
+                exScene.MoveCampGearCursor(1); // select Hazel Sprig
+                int installedPs = exScene.AttachSelectedCampGear();
+                if (installedPs < 0 || rcVeh.World.GetMediumAttachedGears(0).Count == 0)
+                    throw new InvalidOperationException($"Camp Gear Manager AttachSelectedCampGear failed: ps={installedPs}.");
+                if (exScene.RemoveGearFromSelectedCampMedium() < 0)
+                    throw new InvalidOperationException("Camp Gear Manager RemoveGearFromSelectedCampMedium failed.");
+                exScene.CloseCampGearManager();
+
+                // Interactive Camp Page 2 Monster Bestiary Browser (BTL/BTLMON.BIN)
+                rcVeh.World.RecordDefeatedMonster(24); // Gob
+                exScene.OpenCampBestiaryBrowser();
+                if (!exScene.CampBestiaryOpen
+                    || !exScene.CampMenuText.Contains("MONSTER BESTIARY", StringComparison.Ordinal)
+                    || !exScene.CampMenuText.Contains("Affinities:", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Camp Bestiary Browser failed: {exScene.CampMenuText}");
+                exScene.CloseCampBestiaryBrowser();
+
                 // Verify Camp Page 0 Key.T reaches CycleCampCharacterSubTab (no longer shadowed by Teleport Orb)
                 exScene.OpenCampMenuOnPage(0);
                 int tabBeforeT = exScene.CampCharacterSubTab;
