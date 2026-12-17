@@ -8834,9 +8834,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (battle.Outcome == Wild3BattleOutcome.Ongoing && _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count && _selectedEnemy < battle.Enemies.Count && battle.Enemies[_selectedEnemy].Alive)
         {
             MeshInstance3D selMesh = _enemyMeshes3D[_selectedEnemy];
+            Wild3Enemy selEnemy = battle.Enemies[_selectedEnemy];
             Vector3 ep = selMesh.Position;
-            float topY = selMesh.Mesh is { } sm ? sm.GetAabb().Size.Y * selMesh.Scale.Y : 10.8f;
-            _targetReticleBaseY = Math.Clamp(topY + 1.0f, 8.2f, 14.2f);
+            float airOffset = EnemyElevationY(_selectedEnemy);
+            float topY = selEnemy.OverheadAnchorY > 0f
+                ? Math.Clamp(selEnemy.OverheadAnchorY * DiscModelScale, 7.5f, 36.0f) + airOffset
+                : (selMesh.Mesh is { } sm ? Math.Clamp(sm.GetAabb().Size.Y * selMesh.Scale.Y + 1.0f, 8.2f, 22.0f) + airOffset : 10.8f + airOffset);
+            _targetReticleBaseY = topY;
             _targetReticle3D.Position = new Vector3(ep.X, _targetReticleBaseY, ep.Z);
             _targetReticle3D.Visible = _uiMode is BattleUiMode.TargetSelect or BattleUiMode.GatlingTargetSelect;
         }
@@ -9803,9 +9807,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Vector3 diff = _cfEnemyPos[a] - _cfEnemyPos[b];
                     diff.Y = 0f;
                     float d = diff.Length();
+                    // SCUS_972.03 0x001B2C78 / 0x001F50B0: combine retail BTLMON +0xE8 BodyRadius with LargeBody spacing.
+                    float radA = Battle.Enemies[a].BodyRadius > 0f ? Battle.Enemies[a].BodyRadius * DiscModelScale : minEnemySep * 0.5f;
+                    float radB = Battle.Enemies[b].BodyRadius > 0f ? Battle.Enemies[b].BodyRadius * DiscModelScale : minEnemySep * 0.5f;
+                    float retailSep = Math.Clamp((radA + radB) * 1.15f, 7.5f, 24.0f);
                     float pairSep = (Battle.Enemies[a].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.LargeBody)
                         || Battle.Enemies[b].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.LargeBody))
-                        ? minEnemySep * 1.6f : minEnemySep;
+                        ? MathF.Max(retailSep, minEnemySep * 1.6f) : retailSep;
                     if (d < pairSep)
                     {
                         Vector3 push = d > 0.01f ? diff / d : new Vector3(1f, 0f, 0f);

@@ -452,7 +452,9 @@ public readonly record struct Wild3MonsterStats(
     float ModelScale = 1f,
     float OverheadAnchorY = 0f,
     Wild3MonsterBehaviorFlags BehaviorFlags = Wild3MonsterBehaviorFlags.None,
-    float SpectralAlpha = 1f);
+    float SpectralAlpha = 1f,
+    float BodyRadius = 0f,
+    float ShadowRadius = 0f);
 
 /// <summary>
 /// Wild Arms 3's battle monster archive (<c>BTL/BTLMON.BIN</c>): 440 monster entries indexed by the sector table at
@@ -729,6 +731,16 @@ public sealed class Wild3MonsterArchive
             if (float.IsFinite(rawScale) && rawScale > 0.05f && rawScale <= 20f)
                 modelScale = rawScale;
         }
+        // SCUS_972.03 0x001B2C78 / 0x0014B8BC: BTLMON.BIN sub-block 7 float32 +0xE8 body collision radius (20..120+ PS2 units) & +0xF0 shadow/reticle radius.
+        float bodyRadius = 0f;
+        float shadowRadius = 0f;
+        if (s.Length >= 0xF4)
+        {
+            float rawBody = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(s.Slice(0xE8, 4)));
+            if (float.IsFinite(rawBody) && rawBody >= 5f && rawBody <= 500f) bodyRadius = rawBody;
+            float rawShadow = BitConverter.Int32BitsToSingle(BinaryPrimitives.ReadInt32LittleEndian(s.Slice(0xF0, 4)));
+            if (float.IsFinite(rawShadow) && rawShadow >= 5f && rawShadow <= 500f) shadowRadius = rawShadow;
+        }
         // BTLMON.BIN sub-block 7 float32 +0xFC: PS2 Y-down overhead target/status anchor height (-110..-360 -> 110..360 PS2 units).
         float overheadAnchorY = 0f;
         if (s.Length >= 0x100)
@@ -760,7 +772,7 @@ public sealed class Wild3MonsterArchive
             undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
             diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
-            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY, behaviorFlags, spectralAlpha);
+            aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY, behaviorFlags, spectralAlpha, bodyRadius, shadowRadius);
     }
 
     /// <summary>
