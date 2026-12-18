@@ -702,8 +702,8 @@ public partial class BoundaryContracts : Node
             refBattle.Enemies[0].Hp = 1;
             worldK.Party[0].Bullets = 3;
             refBattle.PartyAttack(0, 0);
-            if (refBattle.Outcome != Wild3BattleOutcome.Victory || refBattle.LastGainedExp < 200)
-                throw new InvalidOperationException($"GrowthEgg 2x EXP failed: exp={refBattle.LastGainedExp}.");
+            if (refBattle.Outcome != Wild3BattleOutcome.Victory || refBattle.LastGainedExp != 100)
+                throw new InvalidOperationException($"Holding GrowthEgg must not passively double EXP (0x226440 raises MTC): exp={refBattle.LastGainedExp}.");
 
             // Retail STG/STGEVTD.BIN inline dialogue decoding contract: <1D>000 tag, <1C>Speaker<11>, and <02>1..9 variable slots.
             {
@@ -1288,7 +1288,7 @@ public partial class BoundaryContracts : Node
                 for (int seed = 1; seed <= 20; seed++)
                 {
                     var wAll = new Wild3World(64);
-                    wAll.Party.Add(new Wild3PartyMember("Gallows", 20, 900, 100, 60, 40, maxBullets: 6) { Magic = 120 });
+                    wAll.Party.Add(new Wild3PartyMember("Gallows", 20, 900, 100, 60, 40, maxBullets: 6) { Magic = 120, Mtc = 2, MaxMtc = 2 });
                     wAll.EquipMediumSlot(0, 0, 1);
                     var bAll = new Wild3Battle(0, wAll, [new Wild3Enemy("Target", 99999, 10, 10, 10, 10)], randomSeed: seed);
                     wAll.Party[0].Fp = 43;
@@ -1893,14 +1893,15 @@ public partial class BoundaryContracts : Node
             // Phase 219: Unified AddGella career tracking across ClaimBounty, OpenGrabBag, and ExchangeRelicCoin.
             {
                 var wGe = new Wild3World(32);
+                wGe.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 0, 20, 10));
                 wGe.RecordDefeatedMonster(12);
                 wGe.ClaimBounty(0, 12, 450);
                 wGe.SetItemCount(Wild3ItemIds.BigGrabBag, 1);
-                wGe.OpenGrabBag(big: true);
+                wGe.OpenGrabBag(big: true, 0);
                 wGe.SetItemCount(Wild3ItemIds.RelicCoin, 1);
                 wGe.ExchangeRelicCoin();
-                if (wGe.Gella != 1950 || wGe.TotalGellaEarned != 1950)
-                    throw new InvalidOperationException($"AddGella career tracking mismatch: gella={wGe.Gella}, earned={wGe.TotalGellaEarned}.");
+                if (wGe.Gella != 1450 || wGe.TotalGellaEarned != 1450 || wGe.Party[0].Experience != 1000)
+                    throw new InvalidOperationException($"AddGella/GrabBag tracking mismatch: gella={wGe.Gella}, earned={wGe.TotalGellaEarned}, exp={wGe.Party[0].Experience}.");
             }
             // Phase 221: Reflect Arcana LastReflectedDamage/TotalDamageDealt tracking and Support Arcana Force Mastery.
             {
@@ -3286,11 +3287,11 @@ public partial class BoundaryContracts : Node
                     || Wild3World.RetailMtcRecoveryThreshold(3) != 30000 || Wild3World.RetailMtcRecoveryThreshold(4) != 25000)
                     throw new InvalidOperationException("MTC Recovery (#47) retail step thresholds mismatch.");
                 var wMtc = new Wild3World(16);
-                wMtc.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20, maxBullets: 4) { Bullets = 1, MtcRecoveryRank = 4 });
-                if (wMtc.AdvanceMtcRecoverySteps(24999) != 0 || wMtc.Party[0].Bullets != 1)
+                wMtc.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20, maxBullets: 4) { Mtc = 1, MaxMtc = 3, MtcRecoveryRank = 4 });
+                if (wMtc.AdvanceMtcRecoverySteps(24999) != 0 || wMtc.Party[0].Mtc != 1)
                     throw new InvalidOperationException("MTC Recovery (#47) triggered prematurely below 25000 steps.");
-                if (wMtc.AdvanceMtcRecoverySteps(1) != 1 || wMtc.Party[0].Bullets != 2 || wMtc.Party[0].MtcStepAccumulator != 0)
-                    throw new InvalidOperationException("MTC Recovery (#47) did not restore +1 bullet at 25000 steps.");
+                if (wMtc.AdvanceMtcRecoverySteps(1) != 1 || wMtc.Party[0].Mtc != 2 || wMtc.Party[0].MtcStepAccumulator != 0)
+                    throw new InvalidOperationException("MTC Recovery (#47) did not restore +1 MTC at 25000 steps.");
                 var wDis = new Wild3World(16);
                 wDis.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Best, DisarmRank = 3 });
                 var disRng = new Random(42);
@@ -3439,6 +3440,8 @@ public partial class BoundaryContracts : Node
                 // Live Sacred Blood (#18, Raftina = medium 3) & Merciless Queen (#14, Lolithia = medium 7)
                 var w19 = new Wild3World(32);
                 w19.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 30, 15) { Magic = 30, Hp = 100 });
+                w19.Party[0].Mtc = 3;
+                w19.Party[0].MaxMtc = 3;
                 w19.Party.Add(new Wild3PartyMember("Jet", 20, 400, 0, 30, 15) { Hp = 0, Status = Wild3Status.Fallen });
                 w19.EquipMediumSlot(0, 0, 3); // Raftina -> #18 Sacred Blood
                 w19.EquipMediumSlot(0, 1, 7); // Lolithia -> #14 Merciless Queen
@@ -3950,6 +3953,8 @@ public partial class BoundaryContracts : Node
                 // Sacred Blood (#18, 0x20A330) FP>=25 cures primary ailments; FP>=50 cures all 9 ailments
                 m28.Status = Wild3Status.Poison | Wild3Status.Disease | Wild3Status.Bronze;
                 m28.Hp = 500;
+                m28.Mtc = 2;
+                m28.MaxMtc = 2;
                 w28.EquipMediumSlot(0, 0, 3); // Raftina -> #18 Sacred Blood
                 m28.Fp = 30;
                 int sb25 = b28.PartySummonGuardian(0, 0);
@@ -6671,8 +6676,10 @@ public partial class BoundaryContracts : Node
                 // Live field: ECN Gauge Charge Gear + MTC Recovery rank 1 boosted by Gun Hero to rank 4 (25,000 steps) + Disarm boosted to rank 4 (100% at Luck Normal=2, threshold 6).
                 if (wPs.RetailPostBattleEcnRecharge() != 2)
                     throw new InvalidOperationException($"Medium Gear ECN Gauge Charge must increase post-battle recharge to 2: got {wPs.RetailPostBattleEcnRecharge()}.");
-                if (wPs.AdvanceMtcRecoverySteps(25000) != 1 || wPs.Party[0].Bullets != 3)
-                    throw new InvalidOperationException($"Medium Gear MTC Recovery + #59 Gun Hero must restore 1 bullet at 25,000 steps: bullets={wPs.Party[0].Bullets}.");
+                wPs.Party[0].MaxMtc = 4;
+                wPs.Party[0].Mtc = 2;
+                if (wPs.AdvanceMtcRecoverySteps(25000) != 1 || wPs.Party[0].Mtc != 3)
+                    throw new InvalidOperationException($"Medium Gear MTC Recovery + #59 Gun Hero must restore 1 MTC at 25,000 steps: mtc={wPs.Party[0].Mtc}.");
                 // Live initiative: 4 Weather Vanes (#85 Eagle Eye) on equipped Mediums prevent Surrounded.
                 wPs.Party.Add(new Wild3PartyMember("Clive", 25, 2000, 60, 20, 60, 6));
                 wPs.Party.Add(new Wild3PartyMember("Gallows", 25, 2000, 60, 20, 60, 6));
@@ -7983,6 +7990,66 @@ public partial class BoundaryContracts : Node
                 mhB.EnemyTakeTurn(0, 0);
                 if (mhB.LastEnemyActionHitCount != 7)
                     throw new InvalidOperationException($"Expected LastEnemyActionHitCount=7 for M#140 #706, got {mhB.LastEnemyActionHitCount}.");
+            }
+
+            // Retail SCUS_972.03 MTC (Material Charge) lifecycle, Camp consumables (#21/#22/#23/#34), PS #47 MTC Recovery, & Level-Up HP delta / Corpse Ring parity.
+            {
+                var wM = new Wild3World(256);
+                wM.ExperienceTable = [7, 26, 63, 124, 215, 342, 511, 728, 999, 1463];
+                wM.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 0, 20, 10, maxBullets: 6) { Magic = 80 });
+                wM.EquipMediumSlot(0, 0, 1); // Schturdark
+                var vm0 = wM.Party[0];
+                if (vm0.Mtc != 1 || vm0.MaxMtc != 1 || vm0.MtcExp != 0 || vm0.MtcGrowthLevel != 0)
+                    throw new InvalidOperationException($"New Drifter must start at MTC 1/1 (0x12F70C): {vm0.Mtc}/{vm0.MaxMtc}.");
+                // Growth Egg (#34, 0x00226440): +1 MaxMtc & +1 Mtc, capped at 100
+                wM.SetItemCount(Wild3ItemIds.GrowthEgg, 2);
+                if (!wM.UseGrowthEgg(0) || vm0.Mtc != 2 || vm0.MaxMtc != 2 || wM.GetItemCount(Wild3ItemIds.GrowthEgg) != 1)
+                    throw new InvalidOperationException($"GrowthEgg must raise MTC to 2/2: {vm0.Mtc}/{vm0.MaxMtc}.");
+                vm0.MaxMtc = 100; vm0.Mtc = 100;
+                if (wM.UseGrowthEgg(0) || wM.GetItemCount(Wild3ItemIds.GrowthEgg) != 1)
+                    throw new InvalidOperationException("GrowthEgg must not consume at MaxMtc cap 100 (0x00226474).");
+                vm0.MaxMtc = 1; vm0.Mtc = 1;
+                // Guardian Summon spend (0x00159DF4), Insufficient MTC reject (0x00157F04), Summon-kill MTC EXP (0x002005AC -> 0x0018E220), & Victory MTC level-up (0x00234968 -> 0x0018E2E0)
+                var eM = new Wild3Enemy("Foe", 10, 5, 0, 0, 0, level: 8); // 8*100 / 1 = 800 MTC EXP >= 700 threshold (rank 0)
+                var bM = new Wild3Battle(1, wM, [eM], randomSeed: 7);
+                vm0.Fp = 50;
+                int sDmg = bM.PartySummonGuardian(0, 0);
+                if (sDmg <= 0 || bM.Outcome != Wild3BattleOutcome.Victory || vm0.MtcExp != 800 || vm0.MaxMtc != 2 || vm0.Mtc != 1 || vm0.MtcGrowthLevel != 1 || !bM.MtcLeveledUpMembers.Contains("Virginia"))
+                    throw new InvalidOperationException($"Summon kill MTC EXP/level-up mismatch: dmg={sDmg}, mtc={vm0.Mtc}/{vm0.MaxMtc}, mtcExp={vm0.MtcExp}, rank={vm0.MtcGrowthLevel}.");
+                // Insufficient MTC rejection (0x00157F04): at Mtc=0, summon fails without spending FP
+                vm0.Mtc = 0; vm0.Fp = 60;
+                var bM2 = new Wild3Battle(2, wM, [new Wild3Enemy("Foe2", 500, 5, 0, 0, 0)], randomSeed: 8);
+                if (bM2.PartySummonGuardian(0, 0) != 0 || !bM2.LastSummonInsufficientMtc || vm0.Fp != 60)
+                    throw new InvalidOperationException($"Summon at Mtc=0 must fail with LastSummonInsufficientMtc and preserve FP: ins={bM2.LastSummonInsufficientMtc}, fp={vm0.Fp}.");
+                // Inn / Script Rest (0x001B5350) restores Mtc = MaxMtc
+                wM.FullRestoreAtScriptRest(new Random(1));
+                if (vm0.Mtc != vm0.MaxMtc)
+                    throw new InvalidOperationException($"FullRestoreAtScriptRest must refill Mtc to MaxMtc: {vm0.Mtc}/{vm0.MaxMtc}.");
+                // SaveVersion 37 round-trip of Mtc, MaxMtc, MtcExp, MtcGrowthLevel
+                vm0.Mtc = 1;
+                byte[] v37 = wM.SaveToBytes();
+                var wMReload = new Wild3World(256);
+                wMReload.LoadFromBytes(v37);
+                if (wMReload.Party[0].Mtc != 1 || wMReload.Party[0].MaxMtc != 2 || wMReload.Party[0].MtcExp != 800 || wMReload.Party[0].MtcGrowthLevel != 1)
+                    throw new InvalidOperationException("SaveVersion 37 did not preserve Mtc/MaxMtc/MtcExp/MtcGrowthLevel.");
+                // Grab Bag (#21, +500 EXP) & Big Grab Bag (#22, +1,000 EXP) with level-ups (0x002261E4..0x002263A4)
+                var wGb = new Wild3World(64);
+                wGb.ExperienceTable = [7, 26, 63, 124, 215, 342, 511, 728, 999, 1463];
+                wGb.Party.Add(new Wild3PartyMember("Jet", 1, 200, 0, 20, 10) { Hp = 100 });
+                wGb.SetItemCount(Wild3ItemIds.GrabBag, 1);
+                wGb.SetItemCount(Wild3ItemIds.BigGrabBag, 1);
+                if (!wGb.OpenGrabBag(big: false, 0) || wGb.Party[0].Experience != 500 || wGb.Party[0].Level != 7 || wGb.LastGrabBagLevelsGained != 6)
+                    throw new InvalidOperationException($"GrabBag (#21) must award +500 EXP & level up to Lv7: exp={wGb.Party[0].Experience}, lv={wGb.Party[0].Level}.");
+                // Level-up HP delta check (0x0018E1A4..0x0018E1DC): Jet started at 100/200 HP, gained 6*25=150 MaxHp -> 250/350 (NOT full-healed to 350!)
+                if (wGb.Party[0].MaxHp != 350 || wGb.Party[0].Hp != 250)
+                    throw new InvalidOperationException($"Retail level-up must add deltaMaxHp (100+150=250/350), not full-heal: {wGb.Party[0].Hp}/{wGb.Party[0].MaxHp}.");
+                // Corpse Ring (#146, 0x0018E1B4) suppresses level-up HP gain, and LVL Apple (#23, 0x00226400) syncs Experience floor
+                wGb.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                wGb.SetItemCount(Wild3ItemIds.LvlApple, 1);
+                if (!wGb.UseLvlApple(0) || wGb.Party[0].Level != 8 || wGb.Party[0].Hp != 250 || wGb.Party[0].Experience != 511)
+                    throw new InvalidOperationException($"UseLvlApple+CorpseRing mismatch: lv={wGb.Party[0].Level}, hp={wGb.Party[0].Hp}, exp={wGb.Party[0].Experience}.");
+                if (!wGb.OpenGrabBag(big: true, 0) || wGb.Party[0].Experience != 1511 || wGb.Party[0].Level != 11)
+                    throw new InvalidOperationException($"BigGrabBag (#22) must award +1,000 EXP (511->1511, Lv11): exp={wGb.Party[0].Experience}, lv={wGb.Party[0].Level}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

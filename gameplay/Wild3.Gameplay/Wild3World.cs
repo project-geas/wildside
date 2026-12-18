@@ -387,7 +387,17 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int FpAdvanceRank { get; set; }
     public int CounterRank { get; set; }
     public int EquippedGearId { get; set; } = -1;
+    /// <summary>Retail maximum MTC capacity (<c>SCUS_972.03 0x00226474 / 0x0018E268 / 0x0018E37C</c>: <c>100</c>).</summary>
+    public const int MaxMtcCap = 100;
     public int Vit { get; set; } = 100;
+    /// <summary>Current Material Charge (<c>SCUS_972.03 0x00664A18</c>, <c>+0x188</c>): starts at 1, spent on Guardian Summon (<c>0x00159DF4</c>), restored by Inn (<c>0x001B5350</c>) &amp; <c>#47 MTC Recovery</c> (<c>0x0018EF20</c>).</summary>
+    public int Mtc { get; set; } = 1;
+    /// <summary>Maximum Material Charge (<c>SCUS_972.03 0x00664A1A</c>, <c>+0x18A</c>): starts at 1, raised up to 100 by <c>#34 Growth Egg</c> (<c>0x00226468</c>) &amp; summon-kill MTC EXP (<c>0x0018E2E0</c>).</summary>
+    public int MaxMtc { get; set; } = 1;
+    /// <summary>Cumulative MTC EXP (<c>SCUS_972.03 0x006649E0</c>, <c>+0x150</c>) earned from Guardian Summon kills (<c>0x002005AC -> 0x0018E220</c>).</summary>
+    public int MtcExp { get; set; }
+    /// <summary>Retail MTC EXP growth rank (<c>SCUS_972.03 0x0067B3D8</c>, incremented by <c>0x0018E2E0</c> on each MTC level-up).</summary>
+    public int MtcGrowthLevel { get; set; }
     public Wild3Luck Luck { get; set; } = Wild3Luck.Normal;
     public string ArmName { get; set; } = name switch { "Virginia" => "Rapier Ez", "Jet" => "Airget-lamh B/V2", "Clive" => "Gungnir HAG35", "Gallows" => "Coyote M17F Mod", _ => "ARM" };
     public int ShotLevel { get; set; }
@@ -556,10 +566,15 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int ExpToNextLevel(IReadOnlyList<int> table) =>
         Level >= MaxLevel || Level < 1 || Level - 1 >= table.Count ? 0 : Math.Max(0, table[Level - 1] - Experience);
 
-    /// <summary>Applies one retail level-up (+25 MaxHp capped at 9999, full HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point) up to <see cref="MaxLevel"/>.</summary>
-    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null)
+    /// <summary>
+    /// Applies one retail level-up (<c>SCUS_972.03 0x0018E000..0x0018E200</c>) up to <see cref="MaxLevel"/>:
+    /// adds <c>newMaxHp - oldMaxHp</c> to current HP (suppressed when holding <c>#146 Corpse Ring</c> <c>0x92</c> at <c>0x0018E1B4</c>),
+    /// and grants +1 PS Point.
+    /// </summary>
+    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null, bool hasCorpseRing = false)
     {
         if (Level >= MaxLevel) return false;
+        int oldMaxHp = MaxHp;
         Level++;
         // a Drifter takes the disc's statistics for the new level (0x18E080); others keep the old steps
         if (statsByLevel is not null && Level - 1 < statsByLevel.Count)
@@ -571,7 +586,9 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
             Defense += 3;
             Rfx += 2;
         }
-        Hp = MaxHp;
+        int deltaHp = Math.Max(0, MaxHp - oldMaxHp);
+        if (!hasCorpseRing && Hp > 0)
+            Hp = Math.Min(MaxHp, Hp + deltaHp);
         Mp = MaxMp;
         PsPoints++;
         return true;
@@ -661,7 +678,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 36;
+    private const int SaveVersion = 37;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -1613,6 +1630,7 @@ public sealed class Wild3World(int valueCount)
             m.Hp = m.MaxHp;
             m.Mp = m.MaxMp;
             m.Vit = 100;
+            m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
             m.Status = Wild3Status.None;
             if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
             m.Bullets = m.MaxBullets;
@@ -2708,6 +2726,7 @@ public sealed class Wild3World(int valueCount)
             m.Status = Wild3Status.None;
             m.Bullets = m.MaxBullets;
             m.Vit = 100;
+            m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
             m.Luck = RetailRollLuckTransition(m.Luck, 1, r);
         }
         EncounterGauge = EncounterGaugeLimit;
@@ -2723,6 +2742,7 @@ public sealed class Wild3World(int valueCount)
             m.Status = Wild3Status.None;
             m.Bullets = m.MaxBullets;
             m.Vit = 100;
+            m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
             if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
         }
         EncounterGauge = EncounterGaugeLimit;
@@ -2819,7 +2839,7 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
-    /// Retail <c>#47 MTC Recovery</c> step threshold per bullet restored (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>):
+    /// Retail <c>#47 MTC Recovery</c> step threshold per MTC restored (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>):
     /// Rank 1 = 40,000, Rank 2 = 35,000, Rank 3 = 30,000, Rank 4 = 25,000; 0 when unlearned.
     /// </summary>
     public static int RetailMtcRecoveryThreshold(int mtcRecoveryRank) => mtcRecoveryRank switch
@@ -2833,8 +2853,9 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>
     /// Advances each party member's <c>#47 MTC Recovery</c> step accumulator by <paramref name="stepDelta"/>
-    /// (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>), restoring +1 bullet (up to <c>MaxBullets</c>) and resetting
-    /// the accumulator whenever a member reaches their rank threshold. Returns the total bullets restored.
+    /// (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>), restoring <c>+1</c> Current MTC (<c>0x664A18</c>, clamped to
+    /// <see cref="Wild3PartyMember.MaxMtc"/> <c>0x664A1A</c>) and resetting the accumulator whenever a member reaches their rank threshold.
+    /// Returns the total MTC points restored.
     /// </summary>
     public int AdvanceMtcRecoverySteps(int stepDelta)
     {
@@ -2852,14 +2873,70 @@ public sealed class Wild3World(int valueCount)
             if (m.MtcStepAccumulator >= threshold)
             {
                 m.MtcStepAccumulator = 0;
-                if (m.Bullets < m.MaxBullets)
+                if (m.Mtc < m.MaxMtc)
                 {
-                    m.Bullets++;
+                    m.Mtc++;
                     restored++;
                 }
             }
         }
         return restored;
+    }
+
+    /// <summary>
+    /// Retail MTC EXP threshold for growth rank <paramref name="mtcGrowthLevel"/> (<c>SCUS_972.03 0x0018E338..0x0018E36C</c>):
+    /// <c>(expWith0[rank + 1] - expWith0[rank]) * 100</c> against <c>0x004DBB30</c> (700 at rank 0, 1,900 at rank 1, 3,700 at rank 2...).
+    /// </summary>
+    public static long RetailMtcLevelUpThreshold(int mtcGrowthLevel, IReadOnlyList<int> experienceTable)
+    {
+        int rank = Math.Max(0, mtcGrowthLevel);
+        if (experienceTable is { Count: > 0 })
+        {
+            int prev = rank <= 0 ? 0 : (rank - 1 < experienceTable.Count ? experienceTable[rank - 1] : experienceTable[^1]);
+            int next = rank < experienceTable.Count ? experienceTable[rank] : experienceTable[^1];
+            long delta = Math.Max(0, next - prev);
+            return delta > 0 ? delta * 100L : long.MaxValue;
+        }
+        // Fallback cubic delta matching SCUS_972.03 0x004DBB30 when disc table is not loaded (rank 0 -> 700, rank 1 -> 1900, rank 2 -> 3700)
+        long r1 = rank + 1L;
+        long r0 = rank;
+        long d = (r1 * r1 * r1 + 6L * r1) - (r0 * r0 * r0 + 6L * r0);
+        return d * 100L;
+    }
+
+    /// <summary>
+    /// Awards retail Guardian-Summon kill MTC EXP (<c>SCUS_972.03 0x002005AC -> 0x0018E220</c>):
+    /// <c>max(1, (slainEnemyLevel * 100) / actor.Level)</c> when <see cref="Wild3PartyMember.MaxMtc"/> is below 100.
+    /// </summary>
+    public static int AddMtcExp(Wild3PartyMember member, int slainEnemyLevel)
+    {
+        if (member is null || member.MaxMtc >= Wild3PartyMember.MaxMtcCap) return 0;
+        int enemyLv = Math.Max(1, slainEnemyLevel);
+        int actorLv = Math.Max(1, member.Level);
+        int gain = Math.Max(1, (enemyLv * 100) / actorLv);
+        member.MtcExp = (int)Math.Min(int.MaxValue, (long)member.MtcExp + gain);
+        return gain;
+    }
+
+    /// <summary>
+    /// Evaluates post-battle MTC level-ups (<c>SCUS_972.03 0x00234968 -> 0x0018E2E0</c>):
+    /// increments <see cref="Wild3PartyMember.Mtc"/>, <see cref="Wild3PartyMember.MaxMtc"/>, and <see cref="Wild3PartyMember.MtcGrowthLevel"/>
+    /// while <see cref="Wild3PartyMember.MtcExp"/> meets <see cref="RetailMtcLevelUpThreshold"/> and <c>MaxMtc &lt; 100</c>.
+    /// </summary>
+    public int CheckAndApplyMtcLevelUp(Wild3PartyMember member)
+    {
+        if (member is null) return 0;
+        int gained = 0;
+        while (member.MaxMtc < Wild3PartyMember.MaxMtcCap)
+        {
+            long threshold = RetailMtcLevelUpThreshold(member.MtcGrowthLevel, ExperienceTable);
+            if (threshold <= 0 || member.MtcExp < threshold) break;
+            member.MaxMtc++;
+            member.Mtc = Math.Min(Wild3PartyMember.MaxMtcCap, member.Mtc + 1);
+            member.MtcGrowthLevel++;
+            gained++;
+        }
+        return gained;
     }
 
     /// <summary>
@@ -3969,23 +4046,32 @@ public sealed class Wild3World(int valueCount)
     /// <summary>True when Duplicator door <paramref name="doorId"/> has been unlocked.</summary>
     public bool IsDoorUnlocked(int doorId) => doorId >= 0 && doorId < 64 && (OpenedDoors & (1UL << doorId)) != 0;
 
-    /// <summary>Opens a retail Grab Bag (item 21) or Big Grab Bag (item 22), awarding berries/carrots and Gella.</summary>
-    public bool OpenGrabBag(bool big)
+    /// <summary>EXP awarded by the most recent <see cref="OpenGrabBag"/> call (500 for Grab Bag, 1,000 for Big Grab Bag).</summary>
+    public int LastGrabBagExpGained { get; private set; }
+    /// <summary>Levels gained by the target Drifter on the most recent <see cref="OpenGrabBag"/> call.</summary>
+    public int LastGrabBagLevelsGained { get; private set; }
+
+    /// <summary>
+    /// Opens a retail Grab Bag (item 21, <c>+500 EXP</c> <c>0x1F4</c>) or Big Grab Bag (item 22, <c>+1,000 EXP</c> <c>0x3E8</c>)
+    /// on <paramref name="memberIndex"/> (<c>SCUS_972.03 0x002261E4..0x002263A4</c>), rejecting Drifters at Lv100 and
+    /// applying every crossed level-up against <see cref="ExperienceTable"/>.
+    /// </summary>
+    public bool OpenGrabBag(bool big, int memberIndex = 0)
     {
+        LastGrabBagExpGained = 0;
+        LastGrabBagLevelsGained = 0;
         int itemId = big ? Wild3ItemIds.BigGrabBag : Wild3ItemIds.GrabBag;
-        if (!TryConsumeItem(itemId)) return false;
-        if (big)
-        {
-            SetItemCount(Wild3ItemIds.PotionBerry, GetItemCount(Wild3ItemIds.PotionBerry) + 2);
-            SetItemCount(Wild3ItemIds.FullCarrot, GetItemCount(Wild3ItemIds.FullCarrot) + 1);
-            AddGella(500);
-        }
-        else
-        {
-            SetItemCount(Wild3ItemIds.HealBerry, GetItemCount(Wild3ItemIds.HealBerry) + 2);
-            SetItemCount(Wild3ItemIds.MiniCarrot, GetItemCount(Wild3ItemIds.MiniCarrot) + 1);
-            AddGella(150);
-        }
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
+        if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(itemId)) return false;
+        int expGain = big ? 1000 : 500;
+        int maxExp = ExperienceTable.Count > 0 ? ExperienceTable[^1] : int.MaxValue;
+        m.Experience = (int)Math.Min(maxExp, (long)m.Experience + expGain);
+        LastGrabBagExpGained = expGain;
+        int beforeLevel = m.Level;
+        bool hasCorpseRing = GetItemCount(Wild3ItemIds.CorpseRing) > 0;
+        while (m.Level < Wild3PartyMember.MaxLevel && m.Level - 1 < ExperienceTable.Count && m.Experience >= ExperienceTable[m.Level - 1])
+            m.ApplyLevelUp(StatsFor(m), hasCorpseRing);
+        LastGrabBagLevelsGained = m.Level - beforeLevel;
         return true;
     }
 
@@ -4045,12 +4131,18 @@ public sealed class Wild3World(int valueCount)
         return Wild3ExUnlock.None;
     }
 
-    /// <summary>Uses a retail LVL Apple (item 23) to grant +1 Level (+25 HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point).</summary>
+    /// <summary>
+    /// Uses a retail LVL Apple (item 23, <c>SCUS_972.03 0x002263A4..0x00226440</c>) to grant +1 Level
+    /// and sync <see cref="Wild3PartyMember.Experience"/> to the new level's floor in <see cref="ExperienceTable"/>.
+    /// </summary>
     public bool UseLvlApple(int memberIndex)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
-        m.ApplyLevelUp(StatsFor(m));
+        bool hasCorpseRing = GetItemCount(Wild3ItemIds.CorpseRing) > 0;
+        m.ApplyLevelUp(StatsFor(m), hasCorpseRing);
+        if (m.Level >= 2 && m.Level - 2 < ExperienceTable.Count)
+            m.Experience = ExperienceTable[m.Level - 2];
         return true;
     }
 
@@ -4155,12 +4247,18 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Uses a retail Growth Egg (item 34) on a living Drifter to grant +3 Personal Skill Points.</summary>
+    /// <summary>
+    /// Uses a retail Growth Egg (item 34, <c>SCUS_972.03 0x00226440..0x002264D0</c>: <c>"Raises MTC by one. Consumable."</c>)
+    /// on a living Drifter below <see cref="Wild3PartyMember.MaxMtcCap"/> (100), raising both <see cref="Wild3PartyMember.MaxMtc"/>
+    /// and <see cref="Wild3PartyMember.Mtc"/> by +1.
+    /// </summary>
     public bool UseGrowthEgg(int memberIndex)
     {
-        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.Hp <= 0 || !TryConsumeItem(Wild3ItemIds.GrowthEgg))
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.Hp <= 0
+            || m.MaxMtc >= Wild3PartyMember.MaxMtcCap || !TryConsumeItem(Wild3ItemIds.GrowthEgg))
             return false;
-        m.PsPoints += 3;
+        m.MaxMtc++;
+        m.Mtc = Math.Min(Wild3PartyMember.MaxMtcCap, m.Mtc + 1);
         return true;
     }
 
@@ -4541,8 +4639,10 @@ public sealed class Wild3World(int valueCount)
                 outcome = ActiveTransport == Wild3Transport.Horse ? "Already riding Horse." : "Horse is not yet unlocked.";
                 return false;
             case Wild3ItemIds.GrowthEgg:
-                if (hasMember && UseGrowthEgg(memberIndex)) { outcome = $"{who} gained +3 PS Points (Total: {m.PsPoints})!"; return true; }
-                outcome = "Cannot use Growth Egg right now.";
+                if (hasMember && UseGrowthEgg(memberIndex)) { outcome = $"{who}'s MTC rose to {m.Mtc}/{m.MaxMtc}!"; return true; }
+                outcome = hasMember && m.MaxMtc >= Wild3PartyMember.MaxMtcCap
+                    ? $"{who}'s MTC is already at maximum (100)."
+                    : "Cannot use Growth Egg right now.";
                 return false;
             case Wild3ItemIds.MigrantSeal:
                 if (UseMigrantSealItem()) { outcome = $"Migrant Level rose to Lv{MigrantLevel}!"; return true; }
@@ -4551,8 +4651,18 @@ public sealed class Wild3World(int valueCount)
             case Wild3ItemIds.GrabBag:
             case Wild3ItemIds.BigGrabBag:
             {
-                if (OpenGrabBag(itemId == Wild3ItemIds.BigGrabBag)) { outcome = "Opened Grab Bag!"; return true; }
-                outcome = "Could not open Grab Bag.";
+                bool big = itemId == Wild3ItemIds.BigGrabBag;
+                int tgtIdx = hasMember ? memberIndex : ActiveLeaderIndex;
+                if (OpenGrabBag(big, tgtIdx))
+                {
+                    string lvSuffix = LastGrabBagLevelsGained > 0 && TryGetPartyMember(tgtIdx, out Wild3PartyMember lvM)
+                        ? $" (Reached Lv{lvM.Level}!)" : "";
+                    outcome = $"{who} gained +{LastGrabBagExpGained} EXP{lvSuffix}!";
+                    return true;
+                }
+                outcome = hasMember && m.Level >= Wild3PartyMember.MaxLevel
+                    ? $"{who} is already at maximum level."
+                    : "Could not open Grab Bag.";
                 return false;
             }
             default:
@@ -4996,6 +5106,10 @@ public sealed class Wild3World(int valueCount)
             writer.Write(member.LightWardRank);
             writer.Write(member.DarkWardRank);
             writer.Write(member.KoCount);
+            writer.Write(member.Mtc);
+            writer.Write(member.MaxMtc);
+            writer.Write(member.MtcExp);
+            writer.Write(member.MtcGrowthLevel);
         }
         writer.Write(_items.Length);
         for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
@@ -5268,7 +5382,12 @@ public sealed class Wild3World(int valueCount)
                 LightWardRank = version >= 24 ? reader.ReadInt32() : 0,
                 DarkWardRank = version >= 24 ? reader.ReadInt32() : 0,
                 KoCount = version >= 25 ? reader.ReadInt32() : 0,
+                Mtc = version >= 37 ? Math.Clamp(reader.ReadInt32(), 0, Wild3PartyMember.MaxMtcCap) : 1,
+                MaxMtc = version >= 37 ? Math.Clamp(reader.ReadInt32(), 1, Wild3PartyMember.MaxMtcCap) : 1,
+                MtcExp = version >= 37 ? Math.Max(0, reader.ReadInt32()) : 0,
+                MtcGrowthLevel = version >= 37 ? Math.Max(0, reader.ReadInt32()) : 0,
             });
+            if (_party[^1].Mtc > _party[^1].MaxMtc) _party[^1].Mtc = _party[^1].MaxMtc;
         }
         if (version >= 2)
         {

@@ -680,6 +680,7 @@ public sealed class Wild3Battle
     /// <summary>The most items one victory leaves: the executable counts its spoils at 0x5BECEE and stops at 24.</summary>
     public const int SpoilsLimit = 24;
     private readonly List<string> _leveledUpMembers = [];
+    private readonly List<string> _mtcLeveledUpMembers = [];
     private readonly List<Wild3Enemy> _enemies;
     private readonly List<string> _log = [];
     private readonly int[] _coveredBy = [-1, -1, -1, -1];
@@ -1241,6 +1242,8 @@ public sealed class Wild3Battle
 
     /// <summary>Names of party members who gained a level upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public IReadOnlyList<string> LeveledUpMembers => _leveledUpMembers;
+    /// <summary>Drifters whose Max MTC increased on Battle Victory (<c>SCUS_972.03 0x00234968 -> 0x0018E2E0</c>).</summary>
+    public IReadOnlyList<string> MtcLeveledUpMembers => _mtcLeveledUpMembers;
 
     /// <summary>True when the most recent <see cref="PartyAttack"/> landed a critical hit.</summary>
     public bool LastAttackCritical { get; private set; }
@@ -1269,6 +1272,8 @@ public sealed class Wild3Battle
     public int LastSummonInstantKoCount { get; private set; }
     /// <summary>True when the most recent <see cref="PartySummonGuardian"/> stopped time (<c>#17 System Chronos</c>, <c>SCUS_972.03 0x00194D50</c>).</summary>
     public bool LastSummonStoppedTime { get; private set; }
+    /// <summary>True when the most recent <see cref="PartySummonGuardian"/> failed because <c>actor.Mtc &lt;= 0</c> (<c>SCUS_972.03 0x00157F04</c>: <c>"Insufficient MTC!"</c>).</summary>
+    public bool LastSummonInsufficientMtc { get; private set; }
     /// <summary>True while Dan Dairam's <c>#17 System Chronos</c> time-stop is active (<c>SCUS_972.03 0x0058E340</c> bit <c>0x0400</c>).</summary>
     public bool SystemChronosActive { get; private set; }
     /// <summary>Party member index acting solo during <see cref="SystemChronosActive"/> (<c>SCUS_972.03 0x005BED62</c>), or -1.</summary>
@@ -4412,11 +4417,21 @@ public sealed class Wild3Battle
         LastSummonHealedParty = false;
         LastSummonInstantKoCount = 0;
         LastSummonStoppedTime = false;
+        LastSummonInsufficientMtc = false;
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1) || IsHeartbroken(actor)) return 0;
         int medId = actor.GetMediumSlot(mediumSlot);
         if (medId < 0) return 0;
+        // SCUS_972.03 0x00157F04 / 0x0022315C: Summon requires Current MTC > 0 (0x664A18), else "Insufficient MTC!".
+        if (actor.Mtc <= 0)
+        {
+            LastSummonInsufficientMtc = true;
+            _log.Add("Insufficient MTC!");
+            return 0;
+        }
         int spent = Math.Clamp(actor.Fp, 1, 100);
         int summonActionIdPre = Wild3Catalog.GuardianSummonActionId(medId);
+        // SCUS_972.03 0x00159DF4..0x00159DFC: every Guardian Summon spends 1 MTC.
+        actor.Mtc = Math.Max(0, actor.Mtc - 1);
         // SCUS_972.03 0x0015A960: #17 System Chronos preserves caster FP to spend 25 FP per solo time-stopped turn.
         if (summonActionIdPre != 17) actor.Fp = 0;
         LastElementalAffinity = Wild3Affinity.Normal;
@@ -4452,6 +4467,7 @@ public sealed class Wild3Battle
                     {
                         enemy.Hp = 0;
                         koCount++;
+                        Wild3World.AddMtcExp(actor, enemy.Level);
                         _log.Add($"{enemy.Name} fell to Justine Attack!");
                     }
                 }
@@ -4500,6 +4516,7 @@ public sealed class Wild3Battle
                 {
                     int mqDmg = RetailMercilessQueenDamage(enemy.MaxHp, spent, effMag);
                     totalDamage += ApplyEnemyDamage(enemy, mqDmg, wakeSleep: true);
+                    if (!enemy.Alive) Wild3World.AddMtcExp(actor, enemy.Level);
                 }
                 continue;
             }
@@ -4513,9 +4530,11 @@ public sealed class Wild3Battle
             totalDamage += ApplyElementalHit(baseDmg, hitElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness));
             // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
             if (!enemy.Alive && summonActionId == 16) _luckyShotKills.Add(ei);
-            // the executable's elemental gem drop (0x1FF998..0x1FFD80): elemental killing blow drops matching Gem (98..105)
+            // SCUS_972.03 0x00200500..0x002005B0 -> 0x0018E220: Guardian Summon (#10..#21) kill awards MTC EXP,
+            // and 0x1FF998..0x1FFD80 drops the matching Elemental Gem (98..105).
             if (!enemy.Alive)
             {
+                Wild3World.AddMtcExp(actor, enemy.Level);
                 // In 0x00468950 only summons #10,#11,#12,#13,#15,#21 carry ElementBits; #14,#16..#20 are non-elemental (0).
                 ushort killBits = GetActionRecord(summonActionId) is { } sr
                     ? sr.ElementBits
@@ -10750,7 +10769,6 @@ public sealed class Wild3Battle
             _bonusTags.Clear();
             if (LuckyCardActive) _bonusTags.Add("Lucky Card (2x EXP)");
             if (GellaCardActive) _bonusTags.Add("Gella Card (2x Gella)");
-            if (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0) _bonusTags.Add("Growth Egg (2x EXP)");
             // SCUS_972.03 0x0023F7B0 -> 0x00185D70 -> 0x00233EE8..0x00234014: each Drifter's Bonus EXP tenths
             // starts at 0 (x 1.0 when no Personal Skills triggered, matching early longplay battles) and rises +0.1x per PS trigger.
             int leaderBonusTenths = GetBonusTenths(0);
@@ -10773,7 +10791,7 @@ public sealed class Wild3Battle
                 _bonusTags.Add("Gella Boost (2x Gella)");
             }
             if (maxExpBoostRank > 0) _bonusTags.Add($"EXP Boost (+{maxExpBoostRank * 10}%)");
-            int baseExp = totalExp * (World.GetItemCount(Wild3ItemIds.GrowthEgg) > 0 ? 2 : 1);
+            int baseExp = totalExp;
             LastBaseExp = baseExp;
             LastGainedGella = finalGella;
             LastGainedExp = baseExp * RetailExpMultiplierTenths(leaderBonusTenths, 0, LuckyCardActive) / 10;
@@ -10794,6 +10812,8 @@ public sealed class Wild3Battle
             _hpVitBeforeRecovery.Clear();
             _lastGainedExpPerMember.Clear();
             _lastBonusMultiplierPerMember.Clear();
+            _mtcLeveledUpMembers.Clear();
+            bool hasCorpseRingVictory = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
             foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));
             for (int mi = 0; mi < World.Party.Count; mi++)
             {
@@ -10819,8 +10839,10 @@ public sealed class Wild3Battle
                 if (memberExp > 0)
                     member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + memberExp);
                 while (member.Level < Wild3PartyMember.MaxLevel && member.Level - 1 < levels.Count && member.Experience >= levels[member.Level - 1])
-                    member.ApplyLevelUp(World.StatsFor(member));
+                    member.ApplyLevelUp(World.StatsFor(member), hasCorpseRingVictory);
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
+                // SCUS_972.03 0x00234968 -> 0x0018E2E0: post-battle MTC level-up check
+                if (World.CheckAndApplyMtcLevelUp(member) > 0) _mtcLeveledUpMembers.Add(member.Name);
                 // Retail VIT auto-recovery + #58 Lifebringer (SCUS_972.03 0x00234A70..0x00234BC0; blocked by Disease).
                 if (member.Hp < EffectiveBattleMaxHp(member) && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
                 {

@@ -5802,6 +5802,23 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Hook 2060 reverse speed mismatch: {exScene.ActiveHook2060AnimSpeed(0)}.");
                 exScene.HandleScriptStageHook(2119, 0, 0, 0, 0, 0, 0); // Live avatar + ECN HUD sync without throwing
 
+                // Retail SCUS_972.03 MTC (Material Charge) Camp Growth Egg (#34) & Grab Bag (#21/+500 EXP) live UI/SFX parity
+                if (exScene.Content is { World: { } mtcW } && mtcW.Party.Count > 0)
+                {
+                    int mtcBefore = mtcW.Party[0].Mtc;
+                    int maxMtcBefore = mtcW.Party[0].MaxMtc;
+                    mtcW.SetItemCount(Wild3ItemIds.GrowthEgg, 1);
+                    if (!exScene.UseCampGrowthEgg() || mtcW.Party[0].Mtc != mtcBefore + 1 || mtcW.Party[0].MaxMtc != maxMtcBefore + 1
+                        || exScene.LastFieldUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
+                        throw new InvalidOperationException($"StageScene.UseCampGrowthEgg must raise MTC (+1/+1) and play 0x8010: mtc={mtcW.Party[0].Mtc}/{mtcW.Party[0].MaxMtc}, sfx=0x{exScene.LastFieldUiSfxId:X}.");
+                    mtcW.SetItemCount(Wild3ItemIds.RelicCoin, 0);
+                    mtcW.SetItemCount(Wild3ItemIds.BigGrabBag, 0);
+                    mtcW.SetItemCount(Wild3ItemIds.GrabBag, 1);
+                    int expBeforeGb = mtcW.Party[0].Experience;
+                    if (exScene.UseCampRelicOrGrabBag() != Wild3ItemIds.GrabBag || mtcW.Party[0].Experience != expBeforeGb + 500)
+                        throw new InvalidOperationException($"StageScene.UseCampRelicOrGrabBag(GrabBag) must award +500 EXP: before={expBeforeGb}, after={mtcW.Party[0].Experience}.");
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }
