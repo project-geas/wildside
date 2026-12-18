@@ -3576,6 +3576,16 @@ public partial class StageContracts : Node
                 {
                     throw new InvalidOperationException($"BTLMON.BIN ActionSlot +0x22/+0x24 multi-hit timeline mismatch on M18/M74/M88/M140.");
                 }
+                // Retail BTL/BTLMON.BIN data verification for SCUS_972.03 0x00247B70..0x00247F8C per-monster on-hit gimmicks:
+                IReadOnlyList<Wild3MonsterStats> fQuox = monArchOh.DecodeAllForms(monFsOh, 62);
+                IReadOnlyList<Wild3MonsterStats> fVerm = monArchOh.DecodeAllForms(monFsOh, 64);
+                Wild3MonsterStats stChameleon = monArchOh.DecodeFormStats(monFsOh, 106, 0)!.Value;
+                if (fQuox.Count < 2 || fVerm.Count < 2
+                    || stChameleon.Affinities.Of(Wild3Element.Fire) != Wild3Affinity.Null
+                    || stChameleon.Affinities.Of(Wild3Element.Ice) != Wild3Affinity.Weak)
+                {
+                    throw new InvalidOperationException($"Retail BTLMON.BIN 0x00247B70 data mismatch: QuoxForms={fQuox.Count} VermForms={fVerm.Count} ChamFire={stChameleon.Affinities.Of(Wild3Element.Fire)} ChamIce={stChameleon.Affinities.Of(Wild3Element.Ice)}.");
+                }
             }
 
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
