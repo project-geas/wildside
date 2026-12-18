@@ -207,8 +207,52 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         // the room is the field's to draw (its faces are sorted and culled for the field's own camera), so the battle's
         // picture is the field's, and its own viewport shows nothing
         if (_arenaViewport3D is not null) _arenaViewport3D.Visible = false;
+        ClampCombatantsToRoomFloor();
         AimArenaCamera(new Vector3(0f, 16.5f, PartyRing + 32.5f), new Vector3(0f, -1.0f, PartyRing - 10.5f));
     }
+
+    /// <summary>Clamps a battle-local combatant coordinate inside the active field room floor bounds (<see cref="_roomFloor"/>) so narrow-room battles never place or wander combatants outside room walls.</summary>
+    private Vector3 ClampToRoomFloor(Vector3 localPos, float marginWorld = 25f)
+    {
+        if (_roomFloor is not { } floor || _battleRoot is not { } root || !root.IsInsideTree()
+            || floor.Size.X <= marginWorld * 2f || floor.Size.Z <= marginWorld * 2f)
+            return localPos;
+        Vector3 global = root.ToGlobal(localPos);
+        Vector3 clamped = new(
+            Math.Clamp(global.X, floor.Position.X + marginWorld, floor.End.X - marginWorld),
+            global.Y,
+            Math.Clamp(global.Z, floor.Position.Z + marginWorld, floor.End.Z - marginWorld));
+        Vector3 back = root.ToLocal(clamped);
+        return new Vector3(back.X, localPos.Y, back.Z);
+    }
+
+    private void ClampCombatantsToRoomFloor()
+    {
+        if (_roomFloor is null || _battleRoot is null || !_battleRoot.IsInsideTree()) return;
+        for (int i = 0; i < _cfPartyPos.Length; i++)
+        {
+            _cfPartyPos[i] = ClampToRoomFloor(_cfPartyPos[i]);
+            _cfPartyGoal[i] = ClampToRoomFloor(_cfPartyGoal[i]);
+            if (i < _partyDrifters3D.Count && _partyDrifters3D[i] is not null)
+                _partyDrifters3D[i].Position = new Vector3(_cfPartyPos[i].X, _partyDrifters3D[i].Position.Y, _cfPartyPos[i].Z);
+        }
+        for (int i = 0; i < _cfEnemyPos.Count; i++)
+        {
+            _cfEnemyPos[i] = ClampToRoomFloor(_cfEnemyPos[i]);
+            if (i < _cfEnemyGoal.Count) _cfEnemyGoal[i] = ClampToRoomFloor(_cfEnemyGoal[i]);
+            if (i < _enemyMeshes3D.Count && _enemyMeshes3D[i] is not null && i < _cfEnemyCenterOffset.Count)
+            {
+                Vector3 c = _cfEnemyCenterOffset[i];
+                _enemyMeshes3D[i].Position = new Vector3(_cfEnemyPos[i].X + c.X, _enemyMeshes3D[i].Position.Y, _cfEnemyPos[i].Z + c.Z);
+            }
+        }
+    }
+
+    /// <summary>Current battle-local position of party combatant slot <paramref name="slot"/> (0..3).</summary>
+    public Vector3 GetPartyBattlePosition(int slot) => slot >= 0 && slot < _cfPartyPos.Length ? _cfPartyPos[slot] : Vector3.Zero;
+
+    /// <summary>Current battle-local position of enemy combatant <paramref name="index"/>.</summary>
+    public Vector3 GetEnemyBattlePosition(int index) => index >= 0 && index < _cfEnemyPos.Count ? _cfEnemyPos[index] : Vector3.Zero;
 
     /// <summary>
     /// The disc's draw of a battle map's texture: the texture times the corner's colour, which 128 leaves as it is, and
@@ -3809,9 +3853,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         for (int pi = 0; pi < initPCount; pi++)
         {
             int meshIndex = DrifterMeshIndex(_content.World.Party[pi]);
-            Vector3 start = PartyStartPlace(pi, initPCount);
+            Vector3 start = ClampToRoomFloor(PartyStartPlace(pi, initPCount));
             _cfPartyPos[meshIndex] = start;
-            _cfPartyGoal[meshIndex] = start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f);
+            _cfPartyGoal[meshIndex] = ClampToRoomFloor(start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f));
             _cfPartyWait[meshIndex] = 0.25f + pi * 0.35f;
             _cfPartyYaw[meshIndex] = initiative == Wild3EncounterInitiative.Ambush ? MathF.PI : 0f;
         }
@@ -3835,6 +3879,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length);
             bool behindParty = initiative == Wild3EncounterInitiative.Surrounded && (i & 1) == 1;
             if (behindParty) baseEPos = new Vector3(baseEPos.X, 0f, PartyRing + 27f);
+            baseEPos = ClampToRoomFloor(baseEPos);
             float enemyYaw = behindParty ? 0f : MathF.PI;
             if (mesh3D is not null)
             {
@@ -3848,7 +3893,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 float floorOffset = -bounds.Position.Y * scale;
                 mi.Rotation = new Vector3(0f, enemyYaw + ModelFront, 0f);
                 _cfEnemyPos.Add(baseEPos);
-                _cfEnemyGoal.Add(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, baseEPos.Z - 4f + _cfRng.NextSingle() * 8f));
+                _cfEnemyGoal.Add(ClampToRoomFloor(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, baseEPos.Z - 4f + _cfRng.NextSingle() * 8f)));
                 _cfEnemyWait.Add(0.4f + i * 0.45f);
                 _cfEnemyYaw.Add(enemyYaw);
                 _cfEnemyFloorOffset.Add(floorOffset);
@@ -9690,7 +9735,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         if (_cfPartyWait[meshIdx] <= 0f)
                         {
                             _cfPartyWait[meshIdx] = 1.1f + _cfRng.NextSingle() * 1.5f;
-                            _cfPartyGoal[meshIdx] = basePlace + new Vector3((_cfRng.NextSingle() - 0.5f) * 14f, 0f, (_cfRng.NextSingle() - 0.5f) * 11.5f);
+                            _cfPartyGoal[meshIdx] = ClampToRoomFloor(basePlace + new Vector3((_cfRng.NextSingle() - 0.5f) * 14f, 0f, (_cfRng.NextSingle() - 0.5f) * 11.5f));
                         }
                     }
                 }
@@ -9802,7 +9847,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             if (_cfEnemyWait[ei] <= 0f)
                             {
                                 _cfEnemyWait[ei] = 1.4f + _cfRng.NextSingle() * 1.8f;
-                                _cfEnemyGoal[ei] = new Vector3(-15f + _cfRng.NextSingle() * 30f, 0f, EnemyLine - 5f + _cfRng.NextSingle() * 11f);
+                                _cfEnemyGoal[ei] = ClampToRoomFloor(new Vector3(-15f + _cfRng.NextSingle() * 30f, 0f, EnemyLine - 5f + _cfRng.NextSingle() * 11f));
                             }
                         }
                     }
