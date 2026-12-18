@@ -2992,14 +2992,42 @@ public sealed class Wild3Battle
     /// sums <c>Hyper</c> (<c>+baseDamage</c>), <c>#37 SOS Power Boost</c> (<c>(baseDamage * rank) / 4</c> while in SOS),
     /// and <c>Valiant</c> buff (<c>+(MaxHP - HP)</c> on physical hits) onto <paramref name="baseDamage"/>.
     /// </summary>
-    public static int RetailAdditiveDamageBonus(int baseDamage, bool isHyper = false, int sosPowerRank = 0, bool isInSos = false, int valiantMissingHp = 0)
+    public static int RetailAdditiveDamageBonus(
+        int baseDamage,
+        bool isHyper = false,
+        int sosPowerRank = 0,
+        bool isInSos = false,
+        int valiantMissingHp = 0,
+        bool isElementNullBoost = false,
+        bool isElementAbsorbBoost = false)
     {
         if (baseDamage <= 0 && valiantMissingHp <= 0) return 0;
         int bonus = 0;
         if (isHyper && baseDamage > 0) bonus += baseDamage;
+        if (isElementNullBoost && baseDamage > 0) bonus += baseDamage / 2;
+        if (isElementAbsorbBoost && baseDamage > 0) bonus += baseDamage;
         if (isInSos && sosPowerRank > 0 && baseDamage > 0) bonus += RetailSosPowerBonus(baseDamage, sosPowerRank);
         if (valiantMissingHp > 0) bonus += valiantMissingHp;
         return Math.Max(0, baseDamage) + bonus;
+    }
+
+    /// <summary>
+    /// Applies retail additive magic damage modifiers (<c>SCUS_972.03 0x0020D310..0x0020D378</c>):
+    /// <c>0x26F2</c> Mighty Might (<c>+100%</c>) and <c>#37 SOS Power Boost</c> (<c>+rank * 25%</c>) sum additively on
+    /// <paramref name="baseDamage"/> rather than multiplying each other.
+    /// </summary>
+    private int ApplyRetailMagicDamageModifiers(int memberIndex, Wild3PartyMember actor, int baseDamage)
+    {
+        if (baseDamage <= 0) return 0;
+        int bonus = 0;
+        if (_inspired.ContainsKey(memberIndex)) bonus += baseDamage;
+        int sosRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
+        if (sosRank > 0)
+        {
+            RecordPersonalSkillActivation(memberIndex, 37);
+            bonus += RetailSosPowerBonus(baseDamage, sosRank);
+        }
+        return baseDamage + bonus;
     }
 
     /// <summary>
@@ -3055,14 +3083,14 @@ public sealed class Wild3Battle
     public void RecordElementalNullCounter(int memberIndex)
     {
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return;
-        _elementNullBoostTurns[memberIndex] = RetailBuffDuration(LuckTierOf(memberIndex, World.Party[memberIndex]), _random);
+        _elementNullBoostTurns[memberIndex] = RetailBuffDuration(LuckTierOf(memberIndex, World.Party[memberIndex]), _buffDurationRandom);
     }
 
     /// <summary>Records retail elemental-Absorb counter-buff (<c>9981</c>, <c>+100%</c> physical damage for 3..6 turns, <c>0x2136A0</c>).</summary>
     public void RecordElementalAbsorbCounter(int memberIndex)
     {
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return;
-        _elementAbsorbBoostTurns[memberIndex] = RetailBuffDuration(LuckTierOf(memberIndex, World.Party[memberIndex]), _random);
+        _elementAbsorbBoostTurns[memberIndex] = RetailBuffDuration(LuckTierOf(memberIndex, World.Party[memberIndex]), _buffDurationRandom);
     }
 
     private void SetTimedBuff(Dictionary<int, int> map, int memberIndex)
@@ -4016,12 +4044,6 @@ public sealed class Wild3Battle
                     break;
             }
         }
-        // SCUS_972.03 0x0020D350..0x0020D374 & 0x00213CF0: #37 SOS Power Boost adds (effAtk * rank) / 4 while in SOS
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
-        {
-            effAtk += RetailSosPowerBonus(effAtk, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
-            RecordPersonalSkillActivation(memberIndex, 37);
-        }
         // SCUS_972.03 0x002101F0..0x00210584: #28 DEF Null zeroes target DEF when rand() % 32 < luckTier + rank + 1
         if (TryRollDefNull(actor)) effDef = 0;
         // the executable's attack (0x21259C): (ATT x power - DEF), then 80 to 119 percent; the attack records (1 and 2 of
@@ -4032,15 +4054,7 @@ public sealed class Wild3Battle
         int baseDmg = Math.Max(0, effAtk * atkPower - effDef) * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x002128B4..0x002129C8: scale ARM damage by landed pellets (Virginia 7/10 for 1/2, Jet hits/6, Gallows hits/8)
         if (hitsLanded < pellets) baseDmg = RetailScalePelletDamage(drifter, baseDmg, hitsLanded);
-        if (_hyper.ContainsKey(memberIndex)) baseDmg *= 2;
-        // SCUS_972.03 0x00213BE8..0x00213C2C: elemental Null (9980) adds +50%, elemental Absorb (9981) adds +100% physical damage
-        int elemCounterBonus = 0;
-        if (GetElementNullBoostTurns(memberIndex) > 0 && baseDmg > 0) elemCounterBonus += baseDmg / 2;
-        if (GetElementAbsorbBoostTurns(memberIndex) > 0 && baseDmg > 0) elemCounterBonus += baseDmg;
-        baseDmg += elemCounterBonus;
-        if (_valiantBuff.ContainsKey(memberIndex)) baseDmg += Math.Max(0, actor.MaxHp - actor.Hp);
-        // the executable's critical hit (0x215028..0x215070, 0x2138E8..0x213A68): rand() % 48 < (luck - 2) * 2 + 5
-        // (1/48 Worst, 3/48 Bad, 5/48 Normal, 7/48 Good, 9/48 Best), dealing 2.0x damage (+0.25x per #22 / #32 SOS Critical)
+        // SCUS_972.03 0x00213A54..0x00213A74: Critical Hit multiplies base damage FIRST, before additive physical modifiers.
         int luckTier = LuckTierOf(actor);
         int critThreshold = (luckTier - 2) * 2 + 5 + actor.CritLevel + (sandcraftCritBonus > 0 ? 10 : 0);
         int damage = baseDmg;
@@ -4050,6 +4064,19 @@ public sealed class Wild3Battle
             RecordCriticalPsActivations(memberIndex, actor);
             LastAttackCritical = true;
         }
+        // SCUS_972.03 0x00213B78..0x00213E08: Hyper (+100%), ElementNull (+50%), ElementAbsorb (+100%), #37 SOS Power (+rank*25%),
+        // and Valiant (+(MaxHP - HP)) all accumulate additively onto post-crit damage (Valiant is never multiplied by Crit).
+        int sosPowRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
+        if (sosPowRank > 0) RecordPersonalSkillActivation(memberIndex, 37);
+        int valiantMissing = _valiantBuff.ContainsKey(memberIndex) ? Math.Max(0, EffectiveBattleMaxHp(actor) - actor.Hp) : 0;
+        damage = RetailAdditiveDamageBonus(
+            damage,
+            isHyper: _hyper.ContainsKey(memberIndex),
+            sosPowerRank: sosPowRank,
+            isInSos: actor.IsInSos,
+            valiantMissingHp: valiantMissing,
+            isElementNullBoost: GetElementNullBoostTurns(memberIndex) > 0,
+            isElementAbsorbBoost: GetElementAbsorbBoostTurns(memberIndex) > 0);
         Wild3Element attached = GetAttachedElement(memberIndex);
         if (attached != Wild3Element.None)
         {
@@ -4120,13 +4147,13 @@ public sealed class Wild3Battle
         for (int s = 0; s < shots; s++)
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0);
             totalDamage += shotDmg;
         }
         Wild3Element attached = GetAttachedElement(memberIndex);
         if (attached != Wild3Element.None)
         {
-            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
             if (!target.Alive)
             {
                 ushort killBits = ElementBitsOf(attached);
@@ -4182,13 +4209,13 @@ public sealed class Wild3Battle
         for (int s = 0; s < shots; s++)
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0);
             totalDamage += shotDmg;
         }
         Wild3Element attached = GetAttachedElement(memberIndex);
         if (attached != Wild3Element.None)
         {
-            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
             if (!target.Alive)
             {
                 ushort killBits = ElementBitsOf(attached);
@@ -4267,10 +4294,10 @@ public sealed class Wild3Battle
             Wild3Enemy target = Enemies[tIdx];
             int effDef = defNull ? 0 : (target.EffectiveDefense);
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0);
             if (attached != Wild3Element.None)
             {
-                shotDmg = ApplyElementalHit(shotDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+                shotDmg = ApplyElementalHit(shotDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
                 if (!target.Alive)
                 {
                     ushort killBits = ElementBitsOf(attached);
@@ -4406,7 +4433,7 @@ public sealed class Wild3Battle
                 if (!enemy.Alive) continue;
                 int effMdf = enemy.EffectiveMagicDefense;
                 int baseDmg = RetailElementalGemDamage(effMag, effMdf);
-                if (_inspired.ContainsKey(memberIndex)) baseDmg *= 2;
+                baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg);
                 int dmg = ApplyElementalHit(baseDmg, gemElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
                 if (!enemy.Alive)
                 {
@@ -5186,7 +5213,7 @@ public sealed class Wild3Battle
             int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
             int dmg = Math.Max(1, raw * (85 + _random.Next(31)) / 100);
             int dealt = element != Wild3Element.None
-                ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, casterMemberIndex: memberIndex)
+                ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex)
                 : ApplyEnemyDamage(enemy, dmg, wakeSleep: true);
             total += dealt;
             if (!enemy.Alive && element != Wild3Element.None)
@@ -7775,12 +7802,7 @@ public sealed class Wild3Battle
         int arcanaPower = (power is > 0 ? power.Value : ArcanaPower) + necroRank;
         // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
         int baseDmg = Math.Max(0, (effMag * arcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
-        if (_inspired.ContainsKey(memberIndex)) baseDmg *= 2;
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
-            {
-                RecordPersonalSkillActivation(memberIndex, 37);
-                baseDmg += RetailSosPowerBonus(baseDmg, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
-            }
+        baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) baseDmg = baseDmg * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         if (target.IsMagicImmune)
         {
@@ -7953,26 +7975,27 @@ public sealed class Wild3Battle
         actor.Bullets--;
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
-        {
-            effAtk += RetailSosPowerBonus(effAtk, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
-            RecordPersonalSkillActivation(memberIndex, 37);
-        }
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         int attPlusRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Attacker));
         if (attPlusRank > 0) RecordPersonalSkillActivation(memberIndex, 46);
         int lockPower = AttackPower + attPlusRank;
         int baseDmg = Math.Max(0, effAtk * lockPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (_hyper.ContainsKey(memberIndex)) baseDmg *= 2;
-        int elemCounterBonus = 0;
-        if (GetElementNullBoostTurns(memberIndex) > 0 && baseDmg > 0) elemCounterBonus += baseDmg / 2;
-        if (GetElementAbsorbBoostTurns(memberIndex) > 0 && baseDmg > 0) elemCounterBonus += baseDmg;
-        baseDmg += elemCounterBonus;
-        if (_valiantBuff.ContainsKey(memberIndex)) baseDmg += Math.Max(0, actor.MaxHp - actor.Hp);
+        // SCUS_972.03 0x00213A54..0x00213E08: Lock On guaranteed Critical multiplies baseDmg FIRST, then additive physical bonuses apply.
         int damage = RetailCriticalDamage(baseDmg, SkillRank(actor, Wild3PersonalSkill.CriticalHit), actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosCritical) : 0);
         RecordCriticalPsActivations(memberIndex, actor);
         LastAttackCritical = true;
+        int sosPowRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
+        if (sosPowRank > 0) RecordPersonalSkillActivation(memberIndex, 37);
+        int valiantMissing = _valiantBuff.ContainsKey(memberIndex) ? Math.Max(0, EffectiveBattleMaxHp(actor) - actor.Hp) : 0;
+        damage = RetailAdditiveDamageBonus(
+            damage,
+            isHyper: _hyper.ContainsKey(memberIndex),
+            sosPowerRank: sosPowRank,
+            isInSos: actor.IsInSos,
+            valiantMissingHp: valiantMissing,
+            isElementNullBoost: GetElementNullBoostTurns(memberIndex) > 0,
+            isElementAbsorbBoost: GetElementAbsorbBoostTurns(memberIndex) > 0);
         Wild3Element attached = GetAttachedElement(memberIndex);
         if (attached != Wild3Element.None)
         {
@@ -8028,12 +8051,7 @@ public sealed class Wild3Battle
             // the executable's spell damage runs once a target and holds no count of targets (0x212B48), so each enemy
             // takes what the spell alone would deal it
             int baseDmg = Math.Max(0, (effMag * extPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
-            if (_inspired.ContainsKey(memberIndex)) baseDmg *= 2;
-            if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
-            {
-                RecordPersonalSkillActivation(memberIndex, 37);
-                baseDmg += RetailSosPowerBonus(baseDmg, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
-            }
+            baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg);
             if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) baseDmg = baseDmg * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
             totalDamage += ApplyElementalHit(baseDmg, elem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
         }
@@ -8150,7 +8168,17 @@ public sealed class Wild3Battle
     /// </summary>
     private int ApplyArmDamageModifiers(int memberIndex, Wild3PartyMember actor, int damage, bool isHyper)
     {
-        if (isHyper) damage *= 2;
+        int sosRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
+        if (sosRank > 0) RecordPersonalSkillActivation(memberIndex, 37);
+        int valiantMissing = _valiantBuff.ContainsKey(memberIndex) ? Math.Max(0, EffectiveBattleMaxHp(actor) - actor.Hp) : 0;
+        damage = RetailAdditiveDamageBonus(
+            damage,
+            isHyper: isHyper,
+            sosPowerRank: sosRank,
+            isInSos: actor.IsInSos,
+            valiantMissingHp: valiantMissing,
+            isElementNullBoost: GetElementNullBoostTurns(memberIndex) > 0,
+            isElementAbsorbBoost: GetElementAbsorbBoostTurns(memberIndex) > 0);
         if (IsSandcraftBattle) damage = damage * (100 + World.SandcraftCannonLevel * 12) / 100;
         return damage;
     }
@@ -8222,13 +8250,13 @@ public sealed class Wild3Battle
         for (int s = 0; s < shots; s++)
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0);
             totalDamage += shotDmg;
         }
         Wild3Element attached = GetAttachedElement(memberIndex);
         if (attached != Wild3Element.None)
         {
-            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
             if (!target.Alive)
             {
                 ushort killBits = ElementBitsOf(attached);
@@ -8293,7 +8321,7 @@ public sealed class Wild3Battle
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         int effMdf = target.EffectiveMagicDefense;
         int baseDmg = RetailElementalGemDamage(effMag, effMdf);
-        if (_inspired.ContainsKey(memberIndex)) baseDmg *= 2;
+        baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg);
         int damage = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
         if (!target.Alive)
         {
@@ -8759,12 +8787,7 @@ public sealed class Wild3Battle
         if (TryRollDefNull(actor)) effMDef = 0;
         int power = 4 + Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
         int damage = Math.Max(0, (effMag * power - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
-        if (_inspired.ContainsKey(memberIndex)) damage *= 2;
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
-        {
-            RecordPersonalSkillActivation(memberIndex, 37);
-            damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
-        }
+        damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
@@ -8793,12 +8816,7 @@ public sealed class Wild3Battle
         int totalDamage = 0;
         for (int h = 0; h < hits; h++)
             totalDamage += perHitBase * (80 + _random.Next(40)) / 100;
-        if (_inspired.ContainsKey(memberIndex)) totalDamage *= 2;
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
-        {
-            RecordPersonalSkillActivation(memberIndex, 37);
-            totalDamage += RetailSosPowerBonus(totalDamage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
-        }
+        totalDamage = ApplyRetailMagicDamageModifiers(memberIndex, actor, totalDamage);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) totalDamage = totalDamage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         totalDamage = ApplyEnemyDamage(target, totalDamage, isMagic: true);
         TotalDamageDealt += totalDamage;
@@ -8852,12 +8870,7 @@ public sealed class Wild3Battle
         int effMDef = target.EffectiveMagicDefense;
         bool defNull = TryRollDefNull(actor);
         int damage = RetailArcImpulseDamage(effMag, effMDef, living, 80 + _random.Next(40), defNull);
-        if (_inspired.ContainsKey(memberIndex)) damage *= 2;
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
-        {
-            RecordPersonalSkillActivation(memberIndex, 37);
-            damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
-        }
+        damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
@@ -8881,12 +8894,7 @@ public sealed class Wild3Battle
         bool defNull = TryRollDefNull(actor);
         int score = RetailDarkLuceidScore(target);
         int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), defNull);
-        if (_inspired.ContainsKey(memberIndex)) damage *= 2;
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
-        {
-            RecordPersonalSkillActivation(memberIndex, 37);
-            damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
-        }
+        damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
@@ -9436,7 +9444,6 @@ public sealed class Wild3Battle
         bool isSf32 = rec is { SpecialFormula: 32 };
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         int dmgSorceryRank = SkillRank(actor, Wild3PersonalSkill.Sorcery);
-        int sosPowRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
         bool defNull = !isSf32 && TryRollDefNull(actor);
         int totalDmg = 0;
         foreach (int ei in enemyIndices)
@@ -9455,13 +9462,8 @@ public sealed class Wild3Battle
                 int baseDmg = Math.Max(1, effMag * power - effMgr);
                 if (isMagicEp)
                 {
-                    if (_inspired.ContainsKey(memberIndex)) baseDmg *= 2;
                     // Elemental zone 2.0x/0.25x is applied in ApplyElementalHit (and below on Reflect bounce).
-                    if (sosPowRank > 0)
-                    {
-                        RecordPersonalSkillActivation(memberIndex, 37);
-                        baseDmg += RetailSosPowerBonus(baseDmg, sosPowRank);
-                    }
+                    baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg);
                     if (dmgSorceryRank > 0) baseDmg = baseDmg * (100 + dmgSorceryRank * 15) / 100;
                     if (!hitsAll && e.Reflecting)
                     {
@@ -10465,7 +10467,7 @@ public sealed class Wild3Battle
         Wild3Element attached = GetAttachedElement(memberIndex);
         if (attached != Wild3Element.None)
         {
-            dmg = ApplyElementalHit(dmg, attached, t, SkillRank(a, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+            dmg = ApplyElementalHit(dmg, attached, t, SkillRank(a, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
             if (!t.Alive)
             {
                 ushort killBits = ElementBitsOf(attached);
@@ -10493,7 +10495,7 @@ public sealed class Wild3Battle
             dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, isHyper);
             if (attached != Wild3Element.None)
             {
-                dmg = ApplyElementalHit(dmg, attached, e, SkillRank(a, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+                dmg = ApplyElementalHit(dmg, attached, e, SkillRank(a, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
                 if (!e.Alive)
                 {
                     ushort killBits = ElementBitsOf(attached);

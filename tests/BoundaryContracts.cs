@@ -8524,6 +8524,103 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Post-battle VIT (0x00234A70) must NOT fabricate ClearMind VIT refill: vit={mVit.Vit}.");
             }
 
+            // Wave 7 retail parity (SCUS_972.03 0x00213A54..0x00213E08, 0x0020D310..0x0020D378, 0x0015C92C):
+            // Post-crit additive physical damage stacking (Valiant never doubled by Crit/LockOn, Hyper+ElementAbsorb=3x additive,
+            // #37 SOS Power on post-DEF damage), additive magic MightyMight+SOS Power (3x not 4x), and physical isMagic=false on elemental-attached Gatling/Replay/PierceShot/ScatterShot.
+            {
+                // 1. Valiant (0x26FE) is NEVER doubled by Lock On Critical Hit (0x00213A60 -> 0x00213D70)
+                var wLv0 = new Wild3World(64);
+                var mLv0 = new Wild3PartyMember("Clive", 20, 1000, 0, 50, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Hp = 200 };
+                wLv0.Party.Add(mLv0);
+                var bLv0 = new Wild3Battle(0, wLv0, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 701);
+                mLv0.Fp = 100;
+                int lockBase = bLv0.PartyLockOn(0, 0, 25);
+
+                var wLv1 = new Wild3World(64);
+                var mLv1 = new Wild3PartyMember("Clive", 20, 1000, 0, 50, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Hp = 200 };
+                wLv1.Party.Add(mLv1);
+                var bLv1 = new Wild3Battle(0, wLv1, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 701);
+                mLv1.Fp = 100;
+                bLv1.PartyValiantBuffArcana(0, 0, 0);
+                int lockVal = bLv1.PartyLockOn(0, 0, 25);
+                if (lockVal != lockBase + 800)
+                    throw new InvalidOperationException($"Lock On Crit must NOT double Valiant missing HP (+800, 0x00213D70): base={lockBase}, valiant={lockVal}.");
+
+                // 2. Hyper (+100%) + ElementAbsorb (+100%) stack ADDITIVELY (3x, not 4x, 0x00213B88 + 0x00213C1C)
+                var wHa0 = new Wild3World(64);
+                var mHa0 = new Wild3PartyMember("Clive", 20, 1000, 0, 60, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst };
+                wHa0.Party.Add(mHa0);
+                var bHa0 = new Wild3Battle(0, wHa0, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 702);
+                int haBase = bHa0.PartyAttack(0, 0);
+
+                var wHa1 = new Wild3World(64);
+                var mHa1 = new Wild3PartyMember("Clive", 20, 1000, 0, 60, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst };
+                wHa1.Party.Add(mHa1);
+                var bHa1 = new Wild3Battle(0, wHa1, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 702);
+                mHa1.Fp = 100;
+                bHa1.PartyHyper(0, 0, 0);
+                bHa1.RecordElementalAbsorbCounter(0);
+                int haBoosted = bHa1.PartyAttack(0, 0);
+                if (haBoosted != haBase * 3)
+                    throw new InvalidOperationException($"Hyper (+100%) + ElementAbsorb (+100%) must stack additively to 3x (0x00213B88..0x00213C2C): base={haBase}, boosted={haBoosted}.");
+
+                // 3. #37 SOS Power Boost scales post-DEF damage (+rank*25%), NOT effAtk before DEF subtraction (0x00213CF0)
+                var wSosD0 = new Wild3World(64);
+                var mSosD0 = new Wild3PartyMember("Clive", 20, 1000, 0, 60, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Hp = 100, Luck = Wild3Luck.Worst };
+                wSosD0.Party.Add(mSosD0);
+                var bSosD0 = new Wild3Battle(0, wSosD0, [new Wild3Enemy("Tank", 20000, 1, 80, 1, 1)], randomSeed: 703);
+                int sosDef0 = bSosD0.PartyAttack(0, 0);
+
+                var wSosD4 = new Wild3World(64);
+                var mSosD4 = new Wild3PartyMember("Clive", 20, 1000, 0, 60, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Hp = 100, Luck = Wild3Luck.Worst, SosPowerBoostRank = 4 };
+                wSosD4.Party.Add(mSosD4);
+                var bSosD4 = new Wild3Battle(0, wSosD4, [new Wild3Enemy("Tank", 20000, 1, 80, 1, 1)], randomSeed: 703);
+                int sosDef4 = bSosD4.PartyAttack(0, 0);
+                // With effAtk=60, power=2, DEF=80: base = (120-80)=40; post-DEF +100% = 2*base (whereas pre-DEF effAtk*2 would be (240-80)=160 = 4*base!)
+                if (sosDef4 != sosDef0 * 2)
+                    throw new InvalidOperationException($"#37 SOS Power Boost (0x00213CF0) must scale post-DEF damage (2x at rank 4), NOT pre-DEF ATK (4x): r0={sosDef0}, r4={sosDef4}.");
+
+                // 4. Magic Mighty Might (0x26F2) + #37 SOS Power Boost rank 4 stack ADDITIVELY to 3x, not 4x (0x0020D310..0x0020D378)
+                var wMagS0 = new Wild3World(64);
+                var mMagS0 = new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Hp = 100, Magic = 80 };
+                wMagS0.Party.Add(mMagS0);
+                var bMagS0 = new Wild3Battle(0, wMagS0, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 20)], randomSeed: 704);
+                mMagS0.Fp = 100;
+                int magSBase = bMagS0.PartyArcana(0, 0, 0, Wild3Element.Fire);
+
+                var wMagS1 = new Wild3World(64);
+                var mMagS1 = new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Hp = 100, Magic = 80, SosPowerBoostRank = 4 };
+                wMagS1.Party.Add(mMagS1);
+                var bMagS1 = new Wild3Battle(0, wMagS1, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 20)], randomSeed: 704);
+                mMagS1.Fp = 100;
+                bMagS1.PartyInspireArcana(0, 0, 0);
+                int magSBoth = bMagS1.PartyArcana(0, 0, 0, Wild3Element.Fire);
+                if (magSBoth != magSBase * 3)
+                    throw new InvalidOperationException($"Mighty Might (+100%) + SOS Power rank 4 (+100%) on Arcana must stack additively to 3x (0x0020D310..0x0020D378): base={magSBase}, both={magSBoth}.");
+
+                // 5. Elemental-attached Gatling / Replay / PierceShot / ScatterShot are PHYSICAL (isMagic: false, wakeSleep: true):
+                //    bypass IsMagicImmune, blocked by IsPhysicalImmune, and wake sleeping foes!
+                var wPg = new Wild3World(64);
+                var mPg = new Wild3PartyMember("Virginia", 20, 1000, 80, 20, 30, maxBullets: 6) { Drifter = 0, Aim = 100 };
+                wPg.Party.Add(mPg);
+                var magImmFoe = new Wild3Enemy("MagicImmuneFoe", 10000, 1, 10, 1, 1) { TraitFlags = Wild3MonsterTraits.MagicImmune, Asleep = true };
+                var physImmFoe = new Wild3Enemy("PhysImmuneFoe", 10000, 1, 10, 1, 1) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var bPg = new Wild3Battle(0, wPg, [magImmFoe, physImmFoe], randomSeed: 705);
+                mPg.Fp = 100;
+                bPg.PartyAttachmentArcana(0, 0, Wild3Element.Fire, 0);
+                int gatOnMagImm = bPg.PartyGatling(0, 0, 0);
+                if (gatOnMagImm <= 0 || magImmFoe.Asleep)
+                    throw new InvalidOperationException($"Elemental-attached Gatling must be physical (bypass MagicImmune & wake Sleep): dmg={gatOnMagImm}, asleep={magImmFoe.Asleep}.");
+                mPg.Bullets = 6; mPg.Fp = 100;
+                int gatOnPhysImm = bPg.PartyGatling(0, 1, 0);
+                if (gatOnPhysImm != 0)
+                    throw new InvalidOperationException($"Elemental-attached Gatling must be nullified by PhysicalImmune: dmg={gatOnPhysImm}.");
+                mPg.Bullets = 6; mPg.Fp = 100;
+                int pierceOnMagImm = bPg.PartyPierceShot(0, 0, 0);
+                if (pierceOnMagImm <= 0)
+                    throw new InvalidOperationException($"Elemental-attached PierceShot must bypass MagicImmune: dmg={pierceOnMagImm}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
