@@ -5977,8 +5977,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         (Wild3ItemIds.PotionBerry, "Potion Berry", false, true, "Restores 1000 HP"),
         (Wild3ItemIds.MegaBerry, "Mega Berry", false, true, "Restores 3000 HP"),
         (Wild3ItemIds.ReviveFruit, "Revive Fruit", false, true, "Revives a fallen ally (25% HP)"),
-        (Wild3ItemIds.Nectar, "Nectar", false, true, "Full HP, clears KO penalty & ailments"),
-        (Wild3ItemIds.Ambrosia, "Ambrosia", false, false, "Full HP, revives & cures entire party"),
+        (Wild3ItemIds.Nectar, "Nectar", false, true, "Restores Max HP reduced by KO"),
+        (Wild3ItemIds.Ambrosia, "Ambrosia", false, true, "Full HP, revives & cures one ally"),
         (Wild3ItemIds.Antidote, "Antidote", false, true, "Cures Poison"),
         (Wild3ItemIds.Medicine, "Medicine", false, true, "Cures Disease"),
         (Wild3ItemIds.PixieDust, "Pixie Dust", false, true, "Cures Paralysis"),
@@ -7481,7 +7481,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         bool hasHealAlly = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count;
                         int healTarget = hasHealAlly ? step.AllyTargetIndex : step.ActorIndex;
-                        if (step.Param == Wild3ItemIds.ReviveFruit)
+                        if (step.Param is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia)
                         {
                             if (_content.World.Party[healTarget].Hp > 0)
                             {
@@ -8646,7 +8646,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (mostMissing > 0)
         {
-            ReadOnlySpan<int> berries = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.Nectar];
+            ReadOnlySpan<int> berries = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry];
             foreach (int berry in berries)
             {
                 if (_content.World.GetItemCount(berry) <= 0) continue;

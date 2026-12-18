@@ -3674,6 +3674,10 @@ public sealed class Wild3World(int valueCount)
     /// iterative <c>-20%</c> KO penalties (minimum loss 1, floor 1 HP), and forces <c>1</c> when <see cref="Wild3ItemIds.CorpseRing"/>
     /// (<c>#146</c>) is held.
     /// </summary>
+    /// <summary>Live effective Max HP for <paramref name="member"/> (<c>SCUS_972.03 0x0018DD90..0x0018DEEC</c>), applying <c>KoCount</c> penalties and <c>#146 Corpse Ring</c>.</summary>
+    public int EffectiveMaxHp(Wild3PartyMember member) =>
+        RetailEffectiveMaxHp(member, hasCorpseRing: GetItemCount(Wild3ItemIds.CorpseRing) > 0);
+
     public static int RetailEffectiveMaxHp(
         Wild3PartyMember member,
         IReadOnlyList<Wild3MediumStatPercent>? statTable = null,
@@ -4160,7 +4164,9 @@ public sealed class Wild3World(int valueCount)
     public bool UseTinyFlower(int memberIndex)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
-        if (m.Hp <= 0 || m.Luck >= Wild3Luck.Best || !TryConsumeItem(Wild3ItemIds.TinyFlower)) return false;
+        // SCUS_972.03 0x002261A0..0x002261D0: checks effective Luck (0x664A2A = min(4, baseLuck + PS#54)) < 4 before incrementing base Luck.
+        int effLuck = Math.Min(4, (int)m.Luck + Math.Max(0, GetEffectivePersonalSkillRank(m, Wild3PersonalSkill.LuckBoost)));
+        if (m.Hp <= 0 || effLuck >= (int)Wild3Luck.Best || m.Luck >= Wild3Luck.Best || !TryConsumeItem(Wild3ItemIds.TinyFlower)) return false;
         m.Luck = (Wild3Luck)((int)m.Luck + 1);
         return true;
     }
@@ -4526,20 +4532,17 @@ public sealed class Wild3World(int valueCount)
         if (!TryGetPartyMember(memberIndex, out _)) return 0;
         int qty = GetItemCount(itemId);
         if (qty <= 0) return 0;
-        Wild3PartyMember target = _party[memberIndex];
-        int greenThumb = GetEffectivePersonalSkillRank(target, Wild3PersonalSkill.GreenThumb);
-        int heal = Wild3Battle.RetailBerryHeal(itemId, greenThumb);
+        // SCUS_972.03 0x00225B90..0x00225D64: Camp berries heal flat 300/1000/3000 HP (no #48 Green Thumb in Camp),
+        // blocked by Disease (0x168 high nibble) and clamped to EffectiveMaxHp (0x6649F0, honoring Medium HP% & KoCount).
+        int heal = Wild3Battle.RetailBerryHeal(itemId, greenThumbRank: 0);
         if (heal <= 0) return 0;
-        if (target.Hp <= 0 || target.Hp >= target.MaxHp) return 0;
-        if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
+        Wild3PartyMember target = _party[memberIndex];
+        int effMax = EffectiveMaxHp(target);
+        if (target.Hp <= 0 || target.Hp >= effMax) return 0;
+        if (target.Status.HasFlag(Wild3Status.Disease)) return 0;
         SetItemCount(itemId, qty - 1);
-        if (itemId == Wild3ItemIds.Nectar)
-        {
-            target.Status = Wild3Status.None;
-            target.KoCount = 0;
-        }
         int before = target.Hp;
-        target.Hp = Math.Min(target.MaxHp, target.Hp + heal);
+        target.Hp = Math.Min(effMax, target.Hp + heal);
         return target.Hp - before;
     }
 
@@ -4572,27 +4575,32 @@ public sealed class Wild3World(int valueCount)
             case Wild3ItemIds.HealBerry:
             case Wild3ItemIds.PotionBerry:
             case Wild3ItemIds.MegaBerry:
-            case Wild3ItemIds.Nectar:
             {
                 if (!hasMember) { outcome = "No Drifter available."; return false; }
                 int restored = HealMemberWithItem(itemId, memberIndex);
                 if (restored > 0)
                 {
-                    outcome = $"{who} recovered +{restored} HP ({m.Hp}/{m.MaxHp})!";
-                    return true;
-                }
-                if (itemId == Wild3ItemIds.Nectar && m.Hp > 0 && (m.Status != Wild3Status.None || m.KoCount > 0))
-                {
-                    SetItemCount(itemId, GetItemCount(itemId) - 1);
-                    m.Status = Wild3Status.None;
-                    m.KoCount = 0;
-                    outcome = $"{who}'s condition and Max HP fully recovered!";
+                    outcome = $"{who} recovered +{restored} HP ({m.Hp}/{EffectiveMaxHp(m)})!";
                     return true;
                 }
                 outcome = m.Hp <= 0 ? $"{who} is KO'd (use Revive Fruit or Ambrosia)."
                     : m.Status.HasFlag(Wild3Status.Disease) ? $"{who} is Diseased (cure Disease first)."
                     : $"{who}'s HP is already full.";
                 return false;
+            }
+            case Wild3ItemIds.Nectar:
+            {
+                // SCUS_972.03 0x00225F20..0x00225F84: Camp Nectar exclusively clears KoCount (0x664A3E) and restores Max HP.
+                if (!hasMember) { outcome = "No Drifter available."; return false; }
+                if (m.KoCount <= 0)
+                {
+                    outcome = $"{who}'s Max HP is not reduced.";
+                    return false;
+                }
+                SetItemCount(itemId, GetItemCount(itemId) - 1);
+                m.KoCount = 0;
+                outcome = $"{who}'s Max HP was restored to {EffectiveMaxHp(m)}!";
+                return true;
             }
             case Wild3ItemIds.ReviveFruit:
             {
@@ -4607,19 +4615,19 @@ public sealed class Wild3World(int valueCount)
             }
             case Wild3ItemIds.Ambrosia:
             {
-                bool needed = false;
-                foreach (Wild3PartyMember pm in _party)
-                    if (pm.Hp < pm.MaxHp || pm.Vit < 100 || pm.Status != Wild3Status.None || pm.KoCount > 0) { needed = true; break; }
-                if (!needed) { outcome = "Party is already fully restored."; return false; }
-                SetItemCount(itemId, GetItemCount(itemId) - 1);
-                foreach (Wild3PartyMember pm in _party)
+                // SCUS_972.03 0x0022605C..0x00226170: Camp Ambrosia is single-target on selected Drifter — restores full
+                // EffectiveMaxHp and cures all lingering statuses (does NOT refill VIT, clear KoCount, or heal other allies).
+                if (!hasMember) { outcome = "No Drifter available."; return false; }
+                int effMax = EffectiveMaxHp(m);
+                if (m.Hp >= effMax && m.Status == Wild3Status.None)
                 {
-                    pm.Hp = pm.MaxHp;
-                    pm.Vit = 100;
-                    pm.Status = Wild3Status.None;
-                    pm.KoCount = 0;
+                    outcome = $"{who} is already fully restored.";
+                    return false;
                 }
-                outcome = "Ambrosia restored full HP, VIT, and status for the entire party!";
+                SetItemCount(itemId, GetItemCount(itemId) - 1);
+                m.Hp = effMax;
+                m.Status = Wild3Status.None;
+                outcome = $"Ambrosia restored {who}'s full HP and status!";
                 return true;
             }
             case Wild3ItemIds.RightHalf:
@@ -4701,14 +4709,12 @@ public sealed class Wild3World(int valueCount)
             return ReviveMember(memberIndex, Wild3ItemIds.ReviveFruit) ? (Wild3ItemIds.ReviveFruit, m.Hp) : (-1, 0);
         if (m.Status.HasFlag(Wild3Status.Disease))
         {
-            int nec = HealMemberWithItem(Wild3ItemIds.Nectar, memberIndex);
-            if (nec > 0) return (Wild3ItemIds.Nectar, nec);
             int curedBy = CureBestStatusOutOfBattle(memberIndex);
             return (curedBy, 0);
         }
-        if (m.Hp < m.MaxHp)
+        if (m.Hp < EffectiveMaxHp(m))
         {
-            ReadOnlySpan<int> healers = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.Nectar];
+            ReadOnlySpan<int> healers = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry];
             foreach (int id in healers)
             {
                 int healed = HealMemberWithItem(id, memberIndex);
@@ -4864,13 +4870,13 @@ public sealed class Wild3World(int valueCount)
         ReadOnlySpan<int> remedies = [
             Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.Antidote,
             Wild3ItemIds.BreathMint, Wild3ItemIds.ToyHammer, Wild3ItemIds.PeppyAcorn,
-            Wild3ItemIds.SeedPowder, Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot, Wild3ItemIds.Nectar,
+            Wild3ItemIds.SeedPowder, Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot,
         ];
         foreach (int itemId in remedies)
         {
             int qty = GetItemCount(itemId);
             if (qty <= 0) continue;
-            Wild3Status mask = itemId == Wild3ItemIds.Nectar ? ~Wild3Status.Fallen : ResolveStatusCureMask(itemId);
+            Wild3Status mask = ResolveStatusCureMask(itemId);
             if ((m.Status & mask) == Wild3Status.None) continue;
             SetItemCount(itemId, qty - 1);
             m.Status &= ~mask;

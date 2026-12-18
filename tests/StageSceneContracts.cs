@@ -3395,17 +3395,17 @@ public partial class StageSceneContracts : Node
                 if (content.World.GetItemCount(100) != 1 || battleScene.Battle.Enemies[0].Hp >= enemyHpBefore)
                     throw new InvalidOperationException($"BattleScene animated Fire Gem (#100) failed: qty={content.World.GetItemCount(100)}, hp={battleScene.Battle.Enemies[0].Hp}/{enemyHpBefore}.");
 
-                // Live Ambrosia revives fallen allies (regression: must not be intercepted by ResolveStatusCureMask) and TeleportOrb escapes non-boss encounters with retail SYS[12] Battle UI SFX.
+                // Live single-target Ambrosia (SCUS_972.03 Act#165 TargetScope=0) revives/cures fallen ally p1 (regression: must not be intercepted by ResolveStatusCureMask) and TeleportOrb escapes non-boss encounters with retail SYS[12] Battle UI SFX.
                 p1.Hp = 0;
-                p0.Status = Wild3Status.Poison | Wild3Status.Amnesia;
+                p1.Status = Wild3Status.Fallen | Wild3Status.Poison;
                 content.World.SetItemCount(Wild3ItemIds.Ambrosia, 1);
                 content.World.SetItemCount(Wild3ItemIds.TeleportOrb, 1);
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Ambrosia);
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
                 for (int f = 0; f < 420 && battleScene.IsExecutingRound; f++) battleScene._Process(0.05);
-                if (p1.Hp != p1.MaxHp || p0.Status != Wild3Status.None || content.World.GetItemCount(Wild3ItemIds.Ambrosia) != 0)
-                    throw new InvalidOperationException($"BattleScene animated Ambrosia failed to revive/cure party: p1Hp={p1.Hp}/{p1.MaxHp}, p0St={p0.Status}.");
+                if (p1.Hp != p1.MaxHp || p1.Status != Wild3Status.None || content.World.GetItemCount(Wild3ItemIds.Ambrosia) != 0)
+                    throw new InvalidOperationException($"BattleScene animated Ambrosia failed to revive/cure fallen ally p1: p1Hp={p1.Hp}/{p1.MaxHp}, p1St={p1.Status}.");
                 battleScene.StartEncounter(98); // Non-boss Gob
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.TeleportOrb);
                 for (int m = 1; m < content.World.Party.Count; m++) battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);

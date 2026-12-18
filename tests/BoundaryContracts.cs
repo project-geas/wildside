@@ -1031,10 +1031,14 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Disease did not block VIT post-battle auto-heal: vitRec={bSt.LastVitRecoveredHp}, hp={wSt.Party[0].Hp}.");
                 wSt.SetItemCount(Wild3ItemIds.HealBerry, 1);
                 wSt.SetItemCount(Wild3ItemIds.Nectar, 1);
+                wSt.SetItemCount(Wild3ItemIds.Ambrosia, 1);
                 if (wSt.HealMemberWithItem(Wild3ItemIds.HealBerry, 0) != 0 || wSt.GetItemCount(Wild3ItemIds.HealBerry) != 1)
                     throw new InvalidOperationException("Disease did not block camp HealBerry.");
-                if (wSt.HealMemberWithItem(Wild3ItemIds.Nectar, 0) <= 0 || wSt.Party[0].Status != Wild3Status.None || wSt.Party[0].Hp != wSt.Party[0].MaxHp)
-                    throw new InvalidOperationException("Camp Nectar did not cure Disease and restore HP.");
+                // SCUS_972.03 0x00225F20: Nectar is KO-MaxHP-only (does not heal or cure Disease); Ambrosia (0x0022605C) cures Disease & restores HP.
+                if (wSt.UseItemOutOfBattle(Wild3ItemIds.Nectar, 0, out _) || wSt.GetItemCount(Wild3ItemIds.Nectar) != 1)
+                    throw new InvalidOperationException("Camp Nectar must NOT trigger when KoCount == 0 (0x00225F20).");
+                if (!wSt.UseItemOutOfBattle(Wild3ItemIds.Ambrosia, 0, out _) || wSt.Party[0].Status != Wild3Status.None || wSt.Party[0].Hp != wSt.Party[0].MaxHp)
+                    throw new InvalidOperationException("Camp Ambrosia (0x0022605C) did not cure Disease and restore HP.");
             }
 
             // Phase 165: Force Abilities (Gatling, Mystic, PierceShot, ScatterShot) Medium ATP, Force Mastery & Disease parity.
@@ -1055,16 +1059,16 @@ public partial class BoundaryContracts : Node
                 if (gatMed <= gatBase || bF2.TotalDamageDealt != gatMed)
                     throw new InvalidOperationException($"PartyGatling did not apply Medium ATP or track TotalDamageDealt: base={gatBase}, med={gatMed}, dealt={bF2.TotalDamageDealt}.");
 
-                // Mystic Heal Berry blocked by Disease; Mystic Nectar cures Disease & heals.
+                // Mystic Heal Berry blocked by Disease; Mystic Ambrosia cures Disease & heals (Nectar 0x0020EF60 is KO-only).
                 wF2.Party[0].Hp = 100;
                 wF2.Party[0].Status = Wild3Status.Disease;
                 wF2.Party[0].Fp = 100;
                 wF2.SetItemCount(Wild3ItemIds.HealBerry, 1);
-                wF2.SetItemCount(Wild3ItemIds.Nectar, 1);
+                wF2.SetItemCount(Wild3ItemIds.Ambrosia, 1);
                 if (bF2.PartyMystic(0, Wild3ItemIds.HealBerry) != 0 || wF2.Party[0].Hp != 100)
                     throw new InvalidOperationException("PartyMystic HealBerry healed a Diseased ally.");
-                if (bF2.PartyMystic(0, Wild3ItemIds.Nectar) <= 0 || wF2.Party[0].Status != Wild3Status.None || wF2.Party[0].Hp != wF2.Party[0].MaxHp)
-                    throw new InvalidOperationException("PartyMystic Nectar did not cure Disease and restore HP.");
+                if (bF2.PartyMystic(0, Wild3ItemIds.Ambrosia) <= 0 || wF2.Party[0].Status != Wild3Status.None || wF2.Party[0].Hp != wF2.Party[0].MaxHp)
+                    throw new InvalidOperationException("PartyMystic Ambrosia did not cure Disease and restore HP.");
             }
 
             // Phase 166: Extension, FinestArts, Replay, Summon & Arcana Medium scaling + TotalDamageDealt + Gimel Coin Charge reset.
@@ -1816,7 +1820,7 @@ public partial class BoundaryContracts : Node
                 wI.Party.Add(new Wild3PartyMember("Jet", 5, 300, 0, 20, 15) { Hp = 100, Status = Wild3Status.Disease });
                 wI.Party.Add(new Wild3PartyMember("Clive", 5, 300, 0, 20, 15));
                 wI.SetItemCount(Wild3ItemIds.HealBerry, 3);
-                wI.SetItemCount(Wild3ItemIds.Nectar, 1);
+                wI.SetItemCount(Wild3ItemIds.Ambrosia, 1);
                 var bI = new Wild3Battle(0, wI, [new Wild3Enemy("Gob", 100, 10, 5, 10, 10)], randomSeed: 113);
                 if (bI.PartyUseItem(Wild3ItemIds.HealBerry, 0) != 0 || wI.Party[0].Hp != 0 || wI.GetItemCount(Wild3ItemIds.HealBerry) != 3)
                     throw new InvalidOperationException("HealBerry must not revive KO target or consume item.");
@@ -1824,8 +1828,8 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("HealBerry must not be consumed on Diseased target.");
                 if (bI.PartyUseItem(Wild3ItemIds.HealBerry, 2) != 0 || wI.GetItemCount(Wild3ItemIds.HealBerry) != 3)
                     throw new InvalidOperationException("HealBerry must not be consumed on full-HP target.");
-                if (bI.PartyUseItem(Wild3ItemIds.Nectar, 1) != 200 || wI.Party[1].Status != Wild3Status.None || wI.GetItemCount(Wild3ItemIds.Nectar) != 0)
-                    throw new InvalidOperationException("Nectar should cure Disease and restore missing HP.");
+                if (bI.PartyUseItem(Wild3ItemIds.Ambrosia, 1) != 200 || wI.Party[1].Status != Wild3Status.None || wI.Party[0].Hp != 0 || wI.GetItemCount(Wild3ItemIds.Ambrosia) != 0)
+                    throw new InvalidOperationException("Single-target Ambrosia (Act#165) should cure Disease and restore missing HP on target 1 only.");
             }
             // Phase 215: Mystic + ReviveFruit party-wide revive and full-HP Mystic/Ambrosia waste guards.
             {
@@ -3405,7 +3409,7 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Revive Arcana retail parity mismatch: hp={w18.Party[1].Hp}, fp={w18.Party[0].Fp}.");
                 w18.Party[1].Hp = 0; w18.Party[1].Status = Wild3Status.Fallen;
                 w18.SetItemCount(Wild3ItemIds.Ambrosia, 1);
-                int amb = b18.PartyUseItem(Wild3ItemIds.Ambrosia, 0);
+                int amb = b18.PartyUseItem(Wild3ItemIds.Ambrosia, 1);
                 if (amb != 400 || w18.Party[1].Hp != 400 || w18.Party[1].Status != Wild3Status.None)
                     throw new InvalidOperationException($"Ambrosia KO revive parity mismatch: healed={amb}, hp1={w18.Party[1].Hp}.");
                 int grav = b18.PartyGravity(0, 0); // min(1000/2=500, 15*20=300) = 300, costs 16 FP
@@ -6774,13 +6778,14 @@ public partial class BoundaryContracts : Node
                     || wMy.GetItemCount(Wild3ItemIds.ArkScepter) != 1 || wMy.GetItemCount(Wild3ItemIds.Bone) != 1)
                     throw new InvalidOperationException($"Reusable Key Item Mystic failure: kf={kfDmg} as={asDmg} ark={arkRes} bone={boneRes}.");
 
-                // PartyUseItem(Ambrosia) & PartyMystic(Nectar) clear KoCount = 0 even at full HP.
+                // PartyMystic(Nectar) & PartyUseItem(Nectar) clear KoCount = 0 (0x0020EF60); Ambrosia does NOT clear KoCount.
                 wMy.Party[0].Fp = 100;
                 if (bMy.PartyMystic(0, Wild3ItemIds.Nectar) <= 0 || wMy.Party[0].KoCount != 0 || wMy.Party[1].KoCount != 0)
                     throw new InvalidOperationException("Mystic #13 Nectar must trigger on KoCount > 0 and clear KoCount.");
                 wMy.Party[0].KoCount = 3;
-                if (bMy.PartyUseItem(Wild3ItemIds.Ambrosia, 0) <= 0 || wMy.Party[0].KoCount != 0)
-                    throw new InvalidOperationException("PartyUseItem #15 Ambrosia must return >0 and clear KoCount = 0.");
+                wMy.Party[0].Hp = 100;
+                if (bMy.PartyUseItem(Wild3ItemIds.Ambrosia, 0) <= 0 || wMy.Party[0].KoCount != 3)
+                    throw new InvalidOperationException("PartyUseItem #15 Ambrosia must restore HP without clearing KoCount (0x0021128C).");
                 wMy.SetItemCount(Wild3ItemIds.Nectar, 1);
                 wMy.Party[0].KoCount = 2;
                 if (bMy.PartyUseItem(Wild3ItemIds.Nectar, 0) <= 0 || wMy.Party[0].KoCount != 0)
@@ -6822,17 +6827,17 @@ public partial class BoundaryContracts : Node
                 if (Wild3World.ResolveDrifterSlot(wFld.Party[0]) != 1 || Wild3World.ResolveDrifterSlot(wFld.Party[1]) != 2)
                     throw new InvalidOperationException("ResolveDrifterSlot must honor Drifter ID over custom Enter Name renames.");
 
-                // Attach retail GreenThumb Gear to Medium 0 and verify HealMemberWithItem applies effective rank (450 HP at Rank 1).
+                // SCUS_972.03 0x00225B90..0x00225C2C: Camp HealBerry heals flat 300 HP (NO #48 Green Thumb in Camp; Green Thumb runs in Battle only).
                 wFld.EquipMediumSlot(0, 0, 0);
                 int gtPsId = Wild3World.PersonalSkillRecordIndex(Wild3PersonalSkill.GreenThumb);
                 wFld.SetItemCount(75, 1);
                 wFld.AttachGearToMedium(0, 75, gtPsId);
                 wFld.SetItemCount(Wild3ItemIds.HealBerry, 2);
-                int gtHeal = wFld.HealMemberWithItem(Wild3ItemIds.HealBerry, 0);
-                if (gtHeal <= 300)
-                    throw new InvalidOperationException($"HealMemberWithItem must honor Medium-Gear effective GreenThumb rank (>300 HP): got {gtHeal}.");
+                int campHeal = wFld.HealMemberWithItem(Wild3ItemIds.HealBerry, 0);
+                if (campHeal != 300)
+                    throw new InvalidOperationException($"Camp HealMemberWithItem (0x00225BFC) must heal flat 300 HP without Green Thumb: got {campHeal}.");
 
-                // Out-of-battle Nectar & Ambrosia clear KoCount = 0 even at full HP.
+                // Out-of-battle Nectar clears KoCount = 0 (0x00225F20); Ambrosia (0x0022605C) is single-target HP+status and does NOT clear KoCount.
                 wFld.SetItemCount(Wild3ItemIds.Nectar, 2);
                 if (!wFld.UseItemOutOfBattle(Wild3ItemIds.Nectar, 1, out _) || wFld.Party[1].KoCount != 0)
                     throw new InvalidOperationException("Out-of-battle Nectar must trigger on KoCount > 0 at full HP and clear KoCount.");
@@ -6840,12 +6845,12 @@ public partial class BoundaryContracts : Node
                 var (bestUsed, _) = wFld.HealBestOutOfBattle(1);
                 if (bestUsed != Wild3ItemIds.Nectar || wFld.Party[1].KoCount != 0)
                     throw new InvalidOperationException($"HealBestOutOfBattle must use Nectar to clear KoCount: used={bestUsed} ko={wFld.Party[1].KoCount}.");
-                wFld.Party[0].Hp = 1000;
-                wFld.Party[0].Vit = 100;
                 wFld.Party[0].KoCount = 2;
+                wFld.Party[0].Hp = 100;
                 wFld.SetItemCount(Wild3ItemIds.Ambrosia, 1);
-                if (!wFld.UseItemOutOfBattle(Wild3ItemIds.Ambrosia, 0, out _) || wFld.Party[0].KoCount != 0)
-                    throw new InvalidOperationException("Out-of-battle Ambrosia must trigger on KoCount > 0 and clear KoCount.");
+                int effMax0 = wFld.EffectiveMaxHp(wFld.Party[0]);
+                if (!wFld.UseItemOutOfBattle(Wild3ItemIds.Ambrosia, 0, out _) || wFld.Party[0].Hp != effMax0 || wFld.Party[0].KoCount != 2)
+                    throw new InvalidOperationException($"Out-of-battle Ambrosia (0x0022605C) must restore EffectiveMaxHp ({effMax0}) without clearing KoCount: hp={wFld.Party[0].Hp}, ko={wFld.Party[0].KoCount}.");
 
                 // Right Half (#132) + Left Half (#175) -> Taped Photo (#133).
                 wFld.SetItemCount(Wild3ItemIds.RightHalf, 1);
@@ -7065,7 +7070,7 @@ public partial class BoundaryContracts : Node
                 var zombie = new Wild3Enemy("Skeleton", 2000, 30, 10, 0, 0, monsterId: 172) { UndeadRate = 100 };
                 var bUnd = new Wild3Battle(0, wUnd, [zombie], randomSeed: 1, actions: gActs);
                 int undBerry = bUnd.PartyUseHealItemOnEnemy(0, Wild3ItemIds.HealBerry, 0);
-                if (undBerry >= 0 || !bUnd.LastHealEnemyReversedUndead || zombie.Hp != 1500 || wUnd.GetItemCount(Wild3ItemIds.HealBerry) != 1)
+                if (undBerry != -300 || !bUnd.LastHealEnemyReversedUndead || zombie.Hp != 1700 || wUnd.GetItemCount(Wild3ItemIds.HealBerry) != 1)
                     throw new InvalidOperationException($"Undead HealBerry reversal failed: res={undBerry} rev={bUnd.LastHealEnemyReversedUndead} hp={zombie.Hp}");
                 int undRev = bUnd.PartyUseHealItemOnEnemy(0, Wild3ItemIds.ReviveFruit, 0);
                 if (undRev >= 0 || zombie.Alive || wUnd.GetItemCount(Wild3ItemIds.ReviveFruit) != 0)
@@ -8448,6 +8453,75 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("TickBuffDurations (0x00205890) must unconditionally clear Replay (0x0b) even under Permanence.");
                 if (bBuf.GetElementAbsorbBoostTurns(0) != absBeforeP - 1)
                     throw new InvalidOperationException($"TickBuffDurations (0x002058B8) must decrement ElementAbsorb (0x0d) even under Permanence: {bBuf.GetElementAbsorbBoostTurns(0)} vs {absBeforeP - 1}.");
+            }
+
+            // Wave 6 retail parity (SCUS_972.03 0x00225B90..0x002261E4, 0x0020EF60, 0x0021128C, Act#165, 0x00234A70):
+            // Single-target Ambrosia (Camp & Battle) vs Mystic party-wide, KO-only Nectar, flat Camp berries, effective-Luck Tiny Flower, cross-side enemy heal items, and post-battle VIT recovery.
+            {
+                // 1. Single-target Ambrosia in Camp & Battle (Act#165 TargetScope=0) vs Mystic party-wide Ambrosia
+                var wAmb = new Wild3World(64);
+                var a0 = new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 30, 6) { Hp = 100, Vit = 20, Status = Wild3Status.Poison };
+                var a1 = new Wild3PartyMember("Jet", 20, 1000, 40, 20, 30, 6) { Hp = 100, Vit = 20, Status = Wild3Status.Disease };
+                wAmb.Party.Add(a0);
+                wAmb.Party.Add(a1);
+                wAmb.SetItemCount(Wild3ItemIds.Ambrosia, 3);
+                if (!wAmb.UseItemOutOfBattle(Wild3ItemIds.Ambrosia, 0, out _) || a0.Hp != 1000 || a0.Status != Wild3Status.None || a0.Vit != 20 || a1.Hp != 100 || a1.Status != Wild3Status.Disease)
+                    throw new InvalidOperationException($"Camp Ambrosia (0x0022605C) must heal/cure ONLY target 0 without touching VIT or ally 1: a0=({a0.Hp},{a0.Vit},{a0.Status}), a1=({a1.Hp},{a1.Status}).");
+
+                a0.Hp = 100; a0.Status = Wild3Status.Poison;
+                a1.Hp = 0; a1.Status = Wild3Status.Fallen;
+                var bAmb = new Wild3Battle(0, wAmb, [new Wild3Enemy("Dummy", 5000, 1, 10, 1, 10)], randomSeed: 601);
+                int ambSingle = bAmb.PartyUseItem(Wild3ItemIds.Ambrosia, 1);
+                if (ambSingle != 1000 || a1.Hp != 1000 || a1.Status != Wild3Status.None || a0.Hp != 100 || !a0.Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException($"Battle PartyUseItem(Ambrosia, 1) (Act#165 TargetScope=0) must restore ONLY ally 1: single={ambSingle}, a0={a0.Hp}/{a0.Status}, a1={a1.Hp}/{a1.Status}.");
+                a1.Hp = 200; a0.Fp = 100;
+                int ambMystic = bAmb.PartyMystic(0, Wild3ItemIds.Ambrosia, 25);
+                if (ambMystic <= 0 || a0.Hp != 1000 || a0.Status != Wild3Status.None || a1.Hp != 1000)
+                    throw new InvalidOperationException($"PartyMystic(Ambrosia) must widen full restore to entire party: m={ambMystic}, a0={a0.Hp}, a1={a1.Hp}.");
+
+                // 2. KO-only Nectar (0x00225F20 Camp & 0x0020EF60 Battle): never heals HP or cures status, only clears KoCount > 0
+                if (Wild3Battle.RetailBerryHeal(Wild3ItemIds.Nectar, 4) != 0)
+                    throw new InvalidOperationException("RetailBerryHeal(Nectar) must be 0.");
+                a0.Hp = 200; a0.Status = Wild3Status.Disease; a0.KoCount = 0;
+                wAmb.SetItemCount(Wild3ItemIds.Nectar, 2);
+                if (bAmb.PartyUseItem(Wild3ItemIds.Nectar, 0) != 0 || wAmb.GetItemCount(Wild3ItemIds.Nectar) != 2)
+                    throw new InvalidOperationException("Battle Nectar must do nothing when KoCount == 0.");
+                a0.KoCount = 2;
+                if (bAmb.PartyUseItem(Wild3ItemIds.Nectar, 0) != 1 || a0.KoCount != 0 || a0.Hp != 200 || !a0.Status.HasFlag(Wild3Status.Disease))
+                    throw new InvalidOperationException($"Battle Nectar (0x0020EF60) must clear KoCount only without healing HP or curing Disease: ko={a0.KoCount}, hp={a0.Hp}, st={a0.Status}.");
+
+                // 3. Camp Tiny Flower (0x00226174..0x002261E4): respects effective Luck (baseLuck + PS#54 LuckUp) < Best
+                var wTf = new Wild3World(64);
+                var mTf = new Wild3PartyMember("Clive", 20, 1000, 40, 20, 30, 6) { Luck = Wild3Luck.Good, LuckBoostRank = 1 }; // effective Luck = Best (4)
+                wTf.Party.Add(mTf);
+                wTf.SetItemCount(Wild3ItemIds.TinyFlower, 1);
+                if (wTf.UseTinyFlower(0) || wTf.GetItemCount(Wild3ItemIds.TinyFlower) != 1)
+                    throw new InvalidOperationException("Camp Tiny Flower (0x002261A0) must reject when effective Luck (base + PS#54) is already Best.");
+                mTf.LuckBoostRank = 0;
+                if (!wTf.UseTinyFlower(0) || mTf.Luck != Wild3Luck.Best || wTf.GetItemCount(Wild3ItemIds.TinyFlower) != 0)
+                    throw new InvalidOperationException("Camp Tiny Flower must raise base Luck from Good to Best when effective Luck < 4.");
+
+                // 4. Cross-side PartyUseHealItemOnEnemy uses retail Berry/ReviveFruit amounts (300/1000/3000 + GreenThumb, 25% MaxHP ReviveFruit)
+                var wUnd = new Wild3World(64);
+                var mUnd = new Wild3PartyMember("Gallows", 20, 1000, 40, 20, 30, 6) { GreenThumbRank = 2 }; // +50%
+                wUnd.Party.Add(mUnd);
+                wUnd.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                wUnd.SetItemCount(Wild3ItemIds.PotionBerry, 1);
+                var eUnd = new Wild3Enemy("Skeleton", 5000, 10, 10, 10, 10) { UndeadRate = 100 };
+                var bUnd = new Wild3Battle(0, wUnd, [eUnd], randomSeed: 602);
+                int hbUnd = bUnd.PartyUseHealItemOnEnemy(0, Wild3ItemIds.HealBerry, 0);
+                int pbUnd = bUnd.PartyUseHealItemOnEnemy(0, Wild3ItemIds.PotionBerry, 0);
+                if (hbUnd != -450 || pbUnd != -1500 || eUnd.Hp != 3050)
+                    throw new InvalidOperationException($"Cross-side Undead berry damage must match retail 300/1000 + GreenThumb (+50% = -450/-1500), got {hbUnd}/{pbUnd}, hp={eUnd.Hp}.");
+
+                // 5. Post-battle VIT recovery (0x00234A70..0x00234BC0): ClearMind must NOT fabricate +rank*5 VIT gain on victory
+                var wVit = new Wild3World(64);
+                var mVit = new Wild3PartyMember("Jet", 20, 1000, 100, 20, 30, 6) { Hp = 1000, Vit = 50, ClearMindRank = 4 };
+                wVit.Party.Add(mVit);
+                var bVit = new Wild3Battle(0, wVit, [new Wild3Enemy("Rat", 1, 1, 0, 1, 1)], randomSeed: 603);
+                bVit.PartyAttack(0, 0);
+                if (bVit.Outcome != Wild3BattleOutcome.Victory || mVit.Vit != 50)
+                    throw new InvalidOperationException($"Post-battle VIT (0x00234A70) must NOT fabricate ClearMind VIT refill: vit={mVit.Vit}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

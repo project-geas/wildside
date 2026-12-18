@@ -2242,10 +2242,16 @@ public sealed class Wild3Battle
                         }
                         else if (cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count)
                         {
-                            if (itemId == Wild3ItemIds.ReviveFruit && World.Party[cmd.AllyTargetIndex].Hp <= 0)
+                            if (itemId == Wild3ItemIds.Ambrosia)
+                                ally = cmd.AllyTargetIndex;
+                            else if (itemId == Wild3ItemIds.ReviveFruit && World.Party[cmd.AllyTargetIndex].Hp <= 0)
                                 ally = cmd.AllyTargetIndex;
                             else if (itemId != Wild3ItemIds.ReviveFruit && World.Party[cmd.AllyTargetIndex].Hp > 0)
                                 ally = cmd.AllyTargetIndex;
+                        }
+                        else if (itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia && fallen >= 0)
+                        {
+                            ally = fallen;
                         }
                         int healed = PartyUseItem(itemId, ally, turnActor.Index);
                         if (healed > 0)
@@ -2729,10 +2735,9 @@ public sealed class Wild3Battle
             Wild3ItemIds.HealBerry => 300,
             Wild3ItemIds.PotionBerry => 1000,
             Wild3ItemIds.MegaBerry => 3000,
-            Wild3ItemIds.Nectar => 9999,
             _ => 0,
         };
-        if (baseHeal <= 0 || itemId == Wild3ItemIds.Nectar) return baseHeal;
+        if (baseHeal <= 0) return 0;
         int rank = Math.Max(0, greenThumbRank);
         return baseHeal + (baseHeal * rank) / 4;
     }
@@ -3784,16 +3789,18 @@ public sealed class Wild3Battle
     {
         int qty = World.GetItemCount(itemId);
         if (qty <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
+        int gtRank = SkillRank(actor, Wild3PersonalSkill.GreenThumb);
         int amount = itemId switch
         {
-            Wild3ItemIds.HealBerry => 500,
-            Wild3ItemIds.MegaBerry => 2000,
-            Wild3ItemIds.PotionBerry or Wild3ItemIds.Ambrosia => 9999,
-            Wild3ItemIds.ReviveFruit => 500,
+            Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry => RetailBerryHeal(itemId, gtRank),
+            Wild3ItemIds.ReviveFruit => RetailReviveFruitHp(target.MaxHp),
+            Wild3ItemIds.Ambrosia => 9999,
             _ => 0,
         };
         if (amount <= 0) return 0;
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out _, out _)) return 0;
+        if (gtRank > 0 && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry)
+            RecordPersonalSkillActivation(memberIndex, 48);
         World.SetItemCount(itemId, qty - 1);
         return PartyHealEnemy(memberIndex, enemyIndex, amount, fpCost: 0, isRevive: itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia);
     }
@@ -4307,7 +4314,7 @@ public sealed class Wild3Battle
             partyStatuses |= m.Status;
             int effMax = EffectiveBattleMaxHp(m);
             if (m.Hp < effMax && !m.Status.HasFlag(Wild3Status.Disease)) anyDamagedNonDisease = true;
-            if (m.Hp < effMax || m.Status != Wild3Status.None || m.KoCount > 0) anyNeedNectar = true;
+            if (m.KoCount > 0) anyNeedNectar = true;
         }
         if (anyKo && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0) return Wild3ItemIds.ReviveFruit;
         if (partyStatuses != Wild3Status.None)
@@ -4339,7 +4346,7 @@ public sealed class Wild3Battle
 
     /// <summary>Returns whether <paramref name="itemId"/> is one of the 28 retail battle-consumable items (<c>SCUS_972.03 0x002E7A88</c> <c>Flags1 &amp; 0x02</c>).</summary>
     public static bool IsBattleConsumableItem(int itemId) =>
-        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
+        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Nectar or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
             or Wild3ItemIds.LuckyCard or Wild3ItemIds.GellaCard or Wild3ItemIds.Ambrosia
         || ResolveElementalGemElement(itemId) != Wild3Element.None
         || Wild3World.ResolveStatusCureMask(itemId) != Wild3Status.None
@@ -4347,7 +4354,7 @@ public sealed class Wild3Battle
 
     /// <summary>Returns whether <paramref name="itemId"/> is a retail Mystic-compatible battle item (all 50 <c>Flags1 &amp; 0x08</c> consumables, Ward Gears, Elemental Rings, and reusable Key Items, plus <c>#16 Tiny Flower</c>).</summary>
     public static bool IsMysticItem(int itemId) =>
-        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.TinyFlower or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
+        itemId is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Nectar or Wild3ItemIds.TinyFlower or Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot
             or Wild3ItemIds.LuckyCard or Wild3ItemIds.GellaCard or Wild3ItemIds.Ambrosia
         || IsMysticReusableItem(itemId)
         || ResolveElementalGemElement(itemId) != Wild3Element.None
@@ -4460,18 +4467,37 @@ public sealed class Wild3Battle
         }
         if (itemId == Wild3ItemIds.Ambrosia)
         {
+            bool anyNeedAmb = false;
+            foreach (Wild3PartyMember m in World.Party)
+                if (m.Hp <= 0 || m.Hp < EffectiveBattleMaxHp(m) || m.Status != Wild3Status.None) { anyNeedAmb = true; break; }
+            if (!anyNeedAmb) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
             int total = 0;
-            foreach (Wild3PartyMember m in World.Party)
+            for (int pi = 0; pi < World.Party.Count; pi++)
             {
-                int before = m.Hp;
-                m.KoCount = 0;
+                Wild3PartyMember m = World.Party[pi];
+                int before = Math.Max(0, m.Hp);
                 m.Hp = EffectiveBattleMaxHp(m);
                 m.Status = Wild3Status.None;
-                total += m.Hp - before;
+                ClearPartyStatusTracking(pi, ~Wild3Status.None);
+                total += Math.Max(0, m.Hp - before);
             }
             Turn++; return Math.Max(1, total);
+        }
+        if (itemId == Wild3ItemIds.Nectar)
+        {
+            // SCUS_972.03 0x0020EF60..0x0020F03C: Mystic + Nectar clears KoCount across all living allies (restoring MaxHP only).
+            bool anyKoPenalty = false;
+            foreach (Wild3PartyMember m in World.Party)
+                if (m.Hp > 0 && m.KoCount > 0) { anyKoPenalty = true; break; }
+            if (!anyKoPenalty) return 0;
+            actor.Fp -= fpCost;
+            World.SetItemCount(itemId, qty - 1);
+            int cleared = 0;
+            foreach (Wild3PartyMember m in World.Party)
+                if (m.Hp > 0 && m.KoCount > 0) { m.KoCount = 0; cleared++; }
+            Turn++; return cleared;
         }
         // SCUS_972.03 0x002E7A88[48..55] -> 0x0020EC34 (Actions #192..#199): reusable Elemental Rings attach element to all living allies' ARMs.
         Wild3Element ringElem = Wild3World.ResolveElementalRingElement(itemId);
@@ -4580,31 +4606,22 @@ public sealed class Wild3Battle
         bool anyTarget = false;
         foreach (Wild3PartyMember m in World.Party)
         {
-            if (m.Hp <= 0) continue;
-            if (m.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) continue;
-            if (m.Hp < EffectiveBattleMaxHp(m) || (itemId == Wild3ItemIds.Nectar && (m.Status != Wild3Status.None || m.KoCount > 0))) { anyTarget = true; break; }
+            if (m.Hp <= 0 || m.Status.HasFlag(Wild3Status.Disease)) continue;
+            if (m.Hp < EffectiveBattleMaxHp(m)) { anyTarget = true; break; }
         }
         if (!anyTarget) return 0;
         actor.Fp -= fpCost;
         World.SetItemCount(itemId, qty - 1);
         int totalHealed = 0;
-        bool clearedNectarEffect = false;
         foreach (Wild3PartyMember member in World.Party)
         {
-            if (member.Hp <= 0) continue;
-            if (member.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) continue;
-            if (itemId == Wild3ItemIds.Nectar)
-            {
-                if (member.Status != Wild3Status.None || member.KoCount > 0) clearedNectarEffect = true;
-                member.Status = Wild3Status.None;
-                member.KoCount = 0;
-            }
+            if (member.Hp <= 0 || member.Status.HasFlag(Wild3Status.Disease)) continue;
             int before = member.Hp;
             member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + heal);
             totalHealed += member.Hp - before;
         }
         Turn++;
-        return totalHealed > 0 ? totalHealed : (clearedNectarEffect ? 1 : 0);
+        return totalHealed;
     }
 
     /// <summary>Selects the best equipped Guardian Medium slot (0..2) on <paramref name="memberIndex"/> (preferring Weak and avoiding Null/Absorb on analyzed <paramref name="targetEnemyIndex"/>), or -1 if none equipped.</summary>
@@ -7859,22 +7876,29 @@ public sealed class Wild3Battle
         if (qty <= 0) return 0;
         if (itemId == Wild3ItemIds.Ambrosia)
         {
-            // SCUS_972.03 Action #165, Case 15 (0x0021128C..0x002113DC): -9999 full HP restore + revives KO'd allies (0x201320) + cures all statuses
-            bool anyNeed = false;
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp <= 0 || m.Hp < EffectiveBattleMaxHp(m) || m.Status != Wild3Status.None || m.KoCount > 0) { anyNeed = true; break; }
-            if (!anyNeed) return 0;
+            // SCUS_972.03 Action #165 (TargetScope = 0, single ally), Case 15 (0x0021128C..0x002113DC):
+            // -9999 full HP restore + revives KO'd target ally (0x201320) + cures all statuses (0x5555 / Bronze).
+            // Party-wide Ambrosia requires Virginia's Mystic (PartyMystic).
+            Wild3PartyMember ambTarget = World.Party[targetMember];
+            int ambMax = EffectiveBattleMaxHp(ambTarget);
+            if (ambTarget.Hp > 0 && ambTarget.Hp >= ambMax && ambTarget.Status == Wild3Status.None) return 0;
             World.SetItemCount(itemId, qty - 1);
-            int totalHealed = 0;
-            foreach (Wild3PartyMember m in World.Party)
-            {
-                int b = Math.Max(0, m.Hp);
-                m.KoCount = 0;
-                m.Hp = EffectiveBattleMaxHp(m);
-                m.Status = Wild3Status.None;
-                totalHealed += m.Hp - b;
-            }
+            int b = Math.Max(0, ambTarget.Hp);
+            ambTarget.Hp = ambMax;
+            ambTarget.Status = Wild3Status.None;
+            ClearPartyStatusTracking(targetMember, ~Wild3Status.None);
             Turn++;
-            return Math.Max(1, totalHealed);
+            return Math.Max(1, ambTarget.Hp - b);
+        }
+        if (itemId == Wild3ItemIds.Nectar)
+        {
+            // SCUS_972.03 0x0020EF60..0x0020F03C: Battle Nectar exclusively clears KoCount (0x1AE) and restores MaxHP.
+            Wild3PartyMember necTarget = World.Party[targetMember];
+            if (necTarget.Hp <= 0 || necTarget.KoCount <= 0) return 0;
+            World.SetItemCount(itemId, qty - 1);
+            necTarget.KoCount = 0;
+            Turn++;
+            return 1;
         }
         if (itemId == Wild3ItemIds.ReviveFruit)
         {
@@ -7884,6 +7908,7 @@ public sealed class Wild3Battle
             World.SetItemCount(itemId, qty - 1);
             fallen.Hp = Math.Min(EffectiveBattleMaxHp(fallen), RetailReviveFruitHp(fallen.MaxHp));
             fallen.Status = Wild3Status.None;
+            ClearPartyStatusTracking(targetMember, ~Wild3Status.None);
             Turn++;
             return fallen.Hp;
         }
@@ -7892,20 +7917,17 @@ public sealed class Wild3Battle
         int heal = RetailBerryHeal(itemId, gtRank);
         if (heal <= 0) return 0;
         Wild3PartyMember target = World.Party[targetMember];
-        if (target.Hp <= 0) return 0;
-        if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
-        if (target.Hp >= EffectiveBattleMaxHp(target) && (itemId != Wild3ItemIds.Nectar || (target.Status == Wild3Status.None && target.KoCount == 0))) return 0;
-        bool clearedNectarEffect = itemId == Wild3ItemIds.Nectar && (target.Status != Wild3Status.None || target.KoCount > 0);
+        if (target.Hp <= 0 || target.Status.HasFlag(Wild3Status.Disease)) return 0;
+        int effMax = EffectiveBattleMaxHp(target);
+        if (target.Hp >= effMax) return 0;
         World.SetItemCount(itemId, qty - 1);
-        if (itemId == Wild3ItemIds.Nectar) target.KoCount = 0; // SCUS_972.03 0x0020EF60..0x0020F030: clears KO Max HP penalty
         int before = target.Hp;
-        target.Hp = Math.Min(EffectiveBattleMaxHp(target), target.Hp + heal);
-        if (itemId == Wild3ItemIds.Nectar) target.Status = Wild3Status.None;
+        target.Hp = Math.Min(effMax, target.Hp + heal);
         Turn++;
         int healed = target.Hp - before;
         if (healed > 0 && gtRank > 0 && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry)
             RecordPersonalSkillActivation(userIdx, 48);
-        return healed > 0 ? healed : (clearedNectarEffect ? 1 : 0);
+        return healed;
     }
 
     /// <summary>
@@ -10304,7 +10326,6 @@ public sealed class Wild3Battle
         if (m.Status.HasFlag(Wild3Status.Glass) && PartyCureStatusItem(Wild3ItemIds.SeedPowder, targetMember)) return Wild3ItemIds.SeedPowder;
         if (m.Status.HasFlag(Wild3Status.Bronze) && PartyCureStatusItem(Wild3ItemIds.Magicleanser, targetMember)) return Wild3ItemIds.Magicleanser;
         if (PartyCureStatusItem(Wild3ItemIds.HolyRoot, targetMember)) return Wild3ItemIds.HolyRoot;
-        if (World.GetItemCount(Wild3ItemIds.Nectar) > 0 && PartyUseItem(Wild3ItemIds.Nectar, targetMember) >= 0) return Wild3ItemIds.Nectar;
         return -1;
     }
 
@@ -11274,7 +11295,6 @@ public sealed class Wild3Battle
                     member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + recovered);
                     LastVitRecoveredHp += recovered;
                 }
-                if (SkillRank(member, Wild3PersonalSkill.ClearMind) > 0) member.Vit = Math.Min(100, member.Vit + SkillRank(member, Wild3PersonalSkill.ClearMind) * 5);
             }
             ClearBattleOnlyStatuses();
             if (!IsBossBattle && !IsLinearCorridorBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
