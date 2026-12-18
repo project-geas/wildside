@@ -5773,7 +5773,34 @@ public partial class StageSceneContracts : Node
                 if (qBattle.BattleCameraFocusMode != "EnemyTarget" || qBattle.BattleCameraShoulderShiftPs2 != 0f)
                     throw new InvalidOperationException($"AllyTarget L1 cross-side enemy toggle must switch camera to EnemyTarget: mode={qBattle.BattleCameraFocusMode}.");
                 rcVeh.World.Party[1].ClearCopiedEnemyPowers();
+                // Narrow-room battle combatant clamping (_roomFloor): FightInRoom with a tight 240x240 world-unit corridor must clamp party & enemies inside walls.
+                var narrowCam = new Camera3D();
+                exScene.AddChild(narrowCam);
+                var narrowFloor = new Aabb(new Vector3(-120f, 0f, -120f), new Vector3(240f, 10f, 240f));
+                qBattle.FightInRoom(narrowCam, Vector3.Zero, Vector3.Back, narrowFloor);
+                for (int pi = 0; pi < Math.Min(4, rcVeh.World.Party.Count); pi++)
+                {
+                    Vector3 pLocal = qBattle.GetPartyBattlePosition(pi);
+                    if (MathF.Abs(pLocal.X) > 10.0f || MathF.Abs(pLocal.Z) > 10.0f)
+                        throw new InvalidOperationException($"Narrow-room FightInRoom failed to clamp party slot {pi} inside room bounds: local={pLocal}.");
+                }
+                for (int ei = 0; ei < (qBattle.Battle?.Enemies.Count ?? 0); ei++)
+                {
+                    Vector3 eLocal = qBattle.GetEnemyBattlePosition(ei);
+                    if (MathF.Abs(eLocal.X) > 10.0f || MathF.Abs(eLocal.Z) > 10.0f)
+                        throw new InvalidOperationException($"Narrow-room FightInRoom failed to clamp enemy {ei} inside room bounds: local={eLocal}.");
+                }
+                narrowCam.QueueFree();
                 qBattle.QueueFree();
+
+                // Live Cutscene Hook 2060 (ActorAnimSpeed/Frame/OneShot, 0x001AA840) & Hook 2119 (Leader swap avatar/HUD sync, 0x001B6FE0):
+                exScene.HandleScriptStageHook(2060, 0, 0, 2, 1, 0, 0); // Freeze player actor 0 at frame 2
+                if (exScene.ActiveHook2060AnimSpeed(0) != 0)
+                    throw new InvalidOperationException($"Hook 2060 freeze speed mismatch: {exScene.ActiveHook2060AnimSpeed(0)}.");
+                exScene.HandleScriptStageHook(2060, 0, -3, -1, 0, 0, 0); // Reverse -1000 speed
+                if (exScene.ActiveHook2060AnimSpeed(0) != -1000)
+                    throw new InvalidOperationException($"Hook 2060 reverse speed mismatch: {exScene.ActiveHook2060AnimSpeed(0)}.");
+                exScene.HandleScriptStageHook(2119, 0, 0, 0, 0, 0, 0); // Live avatar + ECN HUD sync without throwing
 
                 RemoveChild(exScene);
                 exScene.Free();

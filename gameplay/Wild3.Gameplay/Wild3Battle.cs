@@ -779,8 +779,16 @@ public sealed class Wild3Battle
     /// Resolves <paramref name="member"/>'s live effective Personal Skill rank (learned + equipped Medium Gears +
     /// <c>#59 Gun Hero</c> retail <c>0x004DDBF0</c> <c>MaxRank</c> boost via <c>SCUS_972.03 0x0018ED98</c>).
     /// </summary>
+    /// <summary>
+    /// Retail battle-context Personal Skill rank (<c>SCUS_972.03 0x0018ED30..0x0018ED80</c>):
+    /// returns <c>0</c> during Sandcraft (<c>0x58E340 &amp; 0x10</c>) and Lombardia (<c>0x58E340 &amp; 0x08</c>)
+    /// vehicle battles; Foot and Horseback battles retain full learned + Medium Gear + Gun Hero ranks.
+    /// </summary>
+    public int GetEffectiveBattleSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill) =>
+        IsSandcraftBattle || IsLombardiaBattle ? 0 : World.GetEffectivePersonalSkillRank(member, skill);
+
     private int SkillRank(Wild3PartyMember member, Wild3PersonalSkill skill) =>
-        World.GetEffectivePersonalSkillRank(member, skill);
+        GetEffectiveBattleSkillRank(member, skill);
 
     private int EffectiveElementWardRank(Wild3PartyMember target, Wild3Element element) => element switch
     {

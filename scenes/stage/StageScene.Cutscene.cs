@@ -100,7 +100,12 @@ public partial class StageScene
     // each script NPC's animation frames, decoded from the model its definition's slot names
     private readonly Dictionary<Node3D, ArrayMesh[]> _scriptNpcFrames = new();
     private readonly Dictionary<int, int> _scriptActorAnimId = new();
+    private readonly Dictionary<int, (int Speed, int Frame, bool OneShotClamp, float StartClock)> _hook2060AnimOverrides = new();
     private readonly Dictionary<int, List<StandardMaterial3D>> _stageTextureMaterials = new();
+
+    /// <summary>Active Hook <c>2060</c> (<c>SCUS_972.03 0x001AA840</c>) animation speed override for <paramref name="actorId"/>, or <c>1000</c> when default.</summary>
+    public int ActiveHook2060AnimSpeed(int actorId) =>
+        _hook2060AnimOverrides.TryGetValue(actorId, out var ov) ? ov.Speed : 1000;
     private readonly Dictionary<int, ActiveActorTrack> _actorTracks = new();
     private readonly List<ScrollingPropState> _scrollingProps = [];
     private readonly List<(int Child, int Parent, int Slot)> _attachedActors = [];
@@ -582,6 +587,7 @@ public partial class StageScene
         _scriptActors.Clear();
         _scriptNpcFrames.Clear();
         _scriptActorAnimId.Clear();
+        _hook2060AnimOverrides.Clear();
         _stageTextureMaterials.Clear();
         _scriptNpcModels.Clear();
         _actorFacialBlits.Clear();
@@ -1602,7 +1608,7 @@ public partial class StageScene
                 : (clip > 0 ? _content.LoadDrifterStageAnimFrames(partyIndex, clip, _map, StageSlice) : _content.LoadDrifterIdleFrames(partyIndex));
             if (frames.Length > 0)
             {
-                int idx = (int)(_cutsceneClock * (walking ? 12f : (clip > 0 ? 8f : 6f))) % frames.Length;
+                int idx = ResolveCutsceneAnimFrameIndex(actorId, frames.Length, walking ? 12f : (clip > 0 ? 8f : 6f));
                 if (!ReferenceEquals(mi.Mesh, frames[idx]))
                 {
                     mi.Mesh = frames[idx];
@@ -1623,7 +1629,7 @@ public partial class StageScene
                 frames = clipFrames;
             if (frames.Length > 1)
             {
-                int idx = (int)(_cutsceneClock * (walking ? 10f : 5f)) % frames.Length;
+                int idx = ResolveCutsceneAnimFrameIndex(actorId, frames.Length, walking ? 10f : 5f);
                 if (!ReferenceEquals(npcMi.Mesh, frames[idx]))
                 {
                     npcMi.Mesh = frames[idx];
@@ -1633,6 +1639,21 @@ public partial class StageScene
                 }
             }
         }
+    }
+
+    private int ResolveCutsceneAnimFrameIndex(int actorId, int frameCount, float baseFps)
+    {
+        if (frameCount <= 1) return 0;
+        if (_hook2060AnimOverrides.TryGetValue(actorId, out var ov))
+        {
+            if (ov.Speed == 0) return Math.Clamp(ov.Frame, 0, frameCount - 1);
+            float raw = ov.Frame + (_cutsceneClock - ov.StartClock) * baseFps * (ov.Speed / 1000f);
+            int frame = (int)MathF.Floor(raw);
+            if (ov.OneShotClamp) return Math.Clamp(frame, 0, frameCount - 1);
+            int wrapped = frame % frameCount;
+            return wrapped < 0 ? wrapped + frameCount : wrapped;
+        }
+        return (int)(_cutsceneClock * baseFps) % frameCount;
     }
 
     private bool IsActorTrackBusy(int actorId) =>
@@ -1845,10 +1866,9 @@ public partial class StageScene
                 foreach (KeyValuePair<int, List<StandardMaterial3D>> kv in _stageTextureMaterials)
                 {
                     (short u, short v) = _eventVm.TextureUvOffset(kv.Key);
-                    if (u == 0 && v == 0) continue;
                     var offset = new Vector3(u / 4096f, v / 4096f, 0f);
                     foreach (StandardMaterial3D mat in kv.Value)
-                        if (GodotObject.IsInstanceValid(mat)) mat.Uv1Offset = offset;
+                        if (GodotObject.IsInstanceValid(mat) && mat.Uv1Offset != offset) mat.Uv1Offset = offset;
                 }
             }
         }
@@ -1938,6 +1958,7 @@ public partial class StageScene
         if (node is null) return;
         int clip = anim.AnimationId & 0xFF;
         _scriptActorAnimId[anim.Actor] = clip;
+        _hook2060AnimOverrides.Remove(anim.Actor);
         bool walking = clip == 1;
         UpdateScriptActorMeshAnimation(anim.Actor, node, walking);
     }
@@ -2163,7 +2184,7 @@ public partial class StageScene
     /// </summary>
     private bool _scriptHidesFieldDisplay;
 
-    private void HandleScriptStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
+    internal void HandleScriptStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6)
     {
         if (hook == 2005) _scriptHidesFieldDisplay = a1 != 0;
         if (hook == 2061 && ResolveOrSpawnScriptActor(a1) is { } repoNode)
@@ -2327,6 +2348,23 @@ public partial class StageScene
             float fovDeg = Math.Clamp(a1 / 100f, 10f, 120f);
             _cameraTrack.FovCurrent = fovDeg;
             if (_field?.Camera is { } fovCam) fovCam.Fov = fovDeg;
+        }
+        else if (hook == 2060)
+        {
+            // SCUS_972.03 0x001aa840 (15 calls / 15 stages): live actor anim speed (a2: -1 keep, -2=1000, -3=-1000, 0 freeze), frame (a3), & one-shot flag (a4).
+            int targetActor = a1 == -1 ? 0 : a1;
+            var prev = _hook2060AnimOverrides.TryGetValue(targetActor, out var existing) ? existing : (1000, 0, false, _cutsceneClock);
+            int speed = a2 == -1 ? prev.Item1 : (a2 == -2 ? 1000 : (a2 == -3 ? -1000 : a2));
+            int frame = a3 == -1 ? prev.Item2 : Math.Max(0, a3);
+            _hook2060AnimOverrides[targetActor] = (speed, frame, a4 != 0, _cutsceneClock);
+            if (ResolveOrSpawnScriptActor(targetActor) is { } animNode)
+                UpdateScriptActorMeshAnimation(targetActor, animNode, walking: false);
+        }
+        else if (hook == 2119)
+        {
+            // SCUS_972.03 0x001b6fe0: Wild3EventVm swapped active field leader to V[0] -> immediately refresh live 3D avatar & ECN/Tool HUD.
+            SyncFieldAvatarAppearance();
+            RefreshEcnHud();
         }
         else if (hook == 2104 && a1 >= 0)
         {

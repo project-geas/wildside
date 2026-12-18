@@ -4799,6 +4799,7 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("CycleSandcraftStation did not swap stations and vehicle action lists cleanly.");
 
                 // Per-Drifter Battle Results (LastBaseExp, LastBonusMultiplierPerMember, LastGainedExpPerMember)
+                wf.SetTransport(Wild3Transport.Foot);
                 var eKill = new Wild3Enemy("Gob", 1, 10, 0, 10, 100, 20, monsterId: 1);
                 var bRes = new Wild3Battle(3, wf, [eKill]);
                 bRes.RecordPersonalSkillActivation(0, 22); // +0.1x for Virginia -> total x1.3 (1.0 + 0.2 ExpBoost + 0.1 PS)
@@ -7205,6 +7206,24 @@ public partial class BoundaryContracts : Node
                 var bHorse = new Wild3Battle(63, fw, [new Wild3Enemy("Diobarg", 500, 20, 10, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Horseback);
                 if (!bHorse.IsHorsebackBattle || bHorse.IsSandcraftBattle || bHorse.IsLombardiaBattle || bHorse.EffectiveBattleTransport != Wild3Transport.Horse)
                     throw new InvalidOperationException("FormationCombatMode.Horseback must force Horseback combat even when field ActiveTransport is Foot.");
+                // Retail SCUS_972.03 0x0018ED54..0x0018ED80: Sandcraft (0x10) and Lombardia (0x08) battles disable all Personal Skills; Foot & Horseback keep them.
+                fw.Party[0].FpAdvanceRank = 4;
+                fw.Party[0].AttackerRank = 3;
+                fw.Party[0].CounterRank = 2;
+                var bFootPs = new Wild3Battle(1, fw, [new Wild3Enemy("Gob", 200, 10, 5, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Foot);
+                int footFp = fw.Party[0].Fp;
+                var bHorsePs = new Wild3Battle(63, fw, [new Wild3Enemy("Diobarg", 200, 10, 5, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Horseback);
+                int horseFp = fw.Party[0].Fp;
+                var bSandPs = new Wild3Battle(82, fw, [new Wild3Enemy("SandBoss", 200, 10, 5, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                int sandFp = fw.Party[0].Fp;
+                var bLombPs = new Wild3Battle(99, fw, [new Wild3Enemy("SkyBoss", 200, 10, 5, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Lombardia);
+                int lombFp = fw.Party[0].Fp;
+                if (bFootPs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.Attacker) != 3
+                    || bHorsePs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.Counter) != 2
+                    || bSandPs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.Attacker) != 0
+                    || bLombPs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.Counter) != 0
+                    || footFp != 30 || horseFp != 30 || sandFp != 10 || lombFp != 10)
+                    throw new InvalidOperationException($"Retail vehicle PS suppression mismatch: footFp={footFp} horseFp={horseFp} sandFp={sandFp} lombFp={lombFp}.");
 
                 // Linear-corridor battles (SCUS_972.03 0x0016561C / 0x00233624, e.g. F#32 Opening Train) must never spawn post-battle treasure chests.
                 var linEnemy = new Wild3Enemy("Bandit", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100);
