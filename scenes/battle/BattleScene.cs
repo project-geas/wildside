@@ -6539,6 +6539,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     battle.ApplyEndOfTurnStatus(pi);
             if (!battle.SystemChronosActive && battle.Outcome == Wild3BattleOutcome.Ongoing)
             {
+                for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                    if (_content.World.Party[pi].Hp > 0)
+                        battle.TickBuffDurations(pi);
                 IReadOnlyList<string> statusTicks = battle.TickEndOfRoundStatusDurations();
                 if (battle.LastBronzeCountdownTicked)
                     PlayBattleUiSfx(Wild3Battle.RetailBronzeCountdownTickSfxId);

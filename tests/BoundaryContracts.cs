@@ -1320,15 +1320,15 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Retail PartySteal or Stolen idempotency failed.");
             }
 
-            // Phase 178: Retail non-lethal Poison actual-damage tracking & TotalDamageTaken contract.
+            // Phase 178: Retail lethal Poison (SCUS_972.03 0x00205690 MaxHP/5+1, 0x001FD710 -> 0x001FE910 KO) & TotalDamageTaken contract.
             {
                 var wP = new Wild3World(64);
                 wP.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 30, 25, 15, maxBullets: 6) { Hp = 10, Status = Wild3Status.Poison });
                 var bP = new Wild3Battle(0, wP, [new Wild3Enemy("Viper", 300, 10, 10, 10, 10)], randomSeed: 37);
                 int actual1 = bP.ApplyEndOfTurnStatus(0);
                 int actual2 = bP.ApplyEndOfTurnStatus(0);
-                if (actual1 != 9 || actual2 != 0 || wP.Party[0].Hp != 1 || bP.TotalDamageTaken != 9)
-                    throw new InvalidOperationException($"Poison tick tracking mismatch: a1={actual1}, a2={actual2}, hp={wP.Party[0].Hp}, taken={bP.TotalDamageTaken}.");
+                if (actual1 != 10 || actual2 != 0 || wP.Party[0].Hp != 0 || !wP.Party[0].Status.HasFlag(Wild3Status.Fallen) || bP.TotalDamageTaken != 10)
+                    throw new InvalidOperationException($"Retail lethal Poison tick tracking mismatch: a1={actual1}, a2={actual2}, hp={wP.Party[0].Hp}, status={wP.Party[0].Status}, taken={bP.TotalDamageTaken}.");
             }
 
             // Phase 179: PartyUseCarrot guards against wasting Carrots at 100 FP + Lucky/Gella Card activation contract.
@@ -1984,8 +1984,10 @@ public partial class BoundaryContracts : Node
                 // each shot rolls the retail 80 to 119 percent afresh, so the doubled shot lies within that roll of twice the first
                 if (hyperPierce < basePierce * 2 * 80 / 119 || hyperPierce > basePierce * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyPierceShot Hyper mismatch: base={basePierce}, hyper={hyperPierce}.");
-                if (bHy.FormatMemberBuffTags(0).Contains("[HYPER]"))
-                    throw new InvalidOperationException("PartyPierceShot did not consume Hyper.");
+                // SCUS_972.03 0x00213B88 / 0x0020572C: Hyper (0x26F0) is a 3..6 turn timed buff, NOT consumed by a single attack.
+                if (!bHy.FormatMemberBuffTags(0).Contains("[HYPER]") || bHy.GetHyperTurns(0) is < 3 or > 6)
+                    throw new InvalidOperationException($"PartyPierceShot must NOT consume Hyper (turns={bHy.GetHyperTurns(0)}).");
+                bHy.PartyEraserAllyArcana(0, 0, 0);
                 wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 100;
                 int baseScatter = bHy.PartyScatterShot(0, 20);
                 wHy.Party[0].Fp = 100;
@@ -1993,6 +1995,7 @@ public partial class BoundaryContracts : Node
                 int hyperScatter = bHy.PartyScatterShot(0, 20);
                 if (hyperScatter < baseScatter * 2 * 80 / 119 || hyperScatter > baseScatter * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyScatterShot Hyper mismatch: base={baseScatter}, hyper={hyperScatter}.");
+                bHy.PartyEraserAllyArcana(0, 0, 0);
                 wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 100;
                 int baseRep = bHy.PartyReplay(0, 0, 50);
                 wHy.Party[0].Fp = 100;
@@ -2000,6 +2003,7 @@ public partial class BoundaryContracts : Node
                 int hyperRep = bHy.PartyReplay(0, 0, 50);
                 if (hyperRep < baseRep * 2 * 80 / 119 || hyperRep > baseRep * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyReplay Hyper mismatch: base={baseRep}, hyper={hyperRep}.");
+                bHy.PartyEraserAllyArcana(0, 0, 0);
                 wHy.Party[0].Bullets = 6; wHy.Party[1].Bullets = 6; wHy.Party[0].Fp = 100; wHy.Party[1].Fp = 100;
                 int baseCf = bHy.PartyCrossfire(0, 1, 0);
                 wHy.Party[0].Fp = 100; wHy.Party[1].Fp = 100;
@@ -3370,10 +3374,12 @@ public partial class BoundaryContracts : Node
                 mSosEdge.Hp = 79;
                 if (!mSosEdge.IsInSos)
                     throw new InvalidOperationException("SOS threshold (0x21909C) must be active at 79/400 (< 20% MaxHP).");
-                if (Wild3Battle.RetailPoisonTickDamage(400, hasDisease: false) != 21
-                    || Wild3Battle.RetailPoisonTickDamage(400, hasDisease: false, darkMiasma: true) != 41
+                if (Wild3Battle.RetailEndOfRoundHazardDamage(400, hasPoison: false, contaminatedCrust: false, burningAfro: true) != 21
+                    || Wild3Battle.RetailEndOfRoundHazardDamage(400, hasPoison: false, contaminatedCrust: true, burningAfro: false) != 41
+                    || Wild3Battle.RetailEndOfRoundHazardDamage(400, hasPoison: true, contaminatedCrust: true, burningAfro: true) != 81
+                    || Wild3Battle.RetailPoisonTickDamage(400, hasDisease: false) != 81
                     || Wild3Battle.RetailPoisonTickDamage(400, hasDisease: true) != 81)
-                    throw new InvalidOperationException("RetailPoisonTickDamage (0x2055E0..0x2056D0) mismatch.");
+                    throw new InvalidOperationException("RetailEndOfRoundHazardDamage / RetailPoisonTickDamage (0x002055D0..0x002056CC) mismatch.");
                 var wPd = new Wild3World(16);
                 wPd.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20) { Hp = 300, Status = Wild3Status.Poison | Wild3Status.Disease });
                 var bPd = new Wild3Battle(0, wPd, [new Wild3Enemy("Viper", 500, 10, 0, 10, 10)], randomSeed: 1);
@@ -3838,7 +3844,10 @@ public partial class BoundaryContracts : Node
                 w26.Party[0].Fp = 100;
                 if (!b26.PartyHyper(0) || !b26.PartyValiantBuffArcana(0, 0))
                     throw new InvalidOperationException("Hyper + Valiant setup failed.");
-                // Permanence (#67, 48 FP) prevents buff decay in TickBuffDurations (0x205718)
+                // Permanence (#67, 48 FP, SCUS_972.03 0x00205718..0x002058D8) freezes standard buffs (0x00..0x09, 0x0e: Valiant/Hyper/etc.)
+                // while branching to 0x00205890 where elemental counter-buffs 0x0c/0x0d still tick down.
+                int valiantBefore = b26.GetValiantTurns(0);
+                if (valiantBefore is < 3 or > 6) throw new InvalidOperationException($"Valiant buff turns expected 3..6, got {valiantBefore}.");
                 b26.RecordElementalNullCounter(0);
                 int nullBefore = b26.GetElementNullBoostTurns(0);
                 if (nullBefore is < 3 or > 6) throw new InvalidOperationException($"Elemental Null boost turns expected 3..6, got {nullBefore}.");
@@ -3846,8 +3855,10 @@ public partial class BoundaryContracts : Node
                 if (!b26.PartyPermanenceArcana(0, 0) || !b26.IsPermanentBuffed(0) || w26.Party[0].Fp != 52)
                     throw new InvalidOperationException("PartyPermanenceArcana (#67, 48 FP) failed.");
                 b26.TickBuffDurations(0);
-                if (b26.GetElementNullBoostTurns(0) != nullBefore)
-                    throw new InvalidOperationException("Permanence (0x205718) must prevent buff turn countdown.");
+                if (b26.GetValiantTurns(0) != valiantBefore)
+                    throw new InvalidOperationException($"Permanence (0x00205718) must freeze Valiant (0x0e): before={valiantBefore}, after={b26.GetValiantTurns(0)}.");
+                if (b26.GetElementNullBoostTurns(0) != nullBefore - 1)
+                    throw new InvalidOperationException($"Permanence (0x00205890) must still decrement ElementNull (0x0c): before={nullBefore}, after={b26.GetElementNullBoostTurns(0)}.");
                 // Eraser clears Permanence & elemental counter-buffs
                 w26.Party[0].Fp = 100;
                 b26.PartyEraserAllyArcana(0, 0);
@@ -8338,6 +8349,105 @@ public partial class BoundaryContracts : Node
                 int gemInspired = bMag2.PartyUseElementalGem(0, 100, 0);
                 if (gemInspired != gemBase * 2)
                     throw new InvalidOperationException($"0x26F2 (_inspired) must exactly double Elemental Gem damage: base={gemBase}, inspired={gemInspired}.");
+            }
+
+            // Wave 5 retail parity (SCUS_972.03 0x00205550..0x002058D8, 0x001FD710, 0x002133A8..0x00213454, 0x00213B88):
+            // Non-stacking lethal EOR Poison/Contaminated Crust/Burning Afro hazards, multi-turn non-consumed Hyper, and exact Permanence decay.
+            {
+                // 1. Poison (20%) + Zone 11 Contaminated Crust (10%) do NOT stack in ExecuteQueuedRound (single MaxHP/5+1 = 201 tick, NOT 302).
+                var wH = new Wild3World(64);
+                var mH = new Wild3PartyMember("Virginia", 20, 1000, 30, 20, 30, 6) { Hp = 1000, Fp = 50, Status = Wild3Status.Poison };
+                wH.Party.Add(mH);
+                var hActs = new Wild3ActionRecord[460];
+                hActs[452] = new Wild3ActionRecord(0, 0, 0, 0, 0, 0, 0, 0, 0, ZoneId: 11);
+                var bH = new Wild3Battle(0, wH, [new Wild3Enemy("Slime", 5000, 1, 10, 1, 10) { Asleep = true }], randomSeed: 501, actions: hActs);
+                bH.ExecuteEnemyAction(0, 0, 452);
+                bH.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard, 0)]);
+                if (mH.Hp != 799)
+                    throw new InvalidOperationException($"Poison + ContaminatedCrust must take single 20% Poison tick (201 -> 799 HP), got HP={mH.Hp}.");
+
+                // 2. Lethal EOR Poison triggers KO -> FP=0 + Mode 3 Luck penalty (0x001FD710 -> 0x001FE910 -> 0x001FF214), and #29 Resurrection saves on rank 4.
+                var wKoP = new Wild3World(64);
+                var mKoP = new Wild3PartyMember("Jet", 20, 1000, 30, 20, 30, 6) { Hp = 50, Fp = 80, Luck = Wild3Luck.Best, Status = Wild3Status.Poison };
+                wKoP.Party.Add(mKoP);
+                var bKoP = new Wild3Battle(0, wKoP, [new Wild3Enemy("Slime", 5000, 1, 10, 1, 10)], randomSeed: 502);
+                int pDmg = bKoP.ApplyEndOfTurnStatus(0);
+                if (pDmg != 50 || mKoP.Hp != 0 || mKoP.Fp != 0 || !mKoP.Status.HasFlag(Wild3Status.Fallen) || bKoP.Outcome != Wild3BattleOutcome.Defeat)
+                    throw new InvalidOperationException($"Lethal Poison must KO + zero FP + Defeat: dmg={pDmg}, hp={mKoP.Hp}, fp={mKoP.Fp}, outcome={bKoP.Outcome}.");
+
+                bool poisonedResSaved = false;
+                for (int seed = 1; seed <= 40 && !poisonedResSaved; seed++)
+                {
+                    var wResP = new Wild3World(64);
+                    var mResP = new Wild3PartyMember("Clive", 20, 1000, 30, 20, 30, 6) { Hp = 50, Luck = Wild3Luck.Best, Status = Wild3Status.Poison, ResurrectionRank = 4 };
+                    wResP.Party.Add(mResP);
+                    var bResP = new Wild3Battle(0, wResP, [new Wild3Enemy("Slime", 5000, 1, 10, 1, 10)], randomSeed: seed);
+                    mResP.Fp = 80;
+                    bResP.ApplyEndOfTurnStatus(0);
+                    if (bResP.LastAttackResurrected && mResP.Hp > 0 && !mResP.Status.HasFlag(Wild3Status.Fallen))
+                        poisonedResSaved = true;
+                }
+                if (!poisonedResSaved)
+                    throw new InvalidOperationException("#29 Resurrection never saved Drifter from lethal EOR Poison across 40 seeds.");
+
+                // 3. Burning Afro (0x271B, 0x002133A8..0x00213454): Fire ignites Monster IDs 369..372 (Afro/Todd/Cat(?)/Shady) for 5% EOR burn (non-stacking with 20% Poison).
+                var wAfro = new Wild3World(64);
+                var mAfro = new Wild3PartyMember("Gallows", 20, 1000, 40, 20, 30, 6) { Fp = 100 };
+                wAfro.Party.Add(mAfro);
+                var afro = new Wild3Enemy("Afro", 1000, 10, 10, 10, 10, monsterId: 369);
+                var nonAfro = new Wild3Enemy("Slime", 1000, 10, 10, 10, 10, monsterId: 10);
+                var bAfro = new Wild3Battle(0, wAfro, [afro, nonAfro], randomSeed: 504);
+                bAfro.PartyArcana(0, 0, fpCost: 0, element: Wild3Element.Ice);
+                if (bAfro.IsEnemyBurningAfro(0))
+                    throw new InvalidOperationException("Non-Fire attack must NOT ignite Burning Afro (0x271B).");
+                bAfro.PartyArcana(0, 1, fpCost: 0, element: Wild3Element.Fire);
+                if (bAfro.IsEnemyBurningAfro(1))
+                    throw new InvalidOperationException("Fire attack must NOT ignite Burning Afro on MonsterId outside 369..372.");
+                bAfro.PartyArcana(0, 0, fpCost: 0, element: Wild3Element.Fire);
+                if (!bAfro.IsEnemyBurningAfro(0))
+                    throw new InvalidOperationException("Fire attack must ignite Burning Afro (0x271B) on MonsterId 369.");
+                afro.Hp = 1000;
+                int burnTick = bAfro.ApplyEnemyEndOfTurnStatus(0);
+                if (burnTick != 51 || afro.Hp != 949)
+                    throw new InvalidOperationException($"Burning Afro (0x2055DC) must tick MaxHP/20+1 = 51, got tick={burnTick}, hp={afro.Hp}.");
+                afro.Status |= Wild3Status.Poison;
+                int poisonOverBurn = bAfro.ApplyEnemyEndOfTurnStatus(0);
+                if (poisonOverBurn != 201 || afro.Hp != 748)
+                    throw new InvalidOperationException($"Enemy Poison (20%) must overwrite Burning Afro (5%) without stacking: tick={poisonOverBurn}, hp={afro.Hp}.");
+
+                // 4. Multi-turn Hyper (0x26F0) persists across attacks and expires via ExecuteQueuedRound TickBuffDurations; Permanence freezes standard buffs while still clearing Replay (0x0b) & ticking 0x0c/0x0d.
+                var wBuf = new Wild3World(64);
+                var mBuf = new Wild3PartyMember("Clive", 20, 1000, 80, 20, 40, 6) { Drifter = 2, Aim = 100, Fp = 100, Luck = Wild3Luck.Normal };
+                wBuf.Party.Add(mBuf);
+                var bBuf = new Wild3Battle(0, wBuf, [new Wild3Enemy("Dummy", 20000, 1, 0, 1, 0) { Asleep = true }], randomSeed: 505);
+                bBuf.PartyHyper(0, 0, 0);
+                int hTurns = bBuf.GetHyperTurns(0);
+                if (hTurns is < 3 or > 6)
+                    throw new InvalidOperationException($"Hyper initial duration must be 3..6 turns, got {hTurns}.");
+                bBuf.PartyAttack(0, 0);
+                bBuf.PartyAttack(0, 0);
+                if (!bBuf.IsMemberHyper(0) || bBuf.GetHyperTurns(0) != hTurns)
+                    throw new InvalidOperationException($"Physical attacks must NOT consume Hyper: active={bBuf.IsMemberHyper(0)}, turns={bBuf.GetHyperTurns(0)}.");
+                // ExecuteQueuedRound ticks Hyper down by 1 per round until expiration
+                bBuf.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard, 0)]);
+                if (bBuf.GetHyperTurns(0) != hTurns - 1)
+                    throw new InvalidOperationException($"ExecuteQueuedRound must decrement Hyper turns by 1: expected {hTurns - 1}, got {bBuf.GetHyperTurns(0)}.");
+                // Cast Permanence + Inspired + Replay + ElementAbsorbCounter: Permanence freezes Hyper & Inspired, but STILL clears Replay (0x0b) and decrements ElementAbsorb (0x0d).
+                mBuf.Fp = 100;
+                bBuf.PartyInspireArcana(0, 0, 0);
+                bBuf.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Replay, "Replay", 0, Wild3Element.None, true), 0, allyIndex: 0);
+                bBuf.RecordElementalAbsorbCounter(0);
+                bBuf.PartyPermanenceArcana(0, 0, 0);
+                int hFrozen = bBuf.GetHyperTurns(0);
+                int iFrozen = bBuf.GetInspiredTurns(0);
+                int absBeforeP = bBuf.GetElementAbsorbBoostTurns(0);
+                bBuf.TickBuffDurations(0);
+                if (bBuf.GetHyperTurns(0) != hFrozen || bBuf.GetInspiredTurns(0) != iFrozen)
+                    throw new InvalidOperationException($"Permanence must freeze Hyper ({bBuf.GetHyperTurns(0)}/{hFrozen}) and Inspired ({bBuf.GetInspiredTurns(0)}/{iFrozen}).");
+                if (bBuf.IsReplaying(0))
+                    throw new InvalidOperationException("TickBuffDurations (0x00205890) must unconditionally clear Replay (0x0b) even under Permanence.");
+                if (bBuf.GetElementAbsorbBoostTurns(0) != absBeforeP - 1)
+                    throw new InvalidOperationException($"TickBuffDurations (0x002058B8) must decrement ElementAbsorb (0x0d) even under Permanence: {bBuf.GetElementAbsorbBoostTurns(0)} vs {absBeforeP - 1}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
