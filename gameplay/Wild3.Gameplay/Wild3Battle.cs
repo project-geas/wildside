@@ -3415,12 +3415,80 @@ public sealed class Wild3Battle
                 EscalateNegaFilgaiaElement(target, element, allowAbsorb: FormationId == 125);
                 break;
         }
-        // SCUS_972.03 0x00247BB8 -> 0x00247EBC..0x00247F08: M#10 Thunderdrake's Active Thunder trigger clears PhysicalImmune (0x08).
-        if (target.MonsterId == 10 && target.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune) && element == Wild3Element.Thunder)
+        // SCUS_972.03 0x00247B70..0x00247F90: per-MonsterId on-hit combat gimmicks (all 6 retail species).
+        switch (target.MonsterId)
         {
-            target.TraitFlags &= ~Wild3MonsterTraits.PhysicalImmune;
-            RecordBossGimmick(enemyIdx, $"{target.Name}'s physical barrier shattered!");
+            // 0x00247B94..0x00247BA8 -> 0x00247F0C..0x00247F8C: M#62 Quox & M#64 Vermithrax shift Form 0 -> Form 1 below 50% HP while alive (preserving HP).
+            case 62 or 64 when damage > 0 && target.Alive && target.CurrentFormIndex == 0 && target.Forms.Count >= 2:
+                if ((long)target.Hp * 100 / Math.Max(1, target.MaxHp) < 50 && target.TransformToForm(1, _catalog, refillHp: false))
+                {
+                    LastTransformedEnemyIndex = enemyIdx;
+                    LastTransformedFormIndex = 1;
+                    RecordBossGimmick(enemyIdx, $"{target.Name} shifted into Form 2!");
+                }
+                break;
+
+            // 0x00247BDC -> 0x00247BF0..0x00247C34: M#87 Trilobite hardens (+10 DEF permanently) each time it takes damage from a party member.
+            case 87 when damage > 0:
+                target.SetBaseStats(defense: target.Defense + 10);
+                RecordBossGimmick(enemyIdx, $"{target.Name}'s shell hardened (+10 DEF)!");
+                break;
+
+            // 0x00247BD0 -> 0x00247C38..0x00247CCC: M#33 Basilisk inflicts contact Poison on physical hits (gated by Status Guard & Poison Ward).
+            case 33 when !isMagic && damage > 0 && target.LastAttackerMemberIndex >= 0:
+                if (TryApplyContactStatusToParty(target.LastAttackerMemberIndex, Wild3Status.Poison))
+                    RecordBossGimmick(enemyIdx, $"{World.Party[target.LastAttackerMemberIndex].Name} was poisoned on contact with {target.Name}!");
+                break;
+
+            // 0x00247BC4 -> 0x00247CD0..0x00247DA8: M#182 Walking Dead inflicts contact Paralysis (Luck-scaled duration) on non-counter physical hits.
+            case 182 when !isMagic && damage > 0 && target.LastAttackerMemberIndex >= 0:
+                if (TryApplyContactStatusToParty(target.LastAttackerMemberIndex, Wild3Status.Paralysis))
+                    RecordBossGimmick(enemyIdx, $"{World.Party[target.LastAttackerMemberIndex].Name} was paralyzed on contact with {target.Name}!");
+                break;
+
+            // 0x00247BBC -> 0x00247DAC..0x00247EB8: M#106 Black Chameleon swaps Fire <-> Ice Weak (0x01) / Null (0x04) whenever damaged by its weakness.
+            case 106 when damage > 0 && LastElementalAffinity == Wild3Affinity.Weak:
+                if (target.AffinityOf(Wild3Element.Ice) == Wild3Affinity.Weak)
+                {
+                    target.SetElementAffinity(Wild3Element.Ice, Wild3Affinity.Null);
+                    target.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+                    target.WeakElement = Wild3Element.Fire;
+                    RecordBossGimmick(enemyIdx, $"{target.Name} shifted weakness to Fire!");
+                }
+                else if (target.AffinityOf(Wild3Element.Fire) == Wild3Affinity.Weak)
+                {
+                    target.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Null);
+                    target.SetElementAffinity(Wild3Element.Ice, Wild3Affinity.Weak);
+                    target.WeakElement = Wild3Element.Ice;
+                    RecordBossGimmick(enemyIdx, $"{target.Name} shifted weakness to Ice!");
+                }
+                break;
+
+            // 0x00247BB8 -> 0x00247EBC..0x00247F08: M#10 Thunderdrake's Active Thunder trigger clears PhysicalImmune (0x08).
+            case 10 when target.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune) && element == Wild3Element.Thunder:
+                target.TraitFlags &= ~Wild3MonsterTraits.PhysicalImmune;
+                RecordBossGimmick(enemyIdx, $"{target.Name}'s physical barrier shattered!");
+                break;
         }
+    }
+
+    private bool TryApplyContactStatusToParty(int memberIndex, Wild3Status status)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        Wild3PartyMember attacker = World.Party[memberIndex];
+        if (attacker.Hp <= 0 || attacker.Status.HasFlag(status)) return false;
+        if (Wild3World.ResolveGear(attacker.EquippedGearId).Immunity.HasFlag(status)
+            || _fullGuarding.Contains(memberIndex)
+            || _statusLockBuff.Contains(memberIndex)
+            || (SkillRank(attacker, Wild3PersonalSkill.StatusLock) > 0 && _guarding.Contains(memberIndex)))
+            return false;
+        int susceptibility = EffectiveStatusSusceptibility(attacker, status);
+        if (susceptibility <= 0 || (susceptibility < 100 && _random.Next(100) >= susceptibility)) return false;
+        attacker.Status |= status;
+        if (status is Wild3Status.Sleep or Wild3Status.Paralysis or Wild3Status.Confusion)
+            _partyStatusTurns[(memberIndex, status)] = RetailTemporaryStatusDuration(LuckTierOf(attacker));
+        SyncStatusToBoundEnemies(memberIndex, status);
+        return true;
     }
 
     /// <summary>True when the most recent <see cref="PartyHealEnemy"/> reversed into Undead damage or instant KO (<c>BTLMON.BIN +0x66 UndeadRate</c>).</summary>

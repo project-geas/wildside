@@ -7466,6 +7466,63 @@ public partial class BoundaryContracts : Node
                 if (bTd.PartyAttack(0, 0) <= 0)
                     throw new InvalidOperationException("M#10 Thunderdrake must take physical damage after barrier shatter.");
 
+                // SCUS_972.03 0x00247B70..0x00247F8C: remaining 5 retail MonsterId on-hit combat gimmicks:
+                // (a) M#87 Trilobite (0x00247BF0): +10 DEF permanently on each damaging hit.
+                var trilo = new Wild3Enemy("Trilobite", 500, 20, 10, 0, 0, monsterId: 87);
+                var bTri = new Wild3Battle(18, tw, [trilo], randomSeed: 21);
+                tw.Party[0].Bullets = 8;
+                int defBefore = trilo.Defense;
+                if (bTri.PartyAttack(0, 0) <= 0 || trilo.Defense != defBefore + 10)
+                    throw new InvalidOperationException($"M#87 Trilobite must gain +10 DEF on hit: before={defBefore} after={trilo.Defense}.");
+
+                // (b) M#33 Basilisk (0x00247C38): physical hit inflicts contact Poison; magic hit does not.
+                tw.Party[0].Status = Wild3Status.None; tw.Party[0].PoisonWardRank = 0; tw.Party[0].Fp = 100;
+                var basi = new Wild3Enemy("Basilisk", 1000, 20, 10, 0, 0, monsterId: 33);
+                var bBasi = new Wild3Battle(18, tw, [basi], randomSeed: 23);
+                bBasi.PartyArcana(0, 0, 10, Wild3Element.Fire);
+                if (tw.Party[0].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("M#33 Basilisk must not inflict contact Poison on magic Arcana.");
+                tw.Party[0].Bullets = 8;
+                bBasi.PartyAttack(0, 0);
+                if (!tw.Party[0].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("M#33 Basilisk physical hit must inflict contact Poison (0x00247C38).");
+                tw.Party[0].Status = Wild3Status.None;
+
+                // (c) M#182 Walking Dead (0x00247CD0): physical hit inflicts contact Paralysis (temporary status).
+                tw.Party[0].Status = Wild3Status.None; tw.Party[0].ParalysisWardRank = 0; tw.Party[0].Bullets = 8;
+                var wdead = new Wild3Enemy("Walking Dead", 1000, 20, 10, 0, 0, monsterId: 182);
+                var bWd = new Wild3Battle(18, tw, [wdead], randomSeed: 29);
+                bWd.PartyAttack(0, 0);
+                if (!tw.Party[0].Status.HasFlag(Wild3Status.Paralysis))
+                    throw new InvalidOperationException("M#182 Walking Dead physical hit must inflict contact Paralysis (0x00247CD0).");
+                tw.Party[0].Status = Wild3Status.None;
+
+                // (d) M#106 Black Chameleon (0x00247DAC): Weakness hit flips Fire <-> Ice (Weak 0x01 <-> Null 0x04; starts Fire=Null, Ice=Weak).
+                var bcham = new Wild3Enemy("Black Chameleon", 2000, 20, 10, 0, 0, monsterId: 106,
+                    affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Null, Ice: Wild3Affinity.Weak));
+                var bBc = new Wild3Battle(18, tw, [bcham], randomSeed: 31);
+                tw.Party[0].Fp = 100;
+                bBc.PartyArcana(0, 0, 10, Wild3Element.Ice);
+                if (bcham.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Weak || bcham.AffinityOf(Wild3Element.Ice) != Wild3Affinity.Null)
+                    throw new InvalidOperationException($"M#106 Black Chameleon must flip Ice->Fire weakness after Ice hit: Fire={bcham.AffinityOf(Wild3Element.Fire)} Ice={bcham.AffinityOf(Wild3Element.Ice)}.");
+                tw.Party[0].Fp = 100;
+                bBc.PartyArcana(0, 0, 10, Wild3Element.Fire);
+                if (bcham.AffinityOf(Wild3Element.Ice) != Wild3Affinity.Weak || bcham.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Null)
+                    throw new InvalidOperationException($"M#106 Black Chameleon must flip Fire->Ice weakness after Fire hit.");
+
+                // (e) M#62 Quox & M#64 Vermithrax (0x00247F0C): <50% HP while alive in Form 0 transforms to Form 1 preserving HP.
+                var qForms = new[]
+                {
+                    new Wild3MonsterStats(62, 1, 500, 40, 0, 30, 10, 10, 10, 10, 0, 0, 0, 0, 0, 0, default),
+                    new Wild3MonsterStats(62, 1, 500, 60, 0, 50, 20, 15, 10, 10, 0, 0, 0, 0, 0, 0, default),
+                };
+                var quox = new Wild3Enemy("Quox", 500, 40, 0, 0, 0, monsterId: 62) { Forms = qForms };
+                var bQuox = new Wild3Battle(18, tw, [quox], randomSeed: 37);
+                quox.Hp = 260; tw.Party[0].Bullets = 8; tw.Party[0].Attack = 30;
+                bQuox.PartyAttack(0, 0);
+                if (!quox.Alive || quox.CurrentFormIndex != 1 || bQuox.LastTransformedEnemyIndex != 0 || bQuox.LastTransformedFormIndex != 1)
+                    throw new InvalidOperationException($"M#62 Quox must shift to Form 1 below 50% HP preserving HP: hp={quox.Hp} form={quox.CurrentFormIndex}.");
+
                 // F#127 Nega Filgaia + 2 Messengers (0x0024AE98): defeating a Messenger strips Nega Filgaia's InnateReflect.
                 var msg1 = new Wild3Enemy("Messenger", 10, 10, 0, 0, 0, monsterId: 388);
                 var nf127 = new Wild3Enemy("Nega Filgaia", 5000, 50, 20, 0, 0, monsterId: 386) { TraitFlags = Wild3MonsterTraits.InnateReflect };
