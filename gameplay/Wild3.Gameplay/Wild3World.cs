@@ -571,7 +571,7 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     /// adds <c>newMaxHp - oldMaxHp</c> to current HP (suppressed when holding <c>#146 Corpse Ring</c> <c>0x92</c> at <c>0x0018E1B4</c>),
     /// and grants +1 PS Point.
     /// </summary>
-    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null, bool hasCorpseRing = false)
+    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null, bool hasCorpseRing = false, Random? rng = null)
     {
         if (Level >= MaxLevel) return false;
         int oldMaxHp = MaxHp;
@@ -591,6 +591,9 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
             Hp = Math.Min(MaxHp, Hp + deltaHp);
         Mp = MaxMp;
         PsPoints++;
+        // SCUS_972.03 0x0018E1E0 -> 0x0018C600(member, 1): Level-up rolls Luck transition Mode 1.
+        if (rng is not null)
+            Luck = Wild3World.RetailRollLuckTransition(Luck, 1, rng);
         return true;
     }
 
@@ -2658,8 +2661,9 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    // Exact retail 3x5x7 Luck transition probability table from SCUS_972.03 0x002E9D40 (read by 0x18C600):
-    // mode 0 = mild shift, mode 1 = balanced/Inn rest, mode 2 = guaranteed change (Hook 2117 / 0x18C710(2)).
+    // Exact retail 4x5x7 Luck transition probability table from SCUS_972.03 0x002E9D40 (read by 0x18C600):
+    // mode 0 = mild shift (0x1F81C8), mode 1 = balanced/Inn rest/Level-Up (0x18E1E0/0x1B537C),
+    // mode 2 = guaranteed change (Hook 2117 / 0x18C710(2)), mode 3 = KO downward-only shift (0x1FF214).
     // Each row sums to 16; column c (0..6) applies delta (c - 3) clamped to Wild3Luck 0..4.
     private static readonly byte[] RetailLuckTransitionTable =
     [
@@ -2681,15 +2685,21 @@ public sealed class Wild3World(int valueCount)
         0, 2, 6, 0, 6, 2, 0,
         2, 4, 6, 0, 4, 0, 0,
         3, 5, 8, 0, 0, 0, 0,
+        // mode 3 (KO penalty, 0x001FF214: downward-only shift)
+        0, 0, 0, 16, 0, 0, 0,
+        0, 0, 8, 8, 0, 0, 0,
+        0, 4, 6, 6, 0, 0, 0,
+        4, 4, 4, 4, 0, 0, 0,
+        4, 4, 4, 4, 0, 0, 0,
     ];
 
     /// <summary>
     /// Rolls a retail Luck tier transition (<c>SCUS_972.03 0x18C600</c>, table <c>0x002E9D40</c>) for
-    /// <paramref name="current"/> under <paramref name="mode"/> (0=mild, 1=rest, 2=forced change).
+    /// <paramref name="current"/> under <paramref name="mode"/> (0=mild, 1=rest/level-up, 2=forced change, 3=KO downward penalty).
     /// </summary>
     public static Wild3Luck RetailRollLuckTransition(Wild3Luck current, int mode, Random rng)
     {
-        int m = Math.Clamp(mode, 0, 2);
+        int m = Math.Clamp(mode, 0, 3);
         int cur = Math.Clamp((int)current, 0, 4);
         int rowBase = (m * 5 + cur) * 7;
         int roll = rng.Next(16) + 1;

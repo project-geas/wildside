@@ -4625,6 +4625,7 @@ public partial class StageSceneContracts : Node
                 rcHelp.World.ControllerCustomize = prevCtrlCustom;
                 helpBtl.ToggleSystemWindow();
                 // Retail 0x002EFE00 Luck rating + 0x002E3728 Parameter subtitle + 0x002DD210 Copied Enemy Power description in Battle Status
+                rcHelp.World.Party[0].Luck = Wild3Luck.Normal;
                 rcHelp.World.Party[0].SetCopiedEnemyPowers([203]);
                 helpBtl.OpenStatusSubMenu();
                 helpBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Row 1 = FP / Row / LCK (Luck): NORMAL

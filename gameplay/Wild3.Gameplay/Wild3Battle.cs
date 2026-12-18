@@ -609,6 +609,7 @@ public sealed class Wild3Battle
     public bool IsMemberInspired(int memberIndex) => _inspired.Contains(memberIndex);
     public bool IsMemberHasted(int memberIndex) => _hasted.Contains(memberIndex);
     public bool IsMemberTurbulent(int memberIndex) => _turbulence.Contains(memberIndex);
+    public bool IsMemberValiant(int memberIndex) => _valiantBuff.Contains(memberIndex);
     /// <summary>True while retail <c>#54 Replay</c> (<c>SCUS_972.03 0x00468950 buff=0x1000</c>) is active on <paramref name="memberIndex"/>.</summary>
     public bool IsReplaying(int memberIndex) => _replaying.Contains(memberIndex);
     private readonly HashSet<int> _fullGuarding = [];
@@ -1511,15 +1512,35 @@ public sealed class Wild3Battle
     private int _vitalizerCount;
     private int _tatzelwurmDamageTaken;
 
-    private bool ZoneBoostsElement(Wild3Element element) => ActiveFieldZone switch
+    /// <summary>
+    /// Retail elemental field zone check (<c>SCUS_972.03 0x00201DC0..0x002020FC</c>): returns <c>+1</c> when
+    /// <paramref name="element"/> matches the active elemental zone (<c>2.0x</c> damage at <c>0x002137B8</c>),
+    /// <c>-1</c> when opposing (<c>Fire&lt;-&gt;Ice</c>, <c>Wind&lt;-&gt;Earth</c>, <c>Water&lt;-&gt;Thunder</c>, <c>Light&lt;-&gt;Dark</c>,
+    /// <c>0.25x</c> damage at <c>0x002137CC</c>), or <c>0</c> otherwise.
+    /// </summary>
+    public static int RetailElementalZoneRelation(Wild3BattleFieldZone zone, Wild3Element element) => (zone, element) switch
     {
-        Wild3BattleFieldZone.WaterZone => element == Wild3Element.Water,
-        Wild3BattleFieldZone.FlamingZone => element == Wild3Element.Fire,
-        Wild3BattleFieldZone.FreezingZone => element == Wild3Element.Ice,
-        Wild3BattleFieldZone.ThunderZone => element == Wild3Element.Thunder,
-        Wild3BattleFieldZone.ContaminatedCrust => element == Wild3Element.Earth,
-        _ => false,
+        (Wild3BattleFieldZone.FlamingZone, Wild3Element.Fire)
+            or (Wild3BattleFieldZone.FreezingZone, Wild3Element.Ice)
+            or (Wild3BattleFieldZone.WaterZone, Wild3Element.Water)
+            or (Wild3BattleFieldZone.ThunderZone, Wild3Element.Thunder) => 1,
+        (Wild3BattleFieldZone.FlamingZone, Wild3Element.Ice)
+            or (Wild3BattleFieldZone.FreezingZone, Wild3Element.Fire)
+            or (Wild3BattleFieldZone.WaterZone, Wild3Element.Thunder)
+            or (Wild3BattleFieldZone.ThunderZone, Wild3Element.Water) => -1,
+        _ => 0,
     };
+
+    private int ApplyElementalZoneMultiplier(int damage, Wild3Element element)
+    {
+        if (damage <= 0 || element == Wild3Element.None) return damage;
+        return RetailElementalZoneRelation(ActiveFieldZone, element) switch
+        {
+            1 => damage * 2,
+            -1 => Math.Max(1, damage / 4),
+            _ => damage,
+        };
+    }
 
     private static Wild3BattleFieldZone ResolveFieldZoneForAction(Wild3ActionRecord? rec, int actionId, Wild3Element element)
     {
@@ -1567,12 +1588,27 @@ public sealed class Wild3Battle
         ActiveFieldZone = zone;
         BattleFlagBit0Set = true;
         LastEnemyActivatedZone = zone;
+        Wild3Element zoneElem = zone switch
+        {
+            Wild3BattleFieldZone.FlamingZone => Wild3Element.Fire,
+            Wild3BattleFieldZone.FreezingZone => Wild3Element.Ice,
+            Wild3BattleFieldZone.WaterZone => Wild3Element.Water,
+            Wild3BattleFieldZone.ThunderZone => Wild3Element.Thunder,
+            _ => Wild3Element.None,
+        };
         foreach (Wild3Enemy ally in Enemies)
         {
             if (!ally.Alive) continue;
             if (zone == Wild3BattleFieldZone.DefenseField) { ally.DefenseBoosted = true; ally.DefenseHalved = false; LastEnemyAppliedBuffBits |= 0x0002; }
             else if (zone == Wild3BattleFieldZone.ResistanceField) { ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; LastEnemyAppliedBuffBits |= 0x0008; }
             else if (zone == Wild3BattleFieldZone.HasteField) { ally.SpeedBoosted = true; ally.SpeedHalved = false; LastEnemyAppliedBuffBits |= 0x0020; }
+            // SCUS_972.03 0x001FD5B0..0x001FD630: elemental zone activation immediately triggers enemy Active50/Active100 boosts for that element.
+            if (zoneElem != Wild3Element.None)
+            {
+                Wild3Affinity aff = ally.AffinityOf(zoneElem);
+                if (aff == Wild3Affinity.Active100) ally.ActiveBoostTurns100 = RollRetailActiveBoostTurns();
+                else if (aff == Wild3Affinity.Active50) ally.ActiveBoostTurns50 = RollRetailActiveBoostTurns();
+            }
         }
     }
 
@@ -2343,7 +2379,10 @@ public sealed class Wild3Battle
             {
                 int tick = ApplyEndOfTurnStatus(i);
                 if (tick > 0) roundLog.Add($"{World.Party[i].Name} took {tick} poison damage.");
+                int crustTick = ApplyContaminatedCrustTick(i);
+                if (crustTick > 0) roundLog.Add($"{World.Party[i].Name} took {crustTick} damage from Contaminated Crust.");
             }
+            if (Outcome == Wild3BattleOutcome.Ongoing) EvaluateOutcome();
             if (!SystemChronosActive && Outcome == Wild3BattleOutcome.Ongoing)
             {
                 foreach (string stEvent in TickEndOfRoundStatusDurations())
@@ -2374,17 +2413,27 @@ public sealed class Wild3Battle
     public IReadOnlyList<Wild3TurnActor> GetTurnOrder()
     {
         var order = new List<Wild3TurnActor>(World.Party.Count + Enemies.Count);
+        bool hasteField = ActiveFieldZone == Wild3BattleFieldZone.HasteField;
         for (int i = 0; i < World.Party.Count; i++)
         {
             Wild3PartyMember m = World.Party[i];
             if (m.Hp > 0)
             {
-                int baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + LombardiaRfxBonus();
-                // SCUS_972.03 0x00207B44..0x00207BD4: Horseback battle multiplies DEF and RFX by 1.25f
-                if (IsHorsebackBattle) baseRfx = RetailHorsebackStat(baseRfx);
-                if (m.IsInSos && SkillRank(m, Wild3PersonalSkill.SosRfxBoost) > 0) baseRfx = RetailSosRfx(baseRfx, SkillRank(m, Wild3PersonalSkill.SosRfxBoost));
-                if (_hasted.Contains(i)) baseRfx = baseRfx * 3 / 2;
-                if (_partySlowed.Contains(i)) baseRfx = Math.Max(1, baseRfx / 2);
+                int baseRfx;
+                if (hasteField)
+                {
+                    // SCUS_972.03 0x001509F0..0x00150A44: Zone 10 Haste Field replaces every combatant's turn-order RFX with rand() % 100.
+                    baseRfx = _random.Next(100);
+                }
+                else
+                {
+                    baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + LombardiaRfxBonus();
+                    // SCUS_972.03 0x00207B44..0x00207BD4: Horseback battle multiplies DEF and RFX by 1.25f
+                    if (IsHorsebackBattle) baseRfx = RetailHorsebackStat(baseRfx);
+                    if (m.IsInSos && SkillRank(m, Wild3PersonalSkill.SosRfxBoost) > 0) baseRfx = RetailSosRfx(baseRfx, SkillRank(m, Wild3PersonalSkill.SosRfxBoost));
+                    if (_hasted.Contains(i)) baseRfx = baseRfx * 3 / 2;
+                    if (_partySlowed.Contains(i)) baseRfx = Math.Max(1, baseRfx / 2);
+                }
                 int rfx = _accelerated.Contains(i) ? 999 : baseRfx;
                 order.Add(new Wild3TurnActor(true, i, m.Name, rfx));
             }
@@ -2392,7 +2441,7 @@ public sealed class Wild3Battle
         for (int i = 0; i < Enemies.Count; i++)
         {
             Wild3Enemy e = Enemies[i];
-            if (e.Alive) order.Add(new Wild3TurnActor(false, i, e.Name, e.EffectiveReflex));
+            if (e.Alive) order.Add(new Wild3TurnActor(false, i, e.Name, hasteField ? _random.Next(100) : e.EffectiveReflex));
         }
         order.Sort((a, b) =>
         {
@@ -3237,15 +3286,22 @@ public sealed class Wild3Battle
 
     private bool TryResurrectOnKo(Wild3PartyMember target)
     {
-        if (target.Hp > 0 || SkillRank(target, Wild3PersonalSkill.Resurrection) <= 0 || target.Fp <= 0) return false;
-        if (_random.Next(32) >= RetailResurrectionThreshold(SkillRank(target, Wild3PersonalSkill.Resurrection), LuckTierOf(target))) return false;
-        target.Hp = Math.Min(EffectiveBattleMaxHp(target), RetailResurrectionHp(target.MaxHp, target.Fp));
-        target.Status &= ~Wild3Status.Fallen;
-        LastAttackResurrected = true;
-        int idx = World.Party.IndexOf(target);
-        if (idx >= 0) RecordPersonalSkillActivation(idx, 29);
-        _log.Add($"{target.Name}'s Resurrection restored {target.Hp} HP!");
-        return true;
+        if (target.Hp > 0) return false;
+        if (SkillRank(target, Wild3PersonalSkill.Resurrection) > 0 && target.Fp > 0
+            && _random.Next(32) < RetailResurrectionThreshold(SkillRank(target, Wild3PersonalSkill.Resurrection), LuckTierOf(target)))
+        {
+            target.Hp = Math.Min(EffectiveBattleMaxHp(target), RetailResurrectionHp(target.MaxHp, target.Fp));
+            target.Status &= ~Wild3Status.Fallen;
+            LastAttackResurrected = true;
+            int idx = World.Party.IndexOf(target);
+            if (idx >= 0) RecordPersonalSkillActivation(idx, 29);
+            _log.Add($"{target.Name}'s Resurrection restored {target.Hp} HP!");
+            return true;
+        }
+        // SCUS_972.03 0x001FF200..0x001FF214: confirmed KO zeroes FP and rolls Luck transition Mode 3 (downward-only penalty).
+        target.Fp = 0;
+        target.Luck = Wild3World.RetailRollLuckTransition(target.Luck, 3, _random);
+        return false;
     }
 
     private int ResolveArcanaCost(int memberIndex, int baseFpCost) =>
@@ -3294,6 +3350,10 @@ public sealed class Wild3Battle
             if (FormationId == LombardiaFormationId && enemyIdx == 0 && BattleRoundCount > 0 && (BattleRoundCount % 9) is 7 or 8 or 0)
                 damage *= 3;
         }
+        // SCUS_972.03 0x0015C92C..0x0015C9B0: Zone 8 Defense Field divides physical damage by 5; Zone 9 Resistance Field divides magic/summon damage by 5.
+        if (damage > 0 && ((ActiveFieldZone == Wild3BattleFieldZone.DefenseField && !isMagic)
+            || (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && isMagic)))
+            damage /= 5;
         // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
         if (target.IsFullyBronzed) return 0;
         if (damage > 0 && target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
@@ -3691,6 +3751,8 @@ public sealed class Wild3Battle
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
             return 0;
         }
+        // SCUS_972.03 0x00213784..0x002137EC: elemental field zones apply 2.0x to matching element and 0.25x to opposing element across all elemental hits.
+        baseDamage = ApplyElementalZoneMultiplier(baseDamage, element);
         Wild3Affinity aff = target.AffinityOf(element);
         LastElementalAffinity = aff;
         switch (aff)
@@ -5256,6 +5318,7 @@ public sealed class Wild3Battle
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
+        if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) damage /= 5;
         damage = ApplyBossEnemyDamageModifiers(enemyIndex, target, damage);
         damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = target.IsInSos;
@@ -5373,7 +5436,7 @@ public sealed class Wild3Battle
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
         damage = ApplyEnemyActiveBoost(actor, damage);
-        if (ZoneBoostsElement(element)) damage = damage * 3 / 2;
+        damage = ApplyElementalZoneMultiplier(damage, element);
         // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
         // SCUS_972.03 0x00202A00..0x00203B60 & 0x002118CC..0x00211974: specific Elemental Ward (#13..#20) + #21 Elemental Ward (-25% per rank, 0 at 4+)
@@ -5392,6 +5455,7 @@ public sealed class Wild3Battle
         if (SkillRank(target, Wild3PersonalSkill.Resister) > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - SkillRank(target, Wild3PersonalSkill.Resister) * 15) / 100);
         if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
+        if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField) damage /= 5;
         damage = ApplyBossEnemyDamageModifiers(enemyIndex, target, damage);
         damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = target.IsInSos;
@@ -7537,6 +7601,28 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
+    /// Applies retail <c>Zone 11 Contaminated Crust</c> end-of-round hazard (<c>SCUS_972.03 0x00205580..0x00205690</c>):
+    /// deals <c>MaxHP / 10 + 1</c> damage to living party member <paramref name="memberIndex"/>.
+    /// </summary>
+    public int ApplyContaminatedCrustTick(int memberIndex)
+    {
+        if (ActiveFieldZone != Wild3BattleFieldZone.ContaminatedCrust) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember member)) return 0;
+        int tick = EffectiveBattleMaxHp(member) / 10 + 1;
+        int before = member.Hp;
+        member.Hp = Math.Max(0, member.Hp - tick);
+        int actual = before - member.Hp;
+        if (actual > 0) TotalDamageTaken += actual;
+        if (member.Hp <= 0)
+        {
+            member.Status |= Wild3Status.Fallen;
+            ClearPartyTemporaryBuffs(memberIndex);
+            TryResurrectOnKo(member);
+        }
+        return actual;
+    }
+
+    /// <summary>
     /// The power of the first damaging Arcana, from the executable's ability records (0x468950, 60 bytes each, power
     /// at +6): Petrify, Pressure and Refrigerate all carry 2.
     /// </summary>
@@ -7569,7 +7655,6 @@ public sealed class Wild3Battle
         int arcanaPower = (power is > 0 ? power.Value : ArcanaPower) + necroRank;
         // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
         int baseDmg = Math.Max(0, (effMag * arcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
-        if (ZoneBoostsElement(elem)) baseDmg = baseDmg * 3 / 2;
         if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
             {
                 RecordPersonalSkillActivation(memberIndex, 37);
@@ -7589,7 +7674,7 @@ public sealed class Wild3Battle
         {
             // SCUS_972.03 0x0016FC9C: InnateReflect (+0xA8 & 0x01) writes -1 (permanent); only temporary #775 Reflect is consumed.
             if (!target.HasInnateReflect) target.Reflecting = false;
-            int bounced = AbsorbWithBarrier(memberIndex, Math.Max(1, baseDmg));
+            int bounced = AbsorbWithBarrier(memberIndex, Math.Max(1, ApplyElementalZoneMultiplier(baseDmg, elem)));
             actor.Hp = Math.Max(0, actor.Hp - bounced);
             if (actor.Hp <= 0)
             {
@@ -8467,8 +8552,9 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_valiantBuff.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
         a.Fp -= effCost;
-        // SCUS_972.03 0x0020AA50: casting Valiant clears Hyper (9968) on the target
+        // SCUS_972.03 0x0020AA3C..0x0020AA50: casting Valiant clears Hyper (0x26F0) and Element Attachment (0x2790).
         _hyper.Remove(targetMember);
+        _attachedElement.Remove(targetMember);
         _valiantBuff.Add(targetMember);
         Turn++;
         return true;
@@ -8545,9 +8631,13 @@ public sealed class Wild3Battle
         if (TryRollDefNull(actor)) effMDef = 0;
         int power = 4 + Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
         int damage = Math.Max(0, (effMag * power - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0) damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
+        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
+        {
+            RecordPersonalSkillActivation(memberIndex, 37);
+            damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
+        }
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
-        damage = ApplyEnemyDamage(target, damage);
+        damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
         Turn++;
         EvaluateOutcome();
@@ -8604,6 +8694,9 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost)) return false;
         actor.Fp -= effCost;
+        // SCUS_972.03 0x0020EDDC..0x0020EDE8: casting Element Attachment clears Hyper (0x26F0) and Valiant (0x26FE).
+        _hyper.Remove(targetMember);
+        _valiantBuff.Remove(targetMember);
         _attachedElement[targetMember] = element;
         Turn++;
         return true;
@@ -8625,9 +8718,13 @@ public sealed class Wild3Battle
         int effMDef = target.EffectiveMagicDefense;
         bool defNull = TryRollDefNull(actor);
         int damage = RetailArcImpulseDamage(effMag, effMDef, living, 80 + _random.Next(40), defNull);
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0) damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
+        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
+        {
+            RecordPersonalSkillActivation(memberIndex, 37);
+            damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
+        }
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
-        damage = ApplyEnemyDamage(target, damage);
+        damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
         Turn++;
         EvaluateOutcome();
@@ -8649,9 +8746,13 @@ public sealed class Wild3Battle
         bool defNull = TryRollDefNull(actor);
         int score = RetailDarkLuceidScore(target);
         int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), defNull);
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0) damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
+        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
+        {
+            RecordPersonalSkillActivation(memberIndex, 37);
+            damage += RetailSosPowerBonus(damage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
+        }
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
-        damage = ApplyEnemyDamage(target, damage);
+        damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
         Turn++;
         EvaluateOutcome();
@@ -9218,7 +9319,7 @@ public sealed class Wild3Battle
                 int baseDmg = Math.Max(1, effMag * power - effMgr);
                 if (isMagicEp)
                 {
-                    if (ZoneBoostsElement(elem)) baseDmg = baseDmg * 3 / 2;
+                    // Elemental zone 2.0x/0.25x is applied in ApplyElementalHit (and below on Reflect bounce).
                     if (sosPowRank > 0)
                     {
                         RecordPersonalSkillActivation(memberIndex, 37);
@@ -9229,7 +9330,7 @@ public sealed class Wild3Battle
                     {
                         // SCUS_972.03 0x0016FC9C: InnateReflect (+0xA8 & 0x01) is permanent; temporary Reflect is consumed on bounce.
                         if (!e.HasInnateReflect) e.Reflecting = false;
-                        int bounced = AbsorbWithBarrier(memberIndex, Math.Max(1, baseDmg));
+                        int bounced = AbsorbWithBarrier(memberIndex, Math.Max(1, ApplyElementalZoneMultiplier(baseDmg, elem)));
                         actor.Hp = Math.Max(0, actor.Hp - bounced);
                         if (actor.Hp <= 0)
                         {
@@ -10094,7 +10195,9 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_hyper.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || IsHeartbroken(a)) return false;
         a.Fp -= effCost;
+        // SCUS_972.03 0x0020EC18..0x0020EC28: casting Hyper clears Valiant (0x26FE) and Element Attachment (0x2790).
         _valiantBuff.Remove(targetMember);
+        _attachedElement.Remove(targetMember);
         _hyper.Add(targetMember);
         Turn++;
         return true;
@@ -11028,7 +11131,7 @@ public sealed class Wild3Battle
                 if (memberExp > 0)
                     member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + memberExp);
                 while (member.Level < Wild3PartyMember.MaxLevel && member.Level - 1 < levels.Count && member.Experience >= levels[member.Level - 1])
-                    member.ApplyLevelUp(World.StatsFor(member), hasCorpseRingVictory);
+                    member.ApplyLevelUp(World.StatsFor(member), hasCorpseRingVictory, _random);
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
                 // SCUS_972.03 0x00234968 -> 0x0018E2E0: post-battle MTC level-up check
                 if (World.CheckAndApplyMtcLevelUp(member) > 0) _mtcLeveledUpMembers.Add(member.Name);

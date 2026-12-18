@@ -8144,6 +8144,141 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Lombardia battle must suppress 0x0023F7B0 PS Bonus EXP activations.");
             }
 
+            // Retail SCUS_972.03 Wave 3: Battle Zones (#0..#11: 2.0x/0.25x elemental + Active50/100 trigger, Zone 8/9 /5 dmg,
+            // Zone 10 HasteField random RFX, Zone 11 ContaminatedCrust MaxHP/10+1 EOR), Luck Mode 3 KO penalty + FP=0, & Hyper/Valiant/Attach mutual exclusion.
+            {
+                // 1. Luck Mode 3 (0x002E9D40 / 0x001FF214): downward-only shift; Worst never rises; Best drops over rolls.
+                var rngL3 = new Random(123);
+                bool anyDrop = false;
+                for (int k = 0; k < 64; k++)
+                {
+                    if (Wild3World.RetailRollLuckTransition(Wild3Luck.Worst, 3, rngL3) != Wild3Luck.Worst)
+                        throw new InvalidOperationException("Luck Mode 3 must never raise Worst luck.");
+                    Wild3Luck next = Wild3World.RetailRollLuckTransition(Wild3Luck.Best, 3, rngL3);
+                    if (next > Wild3Luck.Best) throw new InvalidOperationException("Luck Mode 3 exceeded Best.");
+                    if (next < Wild3Luck.Best) anyDrop = true;
+                }
+                if (!anyDrop) throw new InvalidOperationException("Luck Mode 3 never lowered Best luck across 64 rolls.");
+
+                // 2. KO zeroes FP (0x001FF200) and rolls Mode 3 Luck penalty (0x001FF214); Level-up rolls Mode 1 (0x0018E1E0).
+                var wKo = new Wild3World(64);
+                var mKo = new Wild3PartyMember("Jet", 10, 100, 0, 50, 0) { Hp = 10, Luck = Wild3Luck.Best };
+                wKo.Party.Add(mKo);
+                var eKo = new Wild3Enemy("Slayer", 5000, 500, 10, 0, 0);
+                var bKo = new Wild3Battle(1, wKo, [eKo], randomSeed: 99);
+                mKo.Fp = 85;
+                bKo.EnemyAttack(0, 0, actionPower: 5);
+                if (mKo.Hp != 0 || mKo.Fp != 0)
+                    throw new InvalidOperationException($"Retail KO must zero FP (0x001FF200): hp={mKo.Hp}, fp={mKo.Fp}.");
+                bool luckChangedOnLvUp = false;
+                var lvRng = new Random(7);
+                for (int k = 0; k < 20; k++)
+                {
+                    var mLv = new Wild3PartyMember("Clive", 1, 200, 0, 20, 10) { Luck = Wild3Luck.Normal };
+                    mLv.ApplyLevelUp(null, false, lvRng);
+                    if (mLv.Luck != Wild3Luck.Normal) { luckChangedOnLvUp = true; break; }
+                }
+                if (!luckChangedOnLvUp) throw new InvalidOperationException("ApplyLevelUp with rng did not roll Luck Mode 1 (0x0018E1E0).");
+
+                // 3. Elemental Field Zone (0x00201DC0 / 0x00213784..0x002137EC / 0x001FD5B0): FlamingZone 2.0x Fire, 0.25x Ice, Active100 trigger.
+                if (Wild3Battle.RetailElementalZoneRelation(Wild3BattleFieldZone.FlamingZone, Wild3Element.Fire) != 1
+                    || Wild3Battle.RetailElementalZoneRelation(Wild3BattleFieldZone.FlamingZone, Wild3Element.Ice) != -1
+                    || Wild3Battle.RetailElementalZoneRelation(Wild3BattleFieldZone.WaterZone, Wild3Element.Thunder) != -1
+                    || Wild3Battle.RetailElementalZoneRelation(Wild3BattleFieldZone.ContaminatedCrust, Wild3Element.Earth) != 0)
+                    throw new InvalidOperationException("RetailElementalZoneRelation mismatch.");
+                var zActs = new Wild3ActionRecord[640];
+                zActs[366] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 0);
+                zActs[452] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 11);
+                zActs[497] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 8);
+                zActs[498] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 9);
+                zActs[499] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 10);
+
+                var wZ = new Wild3World(64);
+                var mZ = new Wild3PartyMember("Virginia", 20, 1000, 100, 100, 20, 6) { Magic = 120, Rfx = 1 };
+                wZ.Party.Add(mZ);
+                var fireAct100 = new Wild3ElementAffinities(Fire: Wild3Affinity.Active100);
+                var eZoneNeutral = new Wild3Enemy("NeutralFoe", 50000, 100, 10, 0, 0, magic: 100, magicDefense: 10);
+                var eZoneAct = new Wild3Enemy("FlameCore", 50000, 100, 10, 0, 0, affinities: fireAct100);
+                var bZ0 = new Wild3Battle(1, wZ, [eZoneNeutral, eZoneAct], randomSeed: 12);
+                mZ.Fp = 100;
+                int baseFire = bZ0.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire);
+                mZ.Fp = 100;
+                int baseIce = bZ0.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Ice);
+                var bZ1 = new Wild3Battle(1, wZ, [new Wild3Enemy("NeutralFoe", 50000, 100, 10, 0, 0, magic: 100, magicDefense: 10), eZoneAct], randomSeed: 12, actions: zActs);
+                bZ1.ExecuteEnemyAction(0, 0, 366);
+                if (bZ1.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone || eZoneAct.ActiveBoostTurns100 <= 0)
+                    throw new InvalidOperationException($"FlamingZone activation must trigger enemy Active100 (0x001FD5B0): zone={bZ1.ActiveFieldZone}, act100={eZoneAct.ActiveBoostTurns100}.");
+                mZ.Fp = 100;
+                int boostedFire = bZ1.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire);
+                mZ.Fp = 100;
+                int suppressedIce = bZ1.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Ice);
+                if (boostedFire < baseFire * 14 / 10 || suppressedIce > baseIce * 4 / 10)
+                    throw new InvalidOperationException($"FlamingZone 2.0x/0.25x mismatch: baseFire={baseFire} boostedFire={boostedFire} baseIce={baseIce} suppressedIce={suppressedIce}.");
+
+                // 4. Zone 8 DefenseField (/5 physical) & Zone 9 ResistanceField (/5 magic) (0x0015C92C..0x0015C9B0).
+                var bDefBase = new Wild3Battle(1, wZ, [new Wild3Enemy("Tank", 50000, 100, 10, 0, 0, magic: 100, magicDefense: 10)], randomSeed: 15);
+                mZ.Bullets = 6; mZ.Fp = 100;
+                int basePhys = bDefBase.PartyAttack(0, 0);
+                mZ.Fp = 100;
+                int baseMag = bDefBase.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.None);
+                var bDefZone = new Wild3Battle(1, wZ, [new Wild3Enemy("Tank", 50000, 100, 10, 0, 0, magic: 100, magicDefense: 10)], randomSeed: 15, actions: zActs);
+                bDefZone.ExecuteEnemyAction(0, 0, 497);
+                mZ.Bullets = 6; mZ.Fp = 100;
+                int defFieldPhys = bDefZone.PartyAttack(0, 0);
+                mZ.Fp = 100;
+                int defFieldMag = bDefZone.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.None);
+                if (defFieldPhys > basePhys / 3 || defFieldMag < baseMag * 6 / 10)
+                    throw new InvalidOperationException($"Zone 8 DefenseField must divide physical by 5 only: basePhys={basePhys} defPhys={defFieldPhys} baseMag={baseMag} defMag={defFieldMag}.");
+                bDefZone.ExecuteEnemyAction(0, 0, 498);
+                mZ.Fp = 100;
+                int resFieldMag = bDefZone.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.None);
+                if (resFieldMag > baseMag / 3)
+                    throw new InvalidOperationException($"Zone 9 ResistanceField must divide magic by 5: baseMag={baseMag} resMag={resFieldMag}.");
+
+                // 5. Zone 10 HasteField (0x001509F0): replaces turn-order RFX with rand()%100 so RFX=1 Drifter can outspeed RFX=250 foe.
+                var bHaste = new Wild3Battle(1, wZ, [new Wild3Enemy("Speedster", 50000, 10, 10, 0, 0, reflex: 250)], randomSeed: 21, actions: zActs);
+                bHaste.ExecuteEnemyAction(0, 0, 499);
+                bool slowDrifterWentFirst = false;
+                for (int t = 0; t < 24; t++)
+                {
+                    if (bHaste.GetTurnOrder()[0].IsParty) { slowDrifterWentFirst = true; break; }
+                }
+                if (!slowDrifterWentFirst)
+                    throw new InvalidOperationException("Zone 10 HasteField did not randomize turn order RFX (0x001509F0).");
+
+                // 6. Zone 11 ContaminatedCrust (0x00205580..0x00205690): deals MaxHP / 10 + 1 damage to living party members at EOR.
+                var bCrust = new Wild3Battle(1, wZ, [new Wild3Enemy("CrustFoe", 50000, 10, 10, 0, 0)], randomSeed: 31, actions: zActs);
+                bCrust.ExecuteEnemyAction(0, 0, 452);
+                mZ.Hp = 1000;
+                int crustDmg = bCrust.ApplyContaminatedCrustTick(0);
+                if (crustDmg != 101 || mZ.Hp != 899)
+                    throw new InvalidOperationException($"Zone 11 ContaminatedCrust must deal MaxHP/10+1 (101): dmg={crustDmg}, hp={mZ.Hp}.");
+
+                // 7. Buff mutual exclusion (0x0020AA3C, 0x0020EC18, 0x0020EDDC): Hyper <-> Valiant <-> Element Attachment.
+                var bMx = new Wild3Battle(1, wZ, [new Wild3Enemy("Dummy", 5000, 10, 10, 0, 0)], randomSeed: 41);
+                mZ.Fp = 100;
+                bMx.PartyHyper(0, 0);
+                if (!bMx.IsMemberHyper(0)) throw new InvalidOperationException("PartyHyper failed.");
+                mZ.Fp = 100;
+                bMx.PartyAttachmentArcana(0, 0, Wild3Element.Fire);
+                if (bMx.IsMemberHyper(0) || bMx.GetAttachedElement(0) != Wild3Element.Fire)
+                    throw new InvalidOperationException("PartyAttachmentArcana must clear Hyper (0x0020EDDC).");
+                mZ.Fp = 100;
+                bMx.PartyValiantBuffArcana(0, 0);
+                if (bMx.GetAttachedElement(0) != Wild3Element.None || !bMx.IsMemberValiant(0))
+                    throw new InvalidOperationException("PartyValiantBuffArcana must clear Element Attachment (0x0020AA3C).");
+                mZ.Fp = 100;
+                bMx.PartyHyper(0, 0);
+                if (bMx.IsMemberValiant(0) || !bMx.IsMemberHyper(0))
+                    throw new InvalidOperationException("PartyHyper must clear Valiant (0x0020EC28).");
+                mZ.Fp = 100;
+                bMx.PartyAttachmentArcana(0, 0, Wild3Element.Ice);
+                mZ.Fp = 100;
+                bMx.PartyHyper(0, 0);
+                if (bMx.GetAttachedElement(0) != Wild3Element.None || !bMx.IsMemberHyper(0))
+                    throw new InvalidOperationException("PartyHyper must clear Element Attachment (0x0020EC18).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
