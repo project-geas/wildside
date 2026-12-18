@@ -3586,6 +3586,20 @@ public partial class StageContracts : Node
                 {
                     throw new InvalidOperationException($"Retail BTLMON.BIN 0x00247B70 data mismatch: QuoxForms={fQuox.Count} VermForms={fVerm.Count} ChamFire={stChameleon.Affinities.Of(Wild3Element.Fire)} ChamIce={stChameleon.Affinities.Of(Wild3Element.Ice)}.");
                 }
+                // Retail BTL/BTLMON.BIN verification for 0x00247F90 (M#44 Virsago, M#254 Barbarossa), 0x00246744 (Zein #446/#501), and 0x00247730..0x0024B058 (M#386/#389 Nega Filgaia):
+                Wild3MonsterStats stVirs = monArchOh.DecodeFormStats(monFsOh, 44, 0)!.Value;
+                Wild3MonsterStats stBarb = monArchOh.DecodeFormStats(monFsOh, 254, 0)!.Value;
+                Wild3MonsterStats stEph = monArchOh.DecodeFormStats(monFsOh, 256, 0)!.Value;
+                Wild3MonsterStats stNf127 = monArchOh.DecodeFormStats(monFsOh, 386, 0)!.Value;
+                Wild3MonsterStats stNf128 = monArchOh.DecodeFormStats(monFsOh, 389, 0)!.Value;
+                if (stVirs.AiRules is not { Length: >= 3 } || stVirs.AiRules[1].ActionId != 500 || stVirs.AiRules[2].ActionId != 644 || stVirs.AiRules[2].CounterChance != 0
+                    || stBarb.Affinities.Of(Wild3Element.Thunder) != Wild3Affinity.Active100 || stBarb.AiRules is not { Length: >= 2 } || stBarb.AiRules[1].ActionId != 237
+                    || stEph.AiRules is not { Length: >= 3 } || stEph.AiRules[0].ActionId != 446 || stEph.AiRules[1].CounterKind != Wild3MonsterCounterKind.OnAnyAttack || stEph.AiRules[2].ActionId != 501
+                    || stNf127.AiRules is not { Length: >= 3 } || stNf127.AiRules[2].ActionId != 521
+                    || stNf128.AiRules is not { Length: >= 6 } || stNf128.AiRules[1].ActionId != 510 || stNf128.AiRules[5].ActionId != 552)
+                {
+                    throw new InvalidOperationException("Retail BTLMON.BIN 0x00247F90 / Zein / Nega Filgaia action-slot verification failed.");
+                }
             }
 
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
