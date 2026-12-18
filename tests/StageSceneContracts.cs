@@ -5734,6 +5734,45 @@ public partial class StageSceneContracts : Node
                 qBattle.TriggerRetailActionVfx(368, Vector3.Zero); // #368 The Seventh Moon (+0x2A dramatic overlay)
                 if (!qBattle.LastActionUsedDramaticOverlay || !qBattle.DramaticOverlayActive)
                     throw new InvalidOperationException("Action #368 (+0x2A) must activate BattleScene dramatic arena overlay dimming.");
+                // Retail SCUS_972.03 0x001E6A80..0x001E7984 Battle Command & Target-Select Camera parity:
+                // Virginia (slot 0) = 50 PS2 shoulder shift, Jet (slot 1) = 60 PS2 shift, +0.005 rad/frame focus orbit with reset on actor switch,
+                // AllyTargetSelect (0x321) = 0 shift, EnemyTargetSelect (0x320) = 0 shift focusing target enemy.
+                qBattle.StartEncounter(10, 10); // 2-enemy non-boss formation for CommandChooser / TargetSelect parity
+                qBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 Fight -> Level 1 Command Cross
+                qBattle._Process(1.0 / 60.0);
+                qBattle._Process(1.0 / 60.0);
+                if (qBattle.BattleCameraFocusMode != "CommandChooser" || MathF.Abs(qBattle.BattleCameraShoulderShiftPs2 - 50f) > 0.01f
+                    || MathF.Abs(qBattle.BattleCameraOrbitAngle - 0.005f) > 0.002f)
+                    throw new InvalidOperationException($"Virginia command camera mismatch: mode={qBattle.BattleCameraFocusMode} shift={qBattle.BattleCameraShoulderShiftPs2} orbit={qBattle.BattleCameraOrbitAngle}.");
+                qBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Shoot -> TargetSelect (2 enemies)
+                qBattle._Process(1.0 / 60.0);
+                if (qBattle.ActiveBattleUiModeName != "TargetSelect" || qBattle.BattleCameraFocusMode != "EnemyTarget"
+                    || qBattle.BattleCameraShoulderShiftPs2 != 0f || qBattle.BattleCameraOrbitAngle != 0f)
+                    throw new InvalidOperationException($"EnemyTarget camera mismatch: ui={qBattle.ActiveBattleUiModeName} mode={qBattle.BattleCameraFocusMode} shift={qBattle.BattleCameraShoulderShiftPs2} orbit={qBattle.BattleCameraOrbitAngle}.");
+                qBattle._Process(1.0 / 60.0);
+                if (MathF.Abs(qBattle.BattleCameraOrbitAngle - 0.005f) > 0.002f)
+                    throw new InvalidOperationException($"EnemyTarget camera orbit did not advance +0.005 rad/frame: {qBattle.BattleCameraOrbitAngle}.");
+                qBattle._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Cycle to enemy 1 -> resets orbit
+                qBattle._Process(1.0 / 60.0);
+                if (qBattle.BattleCameraOrbitAngle != 0f)
+                    throw new InvalidOperationException($"EnemyTarget camera orbit did not reset on target switch: {qBattle.BattleCameraOrbitAngle}.");
+                qBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Queue Virginia -> advances to Jet (slot 1)
+                qBattle._Process(1.0 / 60.0);
+                if (qBattle.BattleCameraFocusMode != "CommandChooser" || MathF.Abs(qBattle.BattleCameraShoulderShiftPs2 - 60f) > 0.01f
+                    || qBattle.BattleCameraOrbitAngle != 0f)
+                    throw new InvalidOperationException($"Jet command camera mismatch: mode={qBattle.BattleCameraFocusMode} shift={qBattle.BattleCameraShoulderShiftPs2} orbit={qBattle.BattleCameraOrbitAngle}.");
+                rcVeh.World.Party[1].Fp = 100;
+                rcVeh.World.Party[1].SetCopiedEnemyPowers([31]);
+                qBattle.OpenArcanaSubMenu(rcVeh.World.Party[1]);
+                qBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // AllyTargetSelect
+                qBattle._Process(1.0 / 60.0);
+                if (qBattle.BattleCameraFocusMode != "AllyTarget" || qBattle.BattleCameraShoulderShiftPs2 != 0f)
+                    throw new InvalidOperationException($"AllyTarget camera (0x321) must center ally with 0 shoulder shift: mode={qBattle.BattleCameraFocusMode} shift={qBattle.BattleCameraShoulderShiftPs2}.");
+                qBattle._UnhandledInput(new InputEventAction { Action = "ps_l1", Pressed = true }); // Cross-side toggle onto EnemyTarget
+                qBattle._Process(1.0 / 60.0);
+                if (qBattle.BattleCameraFocusMode != "EnemyTarget" || qBattle.BattleCameraShoulderShiftPs2 != 0f)
+                    throw new InvalidOperationException($"AllyTarget L1 cross-side enemy toggle must switch camera to EnemyTarget: mode={qBattle.BattleCameraFocusMode}.");
+                rcVeh.World.Party[1].ClearCopiedEnemyPowers();
                 qBattle.QueueFree();
 
                 RemoveChild(exScene);

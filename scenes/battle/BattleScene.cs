@@ -2503,8 +2503,24 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>How far the executable's battle camera has turned about the battle's middle.</summary>
     private float _battleCameraTurn;
 
+    /// <summary>Focused actor key tracked by retail <c>0x001E6A80</c> (<c>-0x7094($gp)</c>) to reset <see cref="_focusCameraOrbit"/> on target/chooser change.</summary>
+    private int _focusCamActorKey = -1;
+
+    /// <summary>Per-focus slow orbit angle (<c>-0x70A0($gp)</c>, +0.005 rad/frame wrapped to [-pi, pi]) in <c>SCUS_972.03 0x001E6A80</c>.</summary>
+    private float _focusCameraOrbit;
+
     /// <summary>The executable's battle camera this battle uses, as its formation names it; entry 0 by default.</summary>
     public int BattleCamera { get; private set; }
+    /// <summary>Active retail <c>SCUS_972.03 0x001E736C</c> camera focus mode (<c>DefaultOrbit</c>, <c>CommandChooser</c>, <c>EnemyTarget</c>, <c>AllyTarget</c>, or <c>Action</c>).</summary>
+    public string BattleCameraFocusMode { get; private set; } = "DefaultOrbit";
+    /// <summary>Active retail <c>0x001E6EE4..0x001E6F28</c> lateral shoulder shift in PS2 units (50 for Virginia, 60 for Jet/Clive/Gallows, 0 for target select).</summary>
+    public float BattleCameraShoulderShiftPs2 { get; private set; }
+    /// <summary>Current retail <c>0x001E6A80</c> focus orbit offset in radians (<c>-0x70A0($gp)</c>).</summary>
+    public float BattleCameraOrbitAngle => _focusCameraOrbit;
+    /// <summary>Current 3D battle camera eye position in Godot units.</summary>
+    public Vector3 BattleCameraEye => _camCurEye;
+    /// <summary>Current 3D battle camera look-at target in Godot units.</summary>
+    public Vector3 BattleCameraLook => _camCurLook;
     /// <summary>Whether the active formation skips the standard shatter transition (<c>SCUS_972.03 0x00165600</c>).</summary>
     public bool SkipsBattleTransition { get; private set; }
     private Sprite3D _impactBurst3D = null!;
@@ -3698,6 +3714,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Battle = new Wild3Battle(formationId ?? monsterIds[0], _content.World, enemies, isBossBattle: formationBoss, initiative: initiative, actions: _content.Executable?.Actions, mediumStatBonuses: _content.Executable?.MediumStatBonuses, catalog: _content.Catalog, chestTrapId: chestTrapId, chestTrapRate: chestTrapRate, formationCombatMode: combatMode, isLinearCorridorBattle: isLinearCorridor);
         BattleCamera = formationId is { } idForCamera ? _content.Executable?.FormationCamera(idForCamera) ?? 0 : 0;
         _battleCameraTurn = 0f;
+        _actionCamTimer = 0f;
+        _dramaticOverlayTimer = 0f;
+        _focusCamActorKey = -1;
+        _focusCameraOrbit = 0f;
+        BattleCameraFocusMode = "DefaultOrbit";
+        BattleCameraShoulderShiftPs2 = 0f;
         _activeMember = 0;
         _selectedCommand = 0;
         _selectedEnemy = 0;
@@ -10185,42 +10207,145 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             float orbitAng = _reticleBobTime * 0.24f;
             Vector3 defaultEye = new(MathF.Sin(orbitAng) * 14f, 13.8f + MathF.Cos(orbitAng * 0.7f) * 1.4f, 32f + MathF.Cos(orbitAng) * 4f);
             Vector3 defaultLook = new(0f, 3.2f, -1.5f);
-            // the executable's camera: the formation's entry of the table at 0x468350, its eye turned about the battle's
-            // middle by 0.005 a frame at the same height and distance (0x1E7284), stood up as the battle map is (x, -y, -z)
+            // Retail battle camera (SCUS_972.03 0x001E6A80..0x001E7984):
+            // Default orbit uses formation camera entry at 0x468350 orbiting at +0.005 rad/frame (0x1E7284/0x1E7784),
+            // shifting both eye.Z and target.Z by -300 PS2 units (+30 Godot Z) in Horseback battles (0x58E340 & 0x8000, 0x1E78D8).
+            bool hbCam = Battle?.IsHorsebackBattle ?? false;
             if (_content.Executable is { BattleCameras.Count: > 0 } exe)
             {
                 var cam = exe.BattleCameras[Math.Clamp(BattleCamera, 0, exe.BattleCameras.Count - 1)];
                 _battleCameraTurn += 0.005f * 60f * dt;
+                if (_battleCameraTurn >= MathF.PI) _battleCameraTurn -= 2f * MathF.PI;
                 float radius = MathF.Sqrt(cam.EyeX * cam.EyeX + cam.EyeZ * cam.EyeZ);
                 float turn = MathF.Atan2(cam.EyeZ, cam.EyeX) + _battleCameraTurn;
                 defaultEye = new Vector3(radius * MathF.Cos(turn), -cam.EyeY, -radius * MathF.Sin(turn)) * DiscModelScale;
                 defaultLook = new Vector3(cam.AtX, -cam.AtY, -cam.AtZ) * DiscModelScale;
+                if (hbCam)
+                {
+                    float hbOffsetZ = 300f * DiscModelScale;
+                    defaultEye.Z += hbOffsetZ;
+                    defaultLook.Z += hbOffsetZ;
+                }
             }
             float targetFov = 42f;
             Vector3 desiredEye = defaultEye;
             Vector3 desiredLook = defaultLook;
-            // while a command is chosen the camera stands behind the chooser's right shoulder, looking past them into the
-            // field (the longplay at 14:59: Virginia, 99 high, fills 53 % of the height at 30 % across, the horizon
-            // crossing her at 72); measured from the picture, not yet read from the executable
+            BattleCameraFocusMode = "DefaultOrbit";
+            BattleCameraShoulderShiftPs2 = 0f;
+
+            // SCUS_972.03 0x001E73AC..0x001E7640 -> 0x001E6A80:
+            //  - 0x320 EnemyTargetSelect: focus selected enemy, 0 shoulder shift, +0.005 rad/frame orbit
+            //  - 0x321 AllyTargetSelect:  focus selected ally, 0 shoulder shift (0x1E6EC4 skips shift), +0.005 rad/frame orbit
+            //  - Command Menu (slot 0..3): focus active Drifter with exact retail shoulder shift
+            //      Virginia (slot 0) = 50.0 PS2 units (0x42480000), Jet/Clive/Gallows (slots 1..3) = 60.0 PS2 units (0x42700000),
+            //      eyeY >= 75.0 PS2 units (0xC2960000), dist >= 200.0 PS2 units (0x43480000), arena clamp <= 800.0 PS2 units (0x44480000).
             if (_actionCamTimer <= 0f && CommandChoiceShown && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
-                Vector3 chooser = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[_activeMember]), 0, 3)];
-                Vector3 field = Vector3.Zero;
-                int living = 0;
-                for (int ei = 0; ei < _cfEnemyPos.Count && ei < (Battle?.Enemies.Count ?? 0); ei++)
-                    if (Battle!.Enemies[ei].Alive) { field += _cfEnemyPos[ei]; living++; }
-                field = living > 0 ? field / living : chooser + new Vector3(0f, 0f, EnemyLine);
-                Vector3 ahead = new Vector3(field.X - chooser.X, 0f, field.Z - chooser.Z);
-                ahead = ahead.LengthSquared() > 0.01f ? ahead.Normalized() : new Vector3(0f, 0f, -1f);
-                Vector3 right = ahead.Cross(Vector3.Up).Normalized();
-                bool hbCam = Battle?.IsHorsebackBattle ?? false;
-                desiredEye = hbCam
-                    ? chooser - ahead * 42f + right * 6.8f + Vector3.Up * 11.4f
-                    : chooser - ahead * 24f + right * 4.9f + Vector3.Up * 7.2f;
-                desiredLook = desiredEye + ahead * 10f - Vector3.Up * (hbCam ? 1.15f : 0.77f);
+                bool focusingEnemyTarget = (_uiMode is BattleUiMode.TargetSelect or BattleUiMode.GatlingTargetSelect
+                    || (_uiMode == BattleUiMode.AllyTargetSelect && _allyTargetSideEnemies))
+                    && Battle is not null && _selectedEnemy >= 0 && _selectedEnemy < Battle.Enemies.Count && _selectedEnemy < _cfEnemyPos.Count;
+                bool focusingAllyTarget = _uiMode == BattleUiMode.AllyTargetSelect && !_allyTargetSideEnemies
+                    && _selectedAlly >= 0 && _selectedAlly < _content.World.Party.Count;
+
+                int drifterSlot = Math.Clamp(DrifterMeshIndex(_content.World.Party[_activeMember]), 0, 3);
+                int focusKey = focusingEnemyTarget ? 100 + _selectedEnemy : (focusingAllyTarget ? 200 + _selectedAlly : drifterSlot);
+                if (focusKey != _focusCamActorKey)
+                {
+                    _focusCamActorKey = focusKey;
+                    _focusCameraOrbit = 0f;
+                }
+                else
+                {
+                    _focusCameraOrbit += 0.005f * 60f * dt;
+                    if (_focusCameraOrbit >= MathF.PI) _focusCameraOrbit -= 2f * MathF.PI;
+                }
+
+                float cosO = MathF.Cos(_focusCameraOrbit), sinO = MathF.Sin(_focusCameraOrbit);
+                static Vector3 RotateHoriz(Vector3 v, float c, float s) => new(v.X * c - v.Z * s, 0f, v.X * s + v.Z * c);
+
+                if (focusingEnemyTarget)
+                {
+                    BattleCameraFocusMode = "EnemyTarget";
+                    Wild3Enemy tgt = Battle!.Enemies[_selectedEnemy];
+                    Vector3 enemyPos = _cfEnemyPos[_selectedEnemy];
+                    float elevY = EnemyElevationY(_selectedEnemy);
+                    float heightPs2 = tgt.OverheadAnchorY > 0f ? tgt.OverheadAnchorY : 100f;
+                    float targetY = elevY + heightPs2 * 0.5f * DiscModelScale;
+                    float eyeY = MathF.Max(targetY * 1.5f, 75f * DiscModelScale);
+                    Vector3 partyCenter = Vector3.Zero;
+                    int pAlive = 0;
+                    for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                        if (_content.World.Party[pi].Hp > 0) { partyCenter += _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[pi]), 0, 3)]; pAlive++; }
+                    partyCenter = pAlive > 0 ? partyCenter / pAlive : new Vector3(0f, 0f, PartyRing);
+                    Vector3 toEnemy = new Vector3(enemyPos.X - partyCenter.X, 0f, enemyPos.Z - partyCenter.Z);
+                    Vector3 dir = toEnemy.LengthSquared() > 0.01f ? toEnemy.Normalized() : new Vector3(0f, 0f, -1f);
+                    dir = RotateHoriz(dir, cosO, sinO);
+                    float fitDistPs2 = MathF.Max(200f, tgt.BodyRadius * 2.6f + 140f);
+                    float dist = fitDistPs2 * DiscModelScale;
+                    desiredLook = new Vector3(enemyPos.X, targetY, enemyPos.Z);
+                    desiredEye = new Vector3(enemyPos.X - dir.X * dist, eyeY, enemyPos.Z - dir.Z * dist);
+                }
+                else if (focusingAllyTarget)
+                {
+                    BattleCameraFocusMode = "AllyTarget";
+                    int allySlot = Math.Clamp(DrifterMeshIndex(_content.World.Party[_selectedAlly]), 0, 3);
+                    Vector3 allyPos = _cfPartyPos[allySlot];
+                    Vector3 field = Vector3.Zero;
+                    int living = 0;
+                    for (int ei = 0; ei < _cfEnemyPos.Count && ei < (Battle?.Enemies.Count ?? 0); ei++)
+                        if (Battle!.Enemies[ei].Alive) { field += _cfEnemyPos[ei]; living++; }
+                    field = living > 0 ? field / living : allyPos + new Vector3(0f, 0f, EnemyLine);
+                    Vector3 ahead = new Vector3(field.X - allyPos.X, 0f, field.Z - allyPos.Z);
+                    ahead = ahead.LengthSquared() > 0.01f ? ahead.Normalized() : new Vector3(0f, 0f, -1f);
+                    ahead = RotateHoriz(ahead, cosO, sinO);
+                    float targetY = (hbCam ? 152f : 99f) * 0.5f * DiscModelScale;
+                    float eyeY = MathF.Max(targetY * 1.5f, 75f * DiscModelScale);
+                    float dist = (hbCam ? 380f : 220f) * DiscModelScale;
+                    desiredLook = new Vector3(allyPos.X, targetY, allyPos.Z);
+                    desiredEye = new Vector3(allyPos.X - ahead.X * dist, eyeY, allyPos.Z - ahead.Z * dist);
+                }
+                else
+                {
+                    BattleCameraFocusMode = "CommandChooser";
+                    Vector3 chooser = _cfPartyPos[drifterSlot];
+                    Vector3 field = Vector3.Zero;
+                    int living = 0;
+                    for (int ei = 0; ei < _cfEnemyPos.Count && ei < (Battle?.Enemies.Count ?? 0); ei++)
+                        if (Battle!.Enemies[ei].Alive) { field += _cfEnemyPos[ei]; living++; }
+                    field = living > 0 ? field / living : chooser + new Vector3(0f, 0f, EnemyLine);
+                    Vector3 ahead = new Vector3(field.X - chooser.X, 0f, field.Z - chooser.Z);
+                    ahead = ahead.LengthSquared() > 0.01f ? ahead.Normalized() : new Vector3(0f, 0f, -1f);
+                    ahead = RotateHoriz(ahead, cosO, sinO);
+                    Vector3 right = ahead.Cross(Vector3.Up).Normalized();
+                    float shoulderPs2 = drifterSlot == 0 ? 50f : 60f;
+                    BattleCameraShoulderShiftPs2 = shoulderPs2;
+                    float shift = shoulderPs2 * DiscModelScale;
+                    float targetY = (hbCam ? 152f : 99f) * 0.5f * DiscModelScale;
+                    float eyeY = MathF.Max(targetY * 1.5f, 75f * DiscModelScale);
+                    float dist = (hbCam ? 420f : 240f) * DiscModelScale;
+                    desiredLook = new Vector3(chooser.X, targetY, chooser.Z) + right * shift;
+                    desiredEye = new Vector3(chooser.X - ahead.X * dist, eyeY, chooser.Z - ahead.Z * dist) + right * shift;
+                }
+
+                // SCUS_972.03 0x001E6FA8..0x001E7008: clamp focused camera eye within 800.0 PS2 units (80.0 Godot units) of arena center.
+                float maxArenaRadius = 800f * DiscModelScale;
+                float eyeHorizSq = desiredEye.X * desiredEye.X + desiredEye.Z * desiredEye.Z;
+                if (eyeHorizSq > maxArenaRadius * maxArenaRadius)
+                {
+                    float scaleBack = maxArenaRadius / MathF.Sqrt(eyeHorizSq);
+                    desiredEye.X *= scaleBack;
+                    desiredEye.Z *= scaleBack;
+                }
+            }
+            else
+            {
+                _focusCamActorKey = -1;
+                _focusCameraOrbit = 0f;
             }
             if (_actionCamTimer > 0f)
             {
+                BattleCameraFocusMode = "Action";
+                BattleCameraShoulderShiftPs2 = 0f;
                 _actionCamTimer = Math.Max(0f, _actionCamTimer - dt);
                 desiredEye = _actionCamEye;
                 desiredLook = _actionCamLook;
