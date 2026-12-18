@@ -5715,8 +5715,8 @@ public partial class BoundaryContracts : Node
                 var bNega = new Wild3Battle(121, wEor, [nega], randomSeed: 5, actions: eorActs);
                 bNega.PartyAttack(0, 0);
                 bNega.PartyAttack(0, 0);
-                if (bNega.GetBattleCounter(0) != 2)
-                    throw new InvalidOperationException($"Nega Filgaia #377 did not record 2 hits in BattleCounter[0]: got {bNega.GetBattleCounter(0)}");
+                if (bNega.GetBattleCounter(0) != 8)
+                    throw new InvalidOperationException($"Nega Filgaia #377 did not record +4/hit (8 for 2 hits) in BattleCounter[0]: got {bNega.GetBattleCounter(0)}");
                 int vHpBeforeCc = wEor.Party[0].Hp;
                 var negaEvs = bNega.ExecuteEndOfRoundMonsterMechanics();
                 if (negaEvs.Count != 1 || negaEvs[0].ActionId != 505 || negaEvs[0].Damage <= 0 || wEor.Party[0].Hp >= vHpBeforeCc || bNega.GetBattleCounter(0) != 0)
@@ -6205,25 +6205,25 @@ public partial class BoundaryContracts : Node
                 var orb3 = new Wild3Enemy("Matricaria", 10, 100, 10, 0, 0, monsterId: 436);
                 var orb4 = new Wild3Enemy("Oricoflagamus", 10, 100, 10, 0, 0, monsterId: 437);
                 var b128 = new Wild3Battle(128, MakeBossWorld(), [nfFinal, orb1, orb2, orb3, orb4], randomSeed: 1, actions: acts);
-                if (nfFinal.Reflex != 260 || nfFinal.MagicDefense != 460 || nfFinal.Defense != 560 || nfFinal.Magic != 840
-                    || nfFinal.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist || nfFinal.AffinityOf(Wild3Element.Dark) != Wild3Affinity.Resist)
+                if (nfFinal.Reflex != 999 || nfFinal.MagicDefense != 999 || nfFinal.Defense != 999 || nfFinal.Magic != 999
+                    || nfFinal.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal || nfFinal.AffinityOf(Wild3Element.Dark) != Wild3Affinity.Normal)
                     throw new InvalidOperationException($"F#128 initial 4-orb seal failed: RFX={nfFinal.Reflex} MGR={nfFinal.MagicDefense} DEF={nfFinal.Defense} MAG={nfFinal.Magic}");
-                b128.PartyAttack(0, 1); // destroy Vanda
+                b128.PartyAttack(0, 1); // destroy Vanda -> restores RFX & sets Fire/Wind Weak (0x01 at 0x0024AEEC)
                 var eff1 = b128.DrainBossDeathEffects();
                 if (eff1.Count != 1 || eff1[0].StatLabel != "RFX" || nfFinal.Reflex != 130
-                    || nfFinal.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal || nfFinal.AffinityOf(Wild3Element.Wind) != Wild3Affinity.Normal)
+                    || nfFinal.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Weak || nfFinal.AffinityOf(Wild3Element.Wind) != Wild3Affinity.Weak)
                     throw new InvalidOperationException($"F#128 Vanda unseal failed: count={eff1.Count} RFX={nfFinal.Reflex} fire={nfFinal.AffinityOf(Wild3Element.Fire)}");
-                b128.PartyAttack(0, 2); // destroy Krukmer
+                b128.PartyAttack(0, 2); // destroy Krukmer -> restores MGR & sets Light/Thunder Weak
                 var eff2 = b128.DrainBossDeathEffects();
-                if (eff2.Count != 1 || eff2[0].StatLabel != "MGR" || nfFinal.MagicDefense != 230 || nfFinal.AffinityOf(Wild3Element.Light) != Wild3Affinity.Normal)
+                if (eff2.Count != 1 || eff2[0].StatLabel != "MGR" || nfFinal.MagicDefense != 230 || nfFinal.AffinityOf(Wild3Element.Light) != Wild3Affinity.Weak || nfFinal.AffinityOf(Wild3Element.Thunder) != Wild3Affinity.Weak)
                     throw new InvalidOperationException($"F#128 Krukmer unseal failed: MGR={nfFinal.MagicDefense}");
-                b128.PartyAttack(0, 3); // destroy Matricaria
+                b128.PartyAttack(0, 3); // destroy Matricaria -> restores DEF & sets Ice/Earth Weak
                 var eff3 = b128.DrainBossDeathEffects();
-                if (eff3.Count != 1 || eff3[0].StatLabel != "DEF" || nfFinal.Defense != 280 || nfFinal.AffinityOf(Wild3Element.Ice) != Wild3Affinity.Normal)
+                if (eff3.Count != 1 || eff3[0].StatLabel != "DEF" || nfFinal.Defense != 280 || nfFinal.AffinityOf(Wild3Element.Ice) != Wild3Affinity.Weak || nfFinal.AffinityOf(Wild3Element.Earth) != Wild3Affinity.Weak)
                     throw new InvalidOperationException($"F#128 Matricaria unseal failed: DEF={nfFinal.Defense}");
-                b128.PartyAttack(0, 4); // destroy Oricoflagamus
+                b128.PartyAttack(0, 4); // destroy Oricoflagamus -> restores MAG & sets Dark/Water Weak
                 var eff4 = b128.DrainBossDeathEffects();
-                if (eff4.Count != 1 || eff4[0].StatLabel != "MAG" || nfFinal.Magic != 420 || nfFinal.AffinityOf(Wild3Element.Dark) != Wild3Affinity.Normal)
+                if (eff4.Count != 1 || eff4[0].StatLabel != "MAG" || nfFinal.Magic != 420 || nfFinal.AffinityOf(Wild3Element.Dark) != Wild3Affinity.Weak || nfFinal.AffinityOf(Wild3Element.Water) != Wild3Affinity.Weak)
                     throw new InvalidOperationException($"F#128 Oricoflagamus unseal failed: MAG={nfFinal.Magic}");
 
                 // I) BattleRoundCount parity across F#126 (Servant 0 mod 3, Servant 2 mod 4), F#85 Humbaba, F#93 Zaverga Zein,
@@ -7166,15 +7166,24 @@ public partial class BoundaryContracts : Node
                 if (nf125.Alive || bNf125.Outcome != Wild3BattleOutcome.Victory)
                     throw new InvalidOperationException($"F#125 Absorb-Overload did not instant-kill Nega Filgaia: hp={nf125.Hp} outcome={bNf125.Outcome}");
 
-                // 10) SCUS_972.03 0x0021CC60 & 0x0024791C: Final Boss M#389 Nega Filgaia elemental orb counter-formations (#552 Vanda -> RFX=999, #549 Oricoflagamus -> MAG=999) + F#46 Janus counter redirect.
+                // 10) SCUS_972.03 0x0021CC60..0x0021CE74 & 0x0024791C: Final Boss M#389 Nega Filgaia elemental orb counter-formations
+                // fire only on Weakness hits (0x21CC84) starting Round 5+ (0x21CE60: slti $1, $3, 5), reviving the matching orb and re-sealing stat=999 + Weak->Normal.
                 var nf389 = new Wild3Enemy("Nega Filgaia", 30000, 100, 100, 0, 0, magic: 100, magicDefense: 100, reflex: 100, weakElement: Wild3Element.Fire, monsterId: 389);
+                nf389.SetElementAffinity(Wild3Element.Water, Wild3Affinity.Weak);
                 var b389 = new Wild3Battle(Wild3Battle.NegaFilgaiaFinalFormationId, MakeGimmickWorld(), [nf389], randomSeed: 1, actions: gActs);
+                b389.PartyFireArcana(0, 0); // Round 1 (< 5): must NOT counter with #552 yet
+                if (b389.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"M#389 must not orb-counter on Round 1 (< 5): got act={b389.LastEnemyCounterActionId}");
+                for (int r = 0; r < 4; r++) b389.ExecuteEndOfRoundMonsterMechanics(); // advance to Round 5
                 b389.PartyFireArcana(0, 0);
                 if (b389.LastEnemyCounterActionId != 552 || nf389.Reflex != 999 || nf389.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal)
-                    throw new InvalidOperationException($"M#389 Fire -> #552 Vanda Formation counter failed: act={b389.LastEnemyCounterActionId} RFX={nf389.Reflex} fire={nf389.AffinityOf(Wild3Element.Fire)}");
-                b389.PartyWaterArcana(0, 0);
+                    throw new InvalidOperationException($"M#389 Round 5+ Fire Weakness -> #552 Vanda Formation counter failed: act={b389.LastEnemyCounterActionId} RFX={nf389.Reflex} fire={nf389.AffinityOf(Wild3Element.Fire)}");
+                b389.PartyFireArcana(0, 0); // Fire is now Normal (not Weak): must NOT counter again
+                if (b389.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"M#389 must not orb-counter on non-Weakness Fire hit: got act={b389.LastEnemyCounterActionId}");
+                b389.PartyWaterArcana(0, 0); // Water is Weak on Round 5+: triggers #549 Oricoflagamus Formation
                 if (b389.LastEnemyCounterActionId != 549 || nf389.Magic != 999)
-                    throw new InvalidOperationException($"M#389 Water -> #549 Oricoflagamus Formation counter failed: act={b389.LastEnemyCounterActionId} MAG={nf389.Magic}");
+                    throw new InvalidOperationException($"M#389 Water Weakness -> #549 Oricoflagamus Formation counter failed: act={b389.LastEnemyCounterActionId} MAG={nf389.Magic}");
 
                 var r46 = new Wild3Enemy("Romero", 2000, 20, 10, 0, 0, monsterId: 352)
                 {
@@ -7523,16 +7532,107 @@ public partial class BoundaryContracts : Node
                 if (!quox.Alive || quox.CurrentFormIndex != 1 || bQuox.LastTransformedEnemyIndex != 0 || bQuox.LastTransformedFormIndex != 1)
                     throw new InvalidOperationException($"M#62 Quox must shift to Form 1 below 50% HP preserving HP: hp={quox.Hp} form={quox.CurrentFormIndex}.");
 
-                // F#127 Nega Filgaia + 2 Messengers (0x0024AE98): defeating a Messenger strips Nega Filgaia's InnateReflect.
+                // F#127 Nega Filgaia + 2 Messengers (0x0024AE98 & 0x00247730): defeating a Messenger strips InnateReflect; #521 restores Messenger + InnateReflect.
+                var postActs = new Wild3ActionRecord[700];
+                postActs[237] = new Wild3ActionRecord(0x0020, 0, 0, 2, 0x00, 0x00, 1, 0, 0, ActionSubKind: 1, TargetScope: 1); // Electrigger
+                postActs[241] = new Wild3ActionRecord(0x0040, 0, 0, 3, 0x00, 0x00, 1, 0, 0, ActionSubKind: 1, TargetScope: 1); // Luminous Impact
+                postActs[500] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0x40, 0x00, 2, 0, 0, ActionSubKind: 2, TargetScope: 1); // Eye for an Eye
+                postActs[501] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0x40, 0x00, 2, 0, 0, ActionSubKind: 2, TargetScope: 1); // Intercepts cancelled.
+                postActs[521] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 29, ActionSubKind: 0, TargetScope: 7); // Blessing of the Planet's Life Force
+                postActs[552] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0x01, 0x00, 0, 0, SpecialFormula: 14, ActionSubKind: 0, TargetScope: 0); // Vanda Formation
+                postActs[644] = new Wild3ActionRecord(0x0000, 0, 0, 4, 0x00, 0x00, 0, 0, 0, ActionSubKind: 0, TargetScope: 1); // Counter Drill Arm
+                postActs[227] = new Wild3ActionRecord(0x0000, 0, 0, 2, 0x00, 0x00, 0, 0, 0, ActionSubKind: 0, TargetScope: 1); // Multiblast
+                postActs[391] = new Wild3ActionRecord(0x0000, 0, 0, 2, 0x00, 0x00, 0, 0, 0, ActionSubKind: 0, TargetScope: 1); // Unbreakable spell?
+
                 var msg1 = new Wild3Enemy("Messenger", 10, 10, 0, 0, 0, monsterId: 388);
                 var nf127 = new Wild3Enemy("Nega Filgaia", 5000, 50, 20, 0, 0, monsterId: 386) { TraitFlags = Wild3MonsterTraits.InnateReflect };
                 var msg2 = new Wild3Enemy("Messenger", 500, 10, 0, 0, 0, monsterId: 388);
-                var b127 = new Wild3Battle(127, tw, [msg1, nf127, msg2], randomSeed: 17, isBossBattle: true);
+                var b127 = new Wild3Battle(127, tw, [msg1, nf127, msg2], randomSeed: 17, isBossBattle: true, actions: postActs);
                 tw.Party[0].Bullets = 8;
                 if (!nf127.Reflecting || !nf127.HasInnateReflect) throw new InvalidOperationException("F#127 Nega Filgaia must start with InnateReflect.");
                 b127.PartyAttack(0, 0);
                 if (msg1.Alive || nf127.Reflecting || nf127.HasInnateReflect)
                     throw new InvalidOperationException("Defeating a Messenger in F#127 must strip Nega Filgaia's InnateReflect.");
+                b127.ExecuteEnemyAction(1, 0, 521);
+                if (!msg1.Alive || !nf127.HasInnateReflect || !nf127.Reflecting)
+                    throw new InvalidOperationException($"F#127 #521 Blessing must revive Messenger and restore InnateReflect: msgAlive={msg1.Alive} innate={nf127.HasInnateReflect} refl={nf127.Reflecting}.");
+
+                // M#44 Virsago (SCUS_972.03 0x00248030 & 0x0024A8E8): #500 Eye for an Eye arms #644 Counter Drill Arm until end of round.
+                var virs = new Wild3Enemy("Virsago", 900, 40, 10, 0, 0, monsterId: 44)
+                {
+                    AiRules =
+                    [
+                        new(0, 604, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new(1, 500, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new(2, 644, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bVirs = new Wild3Battle(18, tw, [virs], randomSeed: 29, actions: postActs);
+                tw.Party[0].Bullets = 8; tw.Party[0].Hp = 1000;
+                bVirs.PartyAttack(0, 0);
+                if (bVirs.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"M#44 Virsago must not counter before #500 Eye for an Eye: got #{bVirs.LastEnemyCounterActionId}.");
+                bVirs.ExecuteEnemyAction(0, 0, 500);
+                if (!virs.EyeForAnEyeArmed) throw new InvalidOperationException("M#44 Virsago #500 Eye for an Eye did not set EyeForAnEyeArmed.");
+                bVirs.PartyAttack(0, 0);
+                if (bVirs.LastEnemyCounterActionId != 644)
+                    throw new InvalidOperationException($"M#44 Virsago armed with #500 must counter physical hits with #644 Counter Drill Arm: got #{bVirs.LastEnemyCounterActionId}.");
+                bVirs.ExecuteEndOfRoundMonsterMechanics();
+                if (virs.EyeForAnEyeArmed) throw new InvalidOperationException("M#44 Virsago EOR (0x0024A8E8) did not clear EyeForAnEyeArmed.");
+
+                // M#254 Barbarossa (SCUS_972.03 0x00247FD0): #237 Electrigger discharges ActiveBoostTurns50 & ActiveBoostTurns100.
+                var barb = new Wild3Enemy("Barbarossa", 2000, 40, 10, 0, 0, magic: 40, monsterId: 254);
+                barb.SetElementAffinity(Wild3Element.Thunder, Wild3Affinity.Active100);
+                var bBarb = new Wild3Battle(18, tw, [barb], randomSeed: 31, actions: postActs);
+                tw.Party[0].Fp = 100;
+                bBarb.PartyArcana(0, 0, fpCost: 0, element: Wild3Element.Thunder);
+                if (barb.ActiveBoostTurns100 <= 0) throw new InvalidOperationException("M#254 Barbarossa Thunder Active100 did not activate.");
+                bBarb.ExecuteEnemyAction(0, 0, 237);
+                if (barb.ActiveBoostTurns50 != 0 || barb.ActiveBoostTurns100 != 0)
+                    throw new InvalidOperationException($"M#254 Barbarossa #237 Electrigger did not discharge Active boosts: 50={barb.ActiveBoostTurns50} 100={barb.ActiveBoostTurns100}.");
+
+                // F#91 Ephrem Zein (SCUS_972.03 0x00248FC8 & 0x00246744): #446 arms Slot 1 #241 Luminous Impact; #501 Intercepts cancelled. disarms it.
+                var eph = new Wild3Enemy("Ephrem Zein", 5000, 40, 10, 0, 0, magic: 40, monsterId: 256)
+                {
+                    AiRules =
+                    [
+                        new(0, 446, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                        new(1, 241, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnAnyAttack, 100, 0),
+                        new(2, 501, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var bEph = new Wild3Battle(Wild3Battle.EphremZeinFormationId, tw, [eph], randomSeed: 33, isBossBattle: true, actions: postActs);
+                bEph.ExecuteRoundStartBossMechanics();
+                tw.Party[0].Bullets = 8; tw.Party[0].Hp = 1000;
+                bEph.PartyAttack(0, 0);
+                if (bEph.LastEnemyCounterActionId != 241)
+                    throw new InvalidOperationException($"F#91 Ephrem Zein armed with #446 must counter via Slot 1 #241 Luminous Impact, got #{bEph.LastEnemyCounterActionId}.");
+                bEph.ExecuteEnemyAction(0, 0, 501);
+                if (!eph.Slot1CounterDisarmed) throw new InvalidOperationException("F#91 #501 Intercepts cancelled. did not disarm Slot 1 counter.");
+                bEph.PartyAttack(0, 0);
+                if (bEph.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"F#91 after #501 Intercepts cancelled. must not counter: got #{bEph.LastEnemyCounterActionId}.");
+
+                // F#66 Asgard+Melody Round 1 non-lethal clamp (0x00245DF0) & F#80 Prophets post-KO non-lethal clamp (0x002463D0) & F#32 #227 / F#62 #391 flags.
+                var asg66 = new Wild3Enemy("Asgard", 10, 20, 0, 0, 0, monsterId: 344);
+                var mel66 = new Wild3Enemy("Melody", 10, 20, 0, 0, 0, monsterId: 326);
+                var b66Clamp = new Wild3Battle(Wild3Battle.AsgardMelodyFormationId, tw, [asg66, mel66], randomSeed: 35, isBossBattle: true, actions: postActs);
+                tw.Party[0].Bullets = 8;
+                b66Clamp.PartyAttack(0, 0);
+                if (asg66.Hp != 1) throw new InvalidOperationException($"F#66 Round 1 must clamp lethal damage to 1 HP (0x00245DF0): hp={asg66.Hp}.");
+                var p80a = new Wild3Enemy("Leehalt", 10, 20, 0, 0, 0, monsterId: 324);
+                var p80b = new Wild3Enemy("Melody", 10, 20, 0, 0, 0, monsterId: 327);
+                var b80Clamp = new Wild3Battle(80, tw, [p80a, p80b], randomSeed: 37, isBossBattle: true, actions: postActs);
+                tw.Party[0].Bullets = 8;
+                b80Clamp.PartyAttack(0, 0); // kills slot 0 -> c0=4, c1=1
+                b80Clamp.PartyAttack(0, 1); // slot 1 (slot 5 != c0) clamped to 1 HP
+                if (p80a.Alive || p80b.Hp != 1) throw new InvalidOperationException($"F#80 non-lethal clamp failed: p0Alive={p80a.Alive} p1Hp={p80b.Hp}.");
+                var b32Flag = new Wild3Battle(32, tw, [new Wild3Enemy("Janus", 500, 20, 0, 0, 0, monsterId: 351)], randomSeed: 39, actions: postActs);
+                b32Flag.ExecuteEnemyAction(0, 0, 227);
+                if (b32Flag.GetBattleCounter(1) != 1) throw new InvalidOperationException("F#32 #227 Multiblast did not set BattleCounter[1]=1.");
+                var b62Flag = new Wild3Battle(62, tw, [new Wild3Enemy("Maya", 500, 20, 0, 0, 0, monsterId: 364)], randomSeed: 41, actions: postActs);
+                b62Flag.ExecuteEnemyAction(0, 0, 391);
+                if (b62Flag.GetBattleCounter(1) != 1) throw new InvalidOperationException("F#62 #391 Unbreakable spell? did not set BattleCounter[1]=1.");
 
                 // F#70 Pyrodrake/Leehalt & F#115 Disaster Luck/Tiamat (0x00200330..0x00200468): killing main boss ends battle immediately.
                 var b70 = new Wild3Battle(70, tw, [new Wild3Enemy("Pyrodrake", 10, 10, 0, 50, 50, monsterId: 9), new Wild3Enemy("Leehalt", 9999, 10, 0, 999, 999, monsterId: 322)], randomSeed: 19, isBossBattle: true);

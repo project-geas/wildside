@@ -5560,14 +5560,14 @@ public partial class StageSceneContracts : Node
                     qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 128, [389, 409, 410, 436, 437]);
                     if (qBattle.Battle is { Enemies.Count: >= 5 } nfLive)
                     {
-                        if (nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist)
-                            throw new InvalidOperationException("Live F#128 Nega Filgaia did not initialize with 8-element orb resistance.");
+                        if (nfLive.Enemies[0].Reflex != 999 || nfLive.Enemies[0].Defense != 999 || nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal)
+                            throw new InvalidOperationException($"Live F#128 Nega Filgaia did not initialize with retail 0x002434E0 999 sealed stats & Normal affinities: rfx={nfLive.Enemies[0].Reflex} def={nfLive.Enemies[0].Defense} fire={nfLive.Enemies[0].AffinityOf(Wild3Element.Fire)}.");
                         nfLive.Enemies[1].Hp = 1;
                         rcVeh.World.Party[0].Fp = 100;
                         nfLive.PartyArcana(0, 1, 0, Wild3Element.None, power: 50);
                         var liveSeal = nfLive.DrainBossDeathEffects();
-                        if (liveSeal.Count != 1 || liveSeal[0].StatLabel != "RFX" || nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal)
-                            throw new InvalidOperationException($"Live F#128 Vanda orb unseal failed: count={liveSeal.Count} fire={nfLive.Enemies[0].AffinityOf(Wild3Element.Fire)}");
+                        if (liveSeal.Count != 1 || liveSeal[0].StatLabel != "RFX" || nfLive.Enemies[0].Reflex >= 999 || nfLive.Enemies[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Weak || nfLive.Enemies[0].AffinityOf(Wild3Element.Wind) != Wild3Affinity.Weak)
+                            throw new InvalidOperationException($"Live F#128 Vanda orb unseal failed: count={liveSeal.Count} rfx={nfLive.Enemies[0].Reflex} fire={nfLive.Enemies[0].AffinityOf(Wild3Element.Fire)} wind={nfLive.Enemies[0].AffinityOf(Wild3Element.Wind)}");
                     }
                     // Live retail-disc F#36 Goldrake on-death Form 0->1, F#121 Nega Filgaia Core #508 telegraph, F#1101 Siegfried 4-round barrier, and F#88 Lombardia airborne cycle
                     qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 36, [63]);
