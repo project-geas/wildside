@@ -4179,17 +4179,26 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         switch (_selectedCommand)
         {
             case 8:
-                if (battle.Escape())
+                if (battle.IsBossBattle)
+                {
+                    string bossMsg = RetailBattleCombatMessage(36, "You can't escape from this battle!");
+                    ShowDamagePopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f));
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                    _logLabel.Text = bossMsg;
+                }
+                else if (battle.PartyEscape(_activeMember))
                 {
                     ShowDamagePopup("ESCAPED!", new Color(0.55f, 0.90f, 1f));
                     PlayBattleSfx(0);
-                    _logLabel.Text = "Escaped safely!";
+                    _logLabel.Text = $"{actor.Name}{RetailBattleCombatMessage(14, " and company escapes!")}";
                 }
                 else
                 {
-                    ShowDamagePopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f));
-                    PlayBattleSfx(0);
-                    _logLabel.Text = "Can't escape from a boss battle!";
+                    string failMsg = RetailBattleCombatMessage(18, "Couldn't escape!");
+                    ShowDamagePopup(failMsg, new Color(1f, 0.55f, 0.35f));
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                    CounterAttack(failMsg);
+                    AdvanceMember();
                 }
                 RefreshView();
                 return;

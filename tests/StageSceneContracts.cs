@@ -1682,12 +1682,20 @@ public partial class StageSceneContracts : Node
             if (!scene.UseCampTentRest() || overlayContent.World.Party[0].Hp != overlayContent.World.Party[0].MaxHp)
                 throw new InvalidOperationException("StageScene.UseCampTentRest did not restore party HP.");
 
-            // Field -> StartBattleOverlay -> Escape -> Confirm -> Return-to-Field contract.
+            // Field -> StartBattleOverlay -> Retail SCUS_972.03 0x00208C20 Escape (FP% roll: 0 FP fails, 100 FP escapes) -> Return-to-Field contract.
             var escapeBattle = scene.StartBattleOverlay(98);
-            escapeBattle.SelectCommand(8); // Escape
+            foreach (var pm in overlayContent.World.Party) pm.Fp = 0;
+            escapeBattle.SelectCommand(8); // Escape at 0 FP -> retail fail ("Couldn't escape!")
             escapeBattle.ConfirmCommand();
-            if (escapeBattle.Battle is not { Outcome: Wild3BattleOutcome.Escaped })
-                throw new InvalidOperationException($"Escape command did not yield Escaped outcome (got {escapeBattle.Battle?.Outcome}).");
+            if (escapeBattle.Battle is not { Outcome: Wild3BattleOutcome.Ongoing }
+                || !escapeBattle.BattleLogText.Contains("Couldn't escape", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Escape at 0 FP must fail with retail message: outcome={escapeBattle.Battle?.Outcome}, log={escapeBattle.BattleLogText}.");
+            foreach (var pm in overlayContent.World.Party) pm.Fp = 100;
+            escapeBattle.SelectCommand(8); // Escape at 100 FP -> guaranteed retail escape
+            escapeBattle.ConfirmCommand();
+            if (escapeBattle.Battle is not { Outcome: Wild3BattleOutcome.Escaped }
+                || !escapeBattle.BattleLogText.Contains("escapes", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Escape at 100 FP did not yield Escaped outcome: outcome={escapeBattle.Battle?.Outcome}, log={escapeBattle.BattleLogText}.");
             escapeBattle.ConfirmCommand(); // Dismiss Escaped banner -> BattleFinished -> Return to Field
             await Frames(2);
             if (scene.BattleOverlayOpen)
@@ -5803,14 +5811,14 @@ public partial class StageSceneContracts : Node
                 exScene.HandleScriptStageHook(2119, 0, 0, 0, 0, 0, 0); // Live avatar + ECN HUD sync without throwing
 
                 // Retail SCUS_972.03 MTC (Material Charge) Camp Growth Egg (#34) & Grab Bag (#21/+500 EXP) live UI/SFX parity
-                if (exScene.Content is { World: { } mtcW } && mtcW.Party.Count > 0)
+                if (rcVeh.World is { } mtcW && mtcW.Party.Count > 0)
                 {
                     int mtcBefore = mtcW.Party[0].Mtc;
                     int maxMtcBefore = mtcW.Party[0].MaxMtc;
                     mtcW.SetItemCount(Wild3ItemIds.GrowthEgg, 1);
                     if (!exScene.UseCampGrowthEgg() || mtcW.Party[0].Mtc != mtcBefore + 1 || mtcW.Party[0].MaxMtc != maxMtcBefore + 1
-                        || exScene.LastFieldUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
-                        throw new InvalidOperationException($"StageScene.UseCampGrowthEgg must raise MTC (+1/+1) and play 0x8010: mtc={mtcW.Party[0].Mtc}/{mtcW.Party[0].MaxMtc}, sfx=0x{exScene.LastFieldUiSfxId:X}.");
+                        || exScene.LastUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
+                        throw new InvalidOperationException($"StageScene.UseCampGrowthEgg must raise MTC (+1/+1) and play 0x8010: mtc={mtcW.Party[0].Mtc}/{mtcW.Party[0].MaxMtc}, sfx=0x{exScene.LastUiSfxId:X}.");
                     mtcW.SetItemCount(Wild3ItemIds.RelicCoin, 0);
                     mtcW.SetItemCount(Wild3ItemIds.BigGrabBag, 0);
                     mtcW.SetItemCount(Wild3ItemIds.GrabBag, 1);

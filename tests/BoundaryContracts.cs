@@ -6364,9 +6364,9 @@ public partial class BoundaryContracts : Node
             // Retail Guardian Summons: #17 System Chronos (Dan Dairam), #19 Justine Attack (Justine), non-elemental #16 Lucky Shot (Chapapanga), & Airborne Absorb guard.
             {
                 var wSum = new Wild3World(1024);
-                wSum.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 120, 40, 80, 6) { Fp = 55, Bullets = 6, Rfx = 200 });
-                wSum.Party.Add(new Wild3PartyMember("Jet", 30, 3000, 120, 40, 80, 6) { Fp = 100, Bullets = 6, Rfx = 10 });
-                wSum.Party.Add(new Wild3PartyMember("Clive", 30, 3000, 120, 40, 80, 6) { Fp = 100, Bullets = 6 });
+                wSum.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 120, 40, 80, 6) { Fp = 55, Bullets = 6, Rfx = 200, Mtc = 10, MaxMtc = 10 });
+                wSum.Party.Add(new Wild3PartyMember("Jet", 30, 3000, 120, 40, 80, 6) { Fp = 100, Bullets = 6, Rfx = 10, Mtc = 10, MaxMtc = 10 });
+                wSum.Party.Add(new Wild3PartyMember("Clive", 30, 3000, 120, 40, 80, 6) { Fp = 100, Bullets = 6, Mtc = 10, MaxMtc = 10 });
                 wSum.Party[0].SetMediumSlot(0, 9);  // Dan Dairam (#17 System Chronos)
                 wSum.Party[1].SetMediumSlot(0, 4);  // Justine (#19 Justine Attack)
                 wSum.Party[2].SetMediumSlot(0, 11); // Chapapanga (#16 Lucky Shot)
@@ -8017,8 +8017,9 @@ public partial class BoundaryContracts : Node
                 if (sDmg <= 0 || bM.Outcome != Wild3BattleOutcome.Victory || vm0.MtcExp != 800 || vm0.MaxMtc != 2 || vm0.Mtc != 1 || vm0.MtcGrowthLevel != 1 || !bM.MtcLeveledUpMembers.Contains("Virginia"))
                     throw new InvalidOperationException($"Summon kill MTC EXP/level-up mismatch: dmg={sDmg}, mtc={vm0.Mtc}/{vm0.MaxMtc}, mtcExp={vm0.MtcExp}, rank={vm0.MtcGrowthLevel}.");
                 // Insufficient MTC rejection (0x00157F04): at Mtc=0, summon fails without spending FP
-                vm0.Mtc = 0; vm0.Fp = 60;
+                vm0.Mtc = 0;
                 var bM2 = new Wild3Battle(2, wM, [new Wild3Enemy("Foe2", 500, 5, 0, 0, 0)], randomSeed: 8);
+                vm0.Fp = 60;
                 if (bM2.PartySummonGuardian(0, 0) != 0 || !bM2.LastSummonInsufficientMtc || vm0.Fp != 60)
                     throw new InvalidOperationException($"Summon at Mtc=0 must fail with LastSummonInsufficientMtc and preserve FP: ins={bM2.LastSummonInsufficientMtc}, fp={vm0.Fp}.");
                 // Inn / Script Rest (0x001B5350) restores Mtc = MaxMtc
@@ -8034,7 +8035,7 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("SaveVersion 37 did not preserve Mtc/MaxMtc/MtcExp/MtcGrowthLevel.");
                 // Grab Bag (#21, +500 EXP) & Big Grab Bag (#22, +1,000 EXP) with level-ups (0x002261E4..0x002263A4)
                 var wGb = new Wild3World(64);
-                wGb.ExperienceTable = [7, 26, 63, 124, 215, 342, 511, 728, 999, 1463];
+                wGb.ExperienceTable = [7, 26, 63, 124, 215, 342, 511, 728, 999, 1463, 2072];
                 wGb.Party.Add(new Wild3PartyMember("Jet", 1, 200, 0, 20, 10) { Hp = 100 });
                 wGb.SetItemCount(Wild3ItemIds.GrabBag, 1);
                 wGb.SetItemCount(Wild3ItemIds.BigGrabBag, 1);
@@ -8050,6 +8051,97 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"UseLvlApple+CorpseRing mismatch: lv={wGb.Party[0].Level}, hp={wGb.Party[0].Hp}, exp={wGb.Party[0].Experience}.");
                 if (!wGb.OpenGrabBag(big: true, 0) || wGb.Party[0].Experience != 1511 || wGb.Party[0].Level != 11)
                     throw new InvalidOperationException($"BigGrabBag (#22) must award +1,000 EXP (511->1511, Lv11): exp={wGb.Party[0].Experience}, lv={wGb.Party[0].Level}.");
+            }
+
+            // Retail SCUS_972.03 0x0023F7B0 Personal Skill Bonus EXP Activation wiring & Lock On 2.0x Critical formula (Wave 2).
+            {
+                var wPs2 = new Wild3World(64);
+                var p0 = new Wild3PartyMember("Virginia", 20, 1000, 100, 100, 50, 6) { Rfx = 60, Luck = Wild3Luck.Best, PsPoints = 200 };
+                wPs2.Party.Add(p0);
+                foreach (var sk in new[]
+                {
+                    Wild3PersonalSkill.Attacker, Wild3PersonalSkill.Attacker,
+                    Wild3PersonalSkill.CriticalHit, Wild3PersonalSkill.CriticalHit,
+                    Wild3PersonalSkill.Weakness, Wild3PersonalSkill.Weakness,
+                    Wild3PersonalSkill.Necronomicon, Wild3PersonalSkill.Necronomicon,
+                    Wild3PersonalSkill.GreenThumb, Wild3PersonalSkill.GreenThumb,
+                    Wild3PersonalSkill.ForceCharge, Wild3PersonalSkill.LifeCharge,
+                    Wild3PersonalSkill.StatusLock, Wild3PersonalSkill.PowerCancel,
+                    Wild3PersonalSkill.PoisonWard, Wild3PersonalSkill.PoisonWard, Wild3PersonalSkill.PoisonWard, Wild3PersonalSkill.PoisonWard,
+                    Wild3PersonalSkill.FireWard, Wild3PersonalSkill.FireWard, Wild3PersonalSkill.FireWard, Wild3PersonalSkill.FireWard,
+                    Wild3PersonalSkill.SosGuard, Wild3PersonalSkill.SosCritical, Wild3PersonalSkill.SosSupport,
+                    Wild3PersonalSkill.SosRfxBoost, Wild3PersonalSkill.SosFpBoost, Wild3PersonalSkill.SosInvisible,
+                    Wild3PersonalSkill.SosPowerBoost, Wild3PersonalSkill.SosPowerBoost,
+                    Wild3PersonalSkill.Defender, Wild3PersonalSkill.ArcanaBlocker,
+                })
+                    wPs2.LearnPersonalSkill(0, sk);
+                wPs2.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                var fireWeakAff = new Wild3ElementAffinities(Fire: Wild3Affinity.Weak);
+                var ePs = new Wild3Enemy("PsTarget", 50000, 100, 10, 0, 0, affinities: fireWeakAff, magic: 60, magicDefense: 10);
+                var bPs = new Wild3Battle(1, wPs2, [ePs], randomSeed: 42);
+                p0.Fp = 100;
+                // Lock On (2.0x + CriticalHit rank 2 -> 2.5x) triggers #46 ATT Plus and #22 Critical Hit
+                int loDmg = bPs.PartyLockOn(0, 0);
+                if (!bPs.LastAttackCritical || loDmg < 500)
+                    throw new InvalidOperationException($"Retail PartyLockOn (2.0x+CritRank) damage too low: dmg={loDmg}.");
+                var trig = bPs.GetTriggeredPersonalSkills(0);
+                if (!trig.Contains(46) || !trig.Contains(22))
+                    throw new InvalidOperationException($"PartyLockOn failed to record #46/#22 Bonus EXP activations: [{string.Join(",", trig)}].");
+                // Fire Arcana against Fire-Weak enemy triggers #45 Necronomicon and #40 Weakness
+                p0.Fp = 100;
+                bPs.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire);
+                trig = bPs.GetTriggeredPersonalSkills(0);
+                if (!trig.Contains(45) || !trig.Contains(40))
+                    throw new InvalidOperationException($"PartyArcana failed to record #45/#40 activations: [{string.Join(",", trig)}].");
+                // Unguarded with #0 Poison Ward (rank 4) blocks Poison and records #0
+                bPs.EnemyInflictStatus(0, 0, Wild3Status.Poison);
+                if (!bPs.GetTriggeredPersonalSkills(0).Contains(0))
+                    throw new InvalidOperationException("Poison Ward rank 4 did not record #0 activation.");
+                // Guard triggers #51 Force Charge and #52 Life Charge (when hurt)
+                p0.Hp = 500;
+                bPs.PartyGuard(0);
+                trig = bPs.GetTriggeredPersonalSkills(0);
+                if (!trig.Contains(51) || !trig.Contains(52))
+                    throw new InvalidOperationException($"PartyGuard failed to record #51/#52 activations: [{string.Join(",", trig)}].");
+                // Guarding with #56 Status Guard blocks Confusion and records #56
+                bPs.EnemyInflictStatus(0, 0, Wild3Status.Confusion);
+                if (!bPs.GetTriggeredPersonalSkills(0).Contains(56))
+                    throw new InvalidOperationException("Guarded Status Guard did not record #56 activation.");
+                bPs.PartyUseItem(0, Wild3ItemIds.HealBerry, 0); // records #48 Green Thumb
+                if (!bPs.GetTriggeredPersonalSkills(0).Contains(48))
+                    throw new InvalidOperationException("PartyUseItem HealBerry did not record #48 Green Thumb activation.");
+                // Enemy Fire magic triggers #13 Fire Ward (or #44 Arcana Blocker)
+                bPs.EnemyMagicAttack(0, 0, actionPower: 3, element: Wild3Element.Fire);
+                if (!bPs.GetTriggeredPersonalSkills(0).Contains(13) && !bPs.GetTriggeredPersonalSkills(0).Contains(44))
+                    throw new InvalidOperationException($"Enemy Fire magic did not record #13 Fire Ward or #44 Arcana Blocker: [{string.Join(",", bPs.GetTriggeredPersonalSkills(0))}].");
+                // Power Cancel records #30
+                bPs.PartyCancelCommand(0);
+                if (!bPs.GetTriggeredPersonalSkills(0).Contains(30))
+                    throw new InvalidOperationException("PartyCancelCommand did not record #30 Power Cancel activation.");
+                // Enemy hit dropping p0 into SOS (<=25% HP) triggers #31/#33/#34/#35/#36; SOS Lock On records #37/#32
+                p0.Hp = 260;
+                for (int tries = 0; tries < 10 && !p0.IsInSos; tries++)
+                    bPs.EnemyAttack(0, 0, actionPower: 1);
+                if (!p0.IsInSos) p0.Hp = 100;
+                trig = bPs.GetTriggeredPersonalSkills(0);
+                if (!trig.Contains(31) || !trig.Contains(33) || !trig.Contains(34) || !trig.Contains(35) || !trig.Contains(36))
+                    throw new InvalidOperationException($"SOS entry failed to record #31/#33/#34/#35/#36 activations: hp={p0.Hp}, [{string.Join(",", trig)}].");
+                p0.Fp = 100; p0.Bullets = 6;
+                bPs.PartyLockOn(0, 0);
+                trig = bPs.GetTriggeredPersonalSkills(0);
+                if (!trig.Contains(37) || !trig.Contains(32))
+                    throw new InvalidOperationException($"SOS PartyLockOn missed #37/#32 activations: [{string.Join(",", trig)}].");
+                if (bPs.GetBonusTenths(0) < 10)
+                    throw new InvalidOperationException($"Expected >=10 Bonus EXP tenths from PS activations, got {bPs.GetBonusTenths(0)}.");
+                // SCUS_972.03 0x0023F7B8..0x0023F7C4: Sandcraft and Lombardia battles MUST suppress PS Bonus EXP activations!
+                var bSandPs = new Wild3Battle(1, wPs2, [new Wild3Enemy("SandFoe", 5000, 10, 0, 0, 0)], randomSeed: 7, formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                bSandPs.RecordPersonalSkillActivation(0, 46);
+                if (bSandPs.GetBonusTenths(0) != 0 || bSandPs.GetTriggeredPersonalSkills(0).Count != 0)
+                    throw new InvalidOperationException("Sandcraft battle must suppress 0x0023F7B0 PS Bonus EXP activations.");
+                var bLombPs = new Wild3Battle(1, wPs2, [new Wild3Enemy("SkyFoe", 5000, 10, 0, 0, 0)], randomSeed: 7, formationCombatMode: Wild3FormationCombatMode.Lombardia);
+                bLombPs.RecordPersonalSkillActivation(0, 46);
+                if (bLombPs.GetBonusTenths(0) != 0 || bLombPs.GetTriggeredPersonalSkills(0).Count != 0)
+                    throw new InvalidOperationException("Lombardia battle must suppress 0x0023F7B0 PS Bonus EXP activations.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
