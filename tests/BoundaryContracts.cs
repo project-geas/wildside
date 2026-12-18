@@ -2216,12 +2216,16 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Charged EnemyMagicAll must deal 1.5x across party and clear Charged: base={baseMagAoe}, charged={chargedMagAoe}.");
                 bCh.EnemyAttack(0, 0);
                 int baseCtr = bCh.LastCounterDamage;
+                if (baseCtr <= 0)
+                    throw new InvalidOperationException($"Counter-attack failed to deal damage: base={baseCtr}.");
+                // SCUS_972.03 0x00213BC4 & 0x002DE8AC[1]: buff slot 2 (_inspired) doubles MAG damage (2.0x), not physical Counterattacks.
+                wCh.Party[0].Fp = 100;
+                int baseArc237 = bCh.PartyArcana(0, 0, fpCost: 10);
                 wCh.Party[0].Fp = 100;
                 bCh.PartyInspireArcana(0, 0, 20);
-                bCh.EnemyAttack(0, 0);
-                int inspCtr = bCh.LastCounterDamage;
-                if (inspCtr <= baseCtr)
-                    throw new InvalidOperationException($"Counter-attack did not scale with Inspire: base={baseCtr}, inspired={inspCtr}.");
+                int inspArc237 = bCh.PartyArcana(0, 0, fpCost: 10);
+                if (inspArc237 < baseArc237 * 13 / 10)
+                    throw new InvalidOperationException($"Buff slot 2 (_inspired, 0x00213BC4) did not double MAG Arcana damage: base={baseArc237}, inspired={inspArc237}.");
             }
             // Phase 238: SheriffStar full status immunity, EquipGear non-gear guard, Wild3Shop.Sell partial-stack excess gear unequip.
             {
@@ -2532,8 +2536,13 @@ public partial class BoundaryContracts : Node
                 w258.Party[0].Fp = 100;
                 b258.PartyInspireArcana(0, 0, 20);
                 int divInsp = b258.PartyDivide(0, 25);
-                if (divInsp != divBase * 3 / 2)
-                    throw new InvalidOperationException($"PartyDivide Inspire +50% mismatch: base={divBase}, inspired={divInsp}.");
+                if (divInsp != divBase)
+                    throw new InvalidOperationException($"0x26F2 (_inspired) is MAG-only (0x00213B9C) and must not alter physical PartyDivide: base={divBase}, inspired={divInsp}.");
+                w258.Party[0].Fp = 100;
+                b258.PartyHyper(0, 48);
+                int divHyp = b258.PartyDivide(0, 25);
+                if (divHyp != divBase * 2)
+                    throw new InvalidOperationException($"0x26F0 (Hyper) must double physical PartyDivide: base={divBase}, hyper={divHyp}.");
             }
 
             // Phase 259: Negative fpCost rejection across all Force/Arcana/Mystic/ARM combat methods.
@@ -8277,6 +8286,58 @@ public partial class BoundaryContracts : Node
                 bMx.PartyHyper(0, 0);
                 if (bMx.GetAttachedElement(0) != Wild3Element.None || !bMx.IsMemberHyper(0))
                     throw new InvalidOperationException("PartyHyper must clear Element Attachment (0x0020EC18).");
+            }
+
+            // Retail SCUS_972.03 Wave 4: AddFP Force Level Up 25/50/75/100 #42 Restoration + #41 Regeneration & Sleep FP block (0x001FD920..0x001FE078),
+            // Stolen Item / Stolen Gella recovery on thief defeat (0x001FF834..0x001FF968), & 0x26F2 (_inspired) MAG 2.0x parity (0x00213BC4).
+            {
+                // 1. Sleep blocks FP gain (0x001FDB4C); crossing 25 FP triggers #42 Restoration + #41 Regeneration (0x001FDD04..0x001FE078).
+                var wFp = new Wild3World(64);
+                var mFp = new Wild3PartyMember("Gallows", 10, 1000, 50, 50, 20, 6)
+                    { Hp = 500, Status = Wild3Status.Sleep, RestorationRank = 1, RegenerationRank = 2 };
+                wFp.Party.Add(mFp);
+                var eFp = new Wild3Enemy("DummyFp", 5000, 10, 5, 0, 0);
+                var bFp = new Wild3Battle(1, wFp, [eFp], randomSeed: 77);
+                mFp.Fp = 20;
+                bFp.PartyGuard(0); // +20 FP blocked while asleep
+                if (mFp.Fp != 20)
+                    throw new InvalidOperationException($"Sleep must block FP gain (0x001FDB4C): fp={mFp.Fp}.");
+                mFp.Status = Wild3Status.Poison | Wild3Status.Disease;
+                bFp.PartyGuard(0); // 20 -> 40 FP crosses 25 FP Force Level Up -> Restoration cures Poison+Disease, Regeneration heals +200 HP!
+                if (mFp.Fp != 40 || mFp.Status != Wild3Status.None || mFp.Hp != 700
+                    || !bFp.GetTriggeredPersonalSkills(0).Contains(42) || !bFp.GetTriggeredPersonalSkills(0).Contains(41))
+                    throw new InvalidOperationException($"Crossing 25 FP must trigger #42 Restoration & #41 Regeneration: fp={mFp.Fp} st={mFp.Status} hp={mFp.Hp}.");
+
+                // 2. Stolen item & stolen Gella are recovered when defeating the thief enemy (0x001FF834..0x001FF968).
+                var wThief = new Wild3World(64) { Gella = 1000 };
+                wThief.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 300, 20, 6));
+                wThief.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                var tActs = new Wild3ActionRecord[700];
+                tActs[345] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x04, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Steal Item (no flee)
+                tActs[496] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x08, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Steal Gella (no flee)
+                var eThief = new Wild3Enemy("Bandit", 100, 10, 0, 50, 20);
+                var bThief = new Wild3Battle(1, wThief, [eThief], randomSeed: 88, actions: tActs);
+                bThief.ExecuteEnemyAction(0, 0, 345); // steals 1 HealBerry -> 1 left
+                bThief.ExecuteEnemyAction(0, 0, 496); // steals 100 Gella -> 900 left
+                if (wThief.GetItemCount(Wild3ItemIds.HealBerry) != 1 || wThief.Gella != 900)
+                    throw new InvalidOperationException($"Bandit steal setup mismatch: berries={wThief.GetItemCount(Wild3ItemIds.HealBerry)} gella={wThief.Gella}.");
+                bThief.PartyAttack(0, 0); // defeats Bandit -> returns 1 HealBerry & +100 Gella (+50 reward = 1050)
+                if (bThief.Outcome != Wild3BattleOutcome.Victory || wThief.GetItemCount(Wild3ItemIds.HealBerry) != 2
+                    || !bThief.DroppedItems.Contains(Wild3ItemIds.HealBerry) || wThief.Gella != 1050)
+                    throw new InvalidOperationException($"Defeating thief must return stolen item & Gella (0x001FF834..0x001FF968): berries={wThief.GetItemCount(Wild3ItemIds.HealBerry)}, gella={wThief.Gella}.");
+
+                // 3. Lombardia #115 Mighty Might (_inspired = 0x26F2) doubles MAG damage (2.0x) on Elemental Gems & Arcana (0x00213BC4).
+                var wMag2 = new Wild3World(64);
+                var mMag2 = new Wild3PartyMember("Virginia", 20, 1000, 50, 80, 20, 6) { Magic = 100 };
+                wMag2.Party.Add(mMag2);
+                wMag2.SetItemCount(100, 2); // Fire Gem x2
+                var bMag2 = new Wild3Battle(1, wMag2, [new Wild3Enemy("Target", 50000, 10, 0, 0, 0, magicDefense: 10)], randomSeed: 55);
+                int gemBase = bMag2.PartyUseElementalGem(0, 100, 0);
+                mMag2.Fp = 100;
+                bMag2.PartyInspireArcana(0, 0, 20);
+                int gemInspired = bMag2.PartyUseElementalGem(0, 100, 0);
+                if (gemInspired != gemBase * 2)
+                    throw new InvalidOperationException($"0x26F2 (_inspired) must exactly double Elemental Gem damage: base={gemBase}, inspired={gemInspired}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

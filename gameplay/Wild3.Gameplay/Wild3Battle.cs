@@ -636,6 +636,12 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _partyEvaHalved = [];
     private readonly HashSet<int> _partySlowed = [];
     private readonly HashSet<int> _fledEnemies = [];
+    // SCUS_972.03 0x001FF834..0x001FF968: per-enemy stolen item (-0x5B9C) & stolen Gella (-0x5BA0) returned on defeat if enemy did not flee.
+    private readonly Dictionary<int, List<int>> _enemyStolenItems = [];
+    private readonly Dictionary<int, int> _enemyStolenGella = [];
+    // SCUS_972.03 0x001FDDEC / 0x001FDEE4 (-0x5CE0 / -0x5CE2): once-per-round guards for #42 Restoration and #41 Regeneration, cleared at round start (0x15AB5C / 0x208878).
+    private readonly HashSet<int> _restorationUsedThisRound = [];
+    private readonly HashSet<int> _regenerationUsedThisRound = [];
     public bool IsPartyFragile(int memberIndex) => _partyFragile.Contains(memberIndex);
     public bool IsPartyFeebleMind(int memberIndex) => _partyFeebleMind.Contains(memberIndex);
     public bool IsPartyEvaHalved(int memberIndex) => _partyEvaHalved.Contains(memberIndex);
@@ -1852,6 +1858,8 @@ public sealed class Wild3Battle
     {
         var roundLog = new List<string>();
         if (Outcome != Wild3BattleOutcome.Ongoing) return roundLog;
+        _restorationUsedThisRound.Clear();
+        _regenerationUsedThisRound.Clear();
 
         var queued = new Wild3QueuedCommand?[World.Party.Count];
         var roundAccelerated = new HashSet<int>();
@@ -2747,23 +2755,40 @@ public sealed class Wild3Battle
         if (baseGain <= 0) return;
         if (SystemChronosActive && !allowDuringChronos) return;
         int mIdx = World.Party.IndexOf(member);
-        if (member.Status.HasFlag(Wild3Status.Glass) || (mIdx >= 0 ? IsPartyFullyBronzed(mIdx) : member.Status.HasFlag(Wild3Status.Bronze))) return;
-        int memberIndex = -1;
-        for (int i = 0; i < World.Party.Count; i++) if (ReferenceEquals(World.Party[i], member)) { memberIndex = i; break; }
-        bool wasBelow100 = member.Fp < 100;
+        // SCUS_972.03 0x001FD9B8 / 0x001FDB0C / 0x001FDB4C: Glass, Bronze stage 5, and Sleep block FP gain.
+        if (member.Status.HasFlag(Wild3Status.Glass)
+            || member.Status.HasFlag(Wild3Status.Sleep)
+            || (mIdx >= 0 ? IsPartyFullyBronzed(mIdx) : member.Status.HasFlag(Wild3Status.Bronze)))
+            return;
+        int memberIndex = mIdx;
+        int oldFp = member.Fp;
         int fpPlus = Math.Max(0, SkillRank(member, Wild3PersonalSkill.FpAdvance));
         if (fpPlus > 0 && memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 38);
         int adjusted = baseGain + fpPlus;
+        // SCUS_972.03 0x001FDBF0..0x001FDC00: Misery clamps every FP gain to +1.
         int gain = member.Status.HasFlag(Wild3Status.Misery) ? 1 : adjusted;
         member.Fp = Math.Min(100, member.Fp + gain);
-        if (wasBelow100 && member.Fp >= 100 && member.Hp > 0)
+        // SCUS_972.03 0x001FDD04..0x001FE078: Crossing ANY 25-FP Force Level Up boundary (25, 50, 75, or 100 FP)
+        // triggers #42 Restoration (clears all statuses + bronze + timers) followed by #41 Regeneration (MaxHP * rank / 10).
+        bool crossedForceLevel = (oldFp < 25 && member.Fp >= 25)
+            || (oldFp < 50 && member.Fp >= 50)
+            || (oldFp < 75 && member.Fp >= 75)
+            || (oldFp < 100 && member.Fp >= 100);
+        if (crossedForceLevel && member.Hp > 0)
         {
-            if (SkillRank(member, Wild3PersonalSkill.Restoration) > 0)
+            if (SkillRank(member, Wild3PersonalSkill.Restoration) > 0
+                && (memberIndex < 0 || _restorationUsedThisRound.Add(memberIndex)))
             {
                 member.Status = Wild3Status.None;
-                if (memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 42);
+                if (memberIndex >= 0)
+                {
+                    ClearPartyStatusTracking(memberIndex, ~Wild3Status.None);
+                    RecordPersonalSkillActivation(memberIndex, 42);
+                }
             }
-            if (SkillRank(member, Wild3PersonalSkill.Regeneration) > 0 && !member.Status.HasFlag(Wild3Status.Disease))
+            if (SkillRank(member, Wild3PersonalSkill.Regeneration) > 0
+                && !member.Status.HasFlag(Wild3Status.Disease)
+                && (memberIndex < 0 || _regenerationUsedThisRound.Add(memberIndex)))
             {
                 member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + RetailRegenerationHeal(member.MaxHp, SkillRank(member, Wild3PersonalSkill.Regeneration)));
                 if (memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 41);
@@ -3945,7 +3970,6 @@ public sealed class Wild3Battle
         int baseDmg = Math.Max(0, effAtk * atkPower - effDef) * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x002128B4..0x002129C8: scale ARM damage by landed pellets (Virginia 7/10 for 1/2, Jet hits/6, Gallows hits/8)
         if (hitsLanded < pellets) baseDmg = RetailScalePelletDamage(drifter, baseDmg, hitsLanded);
-        if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
         // SCUS_972.03 0x00213BE8..0x00213C2C: elemental Null (9980) adds +50%, elemental Absorb (9981) adds +100% physical damage
         int elemCounterBonus = 0;
@@ -4022,7 +4046,6 @@ public sealed class Wild3Battle
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
-        bool inspired = _inspired.Contains(memberIndex);
         bool valiant = _valiantBuff.Contains(memberIndex);
         int sosRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
         int valiantBonus = valiant ? Math.Max(0, actor.MaxHp - actor.Hp) : 0;
@@ -4035,7 +4058,6 @@ public sealed class Wild3Battle
         for (int s = 0; s < shots; s++)
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            if (inspired) shotDmg = shotDmg * 3 / 2;
             shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
             totalDamage += shotDmg;
         }
@@ -4087,7 +4109,6 @@ public sealed class Wild3Battle
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
-        bool inspired = _inspired.Contains(memberIndex);
         bool valiant = _valiantBuff.Contains(memberIndex);
         int sosRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
         int valiantBonus = valiant ? Math.Max(0, actor.MaxHp - actor.Hp) : 0;
@@ -4099,7 +4120,6 @@ public sealed class Wild3Battle
         for (int s = 0; s < shots; s++)
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            if (inspired) shotDmg = shotDmg * 3 / 2;
             shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
             totalDamage += shotDmg;
         }
@@ -4165,7 +4185,6 @@ public sealed class Wild3Battle
         int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
         bool defNull = TryRollDefNull(actor);
         bool hyper = _hyper.Remove(memberIndex);
-        bool inspired = _inspired.Contains(memberIndex);
         bool valiant = _valiantBuff.Contains(memberIndex);
         int sosRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
         int valiantBonus = valiant ? Math.Max(0, actor.MaxHp - actor.Hp) : 0;
@@ -4186,7 +4205,6 @@ public sealed class Wild3Battle
             Wild3Enemy target = Enemies[tIdx];
             int effDef = defNull ? 0 : (target.EffectiveDefense);
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            if (inspired) shotDmg = shotDmg * 3 / 2;
             shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
             if (attached != Wild3Element.None)
             {
@@ -4326,6 +4344,7 @@ public sealed class Wild3Battle
                 if (!enemy.Alive) continue;
                 int effMdf = enemy.EffectiveMagicDefense;
                 int baseDmg = RetailElementalGemDamage(effMag, effMdf);
+                if (_inspired.Contains(memberIndex)) baseDmg *= 2;
                 int dmg = ApplyElementalHit(baseDmg, gemElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
                 if (!enemy.Alive)
                 {
@@ -5367,7 +5386,7 @@ public sealed class Wild3Battle
                 int ctrDef = actor.EffectiveDefense;
                 int ctrPower = AttackPower + Math.Max(0, SkillRank(target, Wild3PersonalSkill.Attacker));
                 int counterDmg = Math.Max(0, ctrAtk * ctrPower - ctrDef) * (80 + _random.Next(40)) / 100;
-                if (_inspired.Contains(memberIndex)) counterDmg = counterDmg * 3 / 2;
+                // SCUS_972.03 0x00213B9C: buff 0x26F2 (_inspired) boosts MAG (kind 1/2), not physical Counterattacks.
                 if (SkillRank(target, Wild3PersonalSkill.Counter) > 1) counterDmg = counterDmg * (100 + (SkillRank(target, Wild3PersonalSkill.Counter) - 1) * 20) / 100;
                 actor.Hp = Math.Max(0, actor.Hp - counterDmg);
                 LastCounterDamage = counterDmg;
@@ -6130,6 +6149,12 @@ public sealed class Wild3Battle
                 if (World.GetItemCount(itemId) > 0 && World.TryConsumeItem(itemId))
                 {
                     LastEnemyStolenItemId = itemId;
+                    if (!_enemyStolenItems.TryGetValue(enemyIndex, out List<int>? stolenList))
+                    {
+                        stolenList = [];
+                        _enemyStolenItems[enemyIndex] = stolenList;
+                    }
+                    stolenList.Add(itemId);
                     break;
                 }
             }
@@ -6141,6 +6166,7 @@ public sealed class Wild3Battle
             int stolen = Math.Min(World.Gella, Math.Max(10, World.Gella / 10));
             World.Gella -= stolen;
             LastEnemyStolenGella = stolen;
+            _enemyStolenGella[enemyIndex] = _enemyStolenGella.GetValueOrDefault(enemyIndex, 0) + stolen;
         }
 
         // Enemy FP Drain (Flags0 & 0x04: #204 Laughing Gas, #372 Weasel Size, #378 Black Rage, #408 Power Smash).
@@ -7655,6 +7681,7 @@ public sealed class Wild3Battle
         int arcanaPower = (power is > 0 ? power.Value : ArcanaPower) + necroRank;
         // the executable's spell damage (0x212B48): (MAG x power - MGR) x 3/4, at least 0, then 80 to 119 percent
         int baseDmg = Math.Max(0, (effMag * arcanaPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        if (_inspired.Contains(memberIndex)) baseDmg *= 2;
         if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
             {
                 RecordPersonalSkillActivation(memberIndex, 37);
@@ -7838,7 +7865,6 @@ public sealed class Wild3Battle
         if (attPlusRank > 0) RecordPersonalSkillActivation(memberIndex, 46);
         int lockPower = AttackPower + attPlusRank;
         int baseDmg = Math.Max(0, effAtk * lockPower - effDef) * (80 + _random.Next(40)) / 100;
-        if (_inspired.Contains(memberIndex)) baseDmg = baseDmg * 3 / 2;
         if (_hyper.Remove(memberIndex)) baseDmg *= 2;
         int elemCounterBonus = 0;
         if (GetElementNullBoostTurns(memberIndex) > 0 && baseDmg > 0) elemCounterBonus += baseDmg / 2;
@@ -7903,6 +7929,7 @@ public sealed class Wild3Battle
             // the executable's spell damage runs once a target and holds no count of targets (0x212B48), so each enemy
             // takes what the spell alone would deal it
             int baseDmg = Math.Max(0, (effMag * extPower - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
+            if (_inspired.Contains(memberIndex)) baseDmg *= 2;
             if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
             {
                 RecordPersonalSkillActivation(memberIndex, 37);
@@ -7989,6 +8016,10 @@ public sealed class Wild3Battle
         _partyEvaHalved.Clear();
         _partySlowed.Clear();
         _fledEnemies.Clear();
+        _enemyStolenItems.Clear();
+        _enemyStolenGella.Clear();
+        _restorationUsedThisRound.Clear();
+        _regenerationUsedThisRound.Clear();
         ActiveFieldZone = Wild3BattleFieldZone.None;
         BattleFlagBit0Set = false;
         ClearLastEnemyTurnEffects();
@@ -8019,7 +8050,6 @@ public sealed class Wild3Battle
     /// </summary>
     private int ApplyArmDamageModifiers(int memberIndex, Wild3PartyMember actor, int damage, bool isHyper)
     {
-        if (_inspired.Contains(memberIndex)) damage = damage * 3 / 2;
         if (isHyper) damage *= 2;
         if (IsSandcraftBattle) damage = damage * (100 + World.SandcraftCannonLevel * 12) / 100;
         return damage;
@@ -8080,7 +8110,6 @@ public sealed class Wild3Battle
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.Remove(memberIndex);
-        bool inspired = _inspired.Contains(memberIndex);
         bool valiant = _valiantBuff.Contains(memberIndex);
         int sosRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
         int valiantBonus = valiant ? Math.Max(0, actor.MaxHp - actor.Hp) : 0;
@@ -8093,7 +8122,6 @@ public sealed class Wild3Battle
         for (int s = 0; s < shots; s++)
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            if (inspired) shotDmg = shotDmg * 3 / 2;
             shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus);
             totalDamage += shotDmg;
         }
@@ -8165,6 +8193,7 @@ public sealed class Wild3Battle
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         int effMdf = target.EffectiveMagicDefense;
         int baseDmg = RetailElementalGemDamage(effMag, effMdf);
+        if (_inspired.Contains(memberIndex)) baseDmg *= 2;
         int damage = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
         if (!target.Alive)
         {
@@ -8394,7 +8423,6 @@ public sealed class Wild3Battle
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor)) return 0;
         actor.Fp -= fpCost;
         int effAtk = actor.Attack + MediumBonus(actor).Atp;
-        if (_inspired.Contains(memberIndex)) effAtk = effAtk * 3 / 2;
         if (_hyper.Remove(memberIndex)) effAtk *= 2;
         int effDef = target.EffectiveDefense;
         int missingHpBonus = Math.Max(0, actor.MaxHp - actor.Hp);
@@ -8631,6 +8659,7 @@ public sealed class Wild3Battle
         if (TryRollDefNull(actor)) effMDef = 0;
         int power = 4 + Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
         int damage = Math.Max(0, (effMag * power - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        if (_inspired.Contains(memberIndex)) damage *= 2;
         if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
         {
             RecordPersonalSkillActivation(memberIndex, 37);
@@ -8664,9 +8693,14 @@ public sealed class Wild3Battle
         int totalDamage = 0;
         for (int h = 0; h < hits; h++)
             totalDamage += perHitBase * (80 + _random.Next(40)) / 100;
-        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0) totalDamage += RetailSosPowerBonus(totalDamage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
+        if (_inspired.Contains(memberIndex)) totalDamage *= 2;
+        if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
+        {
+            RecordPersonalSkillActivation(memberIndex, 37);
+            totalDamage += RetailSosPowerBonus(totalDamage, SkillRank(actor, Wild3PersonalSkill.SosPowerBoost));
+        }
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) totalDamage = totalDamage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
-        totalDamage = ApplyEnemyDamage(target, totalDamage);
+        totalDamage = ApplyEnemyDamage(target, totalDamage, isMagic: true);
         TotalDamageDealt += totalDamage;
         Turn++;
         EvaluateOutcome();
@@ -8718,6 +8752,7 @@ public sealed class Wild3Battle
         int effMDef = target.EffectiveMagicDefense;
         bool defNull = TryRollDefNull(actor);
         int damage = RetailArcImpulseDamage(effMag, effMDef, living, 80 + _random.Next(40), defNull);
+        if (_inspired.Contains(memberIndex)) damage *= 2;
         if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
         {
             RecordPersonalSkillActivation(memberIndex, 37);
@@ -8746,6 +8781,7 @@ public sealed class Wild3Battle
         bool defNull = TryRollDefNull(actor);
         int score = RetailDarkLuceidScore(target);
         int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), defNull);
+        if (_inspired.Contains(memberIndex)) damage *= 2;
         if (actor.IsInSos && SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) > 0)
         {
             RecordPersonalSkillActivation(memberIndex, 37);
@@ -9319,6 +9355,7 @@ public sealed class Wild3Battle
                 int baseDmg = Math.Max(1, effMag * power - effMgr);
                 if (isMagicEp)
                 {
+                    if (_inspired.Contains(memberIndex)) baseDmg *= 2;
                     // Elemental zone 2.0x/0.25x is applied in ApplyElementalHit (and below on Reflect bounce).
                     if (sosPowRank > 0)
                     {
@@ -9509,6 +9546,10 @@ public sealed class Wild3Battle
         _guarding.Clear();
         _accelerated.Clear();
         _fledEnemies.Clear();
+        _enemyStolenItems.Clear();
+        _enemyStolenGella.Clear();
+        _restorationUsedThisRound.Clear();
+        _regenerationUsedThisRound.Clear();
         _processedDeadEnemies.Clear();
         _pendingBossDeathEffects.Clear();
         _guaranteedBossDropItemId = -1;
@@ -10211,7 +10252,6 @@ public sealed class Wild3Battle
         a.Fp -= fpCost;
         int total = 0;
         int effAtk = a.Attack + MediumBonus(a).Atp;
-        if (_inspired.Contains(memberIndex)) effAtk = effAtk * 3 / 2;
         if (_hyper.Remove(memberIndex)) effAtk *= 2;
         int share = Math.Max(1, effAtk * (3 + Math.Max(0, SkillRank(a, Wild3PersonalSkill.Attacker))) / alive);
         foreach (Wild3Enemy e in Enemies) { if (!e.Alive) continue; total += ApplyEnemyDamage(e, share, wakeSleep: true); }
@@ -10415,10 +10455,8 @@ public sealed class Wild3Battle
         if (a.Hp <= 0 || b.Hp <= 0 || !t.Alive || a.Fp < 25 || b.Fp < 25 || a.Bullets <= 0 || b.Bullets <= 0) return 0;
         a.Fp -= 25; b.Fp -= 25; a.Bullets--; b.Bullets--;
         int atkA = a.Attack + MediumBonus(a).Atp;
-        if (_inspired.Contains(memberA)) atkA = atkA * 3 / 2;
         if (_hyper.Remove(memberA)) atkA *= 2;
         int atkB = b.Attack + MediumBonus(b).Atp;
-        if (_inspired.Contains(memberB)) atkB = atkB * 3 / 2;
         if (_hyper.Remove(memberB)) atkB *= 2;
         int effDef = t.EffectiveDefense;
         int rawCf = atkA * (AttackPower + Math.Max(0, SkillRank(a, Wild3PersonalSkill.Attacker))) + atkB * (AttackPower + Math.Max(0, SkillRank(b, Wild3PersonalSkill.Attacker)));
@@ -11016,6 +11054,19 @@ public sealed class Wild3Battle
                 if (_fledEnemies.Contains(ei) || Enemies[ei].AbsorbedByCombine) continue;
                 Wild3Enemy enemy = Enemies[ei];
                 totalGella += enemy.GellaReward;
+                // SCUS_972.03 0x001FF8F4..0x001FF968: defeating an enemy that stole Gella returns it to battle victory Gella.
+                if (_enemyStolenGella.TryGetValue(ei, out int recoveredGella) && recoveredGella > 0)
+                    totalGella += recoveredGella;
+                // SCUS_972.03 0x001FF834..0x001FF8F4: defeating an enemy that stole items returns them to battle spoils.
+                if (_enemyStolenItems.TryGetValue(ei, out List<int>? recoveredItems))
+                {
+                    foreach (int recItemId in recoveredItems)
+                    {
+                        if (_droppedItems.Count >= SpoilsLimit) break;
+                        World.SetItemCount(recItemId, World.GetItemCount(recItemId) + 1);
+                        _droppedItems.Add(recItemId);
+                    }
+                }
                 totalExp += enemy.ExpReward;
                 // SCUS_972.03 0x001FF3E0..0x001FF834: two-stage drop roll (spoils cap at 24).
                 // Stage 1 (+0x2E/+0x30 rare drop): rolls rand() % 100 < RareDropRate (or Lucky Shot #16). Under Lucky
