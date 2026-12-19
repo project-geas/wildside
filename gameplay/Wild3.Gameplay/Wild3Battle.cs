@@ -455,12 +455,17 @@ public sealed class Wild3Enemy(
     public bool IsPhysicalImmune => (TraitFlags & (Wild3MonsterTraits.PhysicalGuard | Wild3MonsterTraits.PhysicalImmune)) != Wild3MonsterTraits.None;
     /// <summary>True when <c>+0xA8 &amp; 0x20</c> marks an Undead body (<c>0x00213E5C / 0x002140F8</c>: HP-drain reversal &amp; Critical Instant-KO immunity).</summary>
     public bool IsUndeadBody => TraitFlags.HasFlag(Wild3MonsterTraits.UndeadBody);
+    /// <summary>Retail Bronze stage >= 3 zeroes enemy ATP (<c>SCUS_972.03 0x00208768..0x00208784</c>).</summary>
+    public int EffectiveAttack => Status.HasFlag(Wild3Status.Bronze) && (BronzeStage == 0 || BronzeStage >= 3) ? 0 : (AttackHalved ? Attack / 2 : Attack);
     public int EffectiveDefense => DefenseHalved ? Defense / 2 : (DefenseBoosted ? Defense * 3 / 2 : Defense);
     public int EffectiveMagic => MagicHalved ? Magic / 2 : (MagicBoosted ? Magic * 3 / 2 : Magic);
     public int EffectiveMagicDefense => MagicDefenseHalved ? MagicDefense / 2 : (MagicDefenseBoosted ? MagicDefense * 3 / 2 : MagicDefense);
-    public int EffectiveAim => AimHalved ? Aim / 2 : (AimBoosted ? Aim * 3 / 2 : Aim);
-    public int EffectiveEva => Airborne ? 999 : (EvaHalved ? Eva / 2 : (EvaBoosted ? Eva * 2 : Eva));
-    public int EffectiveReflex => SpeedHalved ? Reflex / 2 : (SpeedBoosted ? Reflex * 3 / 2 : Reflex);
+    /// <summary>Retail Bronze stage >= 2 zeroes AIM (<c>SCUS_972.03 0x00208660..0x0020867C</c>).</summary>
+    public int EffectiveAim => Status.HasFlag(Wild3Status.Bronze) && (BronzeStage == 0 || BronzeStage >= 2) ? 0 : (AimHalved ? Aim / 2 : (AimBoosted ? Aim * 3 / 2 : Aim));
+    /// <summary>Retail Bronze stage >= 1 zeroes EVA (<c>SCUS_972.03 0x00208640..0x00208658</c>).</summary>
+    public int EffectiveEva => Status.HasFlag(Wild3Status.Bronze) ? 0 : (Airborne ? 999 : (EvaHalved ? Eva / 2 : (EvaBoosted ? Eva * 2 : Eva)));
+    /// <summary>Retail Bronze stage >= 4 zeroes RFX (<c>SCUS_972.03 0x0020878C..0x002087A8</c>).</summary>
+    public int EffectiveReflex => Status.HasFlag(Wild3Status.Bronze) && (BronzeStage == 0 || BronzeStage >= 4) ? 0 : (SpeedHalved ? Reflex / 2 : (SpeedBoosted ? Reflex * 3 / 2 : Reflex));
     /// <summary>Remaining rounds of retail Elemental Active +50% damage boost (<c>SCUS_972.03 0x00213688 / 0x00213BE8</c>, combatant byte <c>+9980</c>).</summary>
     public int ActiveBoostTurns50 { get; set; }
     /// <summary>Remaining rounds of retail Elemental Active +100% damage boost (<c>SCUS_972.03 0x002136B8 / 0x00213C1C</c>, combatant byte <c>+9981</c>).</summary>
@@ -904,6 +909,46 @@ public sealed class Wild3Battle
     /// <summary>True when party member <paramref name="memberIndex"/> has reached full Bronze petrification (<c>+10009 == 5</c>).</summary>
     public bool IsPartyFullyBronzed(int memberIndex) => GetPartyBronzeStage(memberIndex) >= 5;
 
+    /// <summary>
+    /// Retail Bronze stage &gt;= 3 (<c>SCUS_972.03 0x002086A0..0x002086FC</c>) zeroes party ARM ATP (<c>0x26E6 = 0</c>)
+    /// and reverts physical ATP (<c>0x26D8</c>) to base unarmed ATP (<c>Attack - ArmPower</c>).
+    /// </summary>
+    private int EffectivePartyBaseAttack(int memberIndex, Wild3PartyMember actor) =>
+        GetPartyBronzeStage(memberIndex) >= 3 ? Math.Max(0, actor.Attack - actor.ArmPower) : actor.Attack;
+
+    /// <summary>
+    /// Retail Glass physical shatter (<c>SCUS_972.03 0x002100C8..0x002101A8</c>): any non-evaded, non-blocked physical
+    /// hit clears Defend (<c>0x2798 = 0</c>) and Glass (<c>0x2716 = 0</c>) and triggers immediate KO (<c>0x2718 = -1</c>).
+    /// </summary>
+    private int ApplyPartyGlassShatterKo(int memberIndex, Wild3PartyMember target)
+    {
+        int shatterDmg = Math.Max(0, target.Hp);
+        _guarding.Remove(memberIndex);
+        _fullGuarding.Remove(memberIndex);
+        target.Status &= ~Wild3Status.Glass;
+        _partyStatusTurns.Remove((memberIndex, Wild3Status.Glass));
+        target.Hp = 0;
+        target.Status |= Wild3Status.Fallen;
+        ClearPartyStatusTracking(memberIndex, ~Wild3Status.Fallen);
+        _valiantBuff.Remove(memberIndex);
+        _attachedElement.Remove(memberIndex);
+        _barrierHp.Remove(memberIndex);
+        _statusLockBuff.Remove(memberIndex);
+        _permanence.Remove(memberIndex);
+        _replaying.Remove(memberIndex);
+        _luckDelta.Remove(memberIndex);
+        _partyFragile.Remove(memberIndex);
+        _partyFeebleMind.Remove(memberIndex);
+        _partyEvaHalved.Remove(memberIndex);
+        _partySlowed.Remove(memberIndex);
+        _elementNullBoostTurns.Remove(memberIndex);
+        _elementAbsorbBoostTurns.Remove(memberIndex);
+        _log.Add($"{target.Name} shattered from Glass!");
+        TotalDamageTaken += shatterDmg;
+        TryResurrectOnKo(target);
+        return shatterDmg;
+    }
+
     /// <summary>Returns the remaining Bronze countdown (<c>4..1</c>) for party member <paramref name="memberIndex"/>, or 0 if not counting down.</summary>
     public int PartyBronzeCountdown(int memberIndex)
     {
@@ -1103,13 +1148,21 @@ public sealed class Wild3Battle
                 Wild3MediumBonus victimMed = MediumBonus(victim);
                 int mag = actor.Magic + actorMed.Mag;
                 int mgr = victim.MagicDefense + victimMed.Mgr;
-                int dmg = Math.Max(1, (mag * ArcanaPower - mgr) * (80 + _random.Next(40)) / 100);
-                dmg = RetailFpDamageReduction(dmg, victim.Fp);
-                if (victim.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
-                dmg = AbsorbWithBarrier(ai, dmg);
-                victim.Hp = Math.Max(0, victim.Hp - dmg);
-                if (victim.Hp <= 0) { victim.Status |= Wild3Status.Fallen; ClearPartyStatusTracking(ai, ~Wild3Status.Fallen); TryResurrectOnKo(victim); }
-                else { GainForcePoints(victim, RetailDamageTakenFpGain(dmg, victim.MaxHp)); }
+                // SCUS_972.03 0x00210024..0x002100C0: full Bronze (stage 5) and Glass nullify non-physical/magic attacks.
+                int dmg;
+                if (IsPartyFullyBronzed(ai) || victim.Status.HasFlag(Wild3Status.Glass))
+                {
+                    dmg = 0;
+                }
+                else
+                {
+                    dmg = Math.Max(1, (mag * ArcanaPower - mgr) * (80 + _random.Next(40)) / 100);
+                    dmg = RetailFpDamageReduction(dmg, victim.Fp);
+                    dmg = AbsorbWithBarrier(ai, dmg);
+                    victim.Hp = Math.Max(0, victim.Hp - dmg);
+                    if (victim.Hp <= 0) { victim.Status |= Wild3Status.Fallen; ClearPartyStatusTracking(ai, ~Wild3Status.Fallen); TryResurrectOnKo(victim); }
+                    else { GainForcePoints(victim, RetailDamageTakenFpGain(dmg, victim.MaxHp)); }
+                }
                 Turn++;
                 EvaluateOutcome();
                 return new Wild3ConfusedTurnResult(true, true, spell.Name, true, ai, dmg, $"{actor.Name} (Confused) cast {spell.Name} on {victim.Name} for {dmg}!");
@@ -1140,25 +1193,36 @@ public sealed class Wild3Battle
             Wild3PartyMember victim = World.Party[ai];
             Wild3MediumBonus actorMed = MediumBonus(actor);
             Wild3MediumBonus victimMed = MediumBonus(victim);
-            int atk = actor.Attack + actorMed.Atp;
+            int atk = EffectivePartyBaseAttack(memberIndex, actor) + actorMed.Atp;
             int def = victim.Defense + Wild3World.ResolveGear(victim.EquippedGearId).BonusDefense + victimMed.Dfp;
-            int dmg = Math.Max(1, (atk * AttackPower - def) * (80 + _random.Next(40)) / 100);
-            dmg = RetailFpDamageReduction(dmg, victim.Fp);
-            if (victim.BackRow) dmg = Math.Max(1, dmg * 3 / 4);
-            if (victim.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
-            dmg = AbsorbWithBarrier(ai, dmg);
-            victim.Hp = Math.Max(0, victim.Hp - dmg);
-            if (victim.Hp <= 0)
+            int dmg;
+            if (IsPartyFullyBronzed(ai))
             {
-                victim.Status |= Wild3Status.Fallen;
-                ClearPartyStatusTracking(ai, ~Wild3Status.Fallen);
-                TryResurrectOnKo(victim);
+                dmg = 0;
+            }
+            else if (victim.Status.HasFlag(Wild3Status.Glass))
+            {
+                dmg = ApplyPartyGlassShatterKo(ai, victim);
             }
             else
             {
-                victim.Status &= ~Wild3Status.Sleep;
-                _partyStatusTurns.Remove((ai, Wild3Status.Sleep));
-                GainForcePoints(victim, RetailDamageTakenFpGain(dmg, victim.MaxHp));
+                dmg = Math.Max(1, (atk * AttackPower - def) * (80 + _random.Next(40)) / 100);
+                dmg = RetailFpDamageReduction(dmg, victim.Fp);
+                if (victim.BackRow) dmg = Math.Max(1, dmg * 3 / 4);
+                dmg = AbsorbWithBarrier(ai, dmg);
+                victim.Hp = Math.Max(0, victim.Hp - dmg);
+                if (victim.Hp <= 0)
+                {
+                    victim.Status |= Wild3Status.Fallen;
+                    ClearPartyStatusTracking(ai, ~Wild3Status.Fallen);
+                    TryResurrectOnKo(victim);
+                }
+                else
+                {
+                    victim.Status &= ~Wild3Status.Sleep;
+                    _partyStatusTurns.Remove((ai, Wild3Status.Sleep));
+                    GainForcePoints(victim, RetailDamageTakenFpGain(dmg, victim.MaxHp));
+                }
             }
             Turn++;
             EvaluateOutcome();
@@ -2464,6 +2528,11 @@ public sealed class Wild3Battle
                     // SCUS_972.03 0x001509F0..0x00150A44: Zone 10 Haste Field replaces every combatant's turn-order RFX with rand() % 100.
                     baseRfx = _random.Next(100);
                 }
+                else if (GetPartyBronzeStage(i) >= 4)
+                {
+                    // SCUS_972.03 0x00208700..0x0020875C: Bronze stage >= 4 zeroes combatant RFX (0x26E0 = 0).
+                    baseRfx = 0;
+                }
                 else
                 {
                     baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + LombardiaRfxBonus();
@@ -3466,7 +3535,31 @@ public sealed class Wild3Battle
             damage /= 5;
         // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
         if (target.IsFullyBronzed) return 0;
-        if (damage > 0 && target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
+        // SCUS_972.03 0x00210074..0x002101A8: Glass nullifies non-physical/magic attacks (0x210088 -> NO EFFECT)
+        // and shatters immediately on any non-evaded, non-blocked physical hit (0x2100C8 -> clears Glass & instant KO).
+        if (target.Status.HasFlag(Wild3Status.Glass))
+        {
+            if (isMagic) return 0;
+            bool clampShatterNonLethal = target.Hp > 0 && (
+                (FormationId == AsgardMelodyFormationId && BattleRoundCount == 0)
+                || (FormationId == 80 && GetBattleCounter(1) != 0 && enemyIdx + 4 != GetBattleCounter(0)));
+            int shatterDmg = clampShatterNonLethal ? Math.Max(0, target.Hp - 1) : target.Hp;
+            target.Status &= ~Wild3Status.Glass;
+            target.GlassTurns = 0;
+            if (clampShatterNonLethal)
+            {
+                target.Hp = Math.Max(1, target.Hp - shatterDmg);
+            }
+            else
+            {
+                target.Hp = 0;
+                target.Status |= Wild3Status.Fallen;
+                _log.Add($"{target.Name} shattered from Glass!");
+            }
+            if (shatterDmg > 0) target.HitsTakenCount++;
+            ApplyRetailBossPerHitOnEnemy(enemyIdx, target, shatterDmg, isMagic: false, element);
+            return shatterDmg;
+        }
         // SCUS_972.03 0x00245DF0..0x00245E4C (F#66 Asgard+Melody Round 1) & 0x002463D0..0x00246438 (F#80 Prophets once one falls):
         // target survives lethal damage at 1 HP.
         bool clampEnemyNonLethal = target.Hp > 0 && (
@@ -3488,15 +3581,6 @@ public sealed class Wild3Battle
             }
         }
         ApplyRetailBossPerHitOnEnemy(enemyIdx, target, damage, isMagic, element);
-        if (target.Alive && damage > 0 && target.Status.HasFlag(Wild3Status.Glass))
-        {
-            int shatterRate = target.EffectiveVulnerability(target.FallenRate);
-            if (shatterRate > 0 && (shatterRate >= 100 || _random.Next(100) < shatterRate))
-            {
-                target.Hp = 0;
-                _log.Add($"{target.Name} shattered from Glass!");
-            }
-        }
         if (wakeSleep && damage > 0) target.Asleep = false;
         return damage;
     }
@@ -3999,7 +4083,9 @@ public sealed class Wild3Battle
         else
         {
             int effTargetEva = target.EffectiveEva;
-            int hitPct = RetailHitPercent(actor.Aim + med.Aim, effTargetEva);
+            // SCUS_972.03 0x00208660..0x0020867C: Bronze stage >= 2 zeroes combatant AIM (0x26E2 = 0).
+            int effActorAim = GetPartyBronzeStage(memberIndex) >= 2 ? 0 : actor.Aim + med.Aim;
+            int hitPct = RetailHitPercent(effActorAim, effTargetEva);
             if (hitPct >= 100)
                 hitsLanded = pellets;
             else if (hitPct <= 0)
@@ -4023,7 +4109,7 @@ public sealed class Wild3Battle
             EvaluateOutcome();
             return 0;
         }
-        int effAtk = actor.Attack + med.Atp;
+        int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + med.Atp;
         int sandcraftCritBonus = 0;
         if (IsLombardiaBattle) effAtk += LombardiaAtpBonus();
         if (IsSandcraftBattle)
@@ -4103,7 +4189,8 @@ public sealed class Wild3Battle
         target.Asleep = false;
         TotalDamageDealt += damage;
         _log.Add($"{actor.Name} shoots {target.Name} for {damage}");
-        GainForcePoints(actor, 15);
+        // SCUS_972.03 0x00214B20..0x00214B34: physical ARM attack grants +6 FP via AddFP.
+        GainForcePoints(actor, 6);
         TryAutoReload(actor);
         int turnBefore = Turn;
         if (target.Alive)
@@ -4131,7 +4218,7 @@ public sealed class Wild3Battle
         int shots = actor.Bullets;
         actor.Bullets = 0;
         actor.Fp -= fpCost;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.ContainsKey(memberIndex);
@@ -4194,7 +4281,7 @@ public sealed class Wild3Battle
         bool startedAtFullFp = actor.Fp >= 100;
         actor.Bullets -= shots;
         actor.Fp -= shots * fpPerBullet;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.ContainsKey(memberIndex);
@@ -4271,7 +4358,7 @@ public sealed class Wild3Battle
         actor.Bullets -= shots;
         actor.Fp -= shots * fpPerBullet;
 
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
         bool defNull = TryRollDefNull(actor);
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
@@ -5202,7 +5289,7 @@ public sealed class Wild3Battle
     {
         Wild3PartyMember actor = World.Party[memberIndex];
         Wild3MediumBonus med = MediumBonus(actor);
-        int baseAtk = actor.Attack + actor.Level * 2 + med.Atp + vehicleBonus + 20;
+        int baseAtk = EffectivePartyBaseAttack(memberIndex, actor) + actor.Level * 2 + med.Atp + vehicleBonus + 20;
         int total = 0;
         for (int ei = 0; ei < _enemies.Count; ei++)
         {
@@ -5242,7 +5329,7 @@ public sealed class Wild3Battle
         if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;
         actor.Fp -= fpCost;
         Wild3MediumBonus med = MediumBonus(actor);
-        int power = actor.Attack + actor.Level * 2 + med.Atp + med.Mag + 25 + World.LombardiaLevel * 20;
+        int power = EffectivePartyBaseAttack(memberIndex, actor) + actor.Level * 2 + med.Atp + med.Mag + 25 + World.LombardiaLevel * 20;
         int total = 0;
         foreach (Wild3Enemy enemy in _enemies)
         {
@@ -5370,8 +5457,8 @@ public sealed class Wild3Battle
         int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + LombardiaEvaBonus();
         // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
         if (IsPartyFullyBronzed(memberIndex)) { Turn++; return 0; }
-        // SCUS_972.03 0x002041BC..0x0020420C: Sleep, Paralysis, Glass, and full Bronze (10009==5) cannot evade.
-        if ((target.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None && !IsPartyFullyBronzed(memberIndex))
+        // SCUS_972.03 0x002041BC..0x0020420C & 0x00208640: Sleep, Paralysis, Glass, and Bronze (stage >= 1 zeroes EVA) cannot evade.
+        if ((target.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None && GetPartyBronzeStage(memberIndex) == 0)
         {
             int totalEva = target.Eva + targetMed.Eva + horseEva;
             // SCUS_972.03 0x00207CF4..0x00207D54: Turbulence (9972) multiplies EVA by 200 / 100 (2.0x)
@@ -5416,11 +5503,19 @@ public sealed class Wild3Battle
             EvaluateOutcome();
             return 0;
         }
+        // SCUS_972.03 0x002100C8..0x002101A8: non-evaded, non-blocked physical hit instantly shatters Glass -> KO.
+        if (target.Status.HasFlag(Wild3Status.Glass))
+        {
+            int shatterDmg = ApplyPartyGlassShatterKo(memberIndex, target);
+            Turn++;
+            EvaluateOutcome();
+            return shatterDmg;
+        }
         int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + SandcraftDefenseBonus(memberIndex) + LombardiaDfpBonus();
         // SCUS_972.03 0x00207B44..0x00207B94: Horseback battle multiplies DEF by 1.25f
         if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
         if (_partyFragile.Contains(memberIndex)) effDef /= 2;
-        int atk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
+        int atk = actor.EffectiveAttack;
         if (actor.Enraged) atk = atk * 5 / 4;
         if (actor.Charged) { atk *= 2; actor.Charged = false; }
         // the executable's attack (0x21242C, 0x21256C, 0x21259C): (ATT x power x m / 16 - DEF) at 80 to 119 percent,
@@ -5434,20 +5529,12 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0021327C..0x002132B8: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
-        if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
         if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) damage /= 5;
         damage = ApplyBossEnemyDamageModifiers(enemyIndex, target, damage);
         damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = target.IsInSos;
         target.Hp = Math.Max(0, target.Hp - damage);
-        // SCUS_972.03 0x0021400C..0x0021414C: Glass shatter triggers instant KO at 3/32 chance when taking damage > 0 (gated by Fallen susceptibility).
-        if (target.Hp > 0 && damage > 0 && target.Status.HasFlag(Wild3Status.Glass)
-            && EffectiveStatusSusceptibility(target, Wild3Status.Fallen) > 0
-            && _random.Next(32) < 3)
-        {
-            target.Hp = 0;
-        }
         TotalDamageTaken += damage;
         if (target.Hp <= 0)
         {
@@ -5481,7 +5568,7 @@ public sealed class Wild3Battle
             if (SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
             {
                 target.Bullets--;
-                int ctrAtk = target.Attack + targetMed.Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+                int ctrAtk = EffectivePartyBaseAttack(memberIndex, target) + targetMed.Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
                 int ctrDef = actor.EffectiveDefense;
                 int ctrPower = AttackPower + Math.Max(0, SkillRank(target, Wild3PersonalSkill.Attacker));
                 int counterDmg = Math.Max(0, ctrAtk * ctrPower - ctrDef) * (80 + _random.Next(40)) / 100;
@@ -5568,23 +5655,15 @@ public sealed class Wild3Battle
             if (beforeWard > 0 && damage == 0 && specificWard + SkillRank(target, Wild3PersonalSkill.ElementalWard) >= 4)
                 RecordElementalNullCounter(memberIndex);
         }
-        // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
-        if (IsPartyFullyBronzed(memberIndex)) { Turn++; return 0; }
+        // SCUS_972.03 0x00210024..0x002100C0: fully Bronzed (stage 5) and Glass targets nullify magic/non-physical attacks (NO EFFECT!).
+        if (IsPartyFullyBronzed(memberIndex) || target.Status.HasFlag(Wild3Status.Glass)) { Turn++; return 0; }
         if (SkillRank(target, Wild3PersonalSkill.Resister) > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - SkillRank(target, Wild3PersonalSkill.Resister) * 15) / 100);
-        if (target.Status.HasFlag(Wild3Status.Glass)) damage *= 2;
         if (fullGuard) damage = damage / 2;
         if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField) damage /= 5;
         damage = ApplyBossEnemyDamageModifiers(enemyIndex, target, damage);
         damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = target.IsInSos;
         target.Hp = Math.Max(0, target.Hp - damage);
-        // SCUS_972.03 0x0021400C..0x0021414C: Glass shatter triggers instant KO at 3/32 chance when taking damage > 0 (gated by Fallen susceptibility).
-        if (target.Hp > 0 && damage > 0 && target.Status.HasFlag(Wild3Status.Glass)
-            && EffectiveStatusSusceptibility(target, Wild3Status.Fallen) > 0
-            && _random.Next(32) < 3)
-        {
-            target.Hp = 0;
-        }
         TotalDamageTaken += damage;
         if (target.Hp <= 0)
         {
@@ -5944,7 +6023,7 @@ public sealed class Wild3Battle
             {
                 if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                 Wild3PartyMember pm = World.Party[t];
-                if (pm.Hp <= 1) continue;
+                if (pm.Hp <= 1 || IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass)) continue;
                 if (RetailArcanaBlockerTriggers(pm.Fp, SkillRank(pm, Wild3PersonalSkill.ArcanaBlocker)))
                 {
                     LastAttackBlocked = true;
@@ -5978,6 +6057,7 @@ public sealed class Wild3Battle
             {
                 if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                 Wild3PartyMember pm = World.Party[t];
+                if (IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass)) continue;
                 if (rec.SpecialFormula == 26)
                 {
                     // SF = 26 (0x211AA0, #380 Go Gob-to-Gob!): equalizes target HP to attacker HP (heals if target HP < attacker HP).
@@ -6050,6 +6130,12 @@ public sealed class Wild3Battle
             {
                 if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                 Wild3PartyMember pm = World.Party[t];
+                if (IsPartyFullyBronzed(t)) continue;
+                if (pm.Status.HasFlag(Wild3Status.Glass))
+                {
+                    if (rec.SpecialFormula == 25) totalDamage += ApplyPartyGlassShatterKo(t, pm);
+                    continue;
+                }
                 Wild3MediumBonus med = MediumBonus(pm);
                 int effDef = pm.Defense + med.Dfp;
                 if (_partyFragile.Contains(t)) effDef /= 2;
@@ -6063,7 +6149,7 @@ public sealed class Wild3Battle
                     // SF = 22 (0x211808, #332 Rotten Breath / #419 Barrier Storm): (MAG * Power - MGR) * Hp / MaxHp * (80..119)%
                     22 => Math.Max(0, actor.Magic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.Hp) / Math.Max(1, actor.MaxHp) * variance / 100,
                     // SF = 25 (0x2119F8, #495 Devour): ((ATT * Power - DEF) + (MaxHp - Hp)) * (80..119)%
-                    25 => Math.Max(0, (actor.Attack * Math.Max(1, (int)rec.Power) - effDef) + Math.Max(0, actor.MaxHp - actor.Hp)) * variance / 100,
+                    25 => Math.Max(0, (actor.EffectiveAttack * Math.Max(1, (int)rec.Power) - effDef) + Math.Max(0, actor.MaxHp - actor.Hp)) * variance / 100,
                     // SF = 31 (0x211E2C, #505 Count Counter): (MAG * Power - MGR) * HitsTaken * (80..119)%
                     _ => Math.Max(0, actor.Magic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.HitsTakenCount) * variance / 100,
                 };
@@ -7859,11 +7945,13 @@ public sealed class Wild3Battle
             GainForcePoints(actor, 25);
             RecordPersonalSkillActivation(memberIndex, 51);
         }
-        // SCUS_972.03 0x001517A0..0x00151820: #52 Life Charge heals (maxHp * 5 * rank) / 100 on Defend
-        if (SkillRank(actor, Wild3PersonalSkill.LifeCharge) > 0 && !actor.Status.HasFlag(Wild3Status.Disease))
+        // SCUS_972.03 0x001517A0..0x00151888: #52 Life Charge activates on Defend and heals (maxHp * 5 * rank) / 100,
+        // zeroed if Diseased (0x2711) or holding #146 Corpse Ring (0x92).
+        if (SkillRank(actor, Wild3PersonalSkill.LifeCharge) > 0)
         {
-            actor.Hp = Math.Min(EffectiveBattleMaxHp(actor), actor.Hp + RetailLifeChargeHeal(actor.MaxHp, SkillRank(actor, Wild3PersonalSkill.LifeCharge)));
             RecordPersonalSkillActivation(memberIndex, 52);
+            if (!actor.Status.HasFlag(Wild3Status.Disease) && World.GetItemCount(Wild3ItemIds.CorpseRing) == 0)
+                actor.Hp = Math.Min(EffectiveBattleMaxHp(actor), actor.Hp + RetailLifeChargeHeal(actor.MaxHp, SkillRank(actor, Wild3PersonalSkill.LifeCharge)));
         }
         Turn++;
     }
@@ -7974,7 +8062,7 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         actor.Bullets--;
         actor.Fp -= fpCost;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         int attPlusRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Attacker));
@@ -8193,7 +8281,7 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         LastFinestArtsTriggered = true;
         actor.Fp = 0;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp;
+        int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + MediumBonus(actor).Atp;
         int faAttPlusRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Attacker));
         if (faAttPlusRank > 0) RecordPersonalSkillActivation(memberIndex, 46);
         int atkPower = AttackPower + faAttPlusRank;
@@ -8234,7 +8322,7 @@ public sealed class Wild3Battle
         actor.Fp -= fpCost;
         int shots = Math.Min(2, actor.Bullets);
         actor.Bullets -= shots;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + MediumBonus(actor).Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.ContainsKey(memberIndex);
@@ -8444,13 +8532,19 @@ public sealed class Wild3Battle
     public int EnemyAttackAll(int enemyIndex)
     {
         if (!TryResolveEnemy(enemyIndex, out Wild3Enemy actor)) return 0;
-        int atk = actor.Enraged ? actor.Attack * 5 / 4 : actor.Attack;
+        int atk = actor.Enraged ? actor.EffectiveAttack * 5 / 4 : actor.EffectiveAttack;
         if (actor.Charged) { atk = atk * 3 / 2; actor.Charged = false; }
         int totalDamage = 0;
         for (int i = 0; i < World.Party.Count; i++)
         {
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0 || IsPartyFullyBronzed(i)) continue;
+            // SCUS_972.03 0x002100C8..0x002101A8: physical AoE shatters Glass immediately -> KO.
+            if (target.Status.HasFlag(Wild3Status.Glass))
+            {
+                totalDamage += ApplyPartyGlassShatterKo(i, target);
+                continue;
+            }
             int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Dfp + SandcraftDefenseBonus(i) + LombardiaDfpBonus();
             if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
             if (_partyFragile.Contains(i)) effDef /= 2;
@@ -8461,7 +8555,6 @@ public sealed class Wild3Battle
             dmg = ApplyEnemyActiveBoost(actor, dmg);
             dmg = RetailFpDamageReduction(dmg, target.Fp);
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
-            if (target.Status.HasFlag(Wild3Status.Glass)) dmg *= 2;
             if (fullGuard) dmg = dmg / 2;
             dmg = AbsorbWithBarrier(i, dmg);
             bool wasInSos = target.IsInSos;
@@ -8550,7 +8643,7 @@ public sealed class Wild3Battle
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor)) return 0;
         actor.Fp -= fpCost;
-        int effAtk = actor.Attack + MediumBonus(actor).Atp;
+        int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + MediumBonus(actor).Atp;
         if (_hyper.ContainsKey(memberIndex)) effAtk *= 2;
         int effDef = target.EffectiveDefense;
         int missingHpBonus = Math.Max(0, actor.MaxHp - actor.Hp);

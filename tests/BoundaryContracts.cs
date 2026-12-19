@@ -1009,7 +1009,7 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wild3StageActorDef.RequiresFacing did not match 0x177DA0 (+0x12 bits 0 and 0x2000).");
             }
 
-            // Phase 164: Retail Glass (2x magic damage) & Disease (blocks VIT auto-heal & camp berries, cured by Nectar) contract.
+            // Phase 164: Retail Glass (SCUS_972.03 0x00210074..0x002100C0: nullifies non-physical/magic attacks) & Disease contract.
             {
                 var wSt = new Wild3World(64);
                 wSt.Party.Add(new Wild3PartyMember("Gallows", 5, 500, 30, 30, 20, maxBullets: 4));
@@ -1018,8 +1018,8 @@ public partial class BoundaryContracts : Node
                 int normalMagic = bSt.EnemyMagicAttack(0, 0);
                 wSt.Party[0].Status = Wild3Status.Glass;
                 int glassMagic = new Wild3Battle(0, wSt, [eSt], randomSeed: 9).EnemyMagicAttack(0, 0);
-                if (glassMagic != normalMagic * 2)
-                    throw new InvalidOperationException($"Glass did not double EnemyMagicAttack: normal={normalMagic}, glass={glassMagic}.");
+                if (normalMagic <= 0 || glassMagic != 0 || !wSt.Party[0].Status.HasFlag(Wild3Status.Glass))
+                    throw new InvalidOperationException($"Glass must nullify EnemyMagicAttack without shattering (0x210088): normal={normalMagic}, glass={glassMagic}, status={wSt.Party[0].Status}.");
 
                 // Disease blocks VIT post-battle auto-recovery and out-of-battle Heal Berry, but Nectar cures & heals.
                 wSt.Party[0].Status = Wild3Status.Disease;
@@ -4038,7 +4038,7 @@ public partial class BoundaryContracts : Node
                 var w29 = new Wild3World(16);
                 w29.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 50, 80, 20) { Fp = 0, FpAdvanceRank = 2, ExpBoostRank = 2, Status = Wild3Status.Glass | Wild3Status.Poison });
                 w29.Party.Add(new Wild3PartyMember("Jet", 10, 500, 50, 80, 20) { Hp = 0, Status = Wild3Status.Bronze | Wild3Status.Amnesia });
-                var b29 = new Wild3Battle(0, w29, [new Wild3Enemy("Gob", 10, 5, 0, 100, 100)], randomSeed: 11);
+                var b29 = new Wild3Battle(0, w29, [new Wild3Enemy("Gob", 10, 5, 0, 100, 100, eva: 0)], randomSeed: 11);
                 w29.Party[0].Fp = 0;
                 b29.PartyGuard(0); // Glass blocks FP gain
                 if (w29.Party[0].Fp != 0 || b29.GetBonusTenths(0) != 0)
@@ -7376,7 +7376,7 @@ public partial class BoundaryContracts : Node
                 var wt = new Wild3World(16);
                 wt.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
                 wt.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
-                var bt = new Wild3Battle(1, wt, [new Wild3Enemy("SandDummy", 5000, 5, 0, 0, 0)], randomSeed: 11);
+                var bt = new Wild3Battle(1, wt, [new Wild3Enemy("SandDummy", 5000, 5, 0, 0, 0) { Asleep = true }], randomSeed: 11);
                 if (!bt.EnemyInflictStatus(0, 0, Wild3Status.Glass) || bt.CanPartyMemberAct(0))
                     throw new InvalidOperationException("Glassed Drifter must not be able to act.");
                 int bulletsBeforeSkip = wt.Party[0].Bullets;
@@ -8619,6 +8619,100 @@ public partial class BoundaryContracts : Node
                 int pierceOnMagImm = bPg.PartyPierceShot(0, 0, 0);
                 if (pierceOnMagImm <= 0)
                     throw new InvalidOperationException($"Elemental-attached PierceShot must bypass MagicImmune: dmg={pierceOnMagImm}.");
+            }
+
+            // Retail SCUS_972.03 Wave 8: Glass magic nullification & 100% physical shatter (0x00210074..0x002101A8),
+            // Bronze stages 1..4 progressive stat-zeroing (0x00208630..0x002087AC), #52 Life Charge Corpse Ring guard
+            // (0x00151860..0x00151888), and +6 FP physical hit gain (0x00214B28).
+            {
+                // 1. Enemy Glass: magic nullified (0 dmg, no shatter), physical 100% instant shatter even with FallenRate == 0.
+                var wGl = new Wild3World(16);
+                wGl.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 80, 40, 20, 6) { Magic = 90, Fp = 50 });
+                var eGl = new Wild3Enemy("GlassFoe", 4000, 30, 10, 10, 10, eva: 0) { FallenRate = 0, GlassRate = 100 };
+                eGl.Status |= Wild3Status.Glass;
+                var bGl = new Wild3Battle(0, wGl, [eGl], randomSeed: 5);
+                int glArc = bGl.PartyArcana(0, 0, fpCost: 8, element: Wild3Element.Fire);
+                if (glArc != 0 || !eGl.Alive || eGl.Hp != 4000 || !eGl.Status.HasFlag(Wild3Status.Glass))
+                    throw new InvalidOperationException($"Wave 8: Glass enemy must nullify magic without shattering (dmg={glArc}, hp={eGl.Hp}, status={eGl.Status}).");
+                int glPhys = bGl.PartyAttack(0, 0);
+                if (glPhys != 4000 || eGl.Alive || eGl.Hp != 0 || eGl.Status.HasFlag(Wild3Status.Glass) || !eGl.Status.HasFlag(Wild3Status.Fallen))
+                    throw new InvalidOperationException($"Wave 8: Physical hit must 100% shatter Glass enemy even with FallenRate=0 (dmg={glPhys}, hp={eGl.Hp}, status={eGl.Status}).");
+
+                // 2. Party Glass: magic nullified, physical 100% instant shatter (clearing Guard & Glass, setting Fallen).
+                var wPgl = new Wild3World(16);
+                wPgl.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 40, 30, 20, 6) { Status = Wild3Status.Glass });
+                wPgl.Party.Add(new Wild3PartyMember("Jet", 20, 600, 40, 30, 20, 6));
+                var ePgl = new Wild3Enemy("Striker", 2000, 40, 10, 10, 10, magic: 60, aim: 100);
+                var bPgl = new Wild3Battle(0, wPgl, [ePgl], randomSeed: 13);
+                bPgl.PartyGuard(0);
+                int pGlMag = bPgl.EnemyMagicAttack(0, 0);
+                if (pGlMag != 0 || wPgl.Party[0].Hp != 600 || !wPgl.Party[0].Status.HasFlag(Wild3Status.Glass))
+                    throw new InvalidOperationException($"Wave 8: Party Glass must nullify EnemyMagicAttack (dmg={pGlMag}, hp={wPgl.Party[0].Hp}).");
+                int pGlPhys = bPgl.EnemyAttack(0, 0);
+                if (pGlPhys != 600 || wPgl.Party[0].Hp != 0 || wPgl.Party[0].Status.HasFlag(Wild3Status.Glass) || !wPgl.Party[0].Status.HasFlag(Wild3Status.Fallen))
+                    throw new InvalidOperationException($"Wave 8: Physical EnemyAttack must 100% shatter Glass party member (dmg={pGlPhys}, hp={wPgl.Party[0].Hp}, status={wPgl.Party[0].Status}).");
+
+                // 3. Enemy Bronze stages 1..4 progressive stat-zeroing (0x00208630..0x002087AC).
+                var eBr = new Wild3Enemy("BronzeFoe", 1000, 80, 20, 10, 10, reflex: 50, aim: 60, eva: 40);
+                eBr.Status |= Wild3Status.Bronze;
+                eBr.BronzeStage = 1;
+                if (eBr.EffectiveEva != 0 || eBr.EffectiveAim != 60 || eBr.EffectiveAttack != 80 || eBr.EffectiveReflex != 50)
+                    throw new InvalidOperationException($"Wave 8: Enemy Bronze stage 1 mismatch: eva={eBr.EffectiveEva} aim={eBr.EffectiveAim} atk={eBr.EffectiveAttack} rfx={eBr.EffectiveReflex}.");
+                eBr.BronzeStage = 2;
+                if (eBr.EffectiveEva != 0 || eBr.EffectiveAim != 0 || eBr.EffectiveAttack != 80 || eBr.EffectiveReflex != 50)
+                    throw new InvalidOperationException($"Wave 8: Enemy Bronze stage 2 mismatch: eva={eBr.EffectiveEva} aim={eBr.EffectiveAim} atk={eBr.EffectiveAttack} rfx={eBr.EffectiveReflex}.");
+                eBr.BronzeStage = 3;
+                if (eBr.EffectiveEva != 0 || eBr.EffectiveAim != 0 || eBr.EffectiveAttack != 0 || eBr.EffectiveReflex != 50)
+                    throw new InvalidOperationException($"Wave 8: Enemy Bronze stage 3 mismatch: eva={eBr.EffectiveEva} aim={eBr.EffectiveAim} atk={eBr.EffectiveAttack} rfx={eBr.EffectiveReflex}.");
+                eBr.BronzeStage = 4;
+                if (eBr.EffectiveEva != 0 || eBr.EffectiveAim != 0 || eBr.EffectiveAttack != 0 || eBr.EffectiveReflex != 0)
+                    throw new InvalidOperationException($"Wave 8: Enemy Bronze stage 4 mismatch: eva={eBr.EffectiveEva} aim={eBr.EffectiveAim} atk={eBr.EffectiveAttack} rfx={eBr.EffectiveReflex}.");
+
+                // 4. Party Bronze stages 1..4: Stage 1 EVA=0, Stage 2 AIM=0, Stage 3 ARM ATP=0, Stage 4 RFX=0.
+                var wPbr = new Wild3World(16);
+                wPbr.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 120, 20, 20, 6) { ArmPower = 100, Eva = 999, Aim = 100, Rfx = 80 });
+                var eBrTgt = new Wild3Enemy("Target", 5000, 20, 10, 10, 10, reflex: 10, aim: 10, eva: 50);
+                var bPbr = new Wild3Battle(0, wPbr, [eBrTgt], randomSeed: 7);
+                bPbr.EnemyInflictStatus(0, 0, Wild3Status.Bronze); // stage 1
+                int st1Hit = bPbr.EnemyAttack(0, 0);
+                if (bPbr.LastAttackEvaded || st1Hit <= 0)
+                    throw new InvalidOperationException($"Wave 8: Party Bronze stage 1 must zero EVA so 999 EVA cannot evade (evaded={bPbr.LastAttackEvaded}, dmg={st1Hit}).");
+                bPbr.TickEndOfRoundStatusDurations(); // stage 2 (AIM=0)
+                int st2Shot = bPbr.PartyAttack(0, 0);
+                if (!bPbr.LastAttackEvaded || st2Shot != 0)
+                    throw new InvalidOperationException($"Wave 8: Party Bronze stage 2 must zero AIM so shot misses EVA>0 foe (evaded={bPbr.LastAttackEvaded}, dmg={st2Shot}).");
+                var eUnarmed = new Wild3Enemy("UnarmedCheck", 5000, 10, 10, 10, 10, eva: 0);
+                var wUn = new Wild3World(16);
+                wUn.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 120, 20, 20, 6) { ArmPower = 100, Aim = 100, Rfx = 80 });
+                var bUn = new Wild3Battle(0, wUn, [eUnarmed], randomSeed: 21);
+                int armedDmg = bUn.PartyAttack(0, 0);
+                bUn.EnemyInflictStatus(0, 0, Wild3Status.Bronze); // stage 1
+                bUn.TickEndOfRoundStatusDurations(); // stage 2
+                bUn.TickEndOfRoundStatusDurations(); // stage 3 (ARM ATP=0 -> unarmed Attack 20 instead of 120)
+                int unarmedDmg = bUn.PartyAttack(0, 0);
+                if (unarmedDmg >= armedDmg / 2)
+                    throw new InvalidOperationException($"Wave 8: Party Bronze stage 3 must drop ARM ATP=0 (armed={armedDmg}, unarmed={unarmedDmg}).");
+                bUn.TickEndOfRoundStatusDurations(); // stage 4 (RFX=0)
+                var orderBr4 = bUn.GetTurnOrder();
+                Wild3TurnActor vaOrder = orderBr4.First(a => a.IsParty && a.Index == 0);
+                if (vaOrder.Reflex != 0)
+                    throw new InvalidOperationException($"Wave 8: Party Bronze stage 4 must zero turn-order RFX (got {vaOrder.Reflex}).");
+
+                // 5. #52 Life Charge Corpse Ring (#146) zero-heal guard (0x00151860..0x00151888) & +6 FP physical hit gain (0x00214B28).
+                var wLc = new Wild3World(16);
+                wLc.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 80, 20, 20, 6) { Hp = 1, Fp = 0, LifeChargeRank = 4 });
+                wLc.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                var bLc = new Wild3Battle(0, wLc, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10, eva: 0)], randomSeed: 3);
+                bLc.PartyGuard(0);
+                if (wLc.Party[0].Hp != 1 || !bLc.GetTriggeredPersonalSkills(0).Contains(52))
+                    throw new InvalidOperationException($"Wave 8: #52 Life Charge with Corpse Ring must activate #52 and heal 0 HP (hp={wLc.Party[0].Hp}).");
+                var wFp6 = new Wild3World(16);
+                wFp6.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 80, 20, 20, 6) { Fp = 0 });
+                var bFp6 = new Wild3Battle(0, wFp6, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10, eva: 0)], randomSeed: 3);
+                wFp6.Party[0].Fp = 0;
+                int hit6 = bFp6.PartyAttack(0, 0);
+                if (hit6 <= 0 || wFp6.Party[0].Fp != 6)
+                    throw new InvalidOperationException($"Wave 8: Physical ARM hit must grant retail +6 FP (0x214B28), got dmg={hit6}, fp={wFp6.Party[0].Fp}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
