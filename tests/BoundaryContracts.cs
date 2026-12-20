@@ -9895,6 +9895,85 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 21: SF=19 must route through Elemental Ward (4/4 blocks), got dmg={sf19Dmg} blocked={b21.LastAttackBlocked}.");
             }
 
+
+            // Wave 22 SCUS_972.03 parity:
+            // 1. Sandcraft Wait grants +12 FP (0x215814), NOT +20 FP.
+            // 2. No non-retail Enraged (+25% ATT/MAG at HP <= 25%) damage boost on bosses (0x208150..0x208284).
+            // 3. EnemyMagicAttack uses actor.EffectiveMagic (0x212A54/0x212B48) rather than Math.Max(MAG, ATT) when Magic > 0.
+            // 4. Lombardia Guard reduces damage by -20%/guard (0x217B84) and #113 Epidermal Shell halves incoming damage (0x217BD8).
+            // 5. Sandcraft #98 Harpoon inflicts retail EVA Down (0x215860) and vehicle buffs clear opposite debuffs.
+            {
+                // (1) Sandcraft Wait +12 FP
+                var w22 = new Wild3World(256);
+                w22.UnlockTransport(Wild3Transport.Sandcraft);
+                w22.SetTransport(Wild3Transport.Sandcraft);
+                w22.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 30, 8) { Fp = 10 });
+                var e22 = new Wild3Enemy("Boss", 2000, 100, 20, 10, 10, magic: 20, magicDefense: 10, reflex: 10);
+                var b22Wait = new Wild3Battle(1, w22, [e22], randomSeed: 42);
+                w22.Party[0].Fp = 10;
+                if (!b22Wait.PartyWait(0) || w22.Party[0].Fp != 22)
+                    throw new InvalidOperationException($"Wave 22: Sandcraft Wait (0x215814) must grant +12 FP, got {w22.Party[0].Fp}.");
+
+                // (2) Boss at <=25% HP deals identical physical damage to full-HP boss with same seed (no non-retail Enraged * 5/4)
+                var w22Full = new Wild3World(256);
+                w22Full.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 30, 8) { Fp = 0 });
+                var e22Full = new Wild3Enemy("Boss", 2000, 100, 20, 10, 10, magic: 20, magicDefense: 10, reflex: 10);
+                var b22Full = new Wild3Battle(1, w22Full, [e22Full], randomSeed: 99, isBossBattle: true);
+                int dmgFull = b22Full.EnemyAttack(0, 0);
+
+                var w22Low = new Wild3World(256);
+                w22Low.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 30, 8) { Fp = 0 });
+                var e22Low = new Wild3Enemy("Boss", 2000, 100, 20, 10, 10, magic: 20, magicDefense: 10, reflex: 10) { Hp = 400 };
+                var b22Low = new Wild3Battle(1, w22Low, [e22Low], randomSeed: 99, isBossBattle: true);
+                int dmgLow = b22Low.EnemyAttack(0, 0);
+                if (dmgFull != dmgLow)
+                    throw new InvalidOperationException($"Wave 22: Boss below 25% HP must not get non-retail Enraged +25% boost: full={dmgFull}, low={dmgLow}.");
+
+                // (3) EnemyMagicAttack uses EffectiveMagic (20), NOT high Attack (100)
+                var w22Mag = new Wild3World(256);
+                w22Mag.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 30, 8) { Fp = 0 });
+                var e22MagA = new Wild3Enemy("MageA", 500, 100, 20, 10, 10, magic: 20);
+                var e22MagB = new Wild3Enemy("MageB", 500, 20, 20, 10, 10, magic: 20);
+                int magA = new Wild3Battle(1, w22Mag, [e22MagA], randomSeed: 77).EnemyMagicAttack(0, 0);
+                w22Mag.Party[0].Hp = 2000; w22Mag.Party[0].Fp = 0;
+                int magB = new Wild3Battle(1, w22Mag, [e22MagB], randomSeed: 77).EnemyMagicAttack(0, 0);
+                if (magA != magB)
+                    throw new InvalidOperationException($"Wave 22: EnemyMagicAttack must use MAG only (0x212A54), not ATT: att100={magA}, att20={magB}.");
+
+                // (4) Lombardia Guard (-20%) & #113 Epidermal Shell (/2)
+                if (Wild3Battle.RetailLombardiaGuardDamage(1000, 1) != 800 || Wild3Battle.RetailLombardiaGuardDamage(1000, 2) != 600 || Wild3Battle.RetailLombardiaGuardDamage(1000, 5) != 0)
+                    throw new InvalidOperationException("Wave 22: RetailLombardiaGuardDamage (0x217B84) mismatch.");
+                var w22Lom = new Wild3World(256);
+                w22Lom.UnlockTransport(Wild3Transport.Lombardia);
+                w22Lom.SetTransport(Wild3Transport.Lombardia);
+                w22Lom.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 10, 10, 8) { Fp = 0 });
+                var e22Lom1 = new Wild3Enemy("SkyFoe", 5000, 200, 20, 10, 10);
+                var b22LomBase = new Wild3Battle(1, w22Lom, [e22Lom1], randomSeed: 55);
+                w22Lom.Party[0].Fp = 0;
+                int lomBase = b22LomBase.EnemyAttack(0, 0);
+                w22Lom.Party[0].Hp = 5000; w22Lom.Party[0].Fp = 0;
+                var e22Lom2 = new Wild3Enemy("SkyFoe", 5000, 200, 20, 10, 10);
+                var b22LomShell = new Wild3Battle(1, w22Lom, [e22Lom2], randomSeed: 55);
+                w22Lom.Party[0].Fp = 50;
+                b22LomShell.ExecuteVehicleAction(0, 113, 0); // #113 Epidermal Shell (/2)
+                w22Lom.Party[0].Fp = 0;
+                int lomShell = b22LomShell.EnemyAttack(0, 0);
+                if (lomBase <= 0 || lomShell != lomBase / 2)
+                    throw new InvalidOperationException($"Wave 22: Lombardia #113 (0x217BD8) must halve damage: base={lomBase}, shell={lomShell}.");
+
+                // (5) Sandcraft #98 Harpoon inflicts EVA Down (0x215860)
+                var w22Sc = new Wild3World(256);
+                w22Sc.UnlockTransport(Wild3Transport.Sandcraft);
+                w22Sc.SetTransport(Wild3Transport.Sandcraft);
+                w22Sc.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 30, 8) { Fp = 100 });
+                var e22Sc = new Wild3Enemy("SandFoe", 5000, 50, 20, 10, 10) { EvaBoosted = true };
+                var b22Sc = new Wild3Battle(1, w22Sc, [e22Sc], randomSeed: 33);
+                w22Sc.Party[0].Fp = 100;
+                b22Sc.ExecuteVehicleAction(0, 98, 0);
+                if (!e22Sc.EvaHalved || e22Sc.EvaBoosted)
+                    throw new InvalidOperationException("Wave 22: Sandcraft #98 Harpoon (0x215860) must inflict EVA Down and clear EvaBoosted.");
+            }
+
 GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
