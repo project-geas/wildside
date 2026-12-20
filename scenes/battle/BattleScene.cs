@@ -7459,14 +7459,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else if (step.Param == Wild3ItemIds.LuckyCard)
                     {
-                        bool ok = battle.PartyUseLuckyCard(step.ActorIndex);
+                        int lcTarget = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex;
+                        bool ok = battle.PartyUseLuckyCard(step.ActorIndex, lcTarget);
                         ShowProjectedPopup(ok ? "LUCKY CARD! 2x EXP" : "NO EFFECT!", new Color(1f, 0.90f, 0.32f), aPos);
                         PlayBattleSfx(ok ? 1 : 0);
-                        _logLabel.Text = ok ? $"{actor.Name} used a Lucky Card (2x EXP)!" : "Lucky Card is already active!";
+                        _logLabel.Text = ok ? $"{actor.Name} used a Lucky Card on {_content.World.Party[lcTarget].Name} (2x EXP)!" : "Lucky Card is already active!";
                     }
                     else if (step.Param == Wild3ItemIds.GellaCard)
                     {
-                        bool ok = battle.PartyUseGellaCard(step.ActorIndex);
+                        int gcTarget = step.TargetIndex >= 0 && step.TargetIndex < battle.Enemies.Count && battle.Enemies[step.TargetIndex].Alive ? step.TargetIndex : -1;
+                        bool ok = battle.PartyUseGellaCard(step.ActorIndex, gcTarget);
                         ShowProjectedPopup(ok ? "GELLA CARD! 2x GELLA" : "NO EFFECT!", new Color(1f, 0.90f, 0.32f), aPos);
                         PlayBattleSfx(ok ? 1 : 0);
                         _logLabel.Text = ok ? $"{actor.Name} used a Gella Card (2x Gella)!" : "Gella Card is already active!";

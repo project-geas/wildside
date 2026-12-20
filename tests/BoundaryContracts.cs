@@ -4051,7 +4051,7 @@ public partial class BoundaryContracts : Node
                 // Glass & Bronze block FP gain (0x001FDB0C/0x001FDB4C); FP Plus (#38) increments Bonus EXP tenths (+0.1x)
                 var w29 = new Wild3World(16);
                 w29.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 50, 80, 20) { Fp = 0, FpAdvanceRank = 2, ExpBoostRank = 2, Status = Wild3Status.Glass | Wild3Status.Poison });
-                w29.Party.Add(new Wild3PartyMember("Jet", 10, 500, 50, 80, 20) { Hp = 0, Status = Wild3Status.Bronze | Wild3Status.Amnesia });
+                w29.Party.Add(new Wild3PartyMember("Jet", 10, 500, 50, 80, 20) { Hp = 0, Vit = 0, Status = Wild3Status.Bronze | Wild3Status.Amnesia });
                 var b29 = new Wild3Battle(0, w29, [new Wild3Enemy("Gob", 10, 5, 0, 100, 100, eva: 0)], randomSeed: 11);
                 w29.Party[0].Fp = 0;
                 b29.PartyGuard(0); // Glass blocks FP gain
@@ -10177,6 +10177,111 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 24: Black Box must stop injecting when V[106] >= 99 (0x1F7390).");
             }
 
+            // Wave 25 SCUS_972.03 parity:
+            // 1. Per-Drifter Lucky Card (0x0800, 0x20EE50 / 0x2341B4) & Per-Enemy Gella Card (0x0400, 0x20EEDC / 0x20008C) + Mystic party/enemy-wide application.
+            {
+                var w25C = new Wild3World(16);
+                w25C.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 200, 40, 60, 6) { Fp = 50, Aim = 200 });
+                w25C.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 200, 40, 60, 6) { Fp = 50, Aim = 200 });
+                w25C.SetItemCount(Wild3ItemIds.LuckyCard, 2);
+                w25C.SetItemCount(Wild3ItemIds.GellaCard, 2);
+                var e25a = new Wild3Enemy("Gob A", 10, 5, 0, 100, 100, eva: 0);
+                var e25b = new Wild3Enemy("Gob B", 10, 5, 0, 100, 100, eva: 0);
+                var b25C = new Wild3Battle(0, w25C, [e25a, e25b], randomSeed: 7);
+                if (!b25C.PartyUseLuckyCard(0, 0) || b25C.PartyUseLuckyCard(0, 0) || !b25C.HasLuckyCard(0) || b25C.HasLuckyCard(1))
+                    throw new InvalidOperationException("Wave 25: Direct Lucky Card must mark only target Drifter (0x0800) and reject duplicate on same Drifter.");
+                if (!b25C.PartyUseGellaCard(0, 0) || b25C.PartyUseGellaCard(0, 0) || !b25C.HasGellaCard(0) || b25C.HasGellaCard(1))
+                    throw new InvalidOperationException("Wave 25: Direct Gella Card must mark only target Enemy (0x0400) and reject duplicate on same Enemy.");
+                b25C.PartyAttack(0, 0);
+                b25C.PartyAttack(0, 1);
+                if (b25C.Outcome != Wild3BattleOutcome.Victory || b25C.LastGainedExpPerMember[0] != 400 || b25C.LastGainedExpPerMember[1] != 200 || b25C.LastGainedGella != 300)
+                    throw new InvalidOperationException($"Wave 25: Per-Drifter Lucky Card & Per-Enemy Gella Card mismatch: exp0={b25C.LastGainedExpPerMember[0]} exp1={b25C.LastGainedExpPerMember[1]} gella={b25C.LastGainedGella}.");
+
+                var w25M = new Wild3World(16);
+                w25M.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 200, 40, 60, 6) { Fp = 100, Aim = 200 });
+                w25M.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 200, 40, 60, 6) { Fp = 50, Aim = 200 });
+                w25M.SetItemCount(Wild3ItemIds.LuckyCard, 1);
+                w25M.SetItemCount(Wild3ItemIds.GellaCard, 1);
+                var b25M = new Wild3Battle(0, w25M, [new Wild3Enemy("Gob A", 10, 5, 0, 100, 100, eva: 0), new Wild3Enemy("Gob B", 10, 5, 0, 100, 100, eva: 0)], randomSeed: 8);
+                w25M.Party[0].Fp = 100;
+                if (b25M.PartyMystic(0, Wild3ItemIds.LuckyCard, 25) != 2 || !b25M.HasLuckyCard(0) || !b25M.HasLuckyCard(1))
+                    throw new InvalidOperationException("Wave 25: Mystic Lucky Card must mark all living Drifters.");
+                if (b25M.PartyMystic(0, Wild3ItemIds.GellaCard, 25) != 2 || !b25M.HasGellaCard(0) || !b25M.HasGellaCard(1))
+                    throw new InvalidOperationException("Wave 25: Mystic Gella Card must mark all living enemies.");
+                b25M.PartyAttack(0, 0);
+                b25M.PartyAttack(0, 1);
+                if (b25M.LastGainedExpPerMember[0] != 400 || b25M.LastGainedExpPerMember[1] != 400 || b25M.LastGainedGella != 400)
+                    throw new InvalidOperationException($"Wave 25: Mystic Lucky/Gella Card all-target rewards mismatch: exp0={b25M.LastGainedExpPerMember[0]} exp1={b25M.LastGainedExpPerMember[1]} gella={b25M.LastGainedGella}.");
+            }
+            // 2. F#93 Zaverga Zein hardcoded 68,000 EXP / 80,000 Gella (160,000 with Gella Card 0x400, SCUS_972.03 0x002000E0..0x00200168).
+            {
+                var w25Z = new Wild3World(16);
+                w25Z.Party.Add(new Wild3PartyMember("Virginia", 40, 2000, 400, 60, 60, 6) { Fp = 50, Aim = 200 });
+                w25Z.SetItemCount(Wild3ItemIds.GellaCard, 1);
+                var b25Z = new Wild3Battle(Wild3Battle.ZavergaZeinFormationId, w25Z, [new Wild3Enemy("Zaverga Zein", 10, 5, 0, 1, 1, eva: 0)], randomSeed: 9);
+                b25Z.PartyUseGellaCard(0, 0);
+                b25Z.PartyAttack(0, 0);
+                if (b25Z.Outcome != Wild3BattleOutcome.Victory || b25Z.LastBaseExp != 68_000 || b25Z.LastGainedGella != 160_000)
+                    throw new InvalidOperationException($"Wave 25: F#93 Zaverga Zein must award 68000 EXP and 160000 Gella (with Gella Card), got exp={b25Z.LastBaseExp} gella={b25Z.LastGainedGella}.");
+            }
+            // 3. Post-battle VIT recovery runs AFTER KO'd Drifter revives to 1 HP & takes -20% KoCount penalty (SCUS_972.03 0x234218 + 0x234A24).
+            {
+                var w25V = new Wild3World(16);
+                w25V.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 300, 40, 40, 6) { Aim = 200, Vit = 100 });
+                w25V.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 300, 40, 40, 6) { Hp = 0, Vit = 100, KoCount = 0 });
+                var b25V = new Wild3Battle(0, w25V, [new Wild3Enemy("Gob", 10, 5, 0, 10, 10, eva: 0)], randomSeed: 10);
+                b25V.PartyAttack(0, 0);
+                if (w25V.Party[1].KoCount != 1 || w25V.Party[1].Hp != 800 || w25V.Party[1].Vit != 1)
+                    throw new InvalidOperationException($"Wave 25: KO'd Drifter with Vit=100 must recover from 1 HP to 800 via VIT loop (0x234A24): ko={w25V.Party[1].KoCount} hp={w25V.Party[1].Hp} vit={w25V.Party[1].Vit}.");
+            }
+            // 4. Elemental Gem drop zero-EXP gate (0x1FF998): ExpReward == 0 skips Gem drop.
+            {
+                var w25G = new Wild3World(16);
+                w25G.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 100, 40, 200, 6) { Fp = 100 });
+                var b25G0 = new Wild3Battle(0, w25G, [new Wild3Enemy("ZeroExpPart", 10, 5, 0, 0, 0, eva: 0)], randomSeed: 11);
+                b25G0.PartyFireArcana(0, 0);
+                if (b25G0.Outcome != Wild3BattleOutcome.Victory || b25G0.DroppedItems.Count != 0)
+                    throw new InvalidOperationException($"Wave 25: ExpReward==0 enemy must NOT drop Elemental Gem (0x1FF998): drops={b25G0.DroppedItems.Count}.");
+            }
+            // 5. System Chronos suppresses random Critical Hits (SCUS_972.03 0x00149658) & preserves SOS Invisible (0x0015A960), while offensive actions clear Invisible.
+            {
+                var w25S = new Wild3World(16);
+                var v25 = new Wild3PartyMember("Virginia", 30, 1000, 50, 40, 80, 15) { Hp = 220, Fp = 100, Mtc = 5, Luck = Wild3Luck.Best, CritLevel = 45, SosInvisibleRank = 1, Aim = 200 };
+                v25.SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                v25.SetMediumSlot(1, 3); // Raftina (#18 Sacred Blood)
+                v25.SetMediumSlot(2, 1); // Moor Gault (offensive Fire Summon)
+                w25S.Party.Add(v25);
+                var foe25 = new Wild3Enemy("Hitter", 99999, 100, 0, 10, 10, magic: 80, aim: 999, eva: 0);
+                var b25S = new Wild3Battle(0, w25S, [foe25], randomSeed: 12);
+                v25.Fp = 100;
+                b25S.EnemyMagicAttack(0, 0, actionPower: 2);
+                if (!b25S.IsInvisible(0))
+                    throw new InvalidOperationException($"Wave 25: Failed to activate SOS Invisible on crossing <20% HP (hp={v25.Hp}).");
+                b25S.PartySummonGuardian(0, 0); // #17 System Chronos preserves Invisible
+                if (!b25S.SystemChronosActive || !b25S.IsInvisible(0))
+                    throw new InvalidOperationException($"Wave 25: #17 System Chronos must preserve SOS Invisible (0x15A960): chronos={b25S.SystemChronosActive} inv={b25S.IsInvisible(0)}.");
+                v25.Bullets = 10;
+                for (int shot = 0; shot < 5; shot++)
+                {
+                    b25S.PartyAttack(0, 0);
+                    if (b25S.LastAttackCritical)
+                        throw new InvalidOperationException("Wave 25: Random Critical Hit must be suppressed during System Chronos (0x149658).");
+                }
+                if (b25S.IsInvisible(0))
+                    throw new InvalidOperationException("Wave 25: Offensive attack must clear SOS Invisible (0x15A938).");
+            }
+            // 6. Synchronizer mirrored statuses initialize enemy timed status durations (SleepTurns 3..6).
+            {
+                var w25Cf = new Wild3World(16);
+                w25Cf.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 60, 40, 100, 6) { Fp = 100 });
+                var syncFoe = new Wild3Enemy("SyncFoe", 500, 10, 0, 10, 10, eva: 0);
+                var b25Cf = new Wild3Battle(0, w25Cf, [syncFoe], randomSeed: 13);
+                w25Cf.Party[0].Fp = 100;
+                b25Cf.PartySynchronizerArcana(0, 0);
+                b25Cf.EnemyInflictStatus(0, 0, Wild3Status.Sleep);
+                if (!syncFoe.Asleep || syncFoe.SleepTurns < 3 || syncFoe.SleepTurns > 6)
+                    throw new InvalidOperationException($"Wave 25: Synchronizer mirrored Sleep must set enemy SleepTurns 3..6, got asleep={syncFoe.Asleep} turns={syncFoe.SleepTurns}.");
+            }
 GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

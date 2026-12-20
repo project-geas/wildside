@@ -1350,24 +1350,69 @@ public sealed class Wild3Battle
                 int effCost = ResolveArcanaCost(memberIndex, spell.FpCost);
                 actor.Fp = Math.Max(0, actor.Fp - effCost);
                 Wild3PartyMember victim = World.Party[ai];
-                Wild3MediumBonus actorMed = MediumBonus(actor);
                 Wild3MediumBonus victimMed = MediumBonus(victim);
                 int mag = EffectivePartyMagicWithMedium(memberIndex, actor, useSpellPower: false);
-                int mgr = victim.MagicDefense + victimMed.Mgr;
-                // SCUS_972.03 0x00210024..0x002100C0: full Bronze (stage 5) and Glass nullify non-physical/magic attacks.
+                int mgr = victim.SpellDefense + Wild3World.ResolveGear(victim.EquippedGearId).BonusDefense + victimMed.Mgr + SandcraftMgrBonus(ai) + LombardiaMgrBonus();
+                if (_partyFeebleMind.ContainsKey(ai)) mgr /= 2;
+                // SCUS_972.03 0x0014D8AC..0x0014DC20, 0x00203C98, 0x00210024..0x002100C0, 0x00212D14:
+                // Confused ally-target Arcana uses the retail magic pipeline (Reflect, #44 Arcana Blocker, Glass/Bronze5 null, Protect/Guard mMag/16, * 3/4, Elemental Ward, FP reduction, SOS triggers).
                 int dmg;
-                if (IsPartyFullyBronzed(ai) || victim.Status.HasFlag(Wild3Status.Glass))
+                bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
+                if (ai != memberIndex && _reflecting.ContainsKey(ai))
+                {
+                    int casterMgr = actor.SpellDefense + Wild3World.ResolveGear(actor.EquippedGearId).BonusDefense + MediumBonus(actor).Mgr;
+                    if (_partyFeebleMind.ContainsKey(memberIndex)) casterMgr /= 2;
+                    int reflBase = Math.Max(0, (mag * ArcanaPower - casterMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
+                    dmg = ApplyReflectedMagicToParty(memberIndex, actor, reflBase, spell.Element);
+                    Turn++;
+                    EvaluateOutcome();
+                    return new Wild3ConfusedTurnResult(true, true, spell.Name, true, memberIndex, dmg, $"{victim.Name} reflected {actor.Name}'s {spell.Name} back for {dmg}!");
+                }
+                if (RetailArcanaBlockerTriggers(victim.Fp, SkillRank(victim, Wild3PersonalSkill.ArcanaBlocker)))
+                {
+                    RecordPersonalSkillActivation(ai, 44);
+                    GainForcePoints(victim, 1);
+                    dmg = 0;
+                }
+                else if (IsPartyFullyBronzed(ai) || victim.Status.HasFlag(Wild3Status.Glass))
                 {
                     dmg = 0;
                 }
                 else
                 {
-                    dmg = Math.Max(1, (mag * ArcanaPower - mgr) * (80 + _random.Next(40)) / 100);
+                    bool fullGuard = _fullGuarding.Contains(ai);
+                    bool guarding = !fullGuard && _guarding.Contains(ai);
+                    int mMag = (!isVehicle && _protected.ContainsKey(ai) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
+                    dmg = Math.Max(0, (mag * ArcanaPower * mMag / 16 - mgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
                     dmg = RetailFpDamageReduction(dmg, victim.Fp);
+                    dmg = ApplyElementalZoneMultiplier(dmg, spell.Element);
+                    if (spell.Element != Wild3Element.None)
+                    {
+                        int specWard = EffectiveElementWardRank(victim, spell.Element);
+                        int allWard = SkillRank(victim, Wild3PersonalSkill.ElementalWard);
+                        if (specWard + allWard > 0)
+                        {
+                            int beforeWard = dmg;
+                            dmg = RetailElementalWardDamage(dmg, specWard, allWard);
+                            if (beforeWard > 0 && dmg < beforeWard) RecordElementalWardActivation(ai, spell.Element);
+                            if (specWard + allWard >= 4)
+                            {
+                                if (beforeWard > 0) RecordElementalNullCounter(ai);
+                                dmg = 0;
+                            }
+                        }
+                    }
+                    if (fullGuard) dmg /= 2;
+                    if (dmg > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField) dmg /= 5;
                     dmg = AbsorbWithBarrier(ai, dmg);
+                    bool wasInSos = IsInBattleSos(victim);
                     victim.Hp = Math.Max(0, victim.Hp - dmg);
                     if (victim.Hp <= 0) ApplyPartyKoCleanup(ai, victim);
-                    else { GainForcePoints(victim, RetailDamageTakenFpGain(dmg, EffectiveBattleMaxHp(victim))); }
+                    else
+                    {
+                        GainForcePoints(victim, RetailDamageTakenFpGain(dmg, EffectiveBattleMaxHp(victim)));
+                        CheckSosEntryTriggers(ai, victim, wasInSos);
+                    }
                 }
                 Turn++;
                 EvaluateOutcome();
@@ -1397,13 +1442,20 @@ public sealed class Wild3Battle
             int ai = livingAllies[_random.Next(livingAllies.Count)];
             actor.Bullets = Math.Max(0, actor.Bullets - 1);
             Wild3PartyMember victim = World.Party[ai];
-            Wild3MediumBonus actorMed = MediumBonus(actor);
             Wild3MediumBonus victimMed = MediumBonus(victim);
             int atk = EffectivePartyAttackWithMedium(memberIndex, actor);
-            int def = victim.Defense + Wild3World.ResolveGear(victim.EquippedGearId).BonusDefense + victimMed.Dfp;
+            int def = victim.Defense + Wild3World.ResolveGear(victim.EquippedGearId).BonusDefense + victimMed.Dfp + SandcraftDefenseBonus(ai) + LombardiaDfpBonus();
+            if (IsHorsebackBattle) def = RetailHorsebackStat(def);
+            if (_partyFragile.ContainsKey(ai)) def /= 2;
             int dmg;
             if (IsPartyFullyBronzed(ai))
             {
+                dmg = 0;
+            }
+            else if (!IsPartyIncapacitatedForReflexSkill(ai, victim) && SkillRank(victim, Wild3PersonalSkill.AttBlocker) > 0 && _random.Next(32) < RetailLuck32Threshold(SkillRank(victim, Wild3PersonalSkill.AttBlocker), LuckTierOf(victim)))
+            {
+                RecordPersonalSkillActivation(ai, 24);
+                GainForcePoints(victim, 1);
                 dmg = 0;
             }
             else if (victim.Status.HasFlag(Wild3Status.Glass))
@@ -1412,10 +1464,17 @@ public sealed class Wild3Battle
             }
             else
             {
-                dmg = Math.Max(1, (atk * AttackPower - def) * (80 + _random.Next(40)) / 100);
+                bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
+                bool fullGuard = _fullGuarding.Contains(ai);
+                bool guarding = !fullGuard && _guarding.Contains(ai);
+                int mPhys = (!isVehicle && _shielded.ContainsKey(ai) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
+                dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - def) * (80 + _random.Next(40)) / 100;
                 dmg = RetailFpDamageReduction(dmg, victim.Fp);
-                if (victim.BackRow) dmg = Math.Max(1, dmg * 3 / 4);
+                if (victim.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
+                if (fullGuard) dmg /= 2;
+                if (dmg > 0 && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) dmg /= 5;
                 dmg = AbsorbWithBarrier(ai, dmg);
+                bool wasInSos = IsInBattleSos(victim);
                 victim.Hp = Math.Max(0, victim.Hp - dmg);
                 if (victim.Hp <= 0)
                     ApplyPartyKoCleanup(ai, victim);
@@ -1424,6 +1483,7 @@ public sealed class Wild3Battle
                     victim.Status &= ~Wild3Status.Sleep;
                     _partyStatusTurns.Remove((ai, Wild3Status.Sleep));
                     GainForcePoints(victim, RetailDamageTakenFpGain(dmg, EffectiveBattleMaxHp(victim)));
+                    CheckSosEntryTriggers(ai, victim, wasInSos);
                 }
             }
             Turn++;
@@ -1442,7 +1502,14 @@ public sealed class Wild3Battle
             if (kv.Value != memberIndex) continue;
             if (kv.Key >= 0 && kv.Key < Enemies.Count && Enemies[kv.Key].Alive && !Enemies[kv.Key].StatusLocked)
             {
-                Enemies[kv.Key].Status |= nonKo;
+                Wild3Enemy foe = Enemies[kv.Key];
+                foe.Status |= nonKo;
+                int dur = RetailTemporaryStatusDuration(2);
+                if (nonKo.HasFlag(Wild3Status.Sleep) && foe.SleepTurns <= 0) foe.SleepTurns = dur;
+                if (nonKo.HasFlag(Wild3Status.Paralysis) && foe.ParalysisTurns <= 0) foe.ParalysisTurns = dur;
+                if (nonKo.HasFlag(Wild3Status.Confusion) && foe.ConfusionTurns <= 0) foe.ConfusionTurns = dur;
+                if (nonKo.HasFlag(Wild3Status.Glass) && foe.GlassTurns <= 0) { foe.GlassTurns = 2; foe.ClearAllBuffs(); }
+                if (nonKo.HasFlag(Wild3Status.Bronze)) foe.BronzeStage = Math.Clamp(foe.BronzeStage + 1, 1, 5);
                 LastSynchronizedMirroredStatus |= nonKo;
             }
         }
@@ -1463,11 +1530,22 @@ public sealed class Wild3Battle
     /// <summary>Opening battle initiative (Normal, Preemptive, Ambush).</summary>
     public Wild3EncounterInitiative Initiative { get; }
 
-    /// <summary>True when a Lucky Card (item 19) was used this battle, doubling Victory EXP.</summary>
-    public bool LuckyCardActive { get; private set; }
+    // SCUS_972.03 0x0020EE50..0x0020EF58, 0x0020008C, 0x002341B4:
+    // Lucky Card (combatant flag 0x0800) is per-Drifter (+1.0x EXP); Gella Card (combatant flag 0x0400) is per-enemy (2x enemy Gella).
+    private readonly HashSet<int> _luckyCardMembers = [];
+    private readonly HashSet<int> _gellaCardEnemies = [];
 
-    /// <summary>True when a Gella Card (item 20) was used this battle, doubling Victory Gella.</summary>
-    public bool GellaCardActive { get; private set; }
+    /// <summary>True when Lucky Card (<c>0x0800</c>) is active on at least one Drifter this battle.</summary>
+    public bool LuckyCardActive => _luckyCardMembers.Count > 0;
+
+    /// <summary>True when Gella Card (<c>0x0400</c>) is active on at least one enemy this battle.</summary>
+    public bool GellaCardActive => _gellaCardEnemies.Count > 0;
+
+    /// <summary>True when Drifter <paramref name="memberIndex"/> has Lucky Card (<c>SCUS_972.03 0x0800</c>) active.</summary>
+    public bool HasLuckyCard(int memberIndex) => _luckyCardMembers.Contains(memberIndex);
+
+    /// <summary>True when enemy <paramref name="enemyIndex"/> has Gella Card (<c>SCUS_972.03 0x0400</c>) active.</summary>
+    public bool HasGellaCard(int enemyIndex) => _gellaCardEnemies.Contains(enemyIndex);
 
     /// <summary>Retail item IDs dropped by defeated enemies upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public IReadOnlyList<int> DroppedItems => _droppedItems;
@@ -2476,13 +2554,15 @@ public sealed class Wild3Battle
                         }
                         if (itemId == Wild3ItemIds.LuckyCard)
                         {
-                            if (PartyUseLuckyCard(turnActor.Index))
-                                roundLog.Add($"{actor.Name} used {iName} (2x EXP)!");
+                            int lcTarget = cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : turnActor.Index;
+                            if (PartyUseLuckyCard(turnActor.Index, lcTarget))
+                                roundLog.Add($"{actor.Name} used {iName} on {World.Party[lcTarget].Name} (2x EXP)!");
                             break;
                         }
                         if (itemId == Wild3ItemIds.GellaCard)
                         {
-                            if (PartyUseGellaCard(turnActor.Index))
+                            int gcTarget = enemyTarget >= 0 ? enemyTarget : FirstLivingEnemyIndex();
+                            if (PartyUseGellaCard(turnActor.Index, gcTarget))
                                 roundLog.Add($"{actor.Name} used {iName} (2x Gella)!");
                             break;
                         }
@@ -4222,6 +4302,7 @@ public sealed class Wild3Battle
     {
         LastHealEnemyReversedUndead = false;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
+        _invisible.Remove(memberIndex);
         actor.Fp = Math.Max(0, actor.Fp - fpCost);
         int amount = Math.Max(1, healAmount);
         if (target.UndeadRate > 0)
@@ -4463,10 +4544,11 @@ public sealed class Wild3Battle
         int effDef = target.EffectiveDefense;
         Wild3MediumBonus med = MediumBonus(actor);
         // SCUS_972.03 0x001495E0..0x00149768: Critical Hit (0x28E0) is rolled before the ARM pellet loop;
-        // suppressed in Sandcraft/Lombardia battles (0x58E340 & 0x18), against Glass/Full-Bronze/PhysicalImmune targets.
+        // suppressed during System Chronos (0x58E340 & 0x2000 at 0x149658), in Sandcraft/Lombardia battles (0x58E340 & 0x18),
+        // and against Glass/Full-Bronze/PhysicalImmune targets.
         int luckTier = LuckTierOf(actor);
         int critThreshold = (luckTier - 2) * 2 + 5 + actor.CritLevel;
-        bool critSuppressed = IsSandcraftBattle || IsLombardiaBattle
+        bool critSuppressed = SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle
             || target.Status.HasFlag(Wild3Status.Glass)
             || target.IsFullyBronzed
             || target.IsPhysicalImmune;
@@ -5034,19 +5116,30 @@ public sealed class Wild3Battle
         }
         if (itemId == Wild3ItemIds.LuckyCard)
         {
-            if (LuckyCardActive) return 0;
+            // SCUS_972.03 0x0020EE50..0x0020EED4: Mystic applies Lucky Card (0x0800) to every living Drifter without it.
+            int applied = 0;
+            for (int pi = 0; pi < World.Party.Count; pi++)
+                if (World.Party[pi].Hp > 0 && !_luckyCardMembers.Contains(pi)) applied++;
+            if (applied == 0) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
-            LuckyCardActive = true;
-            Turn++; return 1;
+            for (int pi = 0; pi < World.Party.Count; pi++)
+                if (World.Party[pi].Hp > 0) _luckyCardMembers.Add(pi);
+            Turn++; return applied;
         }
         if (itemId == Wild3ItemIds.GellaCard)
         {
-            if (GellaCardActive) return 0;
+            // SCUS_972.03 0x0020EEDC..0x0020EF58 & 0x0015A8F8: Mystic applies Gella Card (0x0400) to every living enemy without it (and clears Invisible).
+            int applied = 0;
+            for (int ei = 0; ei < Enemies.Count; ei++)
+                if (Enemies[ei].Alive && !_gellaCardEnemies.Contains(ei)) applied++;
+            if (applied == 0) return 0;
+            _invisible.Remove(memberIndex);
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
-            GellaCardActive = true;
-            Turn++; return 1;
+            for (int ei = 0; ei < Enemies.Count; ei++)
+                if (Enemies[ei].Alive) _gellaCardEnemies.Add(ei);
+            Turn++; return applied;
         }
         if (itemId == Wild3ItemIds.Ambrosia)
         {
@@ -5282,6 +5375,9 @@ public sealed class Wild3Battle
         int summonActionIdPre = Wild3Catalog.GuardianSummonActionId(medId);
         // SCUS_972.03 0x00159DF4..0x00159DFC: every Guardian Summon spends 1 MTC.
         actor.Mtc = Math.Max(0, actor.Mtc - 1);
+        // SCUS_972.03 0x0015A940..0x0015A9AC: offensive Summons (including #19 Justine Attack) clear SOS Invisible (+0x279E);
+        // #17 System Chronos and #18 Sacred Blood preserve Invisible.
+        if (summonActionIdPre is not (17 or 18)) _invisible.Remove(memberIndex);
         // SCUS_972.03 0x0015A960: #17 System Chronos preserves caster FP to spend 25 FP per solo time-stopped turn.
         if (summonActionIdPre != 17) actor.Fp = 0;
         LastElementalAffinity = Wild3Affinity.Normal;
@@ -5843,6 +5939,7 @@ public sealed class Wild3Battle
     public int PartyDraconicGunblaze(int memberIndex, int fpCost = 50)
     {
         if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
+        _invisible.Remove(memberIndex);
         int spentFp = Math.Clamp(fpCost, 1, 100);
         actor.Fp -= fpCost;
         Wild3MediumBonus med = MediumBonus(actor);
@@ -5907,6 +6004,7 @@ public sealed class Wild3Battle
     {
         if (IsHorsebackBattle) return -1;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsPartyIncapacitatedToAct(memberIndex, actor)) return -1;
+        _invisible.Remove(memberIndex);
         // SCUS_972.03 0x00246BE4: F#102 Siegfried #50 Pickpocket seals his #449 Teardrop AI slot (cond=23) and sets c0=1.
         if (FormationId == 102 && enemyIndex == 0 && GetBattleCounter(0) == 0)
         {
@@ -8515,6 +8613,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
+        _invisible.Remove(memberIndex);
         target.LastAttackerMemberIndex = memberIndex;
         int castFp = actor.Fp;
         actor.Fp -= effCost;
@@ -8823,6 +8922,7 @@ public sealed class Wild3Battle
         if (IsArcanaSealed) return 0;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || !CanCastPartyArcana(actor)) return 0;
+        _invisible.Remove(memberIndex);
         actor.Fp -= effCost;
         LastElementalAffinity = Wild3Affinity.Normal;
         int firstAlive = -1;
@@ -8933,6 +9033,8 @@ public sealed class Wild3Battle
         _inspired.Clear();
         _reflecting.Clear();
         _invisible.Clear();
+        _luckyCardMembers.Clear();
+        _gellaCardEnemies.Clear();
         _replaying.Clear();
         _permanence.Clear();
         _turbulence.Clear();
@@ -9150,6 +9252,7 @@ public sealed class Wild3Battle
         if (elem == Wild3Element.None) return 0;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         if (!World.TryConsumeItem(itemId)) return 0;
+        _invisible.Remove(memberIndex);
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMdf = target.EffectiveMagicDefense;
         // SCUS_972.03 0x002113E0 / 0x00213704 / 0x00213AC4 / 0x00213BBC: Elemental Gems (kind=4) bypass Protect, Zones, FP%, and Mighty Might.
@@ -9184,6 +9287,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor) || target.DefenseHalved) return false;
+        _invisible.Remove(memberIndex);
         actor.Fp -= effCost;
         int rate = target.EffectiveVulnerability(target.DefDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -9260,20 +9364,33 @@ public sealed class Wild3Battle
         return true;
     }
 
-    /// <summary>Uses a retail Lucky Card (item 19) to double EXP earned on Victory.</summary>
-    public bool PartyUseLuckyCard(int memberIndex)
+    /// <summary>
+    /// Uses a retail Lucky Card (item 19, <c>SCUS_972.03 0x0020EE50..0x0020EED4</c>) on one living Drifter
+    /// (<paramref name="targetMemberIndex"/>, defaulting to <paramref name="memberIndex"/>), setting combatant flag
+    /// <c>0x0800</c> for <c>+1.0x</c> EXP on Victory. Use <see cref="PartyMystic"/> to apply to all living Drifters.
+    /// </summary>
+    public bool PartyUseLuckyCard(int memberIndex, int targetMemberIndex = -1)
     {
-        if (LuckyCardActive || !TryResolvePartyMember(memberIndex, out Wild3PartyMember lcActor) || IsPartyIncapacitatedToAct(memberIndex, lcActor) || !World.TryConsumeItem(Wild3ItemIds.LuckyCard)) return false;
-        LuckyCardActive = true;
+        int targetIdx = targetMemberIndex >= 0 ? targetMemberIndex : memberIndex;
+        if (!TryResolvePartyPair(memberIndex, targetIdx, out Wild3PartyMember lcActor, out _) || IsPartyIncapacitatedToAct(memberIndex, lcActor)) return false;
+        if (_luckyCardMembers.Contains(targetIdx) || !World.TryConsumeItem(Wild3ItemIds.LuckyCard)) return false;
+        _luckyCardMembers.Add(targetIdx);
         Turn++;
         return true;
     }
 
-    /// <summary>Uses a retail Gella Card (item 20) to double Gella earned on Victory.</summary>
-    public bool PartyUseGellaCard(int memberIndex)
+    /// <summary>
+    /// Uses a retail Gella Card (item 20, <c>SCUS_972.03 0x0020EEDC..0x0020EF58</c>) on one living enemy
+    /// (<paramref name="enemyIndex"/>, defaulting to the first living enemy), setting combatant flag <c>0x0400</c>
+    /// to double that enemy's Gella on defeat. Use <see cref="PartyMystic"/> to apply to all living enemies.
+    /// </summary>
+    public bool PartyUseGellaCard(int memberIndex, int enemyIndex = -1)
     {
-        if (GellaCardActive || !TryResolvePartyMember(memberIndex, out Wild3PartyMember gcActor) || IsPartyIncapacitatedToAct(memberIndex, gcActor) || !World.TryConsumeItem(Wild3ItemIds.GellaCard)) return false;
-        GellaCardActive = true;
+        int targetEi = enemyIndex >= 0 ? enemyIndex : FirstLivingEnemyIndex();
+        if (!TryResolvePartyAndEnemy(memberIndex, targetEi, out Wild3PartyMember gcActor, out _) || IsPartyIncapacitatedToAct(memberIndex, gcActor)) return false;
+        if (_gellaCardEnemies.Contains(targetEi) || !World.TryConsumeItem(Wild3ItemIds.GellaCard)) return false;
+        _invisible.Remove(memberIndex);
+        _gellaCardEnemies.Add(targetEi);
         Turn++;
         return true;
     }
@@ -9387,6 +9504,7 @@ public sealed class Wild3Battle
         ClearLastBossIntercept();
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
+        _invisible.Remove(memberIndex);
         actor.Fp -= fpCost;
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor);
         int effDef = target.EffectiveDefense;
@@ -9425,6 +9543,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.MagicDefenseHalved) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.MgrDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -9435,6 +9554,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.SpeedHalved) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.RfxDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -9446,6 +9566,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.AttackHalved) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.AttDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -9457,6 +9578,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.MagicHalved) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.MagDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -9468,6 +9590,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.AimHalved) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.AimDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -9479,6 +9602,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.EvaHalved) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.EvaDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -9593,6 +9717,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.Asleep) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         LastEnemyStatusBlockedByLock = false;
         if (e.StatusLocked)
@@ -9621,6 +9746,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
+        _invisible.Remove(memberIndex);
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -9647,6 +9773,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
+        _invisible.Remove(memberIndex);
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -9705,6 +9832,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
+        _invisible.Remove(memberIndex);
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -9731,6 +9859,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
+        _invisible.Remove(memberIndex);
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -9756,6 +9885,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
+        _invisible.Remove(memberIndex);
         actor.Fp -= effCost;
         int effRate = target.EffectiveVulnerability(target.ExploderRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -9778,6 +9908,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost) || !CanCastPartyArcana(a)) return false;
+        _invisible.Remove(memberIndex);
         bool anyUnSlowed = false;
         bool anyEvasionStrip = false;
         for (int ei = 0; ei < _enemies.Count; ei++)
@@ -9849,6 +9980,7 @@ public sealed class Wild3Battle
         if (element == Wild3Element.None) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.WeakenRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -9869,6 +10001,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
+        _invisible.Remove(memberIndex);
         int chance = RetailVanishChance(a.Fp, e, IsBossBattle);
         a.Fp -= effCost;
         bool vanished = chance > 0 && _random.Next(100) < chance;
@@ -9883,6 +10016,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.EraserRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -9906,6 +10040,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.Cursed) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         e.Cursed = true;
         e.CursedTurns = RetailDebuffDuration(2, _buffDurationRandom);
@@ -9921,6 +10056,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.UndeadRate);
         bool slain = effRate > 0 && (effRate >= 100 || _random.Next(100) < effRate);
@@ -9940,6 +10076,7 @@ public sealed class Wild3Battle
         if (IsLombardiaBattle || IsSandcraftBattle || _synchronizedEnemyToAlly.ContainsKey(enemyIndex)) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.SynchronizerRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -10030,6 +10167,7 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
+        _invisible.Remove(memberIndex);
         actor.Fp -= effCost;
         int rate = target.EffectiveVulnerability(target.CopyAbilityRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate))
@@ -11206,6 +11344,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || IsHeartbroken(a) || IsPartyIncapacitatedToAct(memberIndex, a)) return 0;
         int alive = 0; foreach (Wild3Enemy e in Enemies) if (e.Alive) alive++;
         if (alive == 0) return 0;
+        _invisible.Remove(memberIndex);
         a.Fp -= fpCost;
         int total = 0;
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, a);
@@ -11280,7 +11419,8 @@ public sealed class Wild3Battle
     public int PartyGravity(int memberIndex, int enemyIndex, int fpCost = 16)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (IsBossBattle || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return 0;
+        if (IsBossBattle || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return 0;
+        _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.GravRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -11312,6 +11452,7 @@ public sealed class Wild3Battle
     public int PartyPierceShot(int memberIndex, int enemyIndex, int fpCost = 15)
     {
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy t, fpCost) || IsPartyIncapacitatedToAct(memberIndex, a) || a.Bullets <= 0) return 0;
+        _invisible.Remove(memberIndex);
         int castFp = a.Fp;
         a.Bullets--; a.Fp -= fpCost;
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, a);
@@ -11335,6 +11476,7 @@ public sealed class Wild3Battle
     public int PartyScatterShot(int memberIndex, int fpCost = 20)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || IsPartyIncapacitatedToAct(memberIndex, a) || a.Bullets < 2) return 0;
+        _invisible.Remove(memberIndex);
         int castFp = a.Fp;
         a.Bullets -= 2; a.Fp -= fpCost;
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, a);
@@ -11413,6 +11555,8 @@ public sealed class Wild3Battle
         Wild3PartyMember a = World.Party[memberA], b = World.Party[memberB];
         Wild3Enemy t = Enemies[enemyIndex];
         if (a.Hp <= 0 || b.Hp <= 0 || !t.Alive || a.Fp < 25 || b.Fp < 25 || a.Bullets <= 0 || b.Bullets <= 0 || IsPartyIncapacitatedToAct(memberA, a) || IsPartyIncapacitatedToAct(memberB, b)) return 0;
+        _invisible.Remove(memberA);
+        _invisible.Remove(memberB);
         a.Fp -= 25; b.Fp -= 25; a.Bullets--; b.Bullets--;
         int atkA = EffectivePartyAttackWithMedium(memberA, a);
         if (_hyper.ContainsKey(memberA)) atkA *= 2;
@@ -12012,15 +12156,23 @@ public sealed class Wild3Battle
             Outcome = Wild3BattleOutcome.Victory;
             World.LastBattleRoundCount = Math.Max(1, BattleRoundCount + 1);
             int totalGella = 0;
+            int recoveredStolenGella = 0;
             int totalExp = 0;
+            bool anyZavergaGellaCard = false;
             for (int ei = 0; ei < Enemies.Count; ei++)
             {
                 if (_fledEnemies.Contains(ei) || Enemies[ei].AbsorbedByCombine) continue;
                 Wild3Enemy enemy = Enemies[ei];
+                // SCUS_972.03 0x00200050..0x002000DC: Gella Card (combatant flag 0x0400) doubles THIS enemy's GellaReward.
                 totalGella += enemy.GellaReward;
+                if (_gellaCardEnemies.Contains(ei))
+                {
+                    totalGella += enemy.GellaReward;
+                    anyZavergaGellaCard = true;
+                }
                 // SCUS_972.03 0x001FF8F4..0x001FF968: defeating an enemy that stole Gella returns it to battle victory Gella.
                 if (_enemyStolenGella.TryGetValue(ei, out int recoveredGella) && recoveredGella > 0)
-                    totalGella += recoveredGella;
+                    recoveredStolenGella += recoveredGella;
                 // SCUS_972.03 0x001FF834..0x001FF8F4: defeating an enemy that stole items returns them to battle spoils.
                 if (_enemyStolenItems.TryGetValue(ei, out List<int>? recoveredItems))
                 {
@@ -12057,17 +12209,30 @@ public sealed class Wild3Battle
                     World.SetItemCount(enemy.DropItemId, World.GetItemCount(enemy.DropItemId) + 1);
                     _droppedItems.Add(enemy.DropItemId);
                 }
-                // the executable's elemental gem drop (0x1FF998..0x1FFD80): elemental killing blow drops matching Gem
-                if (_droppedItems.Count < SpoilsLimit && _elementalKillBits.TryGetValue(ei, out ushort killBits))
+                // SCUS_972.03 0x001FF994..0x001FFD80: elemental killing blow drops one matching Gem per set element bit
+                // (up to SpoilsLimit=24), gated by monsterData->+0x08 (ExpReward > 0).
+                if (enemy.ExpReward > 0 && _droppedItems.Count < SpoilsLimit && _elementalKillBits.TryGetValue(ei, out ushort killBits) && killBits != 0)
                 {
-                    int gemId = ElementalGemItemId(killBits);
-                    if (gemId >= 0)
+                    for (int bit = 0; bit < 8 && _droppedItems.Count < SpoilsLimit; bit++)
                     {
-                        World.SetItemCount(gemId, World.GetItemCount(gemId) + 1);
-                        _droppedItems.Add(gemId);
+                        ushort mask = (ushort)(1 << bit);
+                        if ((killBits & mask) == 0) continue;
+                        int gemId = ElementalGemItemId(mask);
+                        if (gemId >= 0)
+                        {
+                            World.SetItemCount(gemId, World.GetItemCount(gemId) + 1);
+                            _droppedItems.Add(gemId);
+                        }
                     }
                 }
             }
+            // SCUS_972.03 0x002000E0..0x00200168: F#93 Zaverga Zein hardcodes baseExp=68,000 (0x109A0) and baseGella=80,000 (0x13880, doubled to 160,000 with Gella Card 0x400).
+            if (FormationId == ZavergaZeinFormationId)
+            {
+                totalExp = 68_000;
+                totalGella = anyZavergaGellaCard ? 160_000 : 80_000;
+            }
+            totalGella += recoveredStolenGella;
             if (_guaranteedBossDropItemId >= 0 && _droppedItems.Count < SpoilsLimit && !_droppedItems.Contains(_guaranteedBossDropItemId))
             {
                 World.SetItemCount(_guaranteedBossDropItemId, World.GetItemCount(_guaranteedBossDropItemId) + 1);
@@ -12088,10 +12253,10 @@ public sealed class Wild3Battle
                 gellaBoostHolders += Math.Max(0, SkillRank(m, Wild3PersonalSkill.GellaBoost));
                 if (SkillRank(m, Wild3PersonalSkill.ExpBoost) > maxExpBoostRank) maxExpBoostRank = SkillRank(m, Wild3PersonalSkill.ExpBoost);
             }
-            // SCUS_972.03 0x00200070..0x002000DC + 0x00233E80..0x00233ED8 + 0x0018EE48: Gella Card doubles enemy Gella into
-            // battle baseGella (0x5BED40), then #50 Gella Boost adds +baseGella when rand % 100 <= 25 * 0x18EE10(50)
-            // (0x18EE10 returns 0 in Sandcraft/Lombardia vehicle battles).
-            int baseGella = GellaCardActive ? totalGella * 2 : totalGella;
+            // SCUS_972.03 0x00200050..0x002000DC + 0x00233E80..0x00233ED8 + 0x0018EE48: per-enemy Gella Card (0x400) already
+            // doubled each marked enemy into battle baseGella (0x5BED40), then #50 Gella Boost adds +baseGella when
+            // rand % 100 <= 25 * 0x18EE10(50) (0x18EE10 returns 0 in Sandcraft/Lombardia vehicle battles).
+            int baseGella = totalGella;
             int finalGella = baseGella;
             if (!IsSandcraftBattle && !IsLombardiaBattle && RollGellaBoost(gellaBoostHolders, _random))
             {
@@ -12102,7 +12267,7 @@ public sealed class Wild3Battle
             int baseExp = totalExp;
             LastBaseExp = baseExp;
             LastGainedGella = finalGella;
-            LastGainedExp = baseExp * RetailExpMultiplierTenths(leaderBonusTenths, 0, LuckyCardActive) / 10;
+            LastGainedExp = baseExp * RetailExpMultiplierTenths(leaderBonusTenths, 0, _luckyCardMembers.Contains(0)) / 10;
             BattleGrade = !anyKo && BonusMultiplier >= 1.5f ? 'S' : (!anyKo ? 'A' : (BonusMultiplier >= 1.25f ? 'B' : 'C'));
             World.TotalBattlesWon++;
             World.TotalGellaEarned += finalGella;
@@ -12136,8 +12301,8 @@ public sealed class Wild3Battle
                     continue;
                 }
                 int beforeLevel = member.Level;
-                // SCUS_972.03 0x00233EDC..0x00234014 + 0x002341B4..0x002341EC: min(99, bonus + 10 + psRank(i, 49) + (luckyCard ? 10 : 0))
-                int multTenths = RetailExpMultiplierTenths(GetBonusTenths(mi), SkillRank(member, Wild3PersonalSkill.ExpBoost), LuckyCardActive);
+                // SCUS_972.03 0x00233EDC..0x00234014 + 0x002341B4..0x002341EC: min(99, bonus + 10 + psRank(i, 49) + (memberHasLuckyCard ? 10 : 0))
+                int multTenths = RetailExpMultiplierTenths(GetBonusTenths(mi), SkillRank(member, Wild3PersonalSkill.ExpBoost), _luckyCardMembers.Contains(mi));
                 bool amnesiac = member.Status.HasFlag(Wild3Status.Amnesia);
                 int memberExp = amnesiac ? 0 : baseExp * multTenths / 10;
                 _lastGainedExpPerMember.Add(memberExp);
@@ -12151,14 +12316,22 @@ public sealed class Wild3Battle
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
                 // SCUS_972.03 0x00234968 -> 0x0018E2E0: post-battle MTC level-up check
                 if (World.CheckAndApplyMtcLevelUp(member) > 0) _mtcLeveledUpMembers.Add(member.Name);
-                // Retail VIT auto-recovery + #58 Lifebringer (SCUS_972.03 0x00234A24..0x00234BC0; skipped entirely when #146 Corpse Ring is held, or under Disease).
-                int vitEffMax = EffectiveBattleMaxHp(member);
-                if (!hasCorpseRingVictory && member.Hp < vitEffMax && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
+            }
+            // SCUS_972.03 0x00234A24..0x00234BC8: separate post-battle VIT recovery loop runs AFTER KO'd Drifters revive to 1 HP
+            // (so revived Drifters recover from 1 HP up to their new -20% EffectiveMaxHp unless Diseased, Vit == 0, or #146 Corpse Ring is held).
+            if (!hasCorpseRingVictory)
+            {
+                for (int mi = 0; mi < World.Party.Count; mi++)
                 {
-                    (int vitSpent, int recovered) = RetailVitRecovery(member.Hp, vitEffMax, member.Vit, SkillRank(member, Wild3PersonalSkill.Lifebringer));
-                    member.Vit -= vitSpent;
-                    member.Hp = Math.Min(vitEffMax, member.Hp + recovered);
-                    LastVitRecoveredHp += recovered;
+                    Wild3PartyMember member = World.Party[mi];
+                    int vitEffMax = EffectiveBattleMaxHp(member);
+                    if (member.Hp < vitEffMax && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
+                    {
+                        (int vitSpent, int recovered) = RetailVitRecovery(member.Hp, vitEffMax, member.Vit, SkillRank(member, Wild3PersonalSkill.Lifebringer));
+                        member.Vit -= vitSpent;
+                        member.Hp = Math.Min(vitEffMax, member.Hp + recovered);
+                        LastVitRecoveredHp += recovered;
+                    }
                 }
             }
             ClearBattleOnlyStatuses();
