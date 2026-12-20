@@ -9,13 +9,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag (e.g. v0.1.0)"
+        description: "Optional explicit release tag (leave blank to auto-increment v0.1.x)"
         required: false
-        default: "v0.1.0"
+        default: ""
 
 concurrency:
-  group: wildside-${{ github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.event_name == 'pull_request' && format('wildside-pr-{0}', github.event.pull_request.number) || format('wildside-{0}-{1}', github.ref, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write
@@ -31,8 +31,63 @@ jobs:
   verify:
     name: Hygiene, Build & Headless Contracts
     runs-on: ubuntu-latest
+    outputs:
+      build_version: ${{ steps.version.outputs.build_version }}
+      android_version_code: ${{ steps.version.outputs.android_version_code }}
     steps:
       - uses: actions/checkout@v5
+
+      - name: Compute next 0.1.x build version
+        id: version
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess
+
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          input_tag = os.environ.get("INPUT_RELEASE_TAG", "").strip()
+          run_number = int(os.environ.get("GITHUB_RUN_NUMBER", "1"))
+
+          if ref.startswith("refs/tags/v"):
+              tag = ref_name
+          elif input_tag:
+              tag = input_tag
+          else:
+              out = subprocess.check_output(
+                  ["git", "ls-remote", "--tags", "origin", "refs/tags/v0.1.*"],
+                  text=True,
+              )
+              patches = []
+              for line in out.splitlines():
+                  parts = line.split("\t")
+                  if len(parts) == 2:
+                      m = re.fullmatch(r"refs/tags/v0\.1\.([0-9]+)", parts[1])
+                      if m:
+                          patches.append(int(m.group(1)))
+              next_patch = (max(patches) + 1) if patches else 0
+              tag = f"v0.1.{next_patch}"
+
+          raw_ver = tag[1:] if tag.startswith("v") else tag
+          numeric_ver = raw_ver.split("-", 1)[0]
+          m = re.fullmatch(r"([0-9]+)\.([0-9]+)\.([0-9]+)", numeric_ver)
+          if m:
+              major, minor, patch = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+              build_version = f"{major}.{minor}.{patch}"
+              android_code = major * 1000000 + minor * 1000 + patch + 1
+          else:
+              build_version = "0.1.0"
+              android_code = run_number + 1000
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"build_version={build_version}\n")
+              f.write(f"android_version_code={android_code}\n")
+          print(f"Predicted build version: {build_version} (Android versionCode={android_code}, tag={tag})")
+          PY
 
       - name: Enforce repository hygiene (no AGENTS.md, no retail disc assets)
         run: |
@@ -101,6 +156,8 @@ jobs:
           mkdir -p dist/linux-x64 release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
           "$GODOT_BIN" --headless --path . --export-release "Linux" dist/linux-x64/wildside.x86_64
+          test -f dist/linux-x64/wildside.x86_64
+          test -f dist/linux-x64/wildside.pck
           tar -C dist/linux-x64 -czf release-assets/wildside-linux-x64.tar.gz .
           (cd release-assets && sha256sum wildside-linux-x64.tar.gz > wildside-linux-x64.tar.gz.sha256)
 
@@ -177,12 +234,24 @@ jobs:
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Export macOS Universal release
+        env:
+          BUILD_VERSION: ${{ needs.verify.outputs.build_version }}
         run: |
+          python3 - <<'PY'
+          import os, re
+          v = os.environ["BUILD_VERSION"]
+          with open("export_presets.cfg", encoding="utf-8") as f:
+              s = f.read()
+          s = re.sub(r'^(application/(?:short_)?version)="[^"]*"$', rf'\1="{v}"', s, flags=re.M)
+          with open("export_presets.cfg", "w", encoding="utf-8") as f:
+              f.write(s)
+          PY
           xattr -cr addons/wol_engine/editor/Godot.app || true
           codesign --force --deep --sign - addons/wol_engine/editor/Godot.app
           mkdir -p dist/macos-universal release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
           "$GODOT_BIN" --headless --path . --export-release "macOS" "$PWD/release-assets/wildside-macos-universal.zip"
+          test -f release-assets/wildside-macos-universal.zip
           (cd release-assets && shasum -a 256 wildside-macos-universal.zip > wildside-macos-universal.zip.sha256)
 
       - uses: actions/upload-artifact@v4
@@ -219,7 +288,21 @@ jobs:
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Configure Android debug keystore & export APK
+        env:
+          BUILD_VERSION: ${{ needs.verify.outputs.build_version }}
+          ANDROID_VERSION_CODE: ${{ needs.verify.outputs.android_version_code }}
         run: |
+          python3 - <<'PY'
+          import os, re
+          v = os.environ["BUILD_VERSION"]
+          c = os.environ["ANDROID_VERSION_CODE"]
+          with open("export_presets.cfg", encoding="utf-8") as f:
+              s = f.read()
+          s = re.sub(r'^(version/name)="[^"]*"$', rf'\1="{v}"', s, flags=re.M)
+          s = re.sub(r'^(version/code)=[0-9]+$', rf'\1={c}', s, flags=re.M)
+          with open("export_presets.cfg", "w", encoding="utf-8") as f:
+              f.write(s)
+          PY
           mkdir -p "$HOME/.android" dist/android-arm64 release-assets "$HOME/.config/godot"
           if [ ! -f "$HOME/.android/debug.keystore" ]; then
             keytool -genkeypair -v -keystore "$HOME/.android/debug.keystore" \
@@ -231,6 +314,7 @@ jobs:
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
           mkdir -p android/build && unzip -qo "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/android_source.zip" -d android/build && echo "${GODOT_TEMPLATE_DIR}" > android/.build_version
           "$GODOT_BIN" --headless --path . --export-debug "Android" "$PWD/release-assets/wildside-android-arm64.apk"
+          test -f release-assets/wildside-android-arm64.apk
           (cd release-assets && sha256sum wildside-android-arm64.apk > wildside-android-arm64.apk.sha256)
 
       - uses: actions/upload-artifact@v4
@@ -263,13 +347,25 @@ jobs:
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Export iOS Xcode project & build unsigned IPA
+        env:
+          BUILD_VERSION: ${{ needs.verify.outputs.build_version }}
         run: |
+          python3 - <<'PY'
+          import os, re
+          v = os.environ["BUILD_VERSION"]
+          with open("export_presets.cfg", encoding="utf-8") as f:
+              s = f.read()
+          s = re.sub(r'^(application/(?:short_)?version)="[^"]*"$', rf'\1="{v}"', s, flags=re.M)
+          with open("export_presets.cfg", "w", encoding="utf-8") as f:
+              f.write(s)
+          PY
           xattr -cr addons/wol_engine/editor/Godot.app || true
           codesign --force --deep --sign - addons/wol_engine/editor/Godot.app
           mkdir -p dist/ios-arm64 release-assets
           "$GODOT_BIN" --headless --editor --import --path . --quit || true
           "$GODOT_BIN" --headless --path . --export-debug "iOS" "$PWD/dist/ios-arm64/Wildside.xcodeproj"
           (cd dist/ios-arm64 && zip -rq ../../release-assets/wildside-ios-xcode.zip .)
+          test -f release-assets/wildside-ios-xcode.zip
           xcodebuild -project dist/ios-arm64/Wildside.xcodeproj -scheme Wildside -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/dist/ios-build" build || true
           if [ -d dist/ios-build/Wildside.app ]; then
             mkdir -p dist/ios-ipa/Payload
@@ -290,23 +386,106 @@ jobs:
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
       - name: Download all 5 OS build artifacts
         uses: actions/download-artifact@v4
         with:
           path: all-assets
           merge-multiple: true
 
-      - name: Assemble SHA256SUMS.txt
+      - name: Verify all 5 OS artifacts & assemble SHA256SUMS.txt
         run: |
           cd all-assets
+          for f in \
+            wildside-linux-x64.tar.gz \
+            wildside-windows-x64.zip \
+            wildside-macos-universal.zip \
+            wildside-android-arm64.apk \
+            wildside-ios-xcode.zip; do
+            test -s "$f" || { echo "::error::Missing or empty release artifact: $f"; exit 1; }
+          done
           cat *.sha256 | sort -k2 > SHA256SUMS.txt
           cat SHA256SUMS.txt
+
+      - name: Resolve & claim next v0.1.x release tag
+        id: release_tag
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_REF: ${{ github.ref }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, sys, time
+
+          ref = os.environ.get("GITHUB_REF", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          input_tag = os.environ.get("INPUT_RELEASE_TAG", "").strip()
+          sha = os.environ["GITHUB_SHA"]
+
+          def list_v01_patches():
+              out = subprocess.check_output(
+                  ["git", "ls-remote", "--tags", "origin", "refs/tags/v0.1.*"],
+                  text=True,
+              )
+              patches = []
+              for line in out.splitlines():
+                  parts = line.split("\t")
+                  if len(parts) == 2:
+                      m = re.fullmatch(r"refs/tags/v0\.1\.([0-9]+)", parts[1])
+                      if m:
+                          patches.append(int(m.group(1)))
+              return patches
+
+          if ref.startswith("refs/tags/v"):
+              tag = ref_name
+          elif input_tag:
+              tag = input_tag
+              existing = subprocess.check_output(
+                  ["git", "ls-remote", "--tags", "origin", f"refs/tags/{tag}"],
+                  text=True,
+              ).strip()
+              if not existing:
+                  subprocess.check_call(["git", "tag", "-f", tag, sha])
+                  subprocess.check_call(["git", "push", "origin", f"refs/tags/{tag}"])
+          else:
+              tag = None
+              for attempt in range(1, 21):
+                  patches = list_v01_patches()
+                  next_patch = (max(patches) + 1) if patches else 0
+                  candidate = f"v0.1.{next_patch}"
+                  subprocess.check_call(["git", "tag", "-f", candidate, sha])
+                  res = subprocess.run(
+                      ["git", "push", "origin", f"refs/tags/{candidate}"],
+                      capture_output=True,
+                      text=True,
+                  )
+                  if res.returncode == 0:
+                      tag = candidate
+                      break
+                  print(
+                      f"Attempt {attempt}: tag {candidate} already exists or push raced ({res.stderr.strip()}), retrying...",
+                      file=sys.stderr,
+                  )
+                  time.sleep(2)
+              if tag is None:
+                  raise SystemExit("Failed to claim a unique v0.1.x tag after 20 attempts")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"tag={tag}\n")
+          print(f"Release tag: {tag} -> {sha}")
+          PY
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || 'v0.1.0' }}
-          name: "Wildside ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag || 'v0.1.0' }}"
+          tag_name: ${{ steps.release_tag.outputs.tag }}
+          name: "Wildside ${{ steps.release_tag.outputs.tag }}"
+          target_commitish: ${{ github.sha }}
+          make_latest: true
           generate_release_notes: true
           files: |
             all-assets/*.tar.gz
