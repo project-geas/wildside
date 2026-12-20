@@ -5486,18 +5486,19 @@ public partial class BoundaryContracts : Node
                 if (!bounceRes.Succeeded || bMat.LastPartyArcanaReflectedDamage <= 0 || e1.Reflecting || wMat.Party[0].Hp >= hpBeforeBounce)
                     throw new InvalidOperationException($"Enemy Reflect did not bounce PartyArcana: ok={bounceRes.Succeeded} bounced={bMat.LastPartyArcanaReflectedDamage} refl={e1.Reflecting}");
 
-                // Party debuffs (#765 Fragile, #770 FeebleMind, #759 Decelerate) & Eraser (#772)
+                // Party debuffs (#765 Fragile, #770 FeebleMind, #759 Decelerate) cancel opposite buffs (Protect/Quicken), & Eraser (#772) dispels remaining buffs (Turbulence)
                 wMat.Party[0].Fp = 90;
                 bMat.PartyProtectArcana(0);
                 bMat.PartyQuickArcana(0, 0);
+                bMat.PartyTurbulenceArcana(0, 0);
                 bMat.ExecuteEnemyAction(0, 0, 765);
                 bMat.ExecuteEnemyAction(0, 0, 770);
                 bMat.ExecuteEnemyAction(0, 0, 759);
-                if (!bMat.IsPartyFragile(0) || !bMat.IsPartyFeebleMind(0) || !bMat.IsPartySlowed(0))
-                    throw new InvalidOperationException("Enemy party debuffs (#765/#770/#759) did not register.");
+                if (!bMat.IsPartyFragile(0) || !bMat.IsPartyFeebleMind(0) || !bMat.IsPartySlowed(0) || bMat.PartyProtected)
+                    throw new InvalidOperationException("Enemy party debuffs (#765/#770/#759) did not register or failed to cancel opposite buffs.");
                 bMat.ExecuteEnemyAction(0, 0, 772);
-                if (!bMat.LastEnemyErasedPartyBuffs || bMat.PartyProtected)
-                    throw new InvalidOperationException("Enemy Eraser (#772) did not dispel party buffs.");
+                if (!bMat.LastEnemyErasedPartyBuffs || bMat.IsMemberTurbulent(0))
+                    throw new InvalidOperationException("Enemy Eraser (#772) did not dispel remaining party buffs.");
 
                 // Grav (#773), HP Robber (#353), FP Drain (#204), EXP Drain (#443), Weakness Shift (#781)
                 wMat.Party[0].Hp = 180;
@@ -5617,8 +5618,9 @@ public partial class BoundaryContracts : Node
                 if (gellaDmg != 2345 || wSf.Party[0].Hp != 5000 - 2345)
                     throw new InvalidOperationException($"SF=24 Gella Storm expected 2345, got {gellaDmg}");
 
-                // SF=19 Outer World = 50% current HP
+                // SF=19 Outer World = 50% current HP (at FP=0; routes through 0x21327C FP reduction)
                 wSf.Party[0].Hp = 2000;
+                wSf.Party[0].Fp = 0;
                 int owDmg = bSf.ExecuteEnemyAction(0, 0, 423);
                 if (owDmg != 1000 || wSf.Party[0].Hp != 1000)
                     throw new InvalidOperationException($"SF=19 Outer World expected 1000, got {owDmg} hp={wSf.Party[0].Hp}");
@@ -6920,14 +6922,13 @@ public partial class BoundaryContracts : Node
                     || pumpkin.EffectiveMagic != 80 || pumpkin.EffectiveAim != 200)
                     throw new InvalidOperationException("#467 Great Booster (0x403F) must boost ATT, DEF, MAG, MGR, EVA, RFX, and AIM.");
 
-                bModes.PartyLuckUpArcana(0, 0, fpCost: 0); // Luck +1
-                bModes.EnemyTakeTurn(4, 0); // #491 Unlucky -> back to 0 (not forced -1)
-                if (bModes.GetMemberLuckDelta(0) != 0)
-                    throw new InvalidOperationException($"First #491 Unlucky after Hox Pox (+1) must step Luck delta to 0: got {bModes.GetMemberLuckDelta(0)}.");
-                bModes.EnemyTakeTurn(4, 0); // #491 Unlucky -> -1
-                bModes.EnemyTakeTurn(4, 0); // #491 Unlucky -> -2
-                if (bModes.GetMemberLuckDelta(0) != -2)
-                    throw new InvalidOperationException($"Cumulative #491 Unlucky must step Luck delta to -2: got {bModes.GetMemberLuckDelta(0)}.");
+                bModes.PartyLuckUpArcana(0, 0, fpCost: 0); // +0x26F7 Lucky (+1)
+                bModes.EnemyTakeTurn(4, 0); // SCUS_972.03 0x20AE84..0x20AE88: #491 Unlucky sets +0x2707 (-1) and clears +0x26F7 Lucky
+                if (bModes.GetMemberLuckDelta(0) != -1)
+                    throw new InvalidOperationException($"#491 Unlucky must clear Lucky (+0x26F7) and apply Luck Down (+0x2707, -1): got {bModes.GetMemberLuckDelta(0)}.");
+                bModes.EnemyTakeTurn(4, 0); // 0x20AE60: already active, does not stack below -1
+                if (bModes.GetMemberLuckDelta(0) != -1)
+                    throw new InvalidOperationException($"Repeat #491 Unlucky must not stack below -1 (0x20AE60): got {bModes.GetMemberLuckDelta(0)}.");
 
                 bModes.EnemyTakeTurn(5, 0); // #580 Install Data clones Virginia's stats
                 if (doppel.Attack < wModes.Party[0].Attack || doppel.Magic < wModes.Party[0].SpellPower || doppel.Defense < wModes.Party[0].Defense || doppel.MagicDefense < wModes.Party[0].SpellDefense)
@@ -9832,7 +9833,69 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 20: ARM Weight upgrade/refund must not modify RFX (0x29280C): after={rfxAfterWgt} refunded={wWgt.Party[0].Rfx}.");
             }
 
-            GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
+            
+            // Wave 21 SCUS_972.03 parity:
+            // 1. DebuffBits & 0x0100 (#407 Thumbing) applies timed AIM Down (+0x2706, 0x20ADCC) and does NOT erase party buffs (only #772 Eraser does).
+            // 2. All 8 party stat debuffs are timed 3..6 turns (0x206B90), clear opposite buffs (0x20AA54..0x20AE98), and tick down unconditionally even under Permanence (0x2058D8..0x2059F8).
+            // 3. Party buff spells clear opposite party debuffs; enemy debuff spells clear opposite enemy buffs.
+            // 4. SF=3 (0x210780) caps at min(HP/2, caster.MAG*20) and both SF=3 & SF=19 (0x2114C0) route through 0x2131E8 (target FP reduction, Elemental Zone/Ward, MagicBoosted).
+            {
+                var w21Acts = new Wild3ActionRecord[800];
+                w21Acts[407] = new Wild3ActionRecord(0, 0, 0, 2, Flags0: 0, Flags1: 0, Kind: 0, NameId: 407, SpecialFormula: 0, ActionSubKind: 0, DebuffBits: 0x0100, TargetScope: 1); // Thumbing (AIM Down)
+                w21Acts[759] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 759, SpecialFormula: 0, ActionSubKind: 3, DebuffBits: 0x0020, TargetScope: 1); // Slow
+                w21Acts[765] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 765, SpecialFormula: 0, ActionSubKind: 3, DebuffBits: 0x0002, TargetScope: 1); // Fragile
+                w21Acts[773] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x01, Flags1: 0x01, Kind: 1, NameId: 773, SpecialFormula: 3, ActionSubKind: 0, TargetScope: 1); // Grav (SF=3)
+                w21Acts[423] = new Wild3ActionRecord(0x0001, 0, 0, 0, Flags0: 0x01, Flags1: 0, Kind: 1, NameId: 423, SpecialFormula: 19, ActionSubKind: 0, TargetScope: 1); // Outer World (SF=19, Fire)
+
+                var w21 = new Wild3World(256);
+                w21.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 30, 8) { Fp = 100, Luck = Wild3Luck.Normal });
+                var e21 = new Wild3Enemy("Tester", 2000, 20, 10, 10, 10, magic: 10, magicDefense: 10, reflex: 10);
+                var b21 = new Wild3Battle(1, w21, [e21], randomSeed: 7, actions: w21Acts);
+
+                // (1) #407 Thumbing sets AIM Down (0x0100) without erasing Shield/Permanence
+                b21.PartyShieldArcana(0, fpCost: 0);
+                b21.PartyPermanenceArcana(0, 0, fpCost: 0);
+                b21.ExecuteEnemyAction(0, 0, 407);
+                if (b21.LastEnemyErasedPartyBuffs || !b21.IsPartyAimHalved(0) || !b21.PartyShielded)
+                    throw new InvalidOperationException("Wave 21: #407 Thumbing (DebuffBits & 0x0100) must apply AIM Down without erasing buffs.");
+
+                // (2) Fragile clears Shield and ticks down unconditionally even while Permanence keeps other buffs active
+                b21.PartyTurbulenceArcana(0, 0, fpCost: 0);
+                b21.ExecuteEnemyAction(0, 0, 765);
+                if (!b21.IsPartyFragile(0) || b21.PartyShielded)
+                    throw new InvalidOperationException("Wave 21: Fragile (0x0002) must clear Shield (+0x26F1).");
+                for (int turn = 0; turn < 6; turn++)
+                    b21.TickBuffDurations(0);
+                if (b21.IsPartyFragile(0) || b21.IsPartyAimHalved(0) || !b21.IsMemberTurbulent(0))
+                    throw new InvalidOperationException("Wave 21: Party debuffs must expire in <=6 turns even under Permanence while Turbulence stays locked.");
+
+                // (3) Shield clears Fragile; PartyFragileArcana clears enemy DefenseBoosted
+                b21.ExecuteEnemyAction(0, 0, 765);
+                b21.PartyShieldArcana(0, fpCost: 0);
+                if (b21.IsPartyFragile(0) || !b21.PartyShielded)
+                    throw new InvalidOperationException("Wave 21: PartyShieldArcana must clear Fragile debuff.");
+                e21.DefenseBoosted = true;
+                b21.PartyFragileArcana(0, 0, fpCost: 0);
+                if (!e21.DefenseHalved || e21.DefenseBoosted)
+                    throw new InvalidOperationException("Wave 21: PartyFragileArcana must clear enemy DefenseBoosted.");
+
+                // (4) SF=3 caps at caster.MAG*20 (10*20=200 < 500) AND applies target FP reduction (100/(100+100)=50% -> 100 dmg)
+                w21.Party[0].Hp = 1000;
+                w21.Party[0].Fp = 100;
+                int sf3Dmg = b21.ExecuteEnemyAction(0, 0, 773);
+                if (sf3Dmg != 100)
+                    throw new InvalidOperationException($"Wave 21: SF=3 must cap at MAG*20 (200) and apply FP 100/(100+100) -> 100 dmg, got {sf3Dmg}.");
+
+                // (5) SF=19 routes through Elemental Ward (4/4 Fire Ward blocks Fire SF=19 completely)
+                w21.Party[0].Hp = 800;
+                w21.Party[0].Fp = 0;
+                w21.Party[0].FireWardRank = 4;
+                int sf19Dmg = b21.ExecuteEnemyAction(0, 0, 423);
+                if (sf19Dmg != 0 || !b21.LastAttackBlocked || w21.Party[0].Hp != 800)
+                    throw new InvalidOperationException($"Wave 21: SF=19 must route through Elemental Ward (4/4 blocks), got dmg={sf19Dmg} blocked={b21.LastAttackBlocked}.");
+            }
+
+GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
         catch (Exception error)
