@@ -6647,6 +6647,7 @@ public partial class BoundaryContracts : Node
                 var wCr = new Wild3World(64);
                 wCr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
                 wCr.Party.Add(new Wild3PartyMember("Jet", 25, 2000, 60, 20, 60, 6) { Hp = 1500, Fp = 100 });
+                wCr.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 60, 20, 60, 6) { Hp = 1500, Fp = 100 });
                 var bCr = new Wild3Battle(6, wCr, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10)], randomSeed: 146);
                 if (wCr.Party[0].Hp != 1)
                     throw new InvalidOperationException($"#146 Corpse Ring must clamp living HP to 1 at battle start: hp={wCr.Party[0].Hp}.");
@@ -6658,11 +6659,11 @@ public partial class BoundaryContracts : Node
                 bCr.PartyUseItem(Wild3ItemIds.HealBerry, 0, 0);
                 bCr.PartyMystic(0, Wild3ItemIds.HealBerry);
                 wCr.Party[0].Hp = 0;
-                bCr.PartyUseItem(Wild3ItemIds.ReviveFruit, 0, 0);
+                bCr.PartyUseItem(Wild3ItemIds.ReviveFruit, 0, 1);
                 if (wCr.Party[0].Hp != 1)
                     throw new InvalidOperationException($"#146 Corpse Ring must clamp ReviveFruit to 1 HP: hp={wCr.Party[0].Hp}.");
                 wCr.Party[0].Hp = 0;
-                bCr.PartyUseItem(Wild3ItemIds.Ambrosia, 0, 0);
+                bCr.PartyUseItem(Wild3ItemIds.Ambrosia, 0, 1);
                 if (wCr.Party[0].Hp != 1)
                     throw new InvalidOperationException($"#146 Corpse Ring must clamp Ambrosia to 1 HP: hp={wCr.Party[0].Hp}.");
                 wCr.Party[0].Fp = 50;
@@ -6769,11 +6770,11 @@ public partial class BoundaryContracts : Node
                     || bMy.GetAttachedElement(0) != Wild3Element.Fire || bMy.GetAttachedElement(1) != Wild3Element.Fire)
                     throw new InvalidOperationException("Mystic #51 Fire Ring must attach Fire to all living allies' ARMs without consuming the Ring.");
 
-                // Reusable #140 Teardrop heals all living allies to full HP without consumption.
+                // Reusable #140 Teardrop heals all living allies up to EffectiveBattleMaxHp (0x0018DD90: Virginia KoCount=2 -> 768, Jet KoCount=1 -> 960; total healed 368+460=828).
                 wMy.Party[0].Fp = 100;
                 int tearHeal = bMy.PartyMystic(0, Wild3ItemIds.Teardrop);
-                if (tearHeal != 1500 || wMy.Party[0].Hp != 1200 || wMy.Party[1].Hp != 1200 || wMy.GetItemCount(Wild3ItemIds.Teardrop) != 1)
-                    throw new InvalidOperationException($"Mystic #140 Teardrop must fully heal living party without consumption: healed={tearHeal}.");
+                if (tearHeal != 828 || wMy.Party[0].Hp != 768 || wMy.Party[1].Hp != 960 || wMy.GetItemCount(Wild3ItemIds.Teardrop) != 1)
+                    throw new InvalidOperationException($"Mystic #140 Teardrop must heal living party to EffectiveBattleMaxHp (768/960) without consumption: healed={tearHeal} hp0={wMy.Party[0].Hp} hp1={wMy.Party[1].Hp}.");
 
                 // Reusable #131 Kizim Fire, #130 Andro Seal, #128 Ark Scepter, #153 Bone.
                 wMy.Party[0].Fp = 100;
@@ -9377,6 +9378,107 @@ public partial class BoundaryContracts : Node
                 wInc14.Party[0].Fp = 100;
                 if (bInc14.PartyMystic(0, Wild3ItemIds.HealBerry) != 0 || bInc14.PartyDivide(0) != 0 || bInc14.PartySteal(0, 0) != -1 || bInc14.PartyTransferFp(0, 1) || bInc14.PartyEscape(0))
                     throw new InvalidOperationException("Wave 14: Sleep incapacitation must block PartyMystic, PartyDivide, PartySteal, PartyTransferFp, and PartyEscape.");
+            }
+
+            // Wave 15: Golden Medium Awakening (+13 stat tier 0x0018D624), EffectiveBattleMaxHp (0x0018DD90 / 0x2870), Passive Migrant Seals (0x0018CEC0), & Remaining Incapacitation Gates (0x00154650).
+            {
+                var med15 = new Wild3MediumStatPercent[26];
+                med15[2] = new Wild3MediumStatPercent(30, 0, 0, 0, 0, 0, 0, 0);     // Moor Gault base (+30% ATT)
+                med15[15] = new Wild3MediumStatPercent(50, 0, 0, 0, 0, 0, 0, 0);    // Moor Gault awakened (+50% ATT)
+                med15[10] = new Wild3MediumStatPercent(0, 50, 0, 0, 0, 0, 25, 50);  // Zephyr (+50% DEF, +25% EVA, +50% HP)
+
+                // 15A: Awakened Golden Medium (+13) applies in live Wild3Battle.
+                var wBase = new Wild3World(2100);
+                wBase.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 100, 30, 30, 6) { Aim = 200 });
+                wBase.EquipMediumSlot(0, 0, 1); // Moor Gault -> tableIdx 2
+                var bBase15 = new Wild3Battle(0, wBase, [new Wild3Enemy("Foe", 9999, 10, 0, 10, 0, reflex: 10, eva: 1)], randomSeed: 123, mediumStatBonuses: med15);
+                wBase.Party[0].Fp = 0;
+                int dmgBase15 = bBase15.PartyAttack(0, 0);
+
+                var wGold = new Wild3World(2100);
+                wGold.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 100, 30, 30, 6) { Aim = 200 });
+                wGold.EquipMediumSlot(0, 0, 1); // Moor Gault -> tableIdx 2
+                if (!wGold.TryVitalizeMediumPair(0, 2) || wGold.RetailAwakenedMediumMask != ((1 << 0) | (1 << 2)))
+                    throw new InvalidOperationException($"Wave 15A: RetailAwakenedMediumMask mismatch: mask={wGold.RetailAwakenedMediumMask}.");
+                var bGold15 = new Wild3Battle(0, wGold, [new Wild3Enemy("Foe", 9999, 10, 0, 10, 0, reflex: 10, eva: 1)], randomSeed: 123, mediumStatBonuses: med15);
+                wGold.Party[0].Fp = 0;
+                int dmgGold15 = bGold15.PartyAttack(0, 0);
+                if (dmgGold15 <= dmgBase15)
+                    throw new InvalidOperationException($"Wave 15A: Golden Moor Gault (+50% ATT) must deal more damage than base (+30% ATT): gold={dmgGold15} base={dmgBase15}.");
+
+                // 15B: EffectiveBattleMaxHp (Zephyr +50% -> 1500) governs SOS threshold, Regeneration, Life Charge, and Revive Fruit.
+                var wZeph15 = new Wild3World(2100);
+                var vZeph = new Wild3PartyMember("Virginia", 25, 1000, 100, 30, 30, 6) { Aim = 200, Hp = 299 };
+                vZeph.SosPowerBoostRank = 1;
+                vZeph.RegenerationRank = 1;
+                vZeph.LifeChargeRank = 1;
+                wZeph15.Party.Add(vZeph);
+                wZeph15.Party.Add(new Wild3PartyMember("Jet", 25, 1000, 80, 30, 30, 6));
+                wZeph15.EquipMediumSlot(0, 0, 5); // Zephyr -> tableIdx 10 (+50% HP -> 1500)
+                wZeph15.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+
+                var bSosIn = new Wild3Battle(0, wZeph15, [new Wild3Enemy("Foe", 9999, 10, 0, 10, 0, reflex: 10, eva: 1)], randomSeed: 77, mediumStatBonuses: med15);
+                vZeph.Fp = 0;
+                int dmgSosIn = bSosIn.PartyAttack(0, 0); // Hp=299 < 1500*20/100 (300) -> SOS active!
+
+                vZeph.Hp = 300;
+                vZeph.Bullets = vZeph.MaxBullets;
+                var bSosOut = new Wild3Battle(0, wZeph15, [new Wild3Enemy("Foe", 9999, 10, 0, 10, 0, reflex: 10, eva: 1)], randomSeed: 77, mediumStatBonuses: med15);
+                vZeph.Fp = 0;
+                int dmgSosOut = bSosOut.PartyAttack(0, 0); // Hp=300 >= 300 -> NOT SOS!
+                if (dmgSosIn <= dmgSosOut)
+                    throw new InvalidOperationException($"Wave 15B: Zephyr 1500 EffectiveMaxHp SOS threshold (300) must trigger at 299 HP: in={dmgSosIn} out={dmgSosOut}.");
+
+                // #52 Life Charge (5% of 1500 = +75) + #41 Regeneration (10% of 1500 = +150) on Guard reaching 100 FP.
+                vZeph.Hp = 1000;
+                vZeph.Fp = 95;
+                bSosOut.PartyGuard(0); // +20 FP hits 100 -> Regen (+150 -> 1150), then Life Charge (+75 -> 1225)!
+                if (vZeph.Hp != 1225)
+                    throw new InvalidOperationException($"Wave 15B: Zephyr Regen (+150) + Life Charge (+75) must heal 1000 -> 1225, got {vZeph.Hp}.");
+
+                // Revive Fruit revives to 25% of 1500 = 375.
+                vZeph.Hp = 0;
+                int revHp15 = bSosOut.PartyUseItem(Wild3ItemIds.ReviveFruit, 0, userMember: 1);
+                if (revHp15 != 375 || vZeph.Hp != 375)
+                    throw new InvalidOperationException($"Wave 15B: Revive Fruit with Zephyr (+50% HP) must revive to 375 HP, got {revHp15}/{vZeph.Hp}.");
+
+                // KoCount=1 (-20% -> 800): constructor clamp + post-battle VIT recovery (0x234A8C) uses 800, not 1000.
+                var wKo15 = new Wild3World(2100);
+                var mKo15 = new Wild3PartyMember("Clive", 20, 1000, 80, 30, 30, 6) { Hp = 1000, KoCount = 1, Vit = 50, Aim = 200 };
+                wKo15.Party.Add(mKo15);
+                var bKo15 = new Wild3Battle(0, wKo15, [new Wild3Enemy("Gob", 1, 10, 0, 10, 0, reflex: 1, eva: 1)], randomSeed: 11);
+                if (mKo15.Hp != 800)
+                    throw new InvalidOperationException($"Wave 15B: Battle start must clamp KoCount=1 HP to 800, got {mKo15.Hp}.");
+                mKo15.Hp = 750;
+                bKo15.PartyAttack(0, 0); // Victory -> VIT recovers 50 HP against effMax=800: ceil(50*100/800) = 6 VIT (5099/800=6), NOT 25 VIT!
+                if (bKo15.Outcome != Wild3BattleOutcome.Victory || mKo15.Hp != 800 || mKo15.Vit != 44)
+                    throw new InvalidOperationException($"Wave 15B: Post-battle VIT recovery with KoCount=1 must spend 6 VIT to reach 800 HP: hp={mKo15.Hp} vit={mKo15.Vit}.");
+
+                // 15C: Passive Migrant Seals in inventory raise EffectiveMigrantLevel (0x0018CEC0).
+                var wMig15 = new Wild3World(64) { EncounterGauge = 10 };
+                wMig15.SetItemCount(Wild3ItemIds.MigrantSeal, 4); // 4 seals -> EffectiveMigrantLevel = 5
+                if (wMig15.EffectiveMigrantLevel != 5 || wMig15.EvaluateEncounterTier(5) != Wild3EncounterTier.GreenFree
+                    || wMig15.EvaluateEncounterTier(7) != Wild3EncounterTier.WhiteCancellable
+                    || !wMig15.TryCancelEncounter(7) || wMig15.EncounterGauge != 8)
+                    throw new InvalidOperationException($"Wave 15C: Passive Migrant Seals (4) must yield EffectiveMigrantLevel=5 and cancel Lv7 for 2 ECN: lvl={wMig15.EffectiveMigrantLevel} ecn={wMig15.EncounterGauge}.");
+
+                // 15D: Remaining incapacitation gates (Paralysis blocks Guard/Focus/Wait/Reload/Items/Cards/Accelerator/FullGuard).
+                var wInc15 = new Wild3World(64);
+                var mInc15 = new Wild3PartyMember("Virginia", 20, 600, 60, 20, 40, 6) { Hp = 300, Bullets = 0, Status = Wild3Status.Paralysis, Luck = Wild3Luck.Normal };
+                wInc15.Party.Add(mInc15);
+                wInc15.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                wInc15.SetItemCount(Wild3ItemIds.LuckyCard, 2);
+                wInc15.SetItemCount(Wild3ItemIds.GellaCard, 2);
+                wInc15.SetItemCount(Wild3ItemIds.TinyFlower, 2);
+                wInc15.SetItemCount(Wild3ItemIds.MiniCarrot, 2);
+                var bInc15 = new Wild3Battle(0, wInc15, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10)], randomSeed: 31);
+                mInc15.Fp = 50;
+                bInc15.PartyGuard(0);
+                if (bInc15.Turn != 0 || bInc15.PartyReload(0) || bInc15.PartyFocus(0) || bInc15.PartyWait(0)
+                    || bInc15.PartyUseLuckyCard(0) || bInc15.PartyUseGellaCard(0) || bInc15.PartyUseTinyFlower(0)
+                    || bInc15.PartyUseCarrot(0, Wild3ItemIds.MiniCarrot) || bInc15.PartyAccelerator(0) || bInc15.PartyFullGuard(0)
+                    || bInc15.PartyUseItem(Wild3ItemIds.HealBerry, 0, userMember: 0) != 0)
+                    throw new InvalidOperationException("Wave 15D: Paralysis must block Guard/Reload/Focus/Wait/Cards/TinyFlower/Carrot/Accelerator/FullGuard/UseItem.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

@@ -6843,7 +6843,9 @@ public partial class StageScene : Node3D
                     int tblIdx = Wild3World.MediumStatTableIndex(mid);
                     if (tblIdx >= 0 && tblIdx < exeMed.MediumStatBonuses.Count)
                     {
-                        Wild3MediumStatPercent p = exeMed.MediumStatBonuses[tblIdx];
+                        int awakenedMask = _content.World.RetailAwakenedMediumMask;
+                        int entryIdx = ((awakenedMask & (1 << tblIdx)) != 0 && tblIdx + 13 < exeMed.MediumStatBonuses.Count) ? tblIdx + 13 : tblIdx;
+                        Wild3MediumStatPercent p = exeMed.MediumStatBonuses[entryIdx];
                         var sp = new List<string>(4);
                         if (p.AtpPct != 0) sp.Add($"ATT{p.AtpPct:+0;-0}%");
                         if (p.DfpPct != 0) sp.Add($"DEF{p.DfpPct:+0;-0}%");

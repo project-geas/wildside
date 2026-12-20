@@ -2234,6 +2234,23 @@ public sealed class Wild3World(int valueCount)
         && GoldenMediumFlagBase + mediumIndex < _values.Length
         && _values[GoldenMediumFlagBase + mediumIndex] != 0;
 
+    /// <summary>
+    /// Retail bitmask of awakened Golden Mediums (<c>SCUS_972.03 0x0018D624..0x0018D634</c>):
+    /// bit <c>idx</c> (<c>0..11</c>) is set when event flag <c>1976 + idx</c> (<c>0x7B8 + idx</c>) is non-zero,
+    /// upgrading the Medium stat row in <c>0x004DD5C0</c> by <c>+13</c>.
+    /// </summary>
+    public int RetailAwakenedMediumMask
+    {
+        get
+        {
+            int mask = 0;
+            for (int i = 0; i < 12; i++)
+                if (GoldenMediumFlagBase + i < _values.Length && _values[GoldenMediumFlagBase + i] != 0)
+                    mask |= 1 << i;
+            return mask;
+        }
+    }
+
     /// <summary>Total count of Guardian Mediums (0..8) currently awakened to Gold.</summary>
     public int GoldenMediumTotalCount
     {
@@ -2988,9 +3005,16 @@ public sealed class Wild3World(int valueCount)
     /// Migrant Level at or above the formation's level is green and free; short of it, a gauge that covers the
     /// shortfall is white; otherwise red.
     /// </summary>
+    /// <summary>
+    /// Live effective Migrant Level (<c>SCUS_972.03 0x0018CEC0</c>): honors passive <see cref="Wild3ItemIds.MigrantSeal"/>
+    /// items held in inventory (<see cref="RetailMigrantLevel"/>) as well as explicit <see cref="MigrantLevel"/> upgrades,
+    /// capped at <see cref="MaxMigrantLevel"/> (20).
+    /// </summary>
+    public int EffectiveMigrantLevel => Math.Min(MaxMigrantLevel, Math.Max(MigrantLevel, RetailMigrantLevel));
+
     public Wild3EncounterTier EvaluateEncounterTier(int formationLevel)
     {
-        int margin = Math.Min(MigrantLevel, MaxMigrantLevel) - formationLevel;
+        int margin = EffectiveMigrantLevel - formationLevel;
         if (margin >= 0) return Wild3EncounterTier.GreenFree;
         return EncounterGauge + margin >= 0 ? Wild3EncounterTier.WhiteCancellable : Wild3EncounterTier.RedForced;
     }
@@ -3001,7 +3025,7 @@ public sealed class Wild3World(int valueCount)
         Wild3EncounterTier tier = EvaluateEncounterTier(formationLevel);
         if (tier == Wild3EncounterTier.RedForced) return false;
         if (tier == Wild3EncounterTier.WhiteCancellable)
-            EncounterGauge -= formationLevel - Math.Min(MigrantLevel, MaxMigrantLevel);
+            EncounterGauge -= formationLevel - EffectiveMigrantLevel;
         return true;
     }
 
@@ -3675,8 +3699,8 @@ public sealed class Wild3World(int valueCount)
     /// (<c>#146</c>) is held.
     /// </summary>
     /// <summary>Live effective Max HP for <paramref name="member"/> (<c>SCUS_972.03 0x0018DD90..0x0018DEEC</c>), applying <c>KoCount</c> penalties and <c>#146 Corpse Ring</c>.</summary>
-    public int EffectiveMaxHp(Wild3PartyMember member) =>
-        RetailEffectiveMaxHp(member, hasCorpseRing: GetItemCount(Wild3ItemIds.CorpseRing) > 0);
+    public int EffectiveMaxHp(Wild3PartyMember member, IReadOnlyList<Wild3MediumStatPercent>? statTable = null) =>
+        RetailEffectiveMaxHp(member, statTable, RetailAwakenedMediumMask, hasCorpseRing: GetItemCount(Wild3ItemIds.CorpseRing) > 0);
 
     public static int RetailEffectiveMaxHp(
         Wild3PartyMember member,
