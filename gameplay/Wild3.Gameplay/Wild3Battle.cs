@@ -864,6 +864,12 @@ public sealed class Wild3Battle
     /// </summary>
     public int SandcraftGuardCount { get; private set; }
 
+    /// <summary>
+    /// Retail Lombardia crew Guard counter (<c>SCUS_972.03 0x005BE6FE</c>, <c>0x00217B84..0x00217BBC</c>):
+    /// incremented by Lombardia guarding actions and reset at end of round (reduces incoming damage by <c>count / 5</c>).
+    /// </summary>
+    public int LombardiaGuardCount { get; private set; }
+
     /// <summary>Arcana kind randomly invoked by the most recent <see cref="PartyRandomizerArcana"/> (<c>#51 Randomizer</c>), or <c>null</c>.</summary>
     public Wild3ArcanaKind? LastRandomizerArcanaKind { get; private set; }
     /// <summary>Summary line emitted by the most recent <see cref="PartyRandomizerArcana"/>.</summary>
@@ -1148,6 +1154,7 @@ public sealed class Wild3Battle
         _guarding.Clear();
         _fullGuarding.Clear();
         SandcraftGuardCount = 0;
+        LombardiaGuardCount = 0;
 
         ReadOnlySpan<Wild3Status> timedStatuses = [Wild3Status.Confusion, Wild3Status.Paralysis, Wild3Status.Sleep, Wild3Status.Glass];
         for (int i = 0; i < World.Party.Count; i++)
@@ -3209,6 +3216,33 @@ public sealed class Wild3Battle
         if (damage <= 0) return 0;
         int g = Math.Clamp(guardCount, 0, 4);
         return g >= 4 ? 0 : Math.Max(0, damage - (damage * g) / 4);
+    }
+
+    /// <summary>
+    /// Retail Lombardia crew Guard incoming damage reduction (<c>SCUS_972.03 0x00217B84..0x00217BBC</c>):
+    /// subtracts <c>damage * guardCount / 5</c> (<c>-20%</c> per guard counter).
+    /// </summary>
+    public static int RetailLombardiaGuardDamage(int damage, int guardCount)
+    {
+        if (damage <= 0 || guardCount <= 0) return damage;
+        int g = Math.Clamp(guardCount, 0, 5);
+        return g >= 5 ? 0 : Math.Max(0, damage - (damage * g) / 5);
+    }
+
+    private int ApplyVehicleIncomingDamageReduction(int memberIndex, int damage)
+    {
+        if (damage <= 0) return damage;
+        if (IsSandcraftBattle && SandcraftGuardCount > 0)
+            return RetailSandcraftCrewGuardDamage(damage, SandcraftGuardCount);
+        if (IsLombardiaBattle)
+        {
+            if (LombardiaGuardCount > 0)
+                damage = RetailLombardiaGuardDamage(damage, LombardiaGuardCount);
+            // SCUS_972.03 0x00217BD8..0x00217C04: Lombardia #113 (0x5BE70C) halves incoming damage.
+            if (_shielded.ContainsKey(memberIndex))
+                damage /= 2;
+        }
+        return damage;
     }
 
     /// <summary>
@@ -5443,18 +5477,18 @@ public sealed class Wild3Battle
             // Sandcraft Helm (94..96)
             case 94:
                 actor.Fp -= fpCost;
-                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) SetTimedBuff(_hasted, i);
+                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) { SetTimedBuff(_hasted, i); _partySlowed.Remove(i); }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} maneuvers the Sandcraft — crew speed boosted!");
             case 95:
                 actor.Fp -= fpCost;
-                foreach (Wild3Enemy e in _enemies) if (e.Alive) e.AttackHalved = true;
+                foreach (Wild3Enemy e in _enemies) if (e.Alive) { e.AttackHalved = true; e.Charged = false; }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} fires Flash Bomb — enemy offense weakened!");
             case 96:
             {
                 actor.Fp -= fpCost;
-                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) SetTimedBuff(_hyper, i);
+                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) { SetTimedBuff(_hyper, i); _partyAtkHalved.Remove(i); _valiantBuff.Remove(i); _attachedElement.Remove(i); }
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.4f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} executes Feint & Pursue for {dmg} (crew ATK up)!");
             }
@@ -5464,7 +5498,7 @@ public sealed class Wild3Battle
                 actor.Fp -= fpCost;
                 _sandcraftHarpoonAnchored = true;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.3f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                if (targetIdx >= 0 && _enemies[targetIdx].Alive) _enemies[targetIdx].SpeedHalved = true;
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive) { _enemies[targetIdx].SpeedHalved = true; _enemies[targetIdx].SpeedBoosted = false; }
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Harpoon for {dmg} and anchors target!");
             }
             case 98:
@@ -5473,14 +5507,21 @@ public sealed class Wild3Battle
                 float mult = _sandcraftHarpoonAnchored ? 1.8f : 1.1f;
                 _sandcraftHarpoonAnchored = false;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                if (targetIdx >= 0 && _enemies[targetIdx].Alive) _enemies[targetIdx].DefenseHalved = true;
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} retracts Harpoon for {dmg} (enemy DEF down)!");
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive)
+                {
+                    // SCUS_972.03 0x00215860: Harpoon applies EVA Down (+0x2704) on target.
+                    _enemies[targetIdx].DefenseHalved = true;
+                    _enemies[targetIdx].DefenseBoosted = false;
+                    _enemies[targetIdx].EvaHalved = true;
+                    _enemies[targetIdx].EvaBoosted = false;
+                }
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} retracts Harpoon for {dmg} (enemy DEF/EVA down)!");
             }
             case 99:
             {
                 actor.Fp -= fpCost;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.2f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                if (targetIdx >= 0 && _enemies[targetIdx].Alive) _enemies[targetIdx].DefenseHalved = true;
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive) { _enemies[targetIdx].DefenseHalved = true; _enemies[targetIdx].DefenseBoosted = false; }
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} unleashes Harpoon Barrage for {dmg}!");
             }
             // Sandcraft Main Cannon (100..102): SCUS_972.03 0x002D7978 requires loaded Sandcraft cannon ammo
@@ -5541,7 +5582,7 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} reloads all Sandcraft ammunition ({SandcraftAmmo}/{SandcraftMaxAmmo})!");
             case 104:
                 actor.Fp -= fpCost;
-                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) SetTimedBuff(_hasted, i);
+                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) { SetTimedBuff(_hasted, i); _partySlowed.Remove(i); }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} assists piloting (Crew RFX UP)!");
             case 105:
@@ -5577,7 +5618,9 @@ public sealed class Wild3Battle
                 {
                     if (World.Party[i].Hp <= 0) continue;
                     SetTimedBuff(_hasted, i);
+                    _partySlowed.Remove(i);
                     SetTimedBuff(_turbulence, i);
+                    _partyEvaHalved.Remove(i);
                 }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (RFX + EVA UP)!");
@@ -5587,7 +5630,9 @@ public sealed class Wild3Battle
                 {
                     if (World.Party[i].Hp <= 0) continue;
                     SetTimedBuff(_shielded, i);
+                    _partyFragile.Remove(i);
                     SetTimedBuff(_protected, i);
+                    _partyFeebleMind.Remove(i);
                 }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (DEF + MGR UP)!");
@@ -5607,7 +5652,11 @@ public sealed class Wild3Battle
                 {
                     if (World.Party[i].Hp <= 0) continue;
                     SetTimedBuff(_hyper, i);
+                    _partyAtkHalved.Remove(i);
+                    _valiantBuff.Remove(i);
+                    _attachedElement.Remove(i);
                     SetTimedBuff(_inspired, i);
+                    _partyMagHalved.Remove(i);
                 }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia roars {name} (ATT + MAG 2x)!");
@@ -5915,14 +5964,14 @@ public sealed class Wild3Battle
         if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
         if (_partyFragile.ContainsKey(memberIndex)) effDef /= 2;
         int atk = actor.EffectiveAttack;
-        if (actor.Enraged) atk = atk * 5 / 4;
         bool wasCharged = actor.Charged;
         if (wasCharged) actor.Charged = false;
         // the executable's attack (0x21242C, 0x21256C, 0x21259C): (ATT x power x m / 16 - DEF) at 80 to 119 percent,
-        // where m starts at 16, drops to 12 under Shield (0x26F1, skipped for Sandcraft at 0x2163A8), and drops by 4 under Guard (0x2798, lasts full round until 0x2054C0)
+        // where m starts at 16, drops to 12 under Shield (0x26F1, skipped in Sandcraft/Lombardia at 0x2163A8/0x217C20), and drops by 4 under Guard (0x2798, lasts full round until 0x2054C0)
+        bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
         bool fullGuard = _fullGuarding.Contains(memberIndex);
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
-        int mPhys = (!IsSandcraftBattle && _shielded.ContainsKey(memberIndex) ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
+        int mPhys = (!isVehicle && _shielded.ContainsKey(memberIndex) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
         int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
         int damage = Math.Max(0, atk * atkPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324: incoming damage reduced by 100 / (100 + target.FP)
@@ -5953,8 +6002,8 @@ public sealed class Wild3Battle
         }
         // SCUS_972.03 0x00213B78..0x00213C30: Hyper (0x26F0 +100%) and Active50/100 (0x26FC/0x26FD +50%/+100%) sum additively post-DEF on physical attacks.
         damage = ApplyEnemyPhysicalAdditiveBonuses(actor, damage, wasCharged);
-        // SCUS_972.03 0x00216328..0x00216394: Sandcraft crew Guard stacks -25% per guarding member (4 crew = 0 damage).
-        if (IsSandcraftBattle && SandcraftGuardCount > 0) damage = RetailSandcraftCrewGuardDamage(damage, SandcraftGuardCount);
+        // SCUS_972.03 0x00216328..0x00216394 & 0x00217B84..0x00217C04: Sandcraft crew Guard (-25%/crew) & Lombardia Guard (-20%/guard) + #113 (/2).
+        damage = ApplyVehicleIncomingDamageReduction(memberIndex, damage);
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (fullGuard) damage = damage / 2;
         if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) damage /= 5;
@@ -6023,8 +6072,7 @@ public sealed class Wild3Battle
         }
         if (_reflecting.Remove(memberIndex))
         {
-            int bounced = Math.Max(1, Math.Max(actor.EffectiveMagic, actor.Attack));
-            if (actor.Enraged) bounced = bounced * 5 / 4;
+            int bounced = Math.Max(1, actor.Magic > 0 ? actor.EffectiveMagic : actor.Attack);
             if (actor.MagicBoosted) bounced *= 2;
             actor.Hp = Math.Max(0, actor.Hp - bounced);
             LastReflectedDamage = bounced;
@@ -6034,17 +6082,18 @@ public sealed class Wild3Battle
         }
         // SCUS_972.03 0x00210024..0x002100C0: fully Bronzed (stage 5) and Glass targets nullify magic/non-physical attacks BEFORE damage/ward calc (NO EFFECT!).
         if (IsPartyFullyBronzed(memberIndex) || target.Status.HasFlag(Wild3Status.Glass)) { Turn++; return 0; }
+        // SCUS_972.03 0x00212A54 / 0x00212B48: magic damage uses caster MAG (0x26DC); fall back to ATT only for synthetic enemies with Magic == 0.
         int rawMag = actor.EffectiveMagic;
         int rawAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
-        int power = Math.Max(rawMag, rawAtk);
+        int power = actor.Magic > 0 ? rawMag : rawAtk;
         int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Mgr + SandcraftMgrBonus(memberIndex) + LombardiaMgrBonus();
         if (_partyFeebleMind.ContainsKey(memberIndex)) effMgr /= 2;
-        if (actor.Enraged) power = power * 5 / 4;
         // the executable's spell (0x212458, 0x212A48, 0x212B48): (MAG x power x m / 16 - MGR) x 3/4 at 80 to 119 percent,
         // where m starts at 16, drops to 12 under Protect (0x26F3), and drops by 4 again under Guard (0x2798, lasts full round until 0x2054C0)
+        bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
         bool fullGuard = _fullGuarding.Contains(memberIndex);
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
-        int mMag = (!IsSandcraftBattle && _protected.ContainsKey(memberIndex) ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
+        int mMag = (!isVehicle && _protected.ContainsKey(memberIndex) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324: incoming damage reduced by 100 / (100 + target.FP)
@@ -6075,8 +6124,8 @@ public sealed class Wild3Battle
         }
         // SCUS_972.03 0x00213B9C..0x00213BD4: Mighty Might (0x26F2) adds +100% post-MGR on magic; 0x26F0/0x26FC/0x26FD are physical-only (0x213B80/0x213BE0).
         if (actor.MagicBoosted) damage += damage;
-        // SCUS_972.03 0x00216328..0x00216394: Sandcraft crew Guard stacks -25% per guarding member (4 crew = 0 damage).
-        if (IsSandcraftBattle && SandcraftGuardCount > 0) damage = RetailSandcraftCrewGuardDamage(damage, SandcraftGuardCount);
+        // SCUS_972.03 0x00216328..0x00216394 & 0x00217B84..0x00217C04: Sandcraft crew Guard (-25%/crew) & Lombardia Guard (-20%/guard) + #113 (/2).
+        damage = ApplyVehicleIncomingDamageReduction(memberIndex, damage);
         if (SkillRank(target, Wild3PersonalSkill.Resister) > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - SkillRank(target, Wild3PersonalSkill.Resister) * 15) / 100);
         if (fullGuard) damage = damage / 2;
         if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField) damage /= 5;
@@ -6464,8 +6513,8 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x00213B78: attacker MagicBoosted (+100%)
                 if (actor.MagicBoosted)
                     raw += raw;
-                if (IsSandcraftBattle && SandcraftGuardCount > 0)
-                    raw = RetailSandcraftCrewGuardDamage(raw, SandcraftGuardCount);
+                if (IsSandcraftBattle || IsLombardiaBattle)
+                    raw = ApplyVehicleIncomingDamageReduction(t, raw);
                 else if (raw > 0 && _fullGuarding.Contains(t))
                     raw /= 2;
                 int gravDmg = raw > 0 ? AbsorbWithBarrier(t, raw) : 0;
@@ -6622,9 +6671,9 @@ public sealed class Wild3Battle
                     raw = ApplyEnemyPhysicalAdditiveBonuses(actor, raw, wasCharged);
                 else if (actor.MagicBoosted)
                     raw += raw;
-                // SCUS_972.03: foot Guard (0x2798) only runs pre-DEF/MGR and is never checked after 0x2131E8; Sandcraft crew Guard still scales.
-                if (IsSandcraftBattle && SandcraftGuardCount > 0)
-                    raw = RetailSandcraftCrewGuardDamage(raw, SandcraftGuardCount);
+                // SCUS_972.03: foot Guard (0x2798) only runs pre-DEF/MGR; Sandcraft/Lombardia Guard + #113 scale post-pipeline.
+                if (IsSandcraftBattle || IsLombardiaBattle)
+                    raw = ApplyVehicleIncomingDamageReduction(t, raw);
                 else if (raw > 0 && _fullGuarding.Contains(t))
                     raw /= 2;
                 int preHp = pm.Hp;
@@ -8440,8 +8489,9 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return;
         _guarding.Add(memberIndex);
-        // SCUS_972.03 0x002157A8..0x002157F8: Sandcraft crew Guard increments shared counter 0x5BE696 (clamped 0..4).
+        // SCUS_972.03 0x002157A8..0x002157F8 & 0x00217B84: Sandcraft (0x5BE696, 0..4) & Lombardia (0x5BE6FE, 0..5) crew Guard counters.
         if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
+        else if (IsLombardiaBattle) LombardiaGuardCount = Math.Min(5, LombardiaGuardCount + 1);
         actor.Bullets = actor.MaxBullets;
         GainForcePoints(actor, 20);
         // SCUS_972.03 0x00151714..0x00151888: #51 Force Charge (+25 FP) and #52 Life Charge (maxHp * 5 * rank / 100)
@@ -8474,13 +8524,13 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
-    /// Retail Sandcraft <c>Wait</c> command (<c>SCUS_972.03 0x002F0680[2]</c>, <c>MenuHelps[7]</c>:
-    /// <c>"Wait: Charge FP while skipping crew member's turn."</c>): charges +20 FP without guarding or reloading personal ARMs.
+    /// Retail Sandcraft <c>Wait</c> command (<c>SCUS_972.03 0x00215814</c>, <c>0x002F0680[2]</c>, <c>MenuHelps[7]</c>:
+    /// <c>"Wait: Charge FP while skipping crew member's turn."</c>): charges +12 FP (<c>0x0C -> 0x1FE1F0</c>) without guarding or reloading personal ARMs.
     /// </summary>
     public bool PartyWait(int memberIndex)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return false;
-        GainForcePoints(actor, 20);
+        GainForcePoints(actor, 12);
         Turn++;
         return true;
     }
@@ -8712,6 +8762,7 @@ public sealed class Wild3Battle
             Enemies[0].ScriptedInvulnerable = true;
         _guarding.Clear();
         SandcraftGuardCount = 0;
+        LombardiaGuardCount = 0;
         _accelerated.Clear();
         _hasted.Clear();
         _hyper.Clear();
@@ -9066,9 +9117,10 @@ public sealed class Wild3Battle
     public int EnemyAttackAll(int enemyIndex)
     {
         if (!TryResolveEnemy(enemyIndex, out Wild3Enemy actor)) return 0;
-        int atk = actor.Enraged ? actor.EffectiveAttack * 5 / 4 : actor.EffectiveAttack;
+        int atk = actor.EffectiveAttack;
         bool wasCharged = actor.Charged;
         if (wasCharged) actor.Charged = false;
+        bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
         int totalDamage = 0;
         for (int i = 0; i < World.Party.Count; i++)
         {
@@ -9085,11 +9137,11 @@ public sealed class Wild3Battle
             if (_partyFragile.ContainsKey(i)) effDef /= 2;
             bool fullGuard = _fullGuarding.Contains(i);
             bool guarding = !fullGuard && _guarding.Contains(i);
-            int mPhys = (!IsSandcraftBattle && _shielded.ContainsKey(i) ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
+            int mPhys = (!isVehicle && _shielded.ContainsKey(i) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
             int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
             dmg = ApplyEnemyPhysicalAdditiveBonuses(actor, dmg, wasCharged);
             dmg = RetailFpDamageReduction(dmg, target.Fp);
-            if (IsSandcraftBattle && SandcraftGuardCount > 0) dmg = RetailSandcraftCrewGuardDamage(dmg, SandcraftGuardCount);
+            dmg = ApplyVehicleIncomingDamageReduction(i, dmg);
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (fullGuard) dmg = dmg / 2;
             dmg = AbsorbWithBarrier(i, dmg);
@@ -10278,6 +10330,7 @@ public sealed class Wild3Battle
         ApplyResetFieldAndStatus();
         _guarding.Clear();
         SandcraftGuardCount = 0;
+        LombardiaGuardCount = 0;
         _accelerated.Clear();
         _fledEnemies.Clear();
         _enemyStolenItems.Clear();

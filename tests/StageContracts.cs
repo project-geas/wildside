@@ -2829,7 +2829,7 @@ public partial class StageContracts : Node
             vehWorld.SetTransport(Wild3Transport.Sandcraft);
             var sandLogic = new Wild3Battle(0, vehWorld, [new Wild3Enemy("Sand Worm", 200, 10, 5, 10, 5, 5)], catalog: arcCatalog);
             int fpBeforeWait = vehWorld.Party[0].Fp;
-            if (!sandLogic.PartyWait(0) || vehWorld.Party[0].Fp != Math.Min(100, fpBeforeWait + 20))
+            if (!sandLogic.PartyWait(0) || vehWorld.Party[0].Fp != Math.Min(100, fpBeforeWait + 12))
                 throw new InvalidOperationException($"Wild3Battle.PartyWait failed: before={fpBeforeWait} after={vehWorld.Party[0].Fp}.");
             if (sandLogic.AvailableSandcraftArmamentActions(0).Count != 2 || sandLogic.AvailableSandcraftForceAction(0) != 96)
                 throw new InvalidOperationException($"Sandcraft Helmsman action split mismatch: arm={sandLogic.AvailableSandcraftArmamentActions(0).Count} force={sandLogic.AvailableSandcraftForceAction(0)}.");

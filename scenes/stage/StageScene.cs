@@ -8386,9 +8386,9 @@ public partial class StageScene : Node3D
     /// </summary>
     public int[] StageEncounterFormation() => StageEncounterFormation(out _);
 
-    private int[] StageEncounterFormation(out int formation)
+    private int[] StageEncounterFormation(out int formation, Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal)
     {
-        formation = _encounterFormation >= 0 ? _encounterFormation : DrawEncounterFormation();
+        formation = _encounterFormation >= 0 ? _encounterFormation : DrawEncounterFormation(initiative);
         _encounterFormation = -1;
         return formation >= 0 && _content.Executable is { } executable ? [.. executable.FormationMonsters(formation)] : [];
     }
@@ -8396,7 +8396,7 @@ public partial class StageScene : Node3D
     private void StartRandomBattle()
     {
         Wild3EncounterInitiative init = _encounterFormation >= 0 ? _encounterInitiative : RollEncounterInitiative();
-        int[] monsters = StageEncounterFormation(out int formation);
+        int[] monsters = StageEncounterFormation(out int formation, init);
         if (monsters.Length > 0)
             StartBattleOverlay(init, monsters, formation, -1);
     }
