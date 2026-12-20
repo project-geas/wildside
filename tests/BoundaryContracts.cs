@@ -488,7 +488,8 @@ public partial class BoundaryContracts : Node
             if (worldF.ExFileKeys != 2 || worldF.SandcraftCannonLevel != 1)
                 throw new InvalidOperationException("Wild3World v8 save/load did not preserve EX File Keys and Sandcraft upgrades.");
 
-            // Absorb heals enemy; Null deals 0; Preemptive grants +25 FP; Lucky/Gella Cards double rewards; EnemyAttackAll hits all allies.
+            // Absorb heals enemy; Null deals 0; Preemptive grants +25 FP on foot (SCUS_972.03 0x16DAE4 suppresses Horseback/Vehicle/Boss); Lucky/Gella Cards double rewards; EnemyAttackAll hits all allies.
+            worldF.SetTransport(Wild3Transport.Foot);
             var aff = new Wild3ElementAffinities(Light: Wild3Affinity.Absorb, Dark: Wild3Affinity.Null);
             var lep = new Wild3Enemy("Leprechaun", 200, 10, 5, 100, 100, level: 5, affinities: aff) { Hp = 100 };
             var cardBattle = new Wild3Battle(121, worldF, [lep], randomSeed: 7, initiative: Wild3EncounterInitiative.Preemptive);
@@ -3286,6 +3287,7 @@ public partial class BoundaryContracts : Node
                 var wSi = new Wild3World(16);
                 wSi.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 0) { Hp = 120, SosSupportRank = 1, SosInvisibleRank = 1 });
                 wSi.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 0) { Hp = 400 });
+                wSi.EquipMediumSlot(0, 0, 8); // SCUS_972.03 0x001566BC -> 0x0024BD30: Gorg/Grudiev unlocks #26 Shield & #27 Protect for #33 SOS Support
                 var bSi = new Wild3Battle(0, wSi, [new Wild3Enemy("Hit", 500, 30, 0, 10, 10)], randomSeed: 2);
                 bSi.EnemyAttack(0, 0);
                 if (!bSi.IsInvisible(0) || !bSi.LastSosSupportTriggered || !bSi.PartyProtected || !bSi.PartyShielded)
@@ -8952,6 +8954,170 @@ public partial class BoundaryContracts : Node
                 bKoC.EnemyAttack(0, 0);
                 if (mKoC.Hp != 0 || bKoC.IsMemberHyper(0) || bKoC.IsMemberHasted(0) || bKoC.GetPartyBronzeStage(0) != 0)
                     throw new InvalidOperationException($"Wave 10: KO via EnemyAttack must clear Hyper/Haste/Bronze stage: hp={mKoC.Hp}, hyper={bKoC.IsMemberHyper(0)}, haste={bKoC.IsMemberHasted(0)}, bronze={bKoC.GetPartyBronzeStage(0)}.");
+            }
+
+            // Wave 11: Retail SCUS_972.03 Arcana Amnesia/AntiArcanaZone gating (0x24BC08), #23 Counterattack standard ARM Shoot
+            // (0x214190..0x214598), #33 SOS Support 11-entry table (0x2B4B80), per-combatant timed Shield/Protect (+0x26F1/+0x26F3),
+            // and Boss/Vehicle/F#1100..1102 ambush suppression (0x16DACC..0x16DB38).
+            {
+                // 1. Amnesia (+0x2714) blocks ALL Party*Arcana & PartyHyper; AntiArcanaZone blocks regular Arcana but permits Reset & Mystic items.
+                var wAmn = new Wild3World(64);
+                wAmn.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 35) { Fp = 100, Hp = 200, Status = Wild3Status.Amnesia });
+                wAmn.Party.Add(new Wild3PartyMember("Jet", 20, 400, 40, 20, 20) { Hp = 0 });
+                var bAmn = new Wild3Battle(0, wAmn, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10)], randomSeed: 5);
+                wAmn.Party[0].Fp = 100;
+                if (bAmn.PartyHealArcana(0, 0) != 0 || bAmn.PartyProtectArcana(0) || bAmn.PartyShieldArcana(0)
+                    || bAmn.PartyQuickArcana(0, 0) || bAmn.PartyFragileArcana(0, 0) || bAmn.PartyFeebleMindArcana(0, 0)
+                    || bAmn.PartyReviveArcana(0, 1) || bAmn.PartyRemedyArcana(0, 0) || bAmn.PartyHyper(0, 0) || bAmn.PartyResetArcana(0))
+                    throw new InvalidOperationException("Wave 11: Amnesia (0x24BC08) must block all direct Party*Arcana and PartyHyper casts.");
+
+                wAmn.Party[0].Status = Wild3Status.None;
+                wAmn.SetItemCount(Wild3ItemIds.FireRing, 1);
+                var antiZoneActions = new Wild3ActionRecord[405];
+                antiZoneActions[404] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 12);
+                var bZone = new Wild3Battle(0, wAmn, [new Wild3Enemy("Sealer", 2000, 10, 10, 10, 10)], randomSeed: 5, actions: antiZoneActions);
+                bZone.ExecuteEnemyAction(0, 0, 404);
+                wAmn.Party[0].Fp = 100;
+                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.AntiArcanaZone)
+                    throw new InvalidOperationException("Wave 11: Action #404 must activate AntiArcanaZone.");
+                if (bZone.PartyHealArcana(0, 0) != 0 || bZone.PartyProtectArcana(0) || bZone.PartyShieldArcana(0)
+                    || bZone.PartyQuickArcana(0, 0) || bZone.PartyHyper(0, 0))
+                    throw new InvalidOperationException("Wave 11: AntiArcanaZone must block direct support/heal Party*Arcana and PartyHyper.");
+                if (bZone.PartyMystic(0, Wild3ItemIds.FireRing, 25) <= 0)
+                    throw new InvalidOperationException("Wave 11: Mystic Elemental Ring item must still succeed under AntiArcanaZone.");
+                wAmn.Party[0].Fp = 100;
+                if (!bZone.PartyResetArcana(0) || bZone.ActiveFieldZone != Wild3BattleFieldZone.None)
+                    throw new InvalidOperationException("Wave 11: PartyResetArcana must succeed inside AntiArcanaZone and clear it.");
+
+                // 2. #23 Counterattack (0x214540..0x214594): standard ARM Shoot (no rank damage bonus; inherits Hyper, Attachment, PhysicalImmune, +6 FP).
+                var wC1 = new Wild3World(64);
+                wC1.Party.Add(new Wild3PartyMember("Clive", 20, 800, 50, 20, 10, maxBullets: 4) { CounterRank = 1 });
+                var bC1 = new Wild3Battle(0, wC1, [new Wild3Enemy("Golem", 5000, 20, 10, 10, 10)], randomSeed: 42);
+                wC1.Party[0].Fp = 0;
+                bC1.EnemyAttack(0, 0);
+                int r1Ctr = bC1.LastCounterDamage;
+                int fpAfterCtr = wC1.Party[0].Fp;
+
+                var wC4 = new Wild3World(64);
+                wC4.Party.Add(new Wild3PartyMember("Clive", 20, 800, 50, 20, 10, maxBullets: 4) { CounterRank = 4 });
+                var bC4 = new Wild3Battle(0, wC4, [new Wild3Enemy("Golem", 5000, 20, 10, 10, 10)], randomSeed: 42);
+                wC4.Party[0].Fp = 0;
+                bC4.EnemyAttack(0, 0);
+                int r4Ctr = bC4.LastCounterDamage;
+                if (r1Ctr <= 0 || r1Ctr != r4Ctr)
+                    throw new InvalidOperationException($"Wave 11: #23 Counterattack rank must not multiply damage (0x214550 queues standard Shoot): r1={r1Ctr}, r4={r4Ctr}.");
+                if (fpAfterCtr < 6)
+                    throw new InvalidOperationException($"Wave 11: Counterattack ARM Shoot must grant +6 FP on hit (0x214AE0..0x214B34), got fp={fpAfterCtr}.");
+
+                var wCh = new Wild3World(64);
+                wCh.Party.Add(new Wild3PartyMember("Clive", 20, 800, 50, 20, 10, maxBullets: 4) { CounterRank = 4 });
+                var bCh = new Wild3Battle(0, wCh, [new Wild3Enemy("Golem", 5000, 20, 10, 10, 10)], randomSeed: 42);
+                wCh.Party[0].Fp = 48;
+                bCh.PartyHyper(0, 0, 48); // Hyper (+100% additive) with FP back to 0
+                bCh.EnemyAttack(0, 0);
+                if (bCh.LastCounterDamage <= r4Ctr)
+                    throw new InvalidOperationException($"Wave 11: Counterattack must inherit Hyper (+100%): base={r4Ctr}, hyper={bCh.LastCounterDamage}.");
+
+                var wCi = new Wild3World(64);
+                wCi.Party.Add(new Wild3PartyMember("Clive", 20, 800, 50, 20, 10, maxBullets: 4) { CounterRank = 4 });
+                var physImmFoe = new Wild3Enemy("Ghost", 5000, 20, 10, 10, 10) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var bCi = new Wild3Battle(0, wCi, [physImmFoe], randomSeed: 42);
+                bCi.EnemyAttack(0, 0);
+                if (bCi.LastCounterDamage != 0)
+                    throw new InvalidOperationException($"Wave 11: Counterattack against PhysicalImmune enemy must deal 0, got {bCi.LastCounterDamage}.");
+
+                // 3. #33 SOS Support (0x2B4B80 + 0x24BBA0): Medium-equipped support Arcana on self only, 0 FP spent, Amnesia blocks, FP Save reduces gate.
+                var wSosNone = new Wild3World(64);
+                wSosNone.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 0) { Hp = 105, SosSupportRank = 1 });
+                var bSosNone = new Wild3Battle(0, wSosNone, [new Wild3Enemy("Hit", 500, 60, 0, 10, 10)], randomSeed: 2);
+                wSosNone.Party[0].Fp = 60;
+                bSosNone.EnemyAttack(0, 0);
+                if (!bSosNone.LastSosSupportTriggered || bSosNone.PartyShielded || bSosNone.PartyProtected)
+                    throw new InvalidOperationException("Wave 11: #33 SOS Support without Mediums equipped must cast no Support Arcana (0x24BD30).");
+
+                var wSos = new Wild3World(64);
+                wSos.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 0) { Hp = 105, SosSupportRank = 1 });
+                wSos.Party.Add(new Wild3PartyMember("Clive", 20, 400, 40, 20, 20) { Hp = 400 });
+                wSos.EquipMediumSlot(0, 0, 8); // Gorg (#26 Shield, #27 Protect)
+                wSos.EquipMediumSlot(0, 1, 2); // Fengalon (#39 Turbulence, #40 Quicken)
+                wSos.EquipMediumSlot(0, 2, 4); // Justine (#63 Distortion, #64 Hyper)
+                var bSos = new Wild3Battle(0, wSos, [new Wild3Enemy("Hit", 500, 60, 0, 10, 10)], randomSeed: 2);
+                wSos.Party[0].Fp = 60;
+                bSos.EnemyAttack(0, 0);
+                if (!bSos.IsMemberShielded(0) || !bSos.IsMemberProtected(0) || !bSos.IsMemberTurbulent(0)
+                    || !bSos.IsMemberHasted(0) || !bSos.IsMemberHyper(0) || bSos.GetBarrierHp(0) <= 0)
+                    throw new InvalidOperationException("Wave 11: #33 SOS Support (0x2B4B80) did not cast all 6 equipped Support Arcana on self.");
+                if (bSos.IsMemberShielded(1) || bSos.IsMemberProtected(1) || bSos.IsMemberHyper(1))
+                    throw new InvalidOperationException("Wave 11: #33 SOS Support must target self only (0x156690), not ally 1.");
+                if (wSos.Party[0].Fp < 60)
+                    throw new InvalidOperationException($"Wave 11: #33 SOS Support (category 0x0C != 2) must not spend FP, got fp={wSos.Party[0].Fp}.");
+
+                // Amnesia blocks SOS Support; FP Save lowers Hyper (48 -> 24) gate; Flash (#48 Valiant, idx 9) overwrites Justine (#64 Hyper, idx 7) & #46 Clearance cures Poison.
+                var wSosAmn = new Wild3World(64);
+                wSosAmn.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 0) { Hp = 105, SosSupportRank = 1, Status = Wild3Status.Amnesia });
+                wSosAmn.EquipMediumSlot(0, 0, 8);
+                var bSosAmn = new Wild3Battle(0, wSosAmn, [new Wild3Enemy("Hit", 500, 60, 0, 10, 10)], randomSeed: 2);
+                wSosAmn.Party[0].Fp = 60;
+                bSosAmn.EnemyAttack(0, 0);
+                if (bSosAmn.IsMemberShielded(0) || bSosAmn.IsMemberProtected(0))
+                    throw new InvalidOperationException("Wave 11: Amnesia (0x24BC08) must block #33 SOS Support Arcana.");
+
+                var wSosVal = new Wild3World(64);
+                wSosVal.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 0) { Hp = 105, SosSupportRank = 1, FpSaveRank = 4, Status = Wild3Status.Poison });
+                wSosVal.EquipMediumSlot(0, 0, 4);  // Justine (#64 Hyper, 48 -> 24 with FP Save 4)
+                wSosVal.EquipMediumSlot(0, 1, 10); // Flash (#46 Clearance, #48 Valiant)
+                var bSosVal = new Wild3Battle(0, wSosVal, [new Wild3Enemy("Hit", 500, 60, 0, 10, 10)], randomSeed: 2);
+                wSosVal.Party[0].Fp = 24;
+                bSosVal.EnemyAttack(0, 0);
+                if (wSosVal.Party[0].Status != Wild3Status.None || !bSosVal.IsMemberValiant(0) || bSosVal.IsMemberHyper(0))
+                    throw new InvalidOperationException($"Wave 11: SOS Support order (0x2B4B80: Clearance/Hyper/Valiant) + FP Save mismatch: status={wSosVal.Party[0].Status}, valiant={bSosVal.IsMemberValiant(0)}, hyper={bSosVal.IsMemberHyper(0)}.");
+
+                // 4. Per-combatant timed Shield (+0x26F1) & Protect (+0x26F3): single target, Extension all-allies, EOR expiry & Permanence freeze, per-ally Eraser.
+                var wSp = new Wild3World(64);
+                wSp.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 40, 20, 20));
+                wSp.Party.Add(new Wild3PartyMember("Jet", 20, 600, 40, 20, 20));
+                var bSp = new Wild3Battle(0, wSp, [new Wild3Enemy("Tester", 2000, 40, 10, 10, 10)], randomSeed: 3);
+                wSp.Party[0].Fp = 100;
+                if (!bSp.PartyShieldArcana(0, 8, targetMember: 0) || !bSp.IsMemberShielded(0) || bSp.IsMemberShielded(1))
+                    throw new InvalidOperationException("Wave 11: Single-target Shield must buff only targetMember 0.");
+                if (!bSp.PartyProtectArcana(0, 8, targetMember: 0) || !bSp.IsMemberProtected(0) || bSp.IsMemberProtected(1))
+                    throw new InvalidOperationException("Wave 11: Single-target Protect must buff only targetMember 0.");
+                bSp.PartyPermanenceArcana(0, 0, 0);
+                for (int t = 0; t < 8; t++) bSp.TickBuffDurations(0);
+                if (!bSp.IsMemberShielded(0) || !bSp.IsMemberProtected(0))
+                    throw new InvalidOperationException("Wave 11: Permanence must prevent Shield/Protect expiry (0x205718).");
+                var extShield = new Wild3ArcanaSpell(Wild3ArcanaKind.Shield, "Shield", 8, Wild3Element.None, true);
+                wSp.Party[0].Fp = 100;
+                if (!bSp.ExecuteArcanaSpell(0, extShield, 0, extension: true).Succeeded || !bSp.IsMemberShielded(1))
+                    throw new InvalidOperationException("Wave 11: Extension Shield must apply to all unbuffed living allies.");
+                for (int t = 0; t < 8; t++) bSp.TickBuffDurations(1);
+                if (bSp.IsMemberShielded(1))
+                    throw new InvalidOperationException("Wave 11: Shield (+0x26F1) without Permanence must expire after 3..6 turns.");
+                wSp.Party[0].Fp = 100;
+                bSp.PartyShieldArcana(0, 0, targetMember: 1);
+                bSp.PartyEraserAllyArcana(0, 0, 0);
+                if (bSp.IsMemberShielded(0) || bSp.IsMemberProtected(0) || !bSp.IsMemberShielded(1))
+                    throw new InvalidOperationException("Wave 11: Single-target Eraser must clear only target 0's Shield/Protect, preserving ally 1.");
+
+                // 5. Boss / Vehicle / Formations 1100..1102 ambush & preemptive suppression (SCUS_972.03 0x0016DACC..0x0016DB38).
+                var wAmb = new Wild3World(64);
+                wAmb.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20));
+                var mobAmb = new Wild3Enemy("Foe", 500, 20, 10, 10, 10);
+                var bBossAmb = new Wild3Battle(5, wAmb, [mobAmb], isBossBattle: true, initiative: Wild3EncounterInitiative.Preemptive);
+                if (bBossAmb.Initiative != Wild3EncounterInitiative.Normal || wAmb.Party[0].Fp != 10)
+                    throw new InvalidOperationException($"Wave 11: Boss battle must suppress Preemptive (0x16DACC): init={bBossAmb.Initiative}, fp={wAmb.Party[0].Fp}.");
+                foreach (var mode in new[] { Wild3FormationCombatMode.Sandcraft, Wild3FormationCombatMode.Lombardia, Wild3FormationCombatMode.Horseback })
+                {
+                    var bVeh = new Wild3Battle(5, wAmb, [mobAmb], initiative: Wild3EncounterInitiative.Ambush, formationCombatMode: mode);
+                    if (bVeh.Initiative != Wild3EncounterInitiative.Normal || wAmb.Party[0].Fp != 10)
+                        throw new InvalidOperationException($"Wave 11: {mode} must suppress Ambush (0x16DAE4): init={bVeh.Initiative}, fp={wAmb.Party[0].Fp}.");
+                }
+                foreach (int fid in new[] { 1100, 1101, 1102 })
+                {
+                    var bSpec = new Wild3Battle(fid, wAmb, [mobAmb], initiative: Wild3EncounterInitiative.Surrounded);
+                    if (bSpec.Initiative != Wild3EncounterInitiative.Normal)
+                        throw new InvalidOperationException($"Wave 11: Formation #{fid} must suppress Surrounded (0x16DAF8..0x16DB28), got {bSpec.Initiative}.");
+                }
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

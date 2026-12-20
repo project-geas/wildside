@@ -4804,8 +4804,8 @@ public partial class StageSceneContracts : Node
                 AddChild(lombBtl);
                 lombBtl.StartEncounter(Wild3EncounterInitiative.Preemptive, 1, 1);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                if (!lombBtl.BattleLogText.Contains("Preemptive strike!", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Expected retail 0x002DE7A8[0] Preemptive strike! in battle log, got: {lombBtl.BattleLogText}");
+                if (lombBtl.Battle?.Initiative != Wild3EncounterInitiative.Normal || lombBtl.BattleLogText.Contains("Preemptive strike!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"SCUS_972.03 0x16DAE4: Lombardia battle must suppress Preemptive initiative, got init={lombBtl.Battle?.Initiative} log={lombBtl.BattleLogText}");
                 // Navigate Lombardia Level 0 -> Fight -> Dragon ARM (Right) and verify 0x002D7C30 retail description
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right = Dragon ARM
@@ -4814,8 +4814,16 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Expected retail 0x002D7C30 Lombardia Dragon ARM description, got: {lombBtl.ActiveSubMenuHintText}");
                 RemoveChild(lombBtl);
                 lombBtl.Free();
-                // Verify Defeat without Gimel Coin on a Foot battle increments GameOverCount exactly once
+                // Verify retail 0x002DE7A8[0] Preemptive strike! on a Foot encounter, then Defeat without Gimel Coin increments GameOverCount
                 rcVeh.World.SetTransport(Wild3Transport.Foot);
+                var footPreBtl = new Scenes.Battle.BattleScene();
+                AddChild(footPreBtl);
+                footPreBtl.StartEncounter(Wild3EncounterInitiative.Preemptive, 1, 1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (!footPreBtl.BattleLogText.Contains("Preemptive strike!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected retail 0x002DE7A8[0] Preemptive strike! in foot battle log, got: {footPreBtl.BattleLogText}");
+                RemoveChild(footPreBtl);
+                footPreBtl.Free();
                 var defBtl = new Scenes.Battle.BattleScene();
                 AddChild(defBtl);
                 defBtl.StartEncounter(Wild3EncounterInitiative.Normal, 397);

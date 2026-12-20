@@ -784,11 +784,34 @@ public sealed class Wild3Battle
     private readonly List<string> _newBestiaryEntries = [];
     public IReadOnlyList<string> NewBestiaryEntries => _newBestiaryEntries;
 
-    /// <summary>True when retail <c>#27 Protect</c> Arcana (<c>SCUS_972.03 0x00468950 buff=0x0008</c>) is active, softening incoming magic damage.</summary>
-    public bool PartyProtected { get; private set; }
+    private readonly Dictionary<int, int> _protected = new();
+    private readonly Dictionary<int, int> _shielded = new();
 
-    /// <summary>True when retail <c>#26 Shield</c> Arcana (<c>SCUS_972.03 0x00468950 buff=0x0002</c>) is active, softening incoming physical damage.</summary>
-    public bool PartyShielded { get; private set; }
+    /// <summary>True when any party member has retail <c>#27 Protect</c> Arcana (<c>SCUS_972.03 +0x26F3</c>, <c>0x00212458</c>) active, softening incoming magic damage.</summary>
+    public bool PartyProtected => _protected.Count > 0;
+
+    /// <summary>True when any party member has retail <c>#26 Shield</c> Arcana (<c>SCUS_972.03 +0x26F1</c>, <c>0x0021242C</c>) active, softening incoming physical damage.</summary>
+    public bool PartyShielded => _shielded.Count > 0;
+
+    /// <summary>True when <paramref name="memberIndex"/> has Protect Arcana (<c>+0x26F3</c>) active.</summary>
+    public bool IsMemberProtected(int memberIndex) => _protected.ContainsKey(memberIndex);
+
+    /// <summary>True when <paramref name="memberIndex"/> has Shield Arcana (<c>+0x26F1</c>) active.</summary>
+    public bool IsMemberShielded(int memberIndex) => _shielded.ContainsKey(memberIndex);
+
+    /// <summary>
+    /// Retail Arcana casting gate (<c>SCUS_972.03 0x0024BBA0..0x0024BC0C</c>): blocks casting when the Drifter is
+    /// afflicted with Amnesia (<c>+0x2714</c>), Heartbroken, or under enemy/field Arcana seal (Reset allowed in AntiArcanaZone).
+    /// </summary>
+    private bool _bypassArcanaSealForMystic;
+    private bool CanCastPartyArcana(Wild3PartyMember actor, bool isResetArcana = false)
+    {
+        if (IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia)) return false;
+        if (_bypassArcanaSealForMystic) return true;
+        if (IsArcanaSealedByEnemy) return false;
+        if (!isResetArcana && ActiveFieldZone == Wild3BattleFieldZone.AntiArcanaZone) return false;
+        return true;
+    }
 
     /// <summary>Sandcraft Main Cannon magazine capacity (<c>SCUS_972.03 0x002D7978 #100/#102/#103</c>).</summary>
     public int SandcraftMaxAmmo { get; }
@@ -984,6 +1007,8 @@ public sealed class Wild3Battle
 
     private void ClearPartyTemporaryBuffs(int memberIndex)
     {
+        _shielded.Remove(memberIndex);
+        _protected.Remove(memberIndex);
         _inspired.Remove(memberIndex);
         _hasted.Remove(memberIndex);
         _hyper.Remove(memberIndex);
@@ -1921,6 +1946,10 @@ public sealed class Wild3Battle
         foreach (Wild3Enemy e in enemies)
             if ((e.ExpReward == 0 && e.GellaReward == 0 && e.MaxHp >= 1000) || e.MaxHp >= 999999) { detectedBoss = true; break; }
         IsBossBattle = isBossBattle ?? detectedBoss;
+        // SCUS_972.03 0x0016DACC..0x0016DB38: Boss (formation[1]&1), Sandcraft/Lombardia/Horseback (0x58E340 & 0x8018),
+        // and formations 1100..1102 (0x44C..0x44E) force encounter initiative 0x5BECE4 to Normal (0).
+        if (IsBossBattle || IsSandcraftBattle || IsLombardiaBattle || IsHorsebackBattle || FormationId is 1100 or 1101 or 1102)
+            initiative = Wild3EncounterInitiative.Normal;
         Initiative = initiative;
         bool hasCorpseRing = world.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
         foreach (Wild3PartyMember member in world.Party)
@@ -3238,7 +3267,9 @@ public sealed class Wild3Battle
         if (!_permanence.Contains(memberIndex))
         {
             DecrementTimedBuff(_hyper, memberIndex);
+            DecrementTimedBuff(_shielded, memberIndex);
             DecrementTimedBuff(_inspired, memberIndex);
+            DecrementTimedBuff(_protected, memberIndex);
             DecrementTimedBuff(_turbulence, memberIndex);
             DecrementTimedBuff(_hasted, memberIndex);
             DecrementTimedBuff(_statusLockBuff, memberIndex);
@@ -3303,13 +3334,15 @@ public sealed class Wild3Battle
                 _invisible.Add(memberIndex);
                 RecordPersonalSkillActivation(memberIndex, 36);
             }
-            // SCUS_972.03 0x00219164..0x002191E0: #33 SOS Support activates defensive support barrier on entering SOS
+            // SCUS_972.03 0x00219164..0x002191E0 & 0x001565FC..0x00156728 (table 0x002B4B80):
+            // #33 SOS Support auto-casts every eligible equipped Support Arcana from
+            // [26 Shield, 27 Protect, 39 Turbulence, 40 Quicken, 46 Clearance, 49 Lucky, 59 StatusLock, 64 Hyper, 67 Permanence, 48 Valiant, 63 Distortion]
+            // on self at 0 FP spent (category 0x0C != 2 at 0x15A738), gated by CanCastArcana (0x24BBA0: not Amnesiac, FP >= FP-Save cost, Medium equipped).
             if (SkillRank(target, Wild3PersonalSkill.SosSupport) > 0)
             {
-                PartyProtected = true;
-                PartyShielded = true;
                 LastSosSupportTriggered = true;
                 RecordPersonalSkillActivation(memberIndex, 33);
+                ExecuteSosSupportArcana(memberIndex, target);
             }
             // SCUS_972.03 0x002191F4: #34 SOS RFX Boost activation on entering SOS
             if (SkillRank(target, Wild3PersonalSkill.SosRfxBoost) > 0)
@@ -3320,6 +3353,79 @@ public sealed class Wild3Battle
         {
             _guarding.Add(memberIndex);
             RecordPersonalSkillActivation(memberIndex, 31);
+        }
+    }
+
+    /// <summary>Retail 11-entry #33 SOS Support Arcana table from <c>SCUS_972.03 0x002B4B80</c>.</summary>
+    public static readonly int[] RetailSosSupportActionIds = [26, 27, 39, 40, 46, 49, 59, 64, 67, 48, 63];
+
+    private void ExecuteSosSupportArcana(int memberIndex, Wild3PartyMember target)
+    {
+        if (target.Hp <= 0 || !CanCastPartyArcana(target)) return;
+        IReadOnlyList<Wild3ArcanaSpell> equippedSpells = Wild3Catalog.ResolveMemberArcana(target, World);
+        if (equippedSpells.Count == 0) return;
+
+        foreach (int actionId in RetailSosSupportActionIds)
+        {
+            Wild3ArcanaSpell? matched = null;
+            for (int i = 0; i < equippedSpells.Count; i++)
+            {
+                if (Wild3Catalog.ArcanaActionId(equippedSpells[i].Kind) == actionId)
+                {
+                    matched = equippedSpells[i];
+                    break;
+                }
+            }
+            if (matched is null) continue;
+            int baseCost = GetActionRecord(actionId)?.FpMin ?? matched.Value.FpCost;
+            int effCost = ResolveArcanaCost(memberIndex, baseCost);
+            if (target.Fp < effCost) continue;
+            switch (actionId)
+            {
+                case 26: // Shield (+0x26F1)
+                    SetTimedBuff(_shielded, memberIndex);
+                    break;
+                case 27: // Protect (+0x26F3)
+                    SetTimedBuff(_protected, memberIndex);
+                    break;
+                case 39: // Turbulence (+0x26F4)
+                    SetTimedBuff(_turbulence, memberIndex);
+                    _partyEvaHalved.Remove(memberIndex);
+                    break;
+                case 40: // Quicken (+0x26F5)
+                    SetTimedBuff(_hasted, memberIndex);
+                    _partySlowed.Remove(memberIndex);
+                    break;
+                case 46: // Clearance
+                    if (target.Status != Wild3Status.None)
+                    {
+                        target.Status = Wild3Status.None;
+                        ClearPartyStatusTracking(memberIndex, ~Wild3Status.None);
+                    }
+                    break;
+                case 49: // Lucky / Hox Pox
+                    _luckDelta[memberIndex] = 1;
+                    break;
+                case 59: // Status Lock
+                    SetTimedBuff(_statusLockBuff, memberIndex);
+                    break;
+                case 64: // Hyper (clears Valiant & Attachment per 0x20EC18)
+                    _valiantBuff.Remove(memberIndex);
+                    _attachedElement.Remove(memberIndex);
+                    SetTimedBuff(_hyper, memberIndex);
+                    break;
+                case 67: // Permanence
+                    _permanence.Add(memberIndex);
+                    break;
+                case 48: // Valiant (clears Hyper & Attachment per 0x20AA3C)
+                    _hyper.Remove(memberIndex);
+                    _attachedElement.Remove(memberIndex);
+                    SetTimedBuff(_valiantBuff, memberIndex);
+                    break;
+                case 63: // Distortion
+                    _barrierHp[memberIndex] = Math.Max(1, target.MaxHp / 4);
+                    break;
+            }
         }
     }
 
@@ -3943,7 +4049,7 @@ public sealed class Wild3Battle
     public int PartyHealArcanaOnEnemy(int memberIndex, int enemyIndex, int fpCost = 12, bool isRevive = false)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out _, effCost)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out _, effCost) || !CanCastPartyArcana(actor)) return 0;
         int amount = isRevive ? Math.Max(100, actor.Magic * 4 + 40) : Math.Max(40, actor.Magic * 4 + 40);
         return PartyHealEnemy(memberIndex, enemyIndex, amount, effCost, isRevive);
     }
@@ -4093,7 +4199,7 @@ public sealed class Wild3Battle
 
     public int PartyAttack(int memberIndex, int enemyIndex) => PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: false);
 
-    private int PartyAttackCore(int memberIndex, int enemyIndex, bool ignoreConfusionSkip)
+    private int PartyAttackCore(int memberIndex, int enemyIndex, bool ignoreConfusionSkip, bool isCounterattack = false)
     {
         LastAttackCritical = false;
         LastAttackEvaded = false;
@@ -4253,14 +4359,14 @@ public sealed class Wild3Battle
         if (!isAccelerated) GainForcePoints(actor, 6);
         TryAutoReload(actor);
         int turnBefore = Turn;
-        if (target.Alive)
+        if (!isCounterattack && target.Alive)
         {
             if (target.AiRules.Count > 0 || target.MonsterId == NegaFilgaiaFinalMonsterId)
                 TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: true);
             else if (target.Countering)
                 EnemyAttack(enemyIndex, memberIndex);
         }
-        Turn = turnBefore + 1;
+        if (!isCounterattack) Turn = turnBefore + 1;
         EvaluateOutcome();
         return damage;
     }
@@ -4679,8 +4785,13 @@ public sealed class Wild3Battle
         {
             int applied = 0;
             int turnBefore = Turn;
-            for (int i = 0; i < World.Party.Count; i++)
-                if (PartyAttachmentArcana(memberIndex, i, ringElem, fpCost: 0)) applied++;
+            _bypassArcanaSealForMystic = true;
+            try
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (PartyAttachmentArcana(memberIndex, i, ringElem, fpCost: 0)) applied++;
+            }
+            finally { _bypassArcanaSealForMystic = false; }
             if (applied <= 0) return 0;
             actor.Fp -= fpCost;
             Turn = turnBefore + 1;
@@ -4738,7 +4849,10 @@ public sealed class Wild3Battle
             for (int i = 0; i < Enemies.Count; i++) if (Enemies[i].Alive) { enemyIdx = i; break; }
             if (enemyIdx < 0) return 0;
             actor.Fp -= fpCost;
-            int res = PartyRandomizerArcana(memberIndex, enemyIdx, fpCost: 0);
+            int res;
+            _bypassArcanaSealForMystic = true;
+            try { res = PartyRandomizerArcana(memberIndex, enemyIdx, fpCost: 0); }
+            finally { _bypassArcanaSealForMystic = false; }
             return Math.Max(1, res);
         }
         // SCUS_972.03 Action #154 Bone (F#93 Zaverga Zein spoil, reusable): party-wide morale cheer (Quicken + Lucky without consumption).
@@ -4746,13 +4860,18 @@ public sealed class Wild3Battle
         {
             int affected = 0;
             int turnBefore = Turn;
-            for (int i = 0; i < World.Party.Count; i++)
+            _bypassArcanaSealForMystic = true;
+            try
             {
-                if (World.Party[i].Hp <= 0) continue;
-                bool q = PartyQuickArcana(memberIndex, i, fpCost: 0);
-                bool l = PartyLuckUpArcana(memberIndex, i, fpCost: 0);
-                if (q || l) affected++;
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    if (World.Party[i].Hp <= 0) continue;
+                    bool q = PartyQuickArcana(memberIndex, i, fpCost: 0);
+                    bool l = PartyLuckUpArcana(memberIndex, i, fpCost: 0);
+                    if (q || l) affected++;
+                }
             }
+            finally { _bypassArcanaSealForMystic = false; }
             if (affected <= 0) return 0;
             actor.Fp -= fpCost;
             Turn = turnBefore + 1;
@@ -5272,8 +5391,12 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (RFX + EVA UP)!");
             case 113:
                 actor.Fp -= fpCost;
-                PartyShielded = true;
-                PartyProtected = true;
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    if (World.Party[i].Hp <= 0) continue;
+                    SetTimedBuff(_shielded, i);
+                    SetTimedBuff(_protected, i);
+                }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (DEF + MGR UP)!");
             case 114:
@@ -5582,7 +5705,7 @@ public sealed class Wild3Battle
         // where m starts at 16, drops to 12 under Shield (0x26F1, skipped for Sandcraft at 0x2163A8), and drops by 4 under Guard (0x2798, lasts full round until 0x2054C0)
         bool fullGuard = _fullGuarding.Contains(memberIndex);
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
-        int mPhys = (!IsSandcraftBattle && PartyShielded ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
+        int mPhys = (!IsSandcraftBattle && _shielded.ContainsKey(memberIndex) ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
         int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
         int damage = Math.Max(0, atk * atkPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
         damage = ApplyEnemyActiveBoost(actor, damage);
@@ -5611,21 +5734,15 @@ public sealed class Wild3Battle
                 || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Sleep | Wild3Status.Confusion)) != Wild3Status.None
                 || IsPartyFullyBronzed(memberIndex);
             bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(SkillRank(target, Wild3PersonalSkill.Counter), targetLuckTier);
+            // SCUS_972.03 0x00214540..0x00214594 & 0x001565D4..0x001565E8: #23 Counterattack queues a standard ARM Shoot
+            // (actionId=0, category=0x0A, targetCount=1) via QueuePriorityBattleAction; rank scales proc chance only, not damage.
             if (SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
             {
-                target.Bullets--;
-                int ctrAtk = EffectivePartyBaseAttack(memberIndex, target) + targetMed.Atp + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
-                int ctrDef = actor.EffectiveDefense;
-                int ctrPower = AttackPower + Math.Max(0, SkillRank(target, Wild3PersonalSkill.Attacker));
-                int counterDmg = Math.Max(0, ctrAtk * ctrPower - ctrDef) * (80 + _random.Next(40)) / 100;
-                // SCUS_972.03 0x00213B9C: buff 0x26F2 (_inspired) boosts MAG (kind 1/2), not physical Counterattacks.
-                if (SkillRank(target, Wild3PersonalSkill.Counter) > 1) counterDmg = counterDmg * (100 + (SkillRank(target, Wild3PersonalSkill.Counter) - 1) * 20) / 100;
-                actor.Hp = Math.Max(0, actor.Hp - counterDmg);
-                LastCounterDamage = counterDmg;
-                TotalDamageDealt += counterDmg;
                 RecordPersonalSkillActivation(memberIndex, 23);
-                _log.Add($"{target.Name} counter-fires at {actor.Name} for {counterDmg}!");
-                TryAutoReload(target);
+                int counterDmg = PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: true, isCounterattack: true);
+                LastCounterDamage = counterDmg;
+                if (counterDmg > 0)
+                    _log.Add($"{target.Name} counter-fires at {actor.Name} for {counterDmg}!");
             }
         }
         Turn++;
@@ -5683,7 +5800,7 @@ public sealed class Wild3Battle
         // where m starts at 16, drops to 12 under Protect (0x26F3), and drops by 4 again under Guard (0x2798, lasts full round until 0x2054C0)
         bool fullGuard = _fullGuarding.Contains(memberIndex);
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
-        int mMag = (PartyProtected ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
+        int mMag = (!IsSandcraftBattle && _protected.ContainsKey(memberIndex) ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
         damage = ApplyEnemyActiveBoost(actor, damage);
@@ -6455,8 +6572,9 @@ public sealed class Wild3Battle
             foreach (int t in targets)
             {
                 if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
-                if (PartyMemberHasBuff(t) || PartyProtected || PartyShielded)
+                if (PartyMemberHasBuff(t))
                 {
+                    _shielded.Remove(t); _protected.Remove(t);
                     _hasted.Remove(t); _hyper.Remove(t); _inspired.Remove(t); _valiantBuff.Remove(t);
                     _reflecting.Remove(t); _turbulence.Remove(t); _permanence.Remove(t); _replaying.Remove(t);
                     _statusLockBuff.Remove(t); _barrierHp.Remove(t); _attachedElement.Remove(t);
@@ -6466,10 +6584,7 @@ public sealed class Wild3Battle
                 }
             }
             if (erasedAny)
-            {
-                if (rec.TargetsAll || LastEnemyActionId == 772) { PartyProtected = false; PartyShielded = false; }
                 LastEnemyErasedPartyBuffs = true;
-            }
         }
 
         // Retail even StatusBits cure mask on hit (e.g. #240 Bright Blast carrying 0x0400 Paralysis cure).
@@ -6625,7 +6740,8 @@ public sealed class Wild3Battle
     private static bool EnemyHasSpecialStatus(Wild3Enemy e) => e.Status != Wild3Status.None || e.Cursed;
 
     private bool PartyMemberHasBuff(int idx) =>
-        _inspired.ContainsKey(idx) || _hasted.ContainsKey(idx) || _hyper.ContainsKey(idx) || _valiantBuff.ContainsKey(idx)
+        _shielded.ContainsKey(idx) || _protected.ContainsKey(idx)
+        || _inspired.ContainsKey(idx) || _hasted.ContainsKey(idx) || _hyper.ContainsKey(idx) || _valiantBuff.ContainsKey(idx)
         || _reflecting.Contains(idx) || _turbulence.ContainsKey(idx) || _permanence.Contains(idx) || _replaying.Contains(idx)
         || _statusLockBuff.ContainsKey(idx) || _invisible.Contains(idx)
         || (_barrierHp.TryGetValue(idx, out int bp) && bp > 0)
@@ -6860,9 +6976,9 @@ public sealed class Wild3Battle
     private bool PartyMemberHasSpecificBuffId(int idx, int buffId) => buffId switch
     {
         0 => _hyper.ContainsKey(idx) || _valiantBuff.ContainsKey(idx),
-        1 => PartyShielded,
+        1 => _shielded.ContainsKey(idx),
         2 => _inspired.ContainsKey(idx),
-        3 => PartyProtected,
+        3 => _protected.ContainsKey(idx),
         4 => _turbulence.ContainsKey(idx),
         5 => _hasted.ContainsKey(idx),
         7 => _luckDelta.TryGetValue(idx, out int ld) && ld > 0,
@@ -8267,8 +8383,8 @@ public sealed class Wild3Battle
         ClearLastEnemyTurnEffects();
         LastPartyArcanaReflectedDamage = 0;
         Array.Fill(_coveredBy, -1);
-        PartyProtected = false;
-        PartyShielded = false;
+        _protected.Clear();
+        _shielded.Clear();
         _processedDeadEnemies.Clear();
         _pendingBossDeathEffects.Clear();
         _guaranteedBossDropItemId = -1;
@@ -8404,7 +8520,7 @@ public sealed class Wild3Battle
     public int PartyHealArcana(int memberIndex, int targetMember, int fpCost = 12)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, effCost)) return 0;
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, effCost) || !CanCastPartyArcana(actor)) return 0;
         int maxHp = EffectiveBattleMaxHp(target);
         if (target.Hp >= maxHp || target.Status.HasFlag(Wild3Status.Disease)) return 0;
         actor.Fp -= effCost;
@@ -8459,13 +8575,14 @@ public sealed class Wild3Battle
         return damage;
     }
 
-    /// <summary>Casts Protect Arcana (retail Action #27, 8 FP), reducing physical damage taken by the party.</summary>
-    public bool PartyProtectArcana(int memberIndex, int fpCost = 8)
+    /// <summary>Casts Protect Arcana (retail Action #27, 8 FP, <c>SCUS_972.03 +0x26F3</c>), reducing magic damage taken by <paramref name="targetMember"/> (default: caster).</summary>
+    public bool PartyProtectArcana(int memberIndex, int fpCost = 8, int? targetMember = null)
     {
+        int tgt = targetMember ?? memberIndex;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (PartyProtected || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost)) return false;
+        if (_protected.ContainsKey(tgt) || !TryResolvePartyPair(memberIndex, tgt, out Wild3PartyMember actor, out _, effCost) || !CanCastPartyArcana(actor)) return false;
         actor.Fp -= effCost;
-        PartyProtected = true;
+        SetTimedBuff(_protected, tgt);
         Turn++;
         return true;
     }
@@ -8474,7 +8591,7 @@ public sealed class Wild3Battle
     public bool PartyFragileArcana(int memberIndex, int enemyIndex, int fpCost = 6)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || target.DefenseHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor) || target.DefenseHalved) return false;
         actor.Fp -= effCost;
         int rate = target.EffectiveVulnerability(target.DefDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -8487,7 +8604,7 @@ public sealed class Wild3Battle
     public bool PartyQuickArcana(int memberIndex, int targetMember, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_hasted.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost)) return false;
+        if (_hasted.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost) || !CanCastPartyArcana(actor)) return false;
         actor.Fp -= effCost;
         SetTimedBuff(_hasted, targetMember);
         _partySlowed.Remove(targetMember);
@@ -8588,7 +8705,7 @@ public sealed class Wild3Battle
             if (_partyFragile.Contains(i)) effDef /= 2;
             bool fullGuard = _fullGuarding.Contains(i);
             bool guarding = !fullGuard && _guarding.Contains(i);
-            int mPhys = (!IsSandcraftBattle && PartyShielded ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
+            int mPhys = (!IsSandcraftBattle && _shielded.ContainsKey(i) ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
             int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
             dmg = ApplyEnemyActiveBoost(actor, dmg);
             dmg = RetailFpDamageReduction(dmg, target.Fp);
@@ -8695,17 +8812,19 @@ public sealed class Wild3Battle
     public int PartyIceArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Ice);
     public int PartyThunderArcana(int m, int e) => PartyArcana(m, e, 10, Wild3Element.Thunder);
 
-    public bool PartyShieldArcana(int memberIndex, int fpCost = 8)
+    /// <summary>Casts Shield Arcana (retail Action #26, 8 FP, <c>SCUS_972.03 +0x26F1</c>), reducing physical damage taken by <paramref name="targetMember"/> (default: caster).</summary>
+    public bool PartyShieldArcana(int memberIndex, int fpCost = 8, int? targetMember = null)
     {
+        int tgt = targetMember ?? memberIndex;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (PartyShielded || !TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost)) return false;
-        a.Fp -= effCost; PartyShielded = true; Turn++; return true;
+        if (_shielded.ContainsKey(tgt) || !TryResolvePartyPair(memberIndex, tgt, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
+        a.Fp -= effCost; SetTimedBuff(_shielded, tgt); Turn++; return true;
     }
 
     public bool PartyFeebleMindArcana(int memberIndex, int enemyIndex, int fpCost = 16)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.MagicDefenseHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.MagicDefenseHalved) return false;
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.MgrDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -8715,7 +8834,7 @@ public sealed class Wild3Battle
     public bool PartySlowArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.SpeedHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.SpeedHalved) return false;
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.RfxDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -8726,7 +8845,7 @@ public sealed class Wild3Battle
     public bool PartyAttDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.AttackHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.AttackHalved) return false;
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.AttDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -8737,7 +8856,7 @@ public sealed class Wild3Battle
     public bool PartyMagDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.MagicHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.MagicHalved) return false;
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.MagDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -8748,7 +8867,7 @@ public sealed class Wild3Battle
     public bool PartyAimDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.AimHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.AimHalved) return false;
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.AimDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -8759,7 +8878,7 @@ public sealed class Wild3Battle
     public bool PartyEvaDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.EvaHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.EvaHalved) return false;
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.EvaDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
@@ -8808,7 +8927,7 @@ public sealed class Wild3Battle
     public bool PartyReflectArcana(int memberIndex, int targetMember, int fpCost = 36)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_reflecting.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (_reflecting.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost; _reflecting.Add(targetMember); Turn++; return true;
     }
 
@@ -8816,7 +8935,7 @@ public sealed class Wild3Battle
     public bool PartyInspireArcana(int memberIndex, int targetMember, int fpCost = 24)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_inspired.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (_inspired.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost; SetTimedBuff(_inspired, targetMember); Turn++; return true;
     }
 
@@ -8827,7 +8946,7 @@ public sealed class Wild3Battle
     public bool PartyValiantBuffArcana(int memberIndex, int targetMember, int fpCost = 24)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_valiantBuff.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (_valiantBuff.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         // SCUS_972.03 0x0020AA3C..0x0020AA50: casting Valiant clears Hyper (0x26F0) and Element Attachment (0x2790).
         _hyper.Remove(targetMember);
@@ -8844,7 +8963,7 @@ public sealed class Wild3Battle
     public bool PartyPermanenceArcana(int memberIndex, int targetMember, int fpCost = 48)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_permanence.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (_permanence.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         _permanence.Add(targetMember);
         Turn++;
@@ -8858,7 +8977,7 @@ public sealed class Wild3Battle
     public bool PartyLuckUpArcana(int memberIndex, int targetMember, int fpCost = 18)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if ((_luckDelta.TryGetValue(targetMember, out int cur) && cur > 0) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if ((_luckDelta.TryGetValue(targetMember, out int cur) && cur > 0) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         _luckDelta[targetMember] = 1;
         Turn++;
@@ -8872,7 +8991,7 @@ public sealed class Wild3Battle
     public bool PartySleepArcana(int memberIndex, int enemyIndex, int fpCost = 32)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.Asleep) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.Asleep) return false;
         a.Fp -= effCost;
         LastEnemyStatusBlockedByLock = false;
         if (e.StatusLocked)
@@ -8900,7 +9019,7 @@ public sealed class Wild3Battle
     public int PartyDevastateArcana(int memberIndex, int enemyIndex, int fpCost = 20)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -8926,7 +9045,7 @@ public sealed class Wild3Battle
     public int PartyFamiliarArcana(int memberIndex, int enemyIndex, int fpCost = 64)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -8955,7 +9074,7 @@ public sealed class Wild3Battle
     public bool PartyTurbulenceArcana(int memberIndex, int targetMember, int fpCost = 12)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_turbulence.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (_turbulence.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost; SetTimedBuff(_turbulence, targetMember); _partyEvaHalved.Remove(targetMember); Turn++; return true;
     }
 
@@ -8967,7 +9086,7 @@ public sealed class Wild3Battle
     {
         if (element == Wild3Element.None) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost)) return false;
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost) || !CanCastPartyArcana(actor)) return false;
         actor.Fp -= effCost;
         // SCUS_972.03 0x0020EDDC..0x0020EDE8: casting Element Attachment clears Hyper (0x26F0) and Valiant (0x26FE).
         _hyper.Remove(targetMember);
@@ -9061,7 +9180,7 @@ public sealed class Wild3Battle
     public bool PartyDecelerateArcana(int memberIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost)) return false;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost) || !CanCastPartyArcana(a)) return false;
         bool anyUnSlowed = false;
         bool anyEvasionStrip = false;
         for (int ei = 0; ei < _enemies.Count; ei++)
@@ -9099,7 +9218,7 @@ public sealed class Wild3Battle
     {
         if (GetBarrierHp(targetMember) > 0) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost)) return false;
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         _barrierHp[targetMember] = Math.Max(1, t.MaxHp / 4);
         Turn++;
@@ -9114,7 +9233,7 @@ public sealed class Wild3Battle
     {
         if (_statusLockBuff.ContainsKey(targetMember)) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         SetTimedBuff(_statusLockBuff, targetMember);
         Turn++;
@@ -9129,7 +9248,7 @@ public sealed class Wild3Battle
     {
         if (element == Wild3Element.None) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.WeakenRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -9149,7 +9268,7 @@ public sealed class Wild3Battle
     public bool PartyVanishArcana(int memberIndex, int enemyIndex, int fpCost = 48)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
         int chance = RetailVanishChance(a.Fp, e, IsBossBattle);
         a.Fp -= effCost;
         bool vanished = chance > 0 && _random.Next(100) < chance;
@@ -9163,7 +9282,7 @@ public sealed class Wild3Battle
     public bool PartyDispelArcana(int memberIndex, int enemyIndex, int fpCost = 24)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.EraserRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -9191,7 +9310,7 @@ public sealed class Wild3Battle
     public bool PartyCurseArcana(int memberIndex, int enemyIndex, int fpCost = 48)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || e.Cursed) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.Cursed) return false;
         a.Fp -= effCost;
         e.Cursed = true;
         Turn++;
@@ -9205,7 +9324,7 @@ public sealed class Wild3Battle
     public bool PartyRequiemArcana(int memberIndex, int enemyIndex, int fpCost = 24)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.UndeadRate);
         bool slain = effRate > 0 && (effRate >= 100 || _random.Next(100) < effRate);
@@ -9224,7 +9343,7 @@ public sealed class Wild3Battle
     {
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost)) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         int effRate = e.EffectiveVulnerability(e.SynchronizerRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -9244,8 +9363,10 @@ public sealed class Wild3Battle
     public bool PartyEraserAllyArcana(int memberIndex, int targetMember, int fpCost = 24)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
+        _shielded.Remove(targetMember);
+        _protected.Remove(targetMember);
         _hasted.Remove(targetMember);
         _accelerated.Remove(targetMember);
         _inspired.Remove(targetMember);
@@ -9272,7 +9393,7 @@ public sealed class Wild3Battle
     public bool PartyRemedyArcana(int memberIndex, int targetMember, int fpCost = 32)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost) || t.Status == Wild3Status.None) return false;
+        if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost) || !CanCastPartyArcana(a) || t.Status == Wild3Status.None) return false;
         a.Fp -= effCost; t.Status = Wild3Status.None; ClearPartyStatusTracking(targetMember, ~Wild3Status.None); Turn++; return true;
     }
 
@@ -9283,7 +9404,7 @@ public sealed class Wild3Battle
     public bool PartyReviveArcana(int memberIndex, int targetMember, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost) || targetMember < 0 || targetMember >= World.Party.Count) return false;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, effCost) || !CanCastPartyArcana(a) || targetMember < 0 || targetMember >= World.Party.Count) return false;
         Wild3PartyMember t = World.Party[targetMember];
         if (t.Hp > 0) return false;
         a.Fp -= effCost; t.Hp = 1; t.Status = Wild3Status.None; ClearPartyStatusTracking(targetMember, ~Wild3Status.None); Turn++; return true;
@@ -9308,7 +9429,7 @@ public sealed class Wild3Battle
     public int PartyCopyAbilityArcana(int memberIndex, int enemyIndex, int fpCost = 64)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         actor.Fp -= effCost;
         int rate = target.EffectiveVulnerability(target.CopyAbilityRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate))
@@ -9436,13 +9557,13 @@ public sealed class Wild3Battle
             actor.Fp -= effCost;
             ushort bb = rec.Value.BuffBits;
             bool isShieldGroup = bb == 0x0001 && rec.Value.Kind == 0; // SCUS_972.03 #757 Shield (Group)
-            if ((bb & 0x0002) != 0 || isShieldGroup) PartyShielded = true;
-            if ((bb & 0x0008) != 0) PartyProtected = true;
-            int startIdx = rec.Value.TargetsAllAllies ? 0 : Math.Clamp(allyTargetIndex >= 0 ? allyTargetIndex : memberIndex, 0, World.Party.Count - 1);
-            int endIdx = rec.Value.TargetsAllAllies ? World.Party.Count - 1 : startIdx;
+            int startIdx = (rec.Value.TargetsAllAllies || isShieldGroup) ? 0 : Math.Clamp(allyTargetIndex >= 0 ? allyTargetIndex : memberIndex, 0, World.Party.Count - 1);
+            int endIdx = (rec.Value.TargetsAllAllies || isShieldGroup) ? World.Party.Count - 1 : startIdx;
             for (int pi = startIdx; pi <= endIdx; pi++)
             {
                 if (World.Party[pi].Hp <= 0) continue;
+                if ((bb & 0x0002) != 0 || isShieldGroup) SetTimedBuff(_shielded, pi);
+                if ((bb & 0x0008) != 0) SetTimedBuff(_protected, pi);
                 if ((bb & 0x0001) != 0 && !isShieldGroup) { SetTimedBuff(_hyper, pi); _valiantBuff.Remove(pi); _attachedElement.Remove(pi); }
                 if ((bb & 0x0010) != 0) { SetTimedBuff(_turbulence, pi); _partyEvaHalved.Remove(pi); }
                 if ((bb & 0x0020) != 0) { SetTimedBuff(_hasted, pi); _partySlowed.Remove(pi); }
@@ -9669,7 +9790,7 @@ public sealed class Wild3Battle
     public bool PartyReplayBuffArcana(int memberIndex, int targetMember, int fpCost = 100)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_replaying.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost)) return false;
+        if (_replaying.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         _replaying.Add(targetMember);
         Turn++;
@@ -9686,7 +9807,7 @@ public sealed class Wild3Battle
         LastRandomizerArcanaKind = null;
         LastRandomizerArcanaSummary = "";
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost)) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || !CanCastPartyArcana(actor)) return 0;
         IReadOnlyList<Wild3ArcanaSpell> possessed = Wild3Catalog.ResolveMemberArcana(actor, World);
         var pool = new List<Wild3ArcanaSpell>(possessed.Count);
         foreach (Wild3ArcanaSpell sp in possessed)
@@ -9719,8 +9840,8 @@ public sealed class Wild3Battle
     /// </summary>
     private void ApplyResetFieldAndStatus()
     {
-        PartyProtected = false;
-        PartyShielded = false;
+        _protected.Clear();
+        _shielded.Clear();
         _hasted.Clear();
         _reflecting.Clear();
         _hyper.Clear();
@@ -9768,7 +9889,7 @@ public sealed class Wild3Battle
     {
         LastBattleResetTriggered = false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost)) return false;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || !CanCastPartyArcana(actor, isResetArcana: true)) return false;
         actor.Fp -= effCost;
         ApplyResetFieldAndStatus();
         _guarding.Clear();
@@ -9927,13 +10048,19 @@ public sealed class Wild3Battle
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} needs {fpCost} FP and an afflicted ally!");
             }
             case Wild3ArcanaKind.Protect:
-                return PartyProtectArcana(memberIndex, fpCost)
-                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (Party MGR Up)!")
+            {
+                int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
+                return PartyProtectArcana(memberIndex, fpCost, target)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name} (MGR Up)!")
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {fpCost} FP)!");
+            }
             case Wild3ArcanaKind.Shield:
-                return PartyShieldArcana(memberIndex, fpCost)
-                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} (Party DEF Up)!")
+            {
+                int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
+                return PartyShieldArcana(memberIndex, fpCost, target)
+                    ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts {spell.Name} on {World.Party[target].Name} (DEF Up)!")
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (active or needs {fpCost} FP)!");
+            }
             case Wild3ArcanaKind.Quicken:
             {
                 int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
@@ -10258,15 +10385,20 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Protect:
             case Wild3ArcanaKind.Shield:
             {
-                bool ok = spell.Kind == Wild3ArcanaKind.Protect
-                    ? PartyProtectArcana(memberIndex, fpCost: 0)
-                    : PartyShieldArcana(memberIndex, fpCost: 0);
-                if (!ok)
+                int applied = 0;
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    bool ok = spell.Kind == Wild3ArcanaKind.Protect
+                        ? PartyProtectArcana(memberIndex, fpCost: 0, targetMember: i)
+                        : PartyShieldArcana(memberIndex, fpCost: 0, targetMember: i);
+                    if (ok) applied++;
+                }
+                if (applied <= 0)
                     return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} unavailable (already active)!");
                 actor.Fp -= totalExtCost;
                 Turn = turnBefore + 1;
                 string tag = spell.Kind == Wild3ArcanaKind.Protect ? "Party MGR Up" : "Party DEF Up";
-                return new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts Extension {spell.Name} ({tag})!");
+                return new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} casts Extension {spell.Name} ({tag}, {applied} allies)!");
             }
             case Wild3ArcanaKind.Quicken:
             case Wild3ArcanaKind.Reflect:
@@ -10463,7 +10595,7 @@ public sealed class Wild3Battle
     public bool PartyHyper(int memberIndex, int targetMember, int fpCost = 48)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_hyper.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || IsHeartbroken(a)) return false;
+        if (_hyper.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
         // SCUS_972.03 0x0020EC18..0x0020EC28: casting Hyper clears Valiant (0x26FE) and Element Attachment (0x2790).
         _valiantBuff.Remove(targetMember);

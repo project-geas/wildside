@@ -8748,7 +8748,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         ShowDamagePopup("SHIELD!", new Color(0.72f, 0.56f, 1.0f), Wild3DrifterBattleClip.Arcana);
         PlayBattleSfx(1);
-        CounterAttack($"{_content.World.Party[_activeMember].Name} casts Shield! (Magic damage halved)");
+        CounterAttack($"{_content.World.Party[_activeMember].Name} casts Shield! (Physical damage reduced)");
         AdvanceMember(); RefreshView(); return true;
     }
 
