@@ -2937,19 +2937,22 @@ public sealed class Wild3Battle
 
     /// <summary>
     /// Grants Force Points to <paramref name="member"/> (<c>SCUS_972.03 0x001FDB0C..0x001FE078</c>):
-    /// blocked by <see cref="Wild3Status.Glass"/> (<c>+10006</c>) or <see cref="Wild3Status.Bronze"/> (<c>+10009 == 5</c>);
-    /// adds <c>+FpAdvanceRank</c> (<c>#38 FP Plus</c>, <c>0x1FDB58..0x1FDBC4</c>); clamps gain to <c>1</c> under
-    /// <see cref="Wild3Status.Misery"/> (<c>0x1FDBF0..0x1FDC00</c>); and when FP crosses to 100 triggers
-    /// <c>#42 Restoration</c> (<c>0x1FDDB4</c>) followed by <c>#41 Regeneration</c> (<c>0x1FDEAC</c>).
+    /// blocked by <see cref="Wild3Status.Fallen"/> (<c>+0x2718</c>), <c>Hp &lt;= 0</c>, <see cref="Wild3Status.Glass"/> (<c>+0x2716</c>),
+    /// or <see cref="Wild3Status.Bronze"/> stage 5 (<c>+0x2719 == 5</c>); adds <c>+FpAdvanceRank</c> (<c>#38 FP Plus</c>,
+    /// <c>0x1FDB58..0x1FDBC4</c>); clamps gain to <c>1</c> under <see cref="Wild3Status.Misery"/> (<c>0x1FDBF0..0x1FDC00</c>);
+    /// triggers <c>#42 Restoration</c> (<c>0x1FDDB4</c>) and <c>#41 Regeneration</c> (<c>0x1FDEAC</c>) on crossing 25/50/75/100 FP;
+    /// and clears all statuses when crossing to 100 FP with any Medium equipped (<c>0x1FE0FC..0x1FE1C4</c>, <c>0x18D100</c>).
     /// </summary>
     private void GainForcePoints(Wild3PartyMember member, int baseGain, bool allowDuringChronos = false)
     {
         if (baseGain <= 0) return;
         if (SystemChronosActive && !allowDuringChronos) return;
         int mIdx = World.Party.IndexOf(member);
-        // SCUS_972.03 0x001FD9B8 / 0x001FDB0C / 0x001FDB4C: Glass, Bronze stage 5, and Sleep block FP gain.
-        if (member.Status.HasFlag(Wild3Status.Glass)
-            || member.Status.HasFlag(Wild3Status.Sleep)
+        // SCUS_972.03 0x001FD9B8 (-0x5EB8 = +0x2718 Fallen), 0x001FD9EC (HP == 0), 0x001FDB0C (+0x2719 == 5 Bronze),
+        // and 0x001FDB4C (+0x2716 Glass) block FP gain. Sleep (+0x2713) does NOT block FP gain.
+        if (member.Hp <= 0
+            || member.Status.HasFlag(Wild3Status.Fallen)
+            || member.Status.HasFlag(Wild3Status.Glass)
             || (mIdx >= 0 ? IsPartyFullyBronzed(mIdx) : member.Status.HasFlag(Wild3Status.Bronze)))
             return;
         int memberIndex = mIdx;
@@ -2986,6 +2989,13 @@ public sealed class Wild3Battle
                 member.Hp = Math.Min(regenMax, member.Hp + RetailRegenerationHeal(regenMax, SkillRank(member, Wild3PersonalSkill.Regeneration)));
                 if (memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 41);
             }
+        }
+        // SCUS_972.03 0x001FE0FC..0x001FE1C4 + 0x0018D100: reaching 100 FP from < 100 FP with at least one
+        // Guardian Medium equipped clears all status ailments (Force Max cleanse), even without #42 Restoration.
+        if (oldFp < 100 && member.Fp == 100 && member.Hp > 0 && (member.GetMediumSlot(0) is >= 0 and < 12 || member.GetMediumSlot(1) is >= 0 and < 12 || member.GetMediumSlot(2) is >= 0 and < 12))
+        {
+            member.Status = Wild3Status.None;
+            if (memberIndex >= 0) ClearPartyStatusTracking(memberIndex, ~Wild3Status.None);
         }
     }
 
@@ -3556,11 +3566,14 @@ public sealed class Wild3Battle
 
     private bool TryAutoReload(Wild3PartyMember actor)
     {
-        if (actor.Bullets > 0 || SkillRank(actor, Wild3PersonalSkill.AutoReload) <= 0) return false;
-        if (_random.Next(32) >= RetailLuck32Threshold(SkillRank(actor, Wild3PersonalSkill.AutoReload), LuckTierOf(actor))) return false;
+        if (actor.Hp <= 0 || actor.Bullets > 0 || SkillRank(actor, Wild3PersonalSkill.AutoReload) <= 0) return false;
+        int idx = World.Party.IndexOf(actor);
+        // SCUS_972.03 0x00214794..0x00214900: blocked by Sleep/Paralysis/Glass/Bronze==5/Confusion and vehicles.
+        if (idx >= 0 && IsPartyIncapacitatedForReflexSkill(idx, actor)) return false;
+        // SCUS_972.03 0x0021491C..0x002149A4: rand() % 16 < (PS#27_rank * 3 + (Luck - 2)).
+        if (_random.Next(16) >= RetailLuck32Threshold(SkillRank(actor, Wild3PersonalSkill.AutoReload), LuckTierOf(actor))) return false;
         actor.Bullets = actor.MaxBullets;
         LastAutoReloadTriggered = true;
-        int idx = World.Party.IndexOf(actor);
         if (idx >= 0) RecordPersonalSkillActivation(idx, 27);
         _log.Add($"{actor.Name}'s Auto-Reload refilled their ARM!");
         return true;
@@ -4155,23 +4168,27 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x002133A8..0x00213454: Fire element (bit 0) ignites Monster IDs 369..372 (Afro/Todd/Cat(?)/Shady) with 0x271B (5% MaxHP EOR burn).
         if (element == Wild3Element.Fire && enemyIdx >= 0 && target.MonsterId is >= 369 and <= 372 && _burningAfroEnemies.Add(enemyIdx))
             _log.Add($"{target.Name} caught fire!");
-        // SCUS_972.03 0x00213704..0x002137EC: elemental field zones apply 2.0x/0.25x for kind 0..3 (skipped for kind=4 Elemental Gems).
-        if (!skipElementalZone)
-            baseDamage = ApplyElementalZoneMultiplier(baseDamage, element);
         Wild3Affinity aff = target.AffinityOf(element);
         LastElementalAffinity = aff;
+        // SCUS_972.03 0x00213494..0x002137EC: Elemental Affinity runs FIRST (0x2134E4: Weak 3.0+0.25*PS#40, Resist /3,
+        // Null 0, Absorb -dmg, Active50/100 0+surge), and Elemental Field Zone (2.0x / 0.25x, skipped for kind=4) runs SECOND (0x213704).
         switch (aff)
         {
-            // the executable's affinity step (0x2134E4): weak multiplies by 3.0 + 0.25*PS#40, resist divides by 3, null zeroes, absorb heals (blocked by Disease)
             case Wild3Affinity.Weak:
             {
                 int weakActor = casterMemberIndex >= 0 ? casterMemberIndex : target.LastAttackerMemberIndex;
                 if (weaknessRank > 0 && weakActor >= 0)
                     RecordPersonalSkillActivation(weakActor, 40);
-                return ApplyEnemyDamage(target, RetailWeaknessDamage(baseDamage, weaknessRank), wakeSleep, isMagic, element);
+                int dmg = RetailWeaknessDamage(baseDamage, weaknessRank);
+                if (!skipElementalZone) dmg = ApplyElementalZoneMultiplier(dmg, element);
+                return ApplyEnemyDamage(target, dmg, wakeSleep, isMagic, element);
             }
             case Wild3Affinity.Resist:
-                return ApplyEnemyDamage(target, Math.Max(1, baseDamage / 3), wakeSleep, isMagic, element);
+            {
+                int dmg = baseDamage / 3;
+                if (!skipElementalZone) dmg = ApplyElementalZoneMultiplier(dmg, element);
+                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element);
+            }
             case Wild3Affinity.Null:
                 ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
                 return 0;
@@ -4189,7 +4206,9 @@ public sealed class Wild3Battle
             {
                 if (!target.Status.HasFlag(Wild3Status.Disease))
                 {
-                    int heal = Math.Max(1, baseDamage);
+                    int heal = baseDamage;
+                    if (!skipElementalZone) heal = ApplyElementalZoneMultiplier(heal, element);
+                    heal = Math.Max(0, heal);
                     // SCUS_972.03 0x002476D8..0x00247718: F#125 Nega Filgaia overloads (-999,999 instant KO) if absorbed heal overflows MaxHP!
                     if (FormationId == 125 && target.Hp + heal > target.MaxHp)
                     {
@@ -4203,7 +4222,10 @@ public sealed class Wild3Battle
                 return 0;
             }
             default:
-                return ApplyEnemyDamage(target, Math.Max(1, baseDamage), wakeSleep, isMagic, element);
+            {
+                int dmg = !skipElementalZone ? ApplyElementalZoneMultiplier(baseDamage, element) : baseDamage;
+                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element);
+            }
         }
     }
 
@@ -4403,7 +4425,8 @@ public sealed class Wild3Battle
         target.Asleep = false;
         TotalDamageDealt += damage;
         _log.Add($"{actor.Name} shoots {target.Name} for {damage}");
-        // SCUS_972.03 0x00214AE0..0x00214B34: physical ARM attack grants +6 FP via AddFP, skipped for Accelerator (0x3E) / Lock On (0x40).
+        // SCUS_972.03 0x00214AE0..0x00214B34 & 0x00214684: physical ARM attack (including #23 Counterattack 0x14==0x0A)
+        // grants +6 FP via AddFP and rolls #27 Auto-Reload; +6 FP is skipped on Accelerator (0x3E) / Lock On (0x40).
         if (!isAccelerated) GainForcePoints(actor, 6);
         TryAutoReload(actor);
         int turnBefore = Turn;
@@ -5724,8 +5747,8 @@ public sealed class Wild3Battle
         return true;
     }
 
-    /// <summary>Executes one enemy's physical attack against <paramref name="memberIndex"/>, granting the target +10 FP on hit.</summary>
-    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0)
+    /// <summary>Executes one enemy's physical attack against <paramref name="memberIndex"/>, with optional retail element (<c>SCUS_972.03 0x00213704..0x002138E4</c>).</summary>
+    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -5841,10 +5864,34 @@ public sealed class Wild3Battle
         int mPhys = (!IsSandcraftBattle && _shielded.ContainsKey(memberIndex) ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
         int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
         int damage = Math.Max(0, atk * atkPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
-        // SCUS_972.03 0x00213B78..0x00213C30: Hyper (0x26F0 +100%) and Active50/100 (0x26FC/0x26FD +50%/+100%) sum additively post-DEF on physical attacks.
-        damage = ApplyEnemyPhysicalAdditiveBonuses(actor, damage, wasCharged);
         // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
+        // SCUS_972.03 0x00213704..0x002138E4: Elemental Field Zones (2.0x/0.25x) and Elemental Ward (#13..#20 + #21) apply to elemental physical attacks too;
+        // 100% Elemental Ward immunity (rank >= 4) sets 0x28E4 = 1 (Blocked), awarding +1 FP (0x214A5C) and skipping damage-taken FP & Counterattack.
+        if (element != Wild3Element.None)
+        {
+            damage = ApplyElementalZoneMultiplier(damage, element);
+            int specificWard = EffectiveElementWardRank(target, element);
+            int totalWard = specificWard + SkillRank(target, Wild3PersonalSkill.ElementalWard);
+            if (totalWard > 0)
+            {
+                int beforeWard = damage;
+                damage = RetailElementalWardDamage(damage, specificWard, SkillRank(target, Wild3PersonalSkill.ElementalWard));
+                if (beforeWard > 0 && damage < beforeWard)
+                    RecordElementalWardActivation(memberIndex, element);
+                if (totalWard >= 4)
+                {
+                    LastAttackBlocked = true;
+                    if (beforeWard > 0) RecordElementalNullCounter(memberIndex);
+                    GainForcePoints(target, 1);
+                    Turn++;
+                    EvaluateOutcome();
+                    return 0;
+                }
+            }
+        }
+        // SCUS_972.03 0x00213B78..0x00213C30: Hyper (0x26F0 +100%) and Active50/100 (0x26FC/0x26FD +50%/+100%) sum additively post-DEF on physical attacks.
+        damage = ApplyEnemyPhysicalAdditiveBonuses(actor, damage, wasCharged);
         // SCUS_972.03 0x00216328..0x00216394: Sandcraft crew Guard stacks -25% per guarding member (4 crew = 0 damage).
         if (IsSandcraftBattle && SandcraftGuardCount > 0) damage = RetailSandcraftCrewGuardDamage(damage, SandcraftGuardCount);
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
@@ -5924,6 +5971,8 @@ public sealed class Wild3Battle
             _log.Add($"{target.Name} reflected magic back at {actor.Name} for {bounced}!");
             Turn++; EvaluateOutcome(); return 0;
         }
+        // SCUS_972.03 0x00210024..0x002100C0: fully Bronzed (stage 5) and Glass targets nullify magic/non-physical attacks BEFORE damage/ward calc (NO EFFECT!).
+        if (IsPartyFullyBronzed(memberIndex) || target.Status.HasFlag(Wild3Status.Glass)) { Turn++; return 0; }
         int rawMag = actor.EffectiveMagic;
         int rawAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
         int power = Math.Max(rawMag, rawAtk);
@@ -5937,26 +5986,36 @@ public sealed class Wild3Battle
         int mMag = (!IsSandcraftBattle && _protected.ContainsKey(memberIndex) ? 12 : 16) - (!IsSandcraftBattle && (guarding || fullGuard) ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
-        // SCUS_972.03 0x00213B9C..0x00213BD4: Mighty Might (0x26F2) adds +100% post-MGR on magic; 0x26F0/0x26FC/0x26FD are physical-only (0x213B80/0x213BE0).
-        if (actor.MagicBoosted) damage += damage;
-        damage = ApplyElementalZoneMultiplier(damage, element);
         // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
+        // SCUS_972.03 0x00213704..0x002137EC: Elemental Field Zones (2.0x / 0.25x)
+        damage = ApplyElementalZoneMultiplier(damage, element);
+        // SCUS_972.03 0x00202FE0..0x00203B60 & 0x00213854..0x002138E4: specific Elemental Ward (#13..#20) + #21 Elemental Ward (-25% per rank);
+        // 100% immunity (rank >= 4) sets 0x28E4 = 1 (Blocked), skipping damage-taken FP (0x214B4C) & Barrier.
+        if (element != Wild3Element.None)
+        {
+            int specificWard = EffectiveElementWardRank(target, element);
+            int totalWard = specificWard + SkillRank(target, Wild3PersonalSkill.ElementalWard);
+            if (totalWard > 0)
+            {
+                int beforeWard = damage;
+                damage = RetailElementalWardDamage(damage, specificWard, SkillRank(target, Wild3PersonalSkill.ElementalWard));
+                if (beforeWard > 0 && damage < beforeWard)
+                    RecordElementalWardActivation(memberIndex, element);
+                if (totalWard >= 4)
+                {
+                    LastAttackBlocked = true;
+                    if (beforeWard > 0) RecordElementalNullCounter(memberIndex);
+                    Turn++;
+                    EvaluateOutcome();
+                    return 0;
+                }
+            }
+        }
+        // SCUS_972.03 0x00213B9C..0x00213BD4: Mighty Might (0x26F2) adds +100% post-MGR on magic; 0x26F0/0x26FC/0x26FD are physical-only (0x213B80/0x213BE0).
+        if (actor.MagicBoosted) damage += damage;
         // SCUS_972.03 0x00216328..0x00216394: Sandcraft crew Guard stacks -25% per guarding member (4 crew = 0 damage).
         if (IsSandcraftBattle && SandcraftGuardCount > 0) damage = RetailSandcraftCrewGuardDamage(damage, SandcraftGuardCount);
-        // SCUS_972.03 0x00202A00..0x00203B60 & 0x002118CC..0x00211974: specific Elemental Ward (#13..#20) + #21 Elemental Ward (-25% per rank, 0 at 4+)
-        int specificWard = EffectiveElementWardRank(target, element);
-        if (specificWard > 0 || SkillRank(target, Wild3PersonalSkill.ElementalWard) > 0)
-        {
-            int beforeWard = damage;
-            damage = RetailElementalWardDamage(damage, specificWard, SkillRank(target, Wild3PersonalSkill.ElementalWard));
-            if (beforeWard > 0 && damage < beforeWard)
-                RecordElementalWardActivation(memberIndex, element);
-            if (beforeWard > 0 && damage == 0 && specificWard + SkillRank(target, Wild3PersonalSkill.ElementalWard) >= 4)
-                RecordElementalNullCounter(memberIndex);
-        }
-        // SCUS_972.03 0x00210024..0x002100C0: fully Bronzed (stage 5) and Glass targets nullify magic/non-physical attacks (NO EFFECT!).
-        if (IsPartyFullyBronzed(memberIndex) || target.Status.HasFlag(Wild3Status.Glass)) { Turn++; return 0; }
         if (SkillRank(target, Wild3PersonalSkill.Resister) > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - SkillRank(target, Wild3PersonalSkill.Resister) * 15) / 100);
         if (fullGuard) damage = damage / 2;
         if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField) damage /= 5;
@@ -6399,13 +6458,18 @@ public sealed class Wild3Battle
         else if (rec.SpecialFormula is 21 or 22 or 25 or 31)
         {
             // Stat-scaled retail SpecialFormulas (0x21163C Leyline Cannon, 0x211808 Rotten Breath/Barrier Storm,
-            // 0x2119F8 Devour, 0x211E2C Count Counter).
+            // 0x2119F8 Devour, 0x211E2C Count Counter) all branch via 0x211F28 into the common post-raw pipeline at 0x2131E8
+            // (target FP reduction, Elemental Zone & Ward, post-DEF/MGR attacker buffs, Barrier, damage-taken FP; no foot Guard 0x2798).
             LastAttackEvaded = false;
             LastAttackBlocked = false;
             LastAttackBlockedByArcana = false;
             LastCounterDamage = 0;
             LastReflectedDamage = 0;
             int aliveCount = Math.Max(1, LivingEnemyCount);
+            bool isPhysicalSf = rec.SpecialFormula == 25;
+            bool wasCharged = isPhysicalSf && actor.Charged;
+            if (wasCharged) actor.Charged = false;
+            int totalDrainCap = 0;
             foreach (int t in targets)
             {
                 if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
@@ -6413,50 +6477,86 @@ public sealed class Wild3Battle
                 if (IsPartyFullyBronzed(t)) continue;
                 if (pm.Status.HasFlag(Wild3Status.Glass))
                 {
-                    if (rec.SpecialFormula == 25) totalDamage += ApplyPartyGlassShatterKo(t, pm);
+                    if (isPhysicalSf) totalDamage += ApplyPartyGlassShatterKo(t, pm);
                     continue;
                 }
                 Wild3MediumBonus med = MediumBonus(pm);
-                int effDef = pm.Defense + med.Dfp;
+                int gearDef = Wild3World.ResolveGear(pm.EquippedGearId).BonusDefense;
+                int effDef = pm.Defense + gearDef + med.Dfp + SandcraftDefenseBonus(t) + LombardiaDfpBonus();
+                if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
                 if (_partyFragile.Contains(t)) effDef /= 2;
-                int effMDef = pm.SpellDefense + med.Mgr;
+                int effMDef = pm.SpellDefense + gearDef + med.Mgr + SandcraftMgrBonus(t) + LombardiaMgrBonus();
                 if (_partyFeebleMind.Contains(t)) effMDef /= 2;
                 int variance = 80 + _random.Next(40);
                 int raw = rec.SpecialFormula switch
                 {
                     // SF = 21 (0x21163C, #405 Leyline Cannon): (MAG * aliveCount - MGR) * (80..119)%
-                    21 => Math.Max(0, actor.Magic * aliveCount - effMDef) * variance / 100,
+                    21 => Math.Max(0, actor.EffectiveMagic * aliveCount - effMDef) * variance / 100,
                     // SF = 22 (0x211808, #332 Rotten Breath / #419 Barrier Storm): (MAG * Power - MGR) * Hp / MaxHp * (80..119)%
-                    22 => Math.Max(0, actor.Magic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.Hp) / Math.Max(1, actor.MaxHp) * variance / 100,
+                    22 => Math.Max(0, actor.EffectiveMagic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.Hp) / Math.Max(1, actor.MaxHp) * variance / 100,
                     // SF = 25 (0x2119F8, #495 Devour): ((ATT * Power - DEF) + (MaxHp - Hp)) * (80..119)%
                     25 => Math.Max(0, (actor.EffectiveAttack * Math.Max(1, (int)rec.Power) - effDef) + Math.Max(0, actor.MaxHp - actor.Hp)) * variance / 100,
                     // SF = 31 (0x211E2C, #505 Count Counter): (MAG * Power - MGR) * HitsTaken * (80..119)%
-                    _ => Math.Max(0, actor.Magic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.HitsTakenCount) * variance / 100,
+                    _ => Math.Max(0, actor.EffectiveMagic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.HitsTakenCount) * variance / 100,
                 };
+                // SCUS_972.03 0x0021327C: target FP damage reduction 100 / (100 + target.FP)
+                raw = RetailFpDamageReduction(raw, pm.Fp);
+                // SCUS_972.03 0x00213704..0x002138E4: Elemental Field Zones & Elemental Ward (#13..#21)
+                if (elem != Wild3Element.None)
+                {
+                    raw = ApplyElementalZoneMultiplier(raw, elem);
+                    int specificWard = EffectiveElementWardRank(pm, elem);
+                    int totalWard = specificWard + SkillRank(pm, Wild3PersonalSkill.ElementalWard);
+                    if (totalWard > 0)
+                    {
+                        int beforeWard = raw;
+                        raw = RetailElementalWardDamage(raw, specificWard, SkillRank(pm, Wild3PersonalSkill.ElementalWard));
+                        if (beforeWard > 0 && raw < beforeWard)
+                            RecordElementalWardActivation(t, elem);
+                        if (totalWard >= 4)
+                        {
+                            LastAttackBlocked = true;
+                            if (beforeWard > 0) RecordElementalNullCounter(t);
+                            if (isPhysicalSf) GainForcePoints(pm, 1);
+                            continue;
+                        }
+                    }
+                }
+                // SCUS_972.03 0x00213B78..0x00213C30: post-DEF/MGR attacker buffs (MagicBoosted for magic SF 21/22/31; Hyper/Active50/100 for physical SF 25).
+                if (isPhysicalSf)
+                    raw = ApplyEnemyPhysicalAdditiveBonuses(actor, raw, wasCharged);
+                else if (actor.MagicBoosted)
+                    raw += raw;
+                // SCUS_972.03: foot Guard (0x2798) only runs pre-DEF/MGR and is never checked after 0x2131E8; Sandcraft crew Guard still scales.
                 if (IsSandcraftBattle && SandcraftGuardCount > 0)
                     raw = RetailSandcraftCrewGuardDamage(raw, SandcraftGuardCount);
-                else
-                {
-                    if (raw > 0 && _guarding.Contains(t)) raw = Math.Max(1, raw / 2);
-                    if (raw > 0 && _fullGuarding.Contains(t)) raw = Math.Max(1, raw / 4);
-                }
+                else if (raw > 0 && _fullGuarding.Contains(t))
+                    raw /= 2;
+                int preHp = pm.Hp;
                 int dealt = raw > 0 ? AbsorbWithBarrier(t, raw) : 0;
                 bool wasInSos = IsInBattleSos(pm);
                 pm.Hp = Math.Max(0, pm.Hp - dealt);
                 TotalDamageTaken += dealt;
                 totalDamage += dealt;
+                // SCUS_972.03 0x00213E70..0x00213E98: non-Undead HP drain caps at target's pre-hit HP.
+                totalDrainCap += Math.Min(dealt, preHp);
                 if (pm.Hp == 0)
                     ApplyPartyKoCleanup(t, pm);
-                else if (dealt > 0)
+                else
                 {
+                    if (isPhysicalSf)
+                    {
+                        pm.Status &= ~Wild3Status.Sleep;
+                        _partyStatusTurns.Remove((t, Wild3Status.Sleep));
+                    }
                     GainForcePoints(pm, RetailDamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
                     CheckSosEntryTriggers(t, pm, wasInSos);
                 }
             }
-            if (rec.DrainsHp && totalDamage > 0 && actor.Alive && !actor.Status.HasFlag(Wild3Status.Disease))
+            if (rec.DrainsHp && totalDrainCap > 0 && actor.Alive && !actor.Status.HasFlag(Wild3Status.Disease))
             {
                 int before = actor.Hp;
-                actor.Hp = Math.Min(actor.MaxHp, actor.Hp + totalDamage);
+                actor.Hp = Math.Min(actor.MaxHp, actor.Hp + totalDrainCap);
                 LastEnemyHealedHp = actor.Hp - before;
             }
         }
@@ -6472,7 +6572,7 @@ public sealed class Wild3Battle
             {
                 if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                 Wild3PartyMember pm = World.Party[t];
-                int luckTier = Math.Clamp((int)pm.Luck + (_luckDelta.TryGetValue(t, out int ld) ? ld : 0), 0, 4);
+                int luckTier = LuckTierOf(pm);
                 int levelFloorExp = pm.Level >= 2 && pm.Level - 2 < World.ExperienceTable.Count ? World.ExperienceTable[pm.Level - 2] : 0;
                 if (_random.Next(4) < luckTier || pm.Experience <= levelFloorExp) continue;
                 int drained = pm.Experience - levelFloorExp;
@@ -6557,7 +6657,7 @@ public sealed class Wild3Battle
                     if (wasCharged) actor.Charged = true;
                     int dealt = isMagic
                         ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem)
-                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0);
+                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem);
                     totalDamage += dealt;
                 }
                 if (wasCharged) actor.Charged = false;

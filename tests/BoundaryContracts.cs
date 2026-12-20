@@ -3250,8 +3250,10 @@ public partial class BoundaryContracts : Node
                 var wEw = new Wild3World(16);
                 wEw.Party.Add(new Wild3PartyMember("Gallows", 10, 500, 40, 20, 10) { ElementalWardRank = 4 });
                 var bEw = new Wild3Battle(0, wEw, [new Wild3Enemy("Mage", 100, 60, 0, 10, 10)], randomSeed: 5);
-                if (bEw.EnemyMagicAttack(0, 0) != 0)
-                    throw new InvalidOperationException("Elemental Ward rank 4 (#21) must nullify enemy magic damage.");
+                if (bEw.EnemyMagicAttack(0, 0, element: Wild3Element.Fire) != 0 || !bEw.LastAttackBlocked)
+                    throw new InvalidOperationException("Elemental Ward rank 4 (#21, 0x202FE0/0x2138E4) must nullify elemental enemy magic damage.");
+                if (bEw.EnemyMagicAttack(0, 0, element: Wild3Element.None) <= 0)
+                    throw new InvalidOperationException("Elemental Ward rank 4 (#21, 0x203828..0x20386C) must NOT reduce non-elemental magic.");
                 if (Wild3Battle.RetailFinestArtsBaseDamage(50, 2, 4) != 4000)
                     throw new InvalidOperationException("Finest Arts (#26, 0x2127B0) base damage formula mismatch.");
                 var wFa = new Wild3World(16);
@@ -8332,7 +8334,7 @@ public partial class BoundaryContracts : Node
             // Retail SCUS_972.03 Wave 4: AddFP Force Level Up 25/50/75/100 #42 Restoration + #41 Regeneration & Sleep FP block (0x001FD920..0x001FE078),
             // Stolen Item / Stolen Gella recovery on thief defeat (0x001FF834..0x001FF968), & 0x26F2 (_inspired) MAG 2.0x parity (0x00213BC4).
             {
-                // 1. Sleep blocks FP gain (0x001FDB4C); crossing 25 FP triggers #42 Restoration + #41 Regeneration (0x001FDD04..0x001FE078).
+                // 1. Sleep blocks taking Guard (0x00154650); crossing 25 FP triggers #42 Restoration + #41 Regeneration (0x001FDD04..0x001FE078).
                 var wFp = new Wild3World(64);
                 var mFp = new Wild3PartyMember("Gallows", 10, 1000, 50, 50, 20, 6)
                     { Hp = 500, Status = Wild3Status.Sleep, RestorationRank = 1, RegenerationRank = 2 };
@@ -9642,6 +9644,123 @@ public partial class BoundaryContracts : Node
                 bCrV.PartyAttack(0, 0);
                 if (bCrV.Outcome != Wild3BattleOutcome.Victory || wCrV.Party[0].Vit != 100 || bCrV.LastVitRecoveredHp != 0)
                     throw new InvalidOperationException($"Wave 18: #146 Corpse Ring must skip post-battle VIT recovery (0x00234A24): outcome={bCrV.Outcome} vit={wCrV.Party[0].Vit} rec={bCrV.LastVitRecoveredHp}.");
+            }
+
+
+            // Wave 19 retail SCUS_972.03 parity:
+            // - GainForcePoints (0x001FD920..0x001FE1C8 + 0x0018D100): Sleep does NOT block FP gain (Fallen/Glass/Bronze5 do); reaching 100 FP with >=1 equipped Medium cures all statuses without #42 Restoration.
+            // - #27 Auto-Reload (0x00214684..0x002149A4): rand() % 16 < rank*3 + Luck - 2, suppressed by incapacitation/vehicle (still runs on Counterattack 0x14==0x0A).
+            // - Elemental physical EnemyAttack & EnemyMagicAttack (0x00210024/0x00213704..0x002138E4): elemental physical honors Zone+Ward (4/4 block -> +1 FP, no damage-taken FP); magic checks Glass before Ward and skips damage-taken FP on 4/4 block.
+            // - SpecialFormula 21/22/25/31 (0x00211F28 -> 0x002131E8): apply target FP reduction, Elemental Zone/Ward, MagicBoosted/Charged, and skip foot Guard 0x2798.
+            // - ApplyElementalHit (0x00213494..0x002137EC): Affinity runs before Elemental Field Zone; SF=33 Energy Buster includes #54 Luck Boost.
+            {
+                // 1. Sleep allows FP gain on incoming magic hit (0x1FD9B8 checks +0x2718 Fallen, not +0x2713 Sleep); 100 FP with Medium equipped cleanses statuses (0x1FE0FC/0x18D100).
+                var wSlp = new Wild3World(64);
+                var mSlp = new Wild3PartyMember("Virginia", 10, 1000, 30, 30, 10)
+                    { Status = Wild3Status.Sleep, EquippedMediumId = 0 };
+                var mNoMed = new Wild3PartyMember("Jet", 10, 1000, 30, 30, 10)
+                    { Status = Wild3Status.Poison, EquippedMediumId = -1 };
+                wSlp.Party.Add(mSlp);
+                wSlp.Party.Add(mNoMed);
+                var eSlp = new Wild3Enemy("Caster", 5000, 10, 5, 0, 0, magic: 40);
+                var bSlp = new Wild3Battle(0, wSlp, [eSlp], randomSeed: 1901);
+                mSlp.Fp = 20;
+                int slpDmg = bSlp.EnemyMagicAttack(0, 0, actionPower: 2);
+                if (slpDmg <= 0 || mSlp.Fp <= 20)
+                    throw new InvalidOperationException($"Wave 19: Sleep must NOT block FP gain (0x001FD9B8 checks Fallen, not Sleep): dmg={slpDmg} fp={mSlp.Fp}.");
+                // Reaching 100 FP from <100 with EquippedMediumId=0 cleanses Poison+Sleep even with RestorationRank=0.
+                mSlp.Status = Wild3Status.Poison | Wild3Status.Amnesia;
+                mSlp.Fp = 95;
+                bSlp.PartyGuard(0); // +20 FP -> 100 FP with Medium equipped -> clears all statuses!
+                if (mSlp.Fp != 100 || mSlp.Status != Wild3Status.None)
+                    throw new InvalidOperationException($"Wave 19: reaching 100 FP with Medium equipped must cleanse statuses (0x001FE0FC/0x0018D100): fp={mSlp.Fp} st={mSlp.Status}.");
+                // Without any equipped Medium and without #42 Restoration, reaching 100 FP does NOT clear statuses.
+                mNoMed.Fp = 95;
+                bSlp.PartyGuard(1);
+                if (mNoMed.Fp != 100 || !mNoMed.Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException($"Wave 19: reaching 100 FP without Medium or #42 Restoration must preserve Poison: fp={mNoMed.Fp} st={mNoMed.Status}.");
+
+                // 2. #27 Auto-Reload uses rand() % 16 < rank*3 + (Luck - 2) (at rank=4, Luck=Best -> threshold=14/16=87.5%, far above 14/32=43.75%)
+                //    and is blocked by Confusion/incapacitation & vehicles (0x00214794..0x00214900).
+                int arHits = 0;
+                for (int seed = 0; seed < 80; seed++)
+                {
+                    var wAr = new Wild3World(64);
+                    wAr.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 100, 50, 20, maxBullets: 2)
+                        { Bullets = 1, Luck = Wild3Luck.Best, AutoReloadRank = 4 });
+                    var bAr = new Wild3Battle(0, wAr, [new Wild3Enemy("Dummy", 5000, 10, 0, 0, 0, eva: 0)], randomSeed: seed);
+                    bAr.PartyAttack(0, 0);
+                    if (bAr.LastAutoReloadTriggered) arHits++;
+                }
+                if (arHits < 55)
+                    throw new InvalidOperationException($"Wave 19: #27 Auto-Reload (0x00214928, rand()%16 < 14 = 87.5%) expected >=55/80 procs, got {arHits}/80.");
+                // #27 Auto-Reload is suppressed in Sandcraft/Lombardia battles (0x002148F4).
+                int arVehHits = 0;
+                for (int seed = 0; seed < 30; seed++)
+                {
+                    var wArV = new Wild3World(64);
+                    wArV.UnlockTransport(Wild3Transport.Sandcraft);
+                    wArV.SetTransport(Wild3Transport.Sandcraft);
+                    wArV.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 100, 50, 20, maxBullets: 2)
+                        { Bullets = 1, Luck = Wild3Luck.Best, AutoReloadRank = 4 });
+                    var bArV = new Wild3Battle(0, wArV, [new Wild3Enemy("Sandworm", 5000, 10, 0, 0, 0, eva: 0)], randomSeed: seed);
+                    bArV.PartyAttack(0, 0);
+                    if (bArV.LastAutoReloadTriggered) arVehHits++;
+                }
+                if (arVehHits != 0)
+                    throw new InvalidOperationException($"Wave 19: #27 Auto-Reload must be suppressed in vehicle battles (0x002148F4): got {arVehHits}/30.");
+
+                // 3. Elemental physical EnemyAttack honors Elemental Ward (4/4 nullifies -> LastAttackBlocked, +1 FP, no Counterattack)
+                //    and EnemyMagicAttack skips damage-taken FP on 4/4 Elemental Ward block (0x2138E4/0x214B4C) & checks Glass before Ward.
+                var wEp = new Wild3World(64);
+                wEp.Party.Add(new Wild3PartyMember("Gallows", 10, 1000, 40, 20, 10)
+                    { FireWardRank = 2, ElementalWardRank = 2, CounterRank = 4, Luck = Wild3Luck.Best });
+                var bEp = new Wild3Battle(0, wEp, [new Wild3Enemy("FlameWolf", 5000, 100, 0, 0, 0, aim: 999, magic: 100)], randomSeed: 1903);
+                wEp.Party[0].Fp = 10;
+                int firePhys = bEp.EnemyAttack(0, 0, actionPower: 2, element: Wild3Element.Fire);
+                if (firePhys != 0 || !bEp.LastAttackBlocked || wEp.Party[0].Fp != 11 || bEp.LastCounterDamage != 0)
+                    throw new InvalidOperationException($"Wave 19: Elemental physical 4/4 Ward block (0x2138E4/0x214A5C) failed: dmg={firePhys} blk={bEp.LastAttackBlocked} fp={wEp.Party[0].Fp} cnt={bEp.LastCounterDamage}.");
+                wEp.Party[0].Fp = 10;
+                int fireMag = bEp.EnemyMagicAttack(0, 0, actionPower: 2, element: Wild3Element.Fire);
+                if (fireMag != 0 || !bEp.LastAttackBlocked || wEp.Party[0].Fp != 10)
+                    throw new InvalidOperationException($"Wave 19: Elemental magic 4/4 Ward block must skip damage-taken FP (0x2138E4/0x214B4C): dmg={fireMag} blk={bEp.LastAttackBlocked} fp={wEp.Party[0].Fp}.");
+
+                // 4. SpecialFormula 21/22/25/31 (0x211F28 -> 0x2131E8): apply target FP reduction (100 FP = 50% dmg) and ignore foot Guard (0x2798).
+                var sfActs19 = new Wild3ActionRecord[600];
+                sfActs19[405] = new Wild3ActionRecord(0x01, 0, 0, 0, Flags0: 0x01, Flags1: 0x00, Kind: 1, NameId: 0, SpecialFormula: 21, TargetScope: 1); // Fire Leyline Cannon
+                var wSf0 = new Wild3World(64);
+                wSf0.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 10));
+                var bSf0 = new Wild3Battle(0, wSf0, [new Wild3Enemy("EyeA", 5000, 10, 0, 0, 0, magic: 200), new Wild3Enemy("EyeB", 5000, 10, 0, 0, 0, magic: 200)], randomSeed: 1904, actions: sfActs19);
+                wSf0.Party[0].Fp = 0;
+                int sfDmgFp0 = bSf0.ExecuteEnemyAction(0, 0, 405);
+                var wSf100 = new Wild3World(64);
+                wSf100.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 10));
+                var bSf100 = new Wild3Battle(0, wSf100, [new Wild3Enemy("EyeA", 5000, 10, 0, 0, 0, magic: 200), new Wild3Enemy("EyeB", 5000, 10, 0, 0, 0, magic: 200)], randomSeed: 1904, actions: sfActs19);
+                wSf100.Party[0].Fp = 100;
+                int sfDmgFp100 = bSf100.ExecuteEnemyAction(0, 0, 405);
+                var wSfGuard = new Wild3World(64);
+                wSfGuard.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 10));
+                var bSfGuard = new Wild3Battle(0, wSfGuard, [new Wild3Enemy("EyeA", 5000, 10, 0, 0, 0, magic: 200), new Wild3Enemy("EyeB", 5000, 10, 0, 0, 0, magic: 200)], randomSeed: 1904, actions: sfActs19);
+                bSfGuard.PartyGuard(0);
+                wSfGuard.Party[0].Fp = 0;
+                int sfDmgGuard = bSfGuard.ExecuteEnemyAction(0, 0, 405);
+                if (sfDmgFp0 <= 0 || sfDmgFp100 != sfDmgFp0 / 2 || sfDmgGuard != sfDmgFp0)
+                    throw new InvalidOperationException($"Wave 19: SF=21 (0x211F28 -> 0x2131E8) must apply FP reduction & skip foot Guard: fp0={sfDmgFp0} fp100={sfDmgFp100} guard={sfDmgGuard}.");
+                // SF=21 with Fire element is nullified by FireWard(2)+ElementalWard(2).
+                wSf0.Party[0].FireWardRank = 2;
+                wSf0.Party[0].ElementalWardRank = 2;
+                int sfBlocked = bSf0.ExecuteEnemyAction(0, 0, 405);
+                if (sfBlocked != 0 || !bSf0.LastAttackBlocked)
+                    throw new InvalidOperationException($"Wave 19: SF=21 with Fire element must be nullified by 4/4 Fire+Elemental Ward: dmg={sfBlocked} blk={bSf0.LastAttackBlocked}.");
+
+                // 5. SF=33 Energy Buster (0x20F3A4) uses LuckTierOf(pm) including #54 Luck Boost (Worst(0) + LuckBoost(4) = tier 4 -> always resists rand(4) < 4).
+                sfActs19[465] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x01, Flags1: 0x00, Kind: 0, NameId: 0, SpecialFormula: 33, ActionSubKind: 2, TargetScope: 1);
+                var wEb = new Wild3World(64);
+                wEb.Party.Add(new Wild3PartyMember("Virginia", 2, 1000, 40, 20, 10) { Experience = 500, Luck = Wild3Luck.Worst, LuckBoostRank = 4 });
+                var bEb = new Wild3Battle(0, wEb, [new Wild3Enemy("Buster", 5000, 10, 0, 0, 0)], randomSeed: 1905, actions: sfActs19);
+                bEb.ExecuteEnemyAction(0, 0, 465);
+                if (wEb.Party[0].Experience != 500 || bEb.LastEnemyDrainedExp != 0)
+                    throw new InvalidOperationException($"Wave 19: SF=33 Energy Buster must include #54 Luck Boost (Worst+4=Best resists): exp={wEb.Party[0].Experience} drained={bEb.LastEnemyDrainedExp}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
