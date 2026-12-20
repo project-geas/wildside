@@ -9328,6 +9328,57 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 13: #117 Draconic Gunblaze must scale proportionally with spent FP (100FP={gb100}, 25FP={gb25}).");
             }
 
+            // Wave 14 (SCUS_972.03 parity): Gatling per-pellet hit/evade & EVA>=999 miss (0x00204240..0x00204628),
+            // #44 Arcana Blocker & Elemental Ward on Reflected Arcana (0x0020D610..0x0020D690),
+            // Elemental Gem kind==4 skipping +FP% (0x00213AC8), and complete incapacitation gating.
+            {
+                // 1. Gatling misses EVA>=999 target (Slickster/Malik blur) and sets LastAttackEvaded=true, while hitting once Sleep incapacitates it.
+                var wGatEv = new Wild3World(32);
+                wGatEv.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 60, 20, 40, maxBullets: 6) { Aim = 120 });
+                var blurFoe = new Wild3Enemy("Slickster", 5000, 10, 10, 10, 10, eva: 999);
+                var bGatEv = new Wild3Battle(0, wGatEv, [blurFoe], randomSeed: 17);
+                wGatEv.Party[0].Fp = 100;
+                int missGat = bGatEv.PartyRetailGatling(0, 0, requestedShots: 2);
+                if (missGat != 0 || !bGatEv.LastAttackEvaded || blurFoe.Hp != 5000)
+                    throw new InvalidOperationException($"Wave 14: Gatling must miss EVA>=999 target (dmg={missGat}, evaded={bGatEv.LastAttackEvaded}).");
+                blurFoe.Status |= Wild3Status.Sleep;
+                int hitGat = bGatEv.PartyRetailGatling(0, 0, requestedShots: 2);
+                if (hitGat <= 0 || bGatEv.LastAttackEvaded)
+                    throw new InvalidOperationException($"Wave 14: Gatling must hit incapacitated EVA>=999 target (dmg={hitGat}).");
+
+                // 2. #44 Arcana Blocker nullifies Reflected Arcana bouncing back onto caster (0x0020D610..0x0020D690).
+                var wRefAb = new Wild3World(32);
+                wRefAb.Party.Add(new Wild3PartyMember("Gallows", 20, 600, 30, 10, 100) { ArcanaBlockerRank = 4 });
+                var mirFoe = new Wild3Enemy("Mirror", 5000, 10, 10, 10, 10) { Reflecting = true };
+                var bRefAb = new Wild3Battle(0, wRefAb, [mirFoe], randomSeed: 21);
+                wRefAb.Party[0].Fp = 60;
+                bRefAb.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire, power: 4);
+                if (bRefAb.LastPartyArcanaReflectedDamage != 0 || !bRefAb.LastAttackBlockedByArcana || wRefAb.Party[0].Hp != 600)
+                    throw new InvalidOperationException($"Wave 14: #44 Arcana Blocker must nullify reflected Arcana (dmg={bRefAb.LastPartyArcanaReflectedDamage}, blocked={bRefAb.LastAttackBlockedByArcana}, hp={wRefAb.Party[0].Hp}).");
+
+                // 3. Elemental Gem (kind==4) bypasses +FP% scaling at 0x00213AC8 (0 FP == 100 FP damage).
+                var wGem = new Wild3World(32);
+                wGem.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 40, 20, 100));
+                wGem.SetItemCount(100, 2);
+                var bGem = new Wild3Battle(0, wGem, [new Wild3Enemy("Dummy", 50000, 10, 10, 10, 10, magicDefense: 20)], randomSeed: 23);
+                wGem.Party[0].Fp = 0;
+                int gem0 = bGem.PartyUseElementalGem(0, 100, 0);
+                wGem.Party[0].Fp = 100;
+                int gem100 = bGem.PartyUseElementalGem(0, 100, 0);
+                if (gem0 <= 0 || gem100 != gem0)
+                    throw new InvalidOperationException($"Wave 14: Elemental Gem (kind=4) must NOT scale with +FP% (fp0={gem0}, fp100={gem100}).");
+
+                // 4. Incapacitation blocks PartyMystic, PartyDivide, PartySteal, PartyTransferFp, PartyEscape.
+                var wInc14 = new Wild3World(32);
+                wInc14.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 40, 20, 40) { Status = Wild3Status.Sleep });
+                wInc14.Party.Add(new Wild3PartyMember("Jet", 20, 600, 40, 20, 40));
+                wInc14.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                var bInc14 = new Wild3Battle(0, wInc14, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100)], randomSeed: 29);
+                wInc14.Party[0].Fp = 100;
+                if (bInc14.PartyMystic(0, Wild3ItemIds.HealBerry) != 0 || bInc14.PartyDivide(0) != 0 || bInc14.PartySteal(0, 0) != -1 || bInc14.PartyTransferFp(0, 1) || bInc14.PartyEscape(0))
+                    throw new InvalidOperationException("Wave 14: Sleep incapacitation must block PartyMystic, PartyDivide, PartySteal, PartyTransferFp, and PartyEscape.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

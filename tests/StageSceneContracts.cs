@@ -2919,13 +2919,14 @@ public partial class StageSceneContracts : Node
             content.World.Party[2].Fp = 60;
             content.World.Party[3].Fp = 60;
             content.World.Party[1].Status |= Wild3Status.Poison;
-            content.World.Party[3].Status |= Wild3Status.Glass;
             if (!battleScene.CastProtectArcana() || battleScene.Battle?.PartyProtected != true)
                 throw new InvalidOperationException("BattleScene.CastProtectArcana did not activate PartyProtected.");
             if (!battleScene.CastShieldArcana() || battleScene.Battle?.PartyShielded != true)
                 throw new InvalidOperationException("BattleScene.CastShieldArcana did not activate PartyShielded.");
             if (battleScene.ExecuteCrossfire() <= 0)
                 throw new InvalidOperationException("BattleScene.ExecuteCrossfire did not deal damage.");
+            // Place Glass on Gallows strictly for the status-buff screenshot capture (cleared right after).
+            content.World.Party[3].Status |= Wild3Status.Glass;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-status-buffs=", StringComparison.Ordinal))
