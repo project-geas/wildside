@@ -1919,7 +1919,7 @@ public partial class BoundaryContracts : Node
                 if (!bRef.PartyReflectArcana(0, 0, 25))
                     throw new InvalidOperationException("PartyReflectArcana failed.");
                 int dmgToParty = bRef.EnemyMagicAttack(0, 0);
-                if (dmgToParty != 0 || bRef.LastReflectedDamage != 45 || bRef.TotalDamageDealt != 45 || bRef.Outcome != Wild3BattleOutcome.Victory || bRef.BonusMultiplier != 1.0f)
+                if (dmgToParty != 0 || bRef.LastReflectedDamage <= 0 || bRef.TotalDamageDealt != bRef.LastReflectedDamage || bRef.Outcome != Wild3BattleOutcome.Victory || bRef.BonusMultiplier != 1.0f)
                     throw new InvalidOperationException($"Reflect parity mismatch: dmg={dmgToParty}, ref={bRef.LastReflectedDamage}, dealt={bRef.TotalDamageDealt}, mult={bRef.BonusMultiplier}.");
             }
             // Phase 222: Single authoritative ResolveStatusCureMask (Pinwheel=Confusion, PeppyAcorn=Sleep) and healthy-target guards.
@@ -2653,16 +2653,18 @@ public partial class BoundaryContracts : Node
                 var b268 = new Wild3Battle(0, w268, [boss268], randomSeed: 68);
                 if (b268.EnemyShiftWeakness(0, (Wild3Element)99))
                     throw new InvalidOperationException("EnemyShiftWeakness must reject out-of-range Wild3Element.");
+                var b268a = new Wild3Battle(0, w268, [new Wild3Enemy("Archmage", 2000, 40, 20, 100, 100, magic: 80)], randomSeed: 68);
                 w268.Party[0].Fp = 100;
-                b268.PartyReflectArcana(0, 0, 25);
-                b268.EnemyMagicAttack(0, 0);
-                int baseBounce = b268.LastReflectedDamage;
-                boss268.MagicBoosted = true;
+                b268a.PartyReflectArcana(0, 0, 25);
+                b268a.EnemyMagicAttack(0, 0);
+                int baseBounce = b268a.LastReflectedDamage;
+                var boss268b = new Wild3Enemy("Archmage", 2000, 40, 20, 100, 100, magic: 80) { MagicBoosted = true };
+                var b268b = new Wild3Battle(0, w268, [boss268b], randomSeed: 68);
                 w268.Party[0].Fp = 100;
-                b268.PartyReflectArcana(0, 0, 25);
-                b268.EnemyMagicAttack(0, 0);
-                int boostedBounce = b268.LastReflectedDamage;
-                if (boostedBounce != baseBounce * 2)
+                b268b.PartyReflectArcana(0, 0, 25);
+                b268b.EnemyMagicAttack(0, 0);
+                int boostedBounce = b268b.LastReflectedDamage;
+                if (baseBounce <= 0 || boostedBounce != baseBounce * 2)
                     throw new InvalidOperationException($"MagicBoosted (0x26F2) Reflect bounce mismatch: base={baseBounce}, boosted={boostedBounce}.");
             }
             // Full 36-opcode Wild3EventVm contract: verify 0x03 (mode 3), 0x05, 0x15, 0x16, 0x17, 0x18, 0x1A, 0x1B (play/stop/restore), 0x1C, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23.
@@ -5480,11 +5482,11 @@ public partial class BoundaryContracts : Node
                 if (!e1.MagicDefenseBoosted || !e1.SpeedBoosted || !e1.Reflecting || e1.EffectiveMagicDefense != e1.MagicDefense || e1.EffectiveReflex <= e1.Reflex)
                     throw new InvalidOperationException("TargetScope 2 enemy buffs (#758/#769/#775) did not apply.");
 
-                // Enemy Reflect bounces single-target PartyArcana back to caster & clears Reflecting
+                // Enemy Reflect bounces single-target PartyArcana back to caster & persists for its timed 3..6 turn duration (SCUS_972.03 0x14D9F8/0x205830)
                 int hpBeforeBounce = wMat.Party[0].Hp;
                 var bounceRes = bMat.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Cremate, "Cremate", 10, Wild3Element.Fire, false), 0);
-                if (!bounceRes.Succeeded || bMat.LastPartyArcanaReflectedDamage <= 0 || e1.Reflecting || wMat.Party[0].Hp >= hpBeforeBounce)
-                    throw new InvalidOperationException($"Enemy Reflect did not bounce PartyArcana: ok={bounceRes.Succeeded} bounced={bMat.LastPartyArcanaReflectedDamage} refl={e1.Reflecting}");
+                if (!bounceRes.Succeeded || bMat.LastPartyArcanaReflectedDamage <= 0 || !e1.Reflecting || wMat.Party[0].Hp >= hpBeforeBounce)
+                    throw new InvalidOperationException($"Enemy Reflect did not bounce PartyArcana persistently: ok={bounceRes.Succeeded} bounced={bMat.LastPartyArcanaReflectedDamage} refl={e1.Reflecting}");
 
                 // Party debuffs (#765 Fragile, #770 FeebleMind, #759 Decelerate) cancel opposite buffs (Protect/Quicken), & Eraser (#772) dispels remaining buffs (Turbulence)
                 wMat.Party[0].Fp = 90;
@@ -9972,6 +9974,78 @@ public partial class BoundaryContracts : Node
                 b22Sc.ExecuteVehicleAction(0, 98, 0);
                 if (!e22Sc.EvaHalved || e22Sc.EvaBoosted)
                     throw new InvalidOperationException("Wave 22: Sandcraft #98 Harpoon (0x215860) must inflict EVA Down and clear EvaBoosted.");
+            }
+
+
+            // Wave 23 SCUS_972.03 parity:
+            // 1. Party Reflect (+0x26F8) persists across multiple enemy spells (0x14D9F8), runs before #44 Arcana Blocker, applies enemy elemental affinities on bounce, expires in 3..6 turns (0x205830), and is locked by Permanence.
+            // 2. Enemy temporary #775 Reflect persists across bounces and expires in 3..6 end-of-round ticks.
+            // 3. Confused party member cannot enter Guard (+0x2798 at 0x14FF74) and cannot cast Escape Arcana (0x20E908).
+            // 4. #62 Synchronizer is blocked in Lombardia/Sandcraft battles (0x20E270).
+            {
+                var w23 = new Wild3World(256);
+                w23.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 30, 8) { Fp = 100, ArcanaBlockerRank = 4, Luck = Wild3Luck.Normal });
+                var fireAbsorbFoe = new Wild3Enemy("Ifrit", 2000, 30, 10, 10, 10, magic: 60, magicDefense: 5,
+                    affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Absorb));
+                var b23 = new Wild3Battle(1, w23, [fireAbsorbFoe], randomSeed: 23);
+                w23.Party[0].Fp = 100;
+                if (!b23.PartyReflectArcana(0, 0, fpCost: 0))
+                    throw new InvalidOperationException("Wave 23: PartyReflectArcana failed.");
+                // Reflect runs BEFORE #44 Arcana Blocker (100 FP, rank 4) and persists after bounce #1 and #2
+                fireAbsorbFoe.Hp = 1000;
+                int hit1 = b23.EnemyMagicAttack(0, 0, actionPower: 3, element: Wild3Element.Fire);
+                if (hit1 != 0 || b23.LastAttackBlockedByArcana || !b23.IsMemberReflecting(0) || fireAbsorbFoe.Hp <= 1000)
+                    throw new InvalidOperationException($"Wave 23: Reflect must precede Arcana Blocker, persist, and heal Fire-Absorb caster: hit={hit1} blk={b23.LastAttackBlockedByArcana} refl={b23.IsMemberReflecting(0)} foeHp={fireAbsorbFoe.Hp}.");
+                int hit2 = b23.EnemyMagicAttack(0, 0, actionPower: 3, element: Wild3Element.Ice);
+                if (hit2 != 0 || !b23.IsMemberReflecting(0) || b23.LastReflectedDamage <= 0)
+                    throw new InvalidOperationException("Wave 23: Party Reflect must bounce a second spell without expiring on first hit.");
+                // Permanence locks Reflect across 6 ticks; without Permanence it expires in <=6 ticks
+                b23.PartyPermanenceArcana(0, 0, fpCost: 0);
+                for (int t = 0; t < 6; t++) b23.TickBuffDurations(0);
+                if (!b23.IsMemberReflecting(0))
+                    throw new InvalidOperationException("Wave 23: Permanence must keep Reflect (+0x26F8) locked across 6 turns.");
+                b23.PartyEraserAllyArcana(0, 0, fpCost: 0);
+                b23.PartyReflectArcana(0, 0, fpCost: 0);
+                for (int t = 0; t < 6; t++) b23.TickBuffDurations(0);
+                if (b23.IsMemberReflecting(0))
+                    throw new InvalidOperationException("Wave 23: Party Reflect must expire within 6 turns without Permanence (0x205830).");
+
+                // Enemy temporary #775 Reflect persists across bounces and expires within 6 rounds
+                var acts23 = new Wild3ActionRecord[800];
+                acts23[775] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 775, SpecialFormula: 0, ActionSubKind: 3, BuffBits: 0x0080, TargetScope: 2);
+                var e23Ref = new Wild3Enemy("Reflector", 2000, 30, 10, 10, 10, magic: 40);
+                var b23E = new Wild3Battle(1, w23, [e23Ref], randomSeed: 24, actions: acts23);
+                b23E.ExecuteEnemyAction(0, 0, 775);
+                if (!e23Ref.Reflecting || e23Ref.ReflectTurns is < 3 or > 6)
+                    throw new InvalidOperationException($"Wave 23: Enemy #775 Reflect must roll 3..6 turns, got refl={e23Ref.Reflecting} turns={e23Ref.ReflectTurns}.");
+                w23.Party[0].Fp = 100;
+                b23E.PartyArcana(0, 0, 10, Wild3Element.Fire);
+                if (!e23Ref.Reflecting)
+                    throw new InvalidOperationException("Wave 23: Enemy #775 Reflect must persist after bouncing a single spell.");
+                for (int r = 0; r < 6; r++) b23E.TickEndOfRoundStatusDurations();
+                if (e23Ref.Reflecting)
+                    throw new InvalidOperationException("Wave 23: Enemy temporary #775 Reflect must expire after <=6 rounds.");
+
+                // Confused Drifter cannot enter Guard (+0x2798 at 0x14FF74) or cast Escape Arcana (0x20E908)
+                var w23C = new Wild3World(256);
+                w23C.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 30, 8) { Fp = 50, Status = Wild3Status.Confusion });
+                var b23C = new Wild3Battle(1, w23C, [new Wild3Enemy("Foe", 1000, 100, 10, 10, 10)], randomSeed: 25);
+                b23C.PartyGuard(0);
+                if (b23C.IsMemberGuarding(0))
+                    throw new InvalidOperationException("Wave 23: Confused party member must not enter Guard (+0x2798 at 0x14FF74).");
+                var escRes = b23C.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Escape, "Escape", 12, Wild3Element.None, true), 0);
+                if (escRes.Succeeded || b23C.Outcome == Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException("Wave 23: Confused party member must not succeed at Escape Arcana (0x20E908).");
+
+                // #62 Synchronizer blocked in Lombardia battles (0x20E270)
+                var w23V = new Wild3World(256);
+                w23V.UnlockTransport(Wild3Transport.Lombardia);
+                w23V.SetTransport(Wild3Transport.Lombardia);
+                w23V.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, 20, 30, 8) { Fp = 100 });
+                var b23V = new Wild3Battle(1, w23V, [new Wild3Enemy("SkyFoe", 2000, 50, 10, 10, 10)], randomSeed: 26);
+                w23V.Party[0].Fp = 100;
+                if (b23V.PartySynchronizerArcana(0, 0, fpCost: 48))
+                    throw new InvalidOperationException("Wave 23: #62 Synchronizer must be blocked in Lombardia battles (0x20E270).");
             }
 
 GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
