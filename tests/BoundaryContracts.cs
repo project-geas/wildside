@@ -2221,10 +2221,11 @@ public partial class BoundaryContracts : Node
                 if (chargedAoe <= baseAoe || eCh.Charged)
                     throw new InvalidOperationException($"Charged EnemyAttackAll must deal 1.5x and clear Charged: base={baseAoe}, charged={chargedAoe}.");
                 int baseMagAoe = bCh.EnemyMagicAll(0);
-                eCh.Charged = true;
-                int chargedMagAoe = bCh.EnemyMagicAll(0);
-                if (chargedMagAoe <= baseMagAoe || eCh.Charged)
-                    throw new InvalidOperationException($"Charged EnemyMagicAll must deal 1.5x across party and clear Charged: base={baseMagAoe}, charged={chargedMagAoe}.");
+                eCh.MagicBoosted = true;
+                int boostedMagAoe = bCh.EnemyMagicAll(0);
+                eCh.MagicBoosted = false;
+                if (boostedMagAoe <= baseMagAoe)
+                    throw new InvalidOperationException($"MagicBoosted (0x26F2) EnemyMagicAll must deal 2x across party: base={baseMagAoe}, boosted={boostedMagAoe}.");
                 bCh.EnemyAttack(0, 0);
                 int baseCtr = bCh.LastCounterDamage;
                 if (baseCtr <= 0)
@@ -2656,13 +2657,13 @@ public partial class BoundaryContracts : Node
                 b268.PartyReflectArcana(0, 0, 25);
                 b268.EnemyMagicAttack(0, 0);
                 int baseBounce = b268.LastReflectedDamage;
-                b268.EnemyCharge(0);
+                boss268.MagicBoosted = true;
                 w268.Party[0].Fp = 100;
                 b268.PartyReflectArcana(0, 0, 25);
                 b268.EnemyMagicAttack(0, 0);
-                int chargedBounce = b268.LastReflectedDamage;
-                if (chargedBounce != baseBounce * 3 / 2 || boss268.Charged)
-                    throw new InvalidOperationException($"Charged Reflect bounce mismatch: base={baseBounce}, charged={chargedBounce}, stillCharged={boss268.Charged}.");
+                int boostedBounce = b268.LastReflectedDamage;
+                if (boostedBounce != baseBounce * 2)
+                    throw new InvalidOperationException($"MagicBoosted (0x26F2) Reflect bounce mismatch: base={baseBounce}, boosted={boostedBounce}.");
             }
             // Full 36-opcode Wild3EventVm contract: verify 0x03 (mode 3), 0x05, 0x15, 0x16, 0x17, 0x18, 0x1A, 0x1B (play/stop/restore), 0x1C, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23.
             {
@@ -3536,8 +3537,8 @@ public partial class BoundaryContracts : Node
                 var bSm4 = new Wild3Battle(0, wSm4, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 21);
                 wSm4.Party[0].Fp = 0;
                 int mWithSos = bSm4.PartyArcana(0, 0, 0);
-                if (mWithSos != mNoSos * 2)
-                    throw new InvalidOperationException($"#37 SOS Power Boost rank 4 on magic (0x20D320) expected {mNoSos * 2}, got {mWithSos}.");
+                if (mWithSos != mNoSos)
+                    throw new InvalidOperationException($"#37 SOS Power Boost (0x00213C3C: bnez $21) is physical-only in live combat; magic must stay {mNoSos}, got {mWithSos}.");
                 var wTurb = new Wild3World(16);
                 wTurb.Party.Add(new Wild3PartyMember("Jet", 10, 400, 0, 20, 20) { Eva = 500 });
                 var bTurb = new Wild3Battle(0, wTurb, [new Wild3Enemy("Gob", 100, 30, 10, 10, 10, aim: 0)], randomSeed: 22);
@@ -5473,7 +5474,7 @@ public partial class BoundaryContracts : Node
                 bMat.ExecuteEnemyAction(0, 0, 758);
                 bMat.ExecuteEnemyAction(0, 0, 769);
                 bMat.ExecuteEnemyAction(0, 0, 775);
-                if (!e1.MagicDefenseBoosted || !e1.SpeedBoosted || !e1.Reflecting || e1.EffectiveMagicDefense <= e1.MagicDefense || e1.EffectiveReflex <= e1.Reflex)
+                if (!e1.MagicDefenseBoosted || !e1.SpeedBoosted || !e1.Reflecting || e1.EffectiveMagicDefense != e1.MagicDefense || e1.EffectiveReflex <= e1.Reflex)
                     throw new InvalidOperationException("TargetScope 2 enemy buffs (#758/#769/#775) did not apply.");
 
                 // Enemy Reflect bounces single-target PartyArcana back to caster & clears Reflecting
@@ -6913,7 +6914,7 @@ public partial class BoundaryContracts : Node
                 bModes.EnemyTakeTurn(3, 0); // #467 Great Booster 0x403F
                 if (!pumpkin.Charged || !pumpkin.DefenseBoosted || !pumpkin.MagicBoosted || !pumpkin.MagicDefenseBoosted
                     || !pumpkin.EvaBoosted || !pumpkin.SpeedBoosted || !pumpkin.AimBoosted
-                    || pumpkin.EffectiveMagic != 120 || pumpkin.EffectiveAim != 200)
+                    || pumpkin.EffectiveMagic != 80 || pumpkin.EffectiveAim != 200)
                     throw new InvalidOperationException("#467 Great Booster (0x403F) must boost ATT, DEF, MAG, MGR, EVA, RFX, and AIM.");
 
                 bModes.PartyLuckUpArcana(0, 0, fpCost: 0); // Luck +1
@@ -7304,15 +7305,20 @@ public partial class BoundaryContracts : Node
                 if (!retAff.Contains("Active:Fire,Thunder", StringComparison.Ordinal))
                     throw new InvalidOperationException($"FormatRetailAffinitySummary must group Active50/Active100 under Active: {retAff}");
 
-                // Active50 (+50%) and Active100 (+100%) boost outgoing enemy damage; ClearAllBuffs clears both.
-                var bBase = new Wild3Battle(10, aw, [new Wild3Enemy("E0", 5000, 120, 20, 0, 0, magic: 120)], randomSeed: 77);
-                var b50 = new Wild3Battle(10, aw, [new Wild3Enemy("E50", 5000, 120, 20, 0, 0, magic: 120) { ActiveBoostTurns50 = 3 }], randomSeed: 77);
-                var b100 = new Wild3Battle(10, aw, [new Wild3Enemy("E100", 5000, 120, 20, 0, 0, magic: 120) { ActiveBoostTurns100 = 3 }], randomSeed: 77);
-                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d0 = bBase.EnemyMagicAttack(0, 0);
-                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d50 = b50.EnemyMagicAttack(0, 0);
-                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d100 = b100.EnemyMagicAttack(0, 0);
+                // Active50 (+50%) and Active100 (+100%) boost outgoing PHYSICAL EnemyAttack (0x00213BD8: bnez $21), NOT magic; ClearAllBuffs clears both.
+                aw.Party[0].Eva = 0;
+                var bBase = new Wild3Battle(10, aw, [new Wild3Enemy("E0", 5000, 120, 20, 0, 0, magic: 120, aim: 100)], randomSeed: 77);
+                var b50 = new Wild3Battle(10, aw, [new Wild3Enemy("E50", 5000, 120, 20, 0, 0, magic: 120, aim: 100) { ActiveBoostTurns50 = 3 }], randomSeed: 77);
+                var b100 = new Wild3Battle(10, aw, [new Wild3Enemy("E100", 5000, 120, 20, 0, 0, magic: 120, aim: 100) { ActiveBoostTurns100 = 3 }], randomSeed: 77);
+                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d0 = bBase.EnemyAttack(0, 0);
+                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d50 = b50.EnemyAttack(0, 0);
+                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int d100 = b100.EnemyAttack(0, 0);
                 if (d0 <= 0 || d50 != d0 + d0 / 2 || d100 != d0 * 2)
-                    throw new InvalidOperationException($"Active50/Active100 damage scaling mismatch: d0={d0} d50={d50} d100={d100}");
+                    throw new InvalidOperationException($"Active50/Active100 physical damage scaling mismatch: d0={d0} d50={d50} d100={d100}");
+                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int m0 = bBase.EnemyMagicAttack(0, 0);
+                aw.Party[0].Hp = 9999; aw.Party[0].Fp = 0; int m100 = b100.EnemyMagicAttack(0, 0);
+                if (m0 <= 0 || m100 != m0)
+                    throw new InvalidOperationException($"Active100 must NOT boost EnemyMagicAttack (0x00213BE0): m0={m0} m100={m100}");
 
                 aw.Party[0].Fp = 100;
                 int hit100 = bAct.PartyArcana(0, 0, 25, Wild3Element.Thunder);
@@ -8603,7 +8609,7 @@ public partial class BoundaryContracts : Node
                 if (sosDef4 != sosDef0 * 2)
                     throw new InvalidOperationException($"#37 SOS Power Boost (0x00213CF0) must scale post-DEF damage (2x at rank 4), NOT pre-DEF ATK (4x): r0={sosDef0}, r4={sosDef4}.");
 
-                // 4. Magic Mighty Might (0x26F2) + #37 SOS Power Boost rank 4 stack ADDITIVELY to 3x, not 4x (0x0020D310..0x0020D378)
+                // 4. Magic Mighty Might (0x26F2) doubles Arcana (2x) while #37 SOS Power Boost is physical-only in live combat (0x00213C3C)
                 var wMagS0 = new Wild3World(64);
                 var mMagS0 = new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Hp = 100, Magic = 80 };
                 wMagS0.Party.Add(mMagS0);
@@ -8618,8 +8624,8 @@ public partial class BoundaryContracts : Node
                 mMagS1.Fp = 0;
                 bMagS1.PartyInspireArcana(0, 0, 0);
                 int magSBoth = bMagS1.PartyArcana(0, 0, 0, Wild3Element.Fire);
-                if (magSBoth != magSBase * 3)
-                    throw new InvalidOperationException($"Mighty Might (+100%) + SOS Power rank 4 (+100%) on Arcana must stack additively to 3x (0x0020D310..0x0020D378): base={magSBase}, both={magSBoth}.");
+                if (magSBoth != magSBase * 2)
+                    throw new InvalidOperationException($"Mighty Might (+100%) on Arcana must deal 2x (0x00213BC4; SOS Power is physical-only at 0x00213C3C): base={magSBase}, both={magSBoth}.");
 
                 // 5. Elemental-attached Gatling / Replay / PierceShot / ScatterShot are PHYSICAL (isMagic: false, wakeSleep: true):
                 //    bypass IsMagicImmune, blocked by IsPhysicalImmune, and wake sleeping foes!
@@ -8785,8 +8791,8 @@ public partial class BoundaryContracts : Node
                 wFpM1.Party[0].Fp = 100;
                 bFpM1.PartyInspireArcana(0, 0, 0);
                 int mAll = bFpM1.PartyArcana(0, 0, 0, Wild3Element.Fire);
-                if (mAll != m0 * 4)
-                    throw new InvalidOperationException($"Wave 9: Magic 100 FP + Mighty Might + SOS Power r4 must stack additively to 4x: m0={m0}, mAll={mAll}.");
+                if (mAll != m0 * 3)
+                    throw new InvalidOperationException($"Wave 17: Magic 100 FP (+100%) + Mighty Might (+100%) stack additively to 3x (SOS Power is physical-only at 0x00213C3C): m0={m0}, mAll={mAll}.");
 
                 // 4. #61 Magnarize uses caster current FP (0x210824), NOT Level, and skips +FP% double-dip (0x213AB0).
                 var wMgLow = new Wild3World(16);
@@ -9501,6 +9507,86 @@ public partial class BoundaryContracts : Node
                 // Base ATT = 150 - 50 = 100 -> +30% = +30 (NOT 150*30%=45); Base AIM = 140 - 40 = 100 -> +30% = +30 (NOT 140*30%=42)
                 if (b16.Atp != 30 || b16.Aim != 30)
                     throw new InvalidOperationException($"Wave 16: Medium ATT%/AIM% (0x0018D88C) must exclude ArmPower/ArmAim: atp={b16.Atp} aim={b16.Aim}.");
+            }
+
+            // Wave 17: SCUS_972.03 0x0021242C..0x00213EE8 live combat modifiers:
+            // Enemy Shield (0x26F1) & Protect (0x26F3) 12/16 pre-DEF/MGR, Enemy MagicBoosted (0x26F2) +100% post-MGR,
+            // Enemy Charged (0x26F0) + Active50/100 physical-only additive post-DEF, #37 SOS Power Boost physical-only, and HP-drain target-HP clamp.
+            {
+                // 1. Enemy Shield (0x26F1) cuts physical ATT*Power by 12/16 even when DEF=0 (Accelerator / DEF Null).
+                var wSh0 = new Wild3World(16);
+                wSh0.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 0, 100, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst });
+                var eSh0 = new Wild3Enemy("Armordrake", 20000, 20, 0, 10, 10, eva: 0);
+                var bSh0 = new Wild3Battle(0, wSh0, [eSh0], randomSeed: 1701);
+                wSh0.Party[0].Fp = 0;
+                int noShield = bSh0.PartyAttack(0, 0);
+
+                var wSh1 = new Wild3World(16);
+                wSh1.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 0, 100, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst });
+                var eSh1 = new Wild3Enemy("Armordrake", 20000, 20, 0, 10, 10, eva: 0) { DefenseBoosted = true };
+                if (eSh1.EffectiveDefense != 0)
+                    throw new InvalidOperationException($"Wave 17: Enemy Shield (0x26F1) must not alter EffectiveDefense: got {eSh1.EffectiveDefense}.");
+                var bSh1 = new Wild3Battle(0, wSh1, [eSh1], randomSeed: 1701);
+                wSh1.Party[0].Fp = 0;
+                int withShield = bSh1.PartyAttack(0, 0);
+                if (withShield != noShield * 3 / 4)
+                    throw new InvalidOperationException($"Wave 17: Enemy Shield (0x0021242C) must scale ATT*Power by 12/16 even at DEF=0: noShield={noShield}, withShield={withShield}.");
+
+                // 2. Enemy Protect (0x26F3) cuts magic/summon MAG*Power by 12/16 even when MGR=0.
+                var wPr0 = new Wild3World(16);
+                wPr0.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Magic = 100 });
+                var ePr0 = new Wild3Enemy("MageFoe", 20000, 20, 10, 10, 10, magicDefense: 0);
+                var bPr0 = new Wild3Battle(0, wPr0, [ePr0], randomSeed: 1702);
+                wPr0.Party[0].Fp = 0;
+                int noProt = bPr0.PartyArcana(0, 0, 0, Wild3Element.Fire);
+
+                var wPr1 = new Wild3World(16);
+                wPr1.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Magic = 100 });
+                var ePr1 = new Wild3Enemy("MageFoe", 20000, 20, 10, 10, 10, magicDefense: 0) { MagicDefenseBoosted = true };
+                var bPr1 = new Wild3Battle(0, wPr1, [ePr1], randomSeed: 1702);
+                wPr1.Party[0].Fp = 0;
+                int withProt = bPr1.PartyArcana(0, 0, 0, Wild3Element.Fire);
+                if (withProt > noProt * 3 / 4 || withProt < noProt * 3 / 4 - 1)
+                    throw new InvalidOperationException($"Wave 17: Enemy Protect (0x00212458) must scale MAG*Power by 12/16 even at MGR=0: noProt={noProt}, withProt={withProt}.");
+
+                // 3. Enemy MagicBoosted (0x26F2) adds +100% post-MGR on EnemyMagicAttack; Charged (0x26F0) does NOT boost EnemyMagicAttack.
+                var wEm = new Wild3World(16);
+                wEm.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 0, 20, 40) { MagicDefense = 40, Eva = 0 });
+                var eM0 = new Wild3Enemy("Caster", 5000, 40, 20, 10, 10, magic: 80, aim: 100);
+                var eM1 = new Wild3Enemy("Caster", 5000, 40, 20, 10, 10, magic: 80, aim: 100) { MagicBoosted = true };
+                var eM2 = new Wild3Enemy("Caster", 5000, 40, 20, 10, 10, magic: 80, aim: 100) { Charged = true };
+                var bm0 = new Wild3Battle(0, wEm, [eM0], randomSeed: 1703); wEm.Party[0].Hp = 5000; wEm.Party[0].Fp = 0; int em0 = bm0.EnemyMagicAttack(0, 0);
+                var bm1 = new Wild3Battle(0, wEm, [eM1], randomSeed: 1703); wEm.Party[0].Hp = 5000; wEm.Party[0].Fp = 0; int em1 = bm1.EnemyMagicAttack(0, 0);
+                var bm2 = new Wild3Battle(0, wEm, [eM2], randomSeed: 1703); wEm.Party[0].Hp = 5000; wEm.Party[0].Fp = 0; int em2 = bm2.EnemyMagicAttack(0, 0);
+                if (em0 <= 0 || em1 != em0 * 2 || em2 != em0)
+                    throw new InvalidOperationException($"Wave 17: EnemyMagicAttack must double under MagicBoosted (0x26F2) and ignore Charged (0x26F0): em0={em0} em1={em1} em2={em2}.");
+
+                // 4. Enemy Charged (0x26F0 +100%) + Active100 (0x26FD +100%) stack additively post-DEF to 3x on physical EnemyAttack.
+                var eP0 = new Wild3Enemy("Brute", 5000, 100, 20, 10, 10, aim: 100);
+                var eP1 = new Wild3Enemy("Brute", 5000, 100, 20, 10, 10, aim: 100) { Charged = true, ActiveBoostTurns100 = 3 };
+                var bp0 = new Wild3Battle(0, wEm, [eP0], randomSeed: 1704); wEm.Party[0].Hp = 5000; wEm.Party[0].Fp = 0; int ep0 = bp0.EnemyAttack(0, 0);
+                var bp1 = new Wild3Battle(0, wEm, [eP1], randomSeed: 1704); wEm.Party[0].Hp = 5000; wEm.Party[0].Fp = 0; int ep1 = bp1.EnemyAttack(0, 0);
+                if (ep0 <= 0 || ep1 != ep0 * 3)
+                    throw new InvalidOperationException($"Wave 17: Enemy Charged + Active100 must stack additively post-DEF to 3x (0x00213B88..0x00213C2C): ep0={ep0} ep1={ep1}.");
+
+                // 5. #37 SOS Power Boost does NOT boost Guardian Summons in live combat (0x00213C3C: bnez $21).
+                var wSu0 = new Wild3World(16);
+                wSu0.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 100, 20, 20) { Hp = 100, Magic = 80, EquippedMediumId = 1, Mtc = 3, MaxMtc = 3, SosPowerBoostRank = 0 });
+                var wSu4 = new Wild3World(16);
+                wSu4.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 100, 20, 20) { Hp = 100, Magic = 80, EquippedMediumId = 1, Mtc = 3, MaxMtc = 3, SosPowerBoostRank = 4 });
+                int su0 = new Wild3Battle(0, wSu0, [new Wild3Enemy("Dummy", 20000, 10, 10, 10, 10, magicDefense: 0)], randomSeed: 1705).PartySummonGuardian(0, 0);
+                int su4 = new Wild3Battle(0, wSu4, [new Wild3Enemy("Dummy", 20000, 10, 10, 10, 10, magicDefense: 0)], randomSeed: 1705).PartySummonGuardian(0, 0);
+                if (su0 <= 0 || su4 != su0)
+                    throw new InvalidOperationException($"Wave 17: #37 SOS Power Boost must not boost Guardian Summons (0x00213C3C): su0={su0} su4={su4}.");
+
+                // 6. Non-Undead HP drain clamps healed HP to target's pre-hit HP (SCUS_972.03 0x00213E70..0x00213E98).
+                var wDr = new Wild3World(16);
+                wDr.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 100, 20, 20) { Hp = 100, Magic = 200 });
+                var eLow = new Wild3Enemy("LowHp", 500, 10, 10, 10, 10, magicDefense: 0) { Hp = 12 };
+                var bDr = new Wild3Battle(0, wDr, [eLow, new Wild3Enemy("Bystander", 5000, 10, 10, 10, 10)], randomSeed: 1706);
+                int drDmg = bDr.PartyLifeDrain(0, 0, fpCost: 16);
+                if (drDmg <= 50 || wDr.Party[0].Hp != 112)
+                    throw new InvalidOperationException($"Wave 17: PartyLifeDrain must clamp healed HP to target's pre-hit HP 12 (0x00213E70): dmg={drDmg}, hp={wDr.Party[0].Hp}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
