@@ -979,10 +979,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     {
         string Stat(int idx, string fb) => RetailBattleStatEffectMessage(idx, fb);
         var parts = new List<string>(3);
+        if ((debuffBits & 0x0001) != 0) parts.Add($"{victimName}'s {Stat(0, "ATT")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
         if ((debuffBits & 0x0002) != 0) parts.Add($"{victimName}'s {Stat(1, "DEF")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
+        if ((debuffBits & 0x0004) != 0) parts.Add($"{victimName}'s {Stat(2, "MAG")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
         if ((debuffBits & 0x0008) != 0) parts.Add($"{victimName}'s {Stat(3, "MGR")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
         if ((debuffBits & 0x0010) != 0) parts.Add($"{victimName}'s {Stat(4, "EVA")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
         if ((debuffBits & 0x0020) != 0) parts.Add($"{victimName}'s {Stat(5, "RFX")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
+        if ((debuffBits & 0x0100) != 0) parts.Add($"{victimName}'s {Stat(6, "AIM")} {Stat(16, "decreased")}{Stat(17, " by 50%.")}");
         if ((debuffBits & 0x0040) != 0) parts.Add($"{victimName}'s {Stat(7, "LCK")} {Stat(16, "decreased")}{Stat(19, " by one level.")}");
         return string.Join(" ", parts);
     }
