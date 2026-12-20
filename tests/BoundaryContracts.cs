@@ -3146,10 +3146,11 @@ public partial class BoundaryContracts : Node
 
                     var wRs = new Wild3World(16);
                     wRs.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { Hp = 1, ResurrectionRank = 4, Luck = Wild3Luck.Best });
+                    wRs.Party.Add(new Wild3PartyMember("Clive", 10, 500, 40, 20, 20) { Hp = 500 });
                     var bRs = new Wild3Battle(0, wRs, [new Wild3Enemy("Boss", 500, 200, 10, 10, 10, aim: 200)], randomSeed: seed);
                     wRs.Party[0].Fp = 60;
                     bRs.EnemyAttack(0, 0);
-                    if (bRs.LastAttackResurrected && wRs.Party[0].Hp == 300) sawResurrect = true;
+                    if (bRs.LastAttackResurrected && wRs.Party[0].Hp == 300 && wRs.Party[0].Fp == 0) sawResurrect = true;
                 }
                 if (!sawDefender || !sawAttBlock || !sawResurrect)
                     throw new InvalidOperationException($"Wave 13 live triggers failed: defender={sawDefender}, attBlock={sawAttBlock}, resurrect={sawResurrect}.");
@@ -3983,17 +3984,17 @@ public partial class BoundaryContracts : Node
                 if (b28.LastAttackEvaded || b28.LastCounterDamage != 0)
                     throw new InvalidOperationException("Bronze target must not evade (0x2041E0) and must not Counter (0x2143C0).");
                 // Sacred Blood (#18, 0x20A330) FP>=25 cures primary ailments; FP>=50 cures all 9 ailments
+                // (Cast by healthy ally Gallows since Fully Bronzed m28 cannot act per 0x00159E00.)
                 m28.Status = Wild3Status.Poison | Wild3Status.Disease | Wild3Status.Bronze;
                 m28.Hp = 500;
-                m28.Mtc = 2;
-                m28.MaxMtc = 2;
-                w28.EquipMediumSlot(0, 0, 3); // Raftina -> #18 Sacred Blood
-                m28.Fp = 30;
-                int sb25 = b28.PartySummonGuardian(0, 0);
+                var m28Caster = new Wild3PartyMember("Gallows", 25, 1000, 40, 20, 60) { Mtc = 2, MaxMtc = 2, Fp = 30 };
+                w28.Party.Add(m28Caster);
+                w28.EquipMediumSlot(1, 0, 3); // Raftina -> #18 Sacred Blood
+                int sb25 = b28.PartySummonGuardian(1, 0);
                 if (sb25 <= 0 || m28.Status != Wild3Status.Bronze)
                     throw new InvalidOperationException($"Sacred Blood at 30 FP must cure Poison/Disease and leave Bronze, got status={m28.Status}, heal={sb25}.");
-                m28.Fp = 55;
-                b28.PartySummonGuardian(0, 0);
+                m28Caster.Fp = 55;
+                b28.PartySummonGuardian(1, 0);
                 if (m28.Status != Wild3Status.None)
                     throw new InvalidOperationException($"Sacred Blood at 55 FP must cure Bronze too, got status={m28.Status}.");
                 // SaveVersion 24 round-trip of individual Ward PS ranks
@@ -8403,10 +8404,11 @@ public partial class BoundaryContracts : Node
                     var wResP = new Wild3World(64);
                     var mResP = new Wild3PartyMember("Clive", 20, 1000, 30, 20, 30, 6) { Hp = 50, Luck = Wild3Luck.Best, Status = Wild3Status.Poison, ResurrectionRank = 4 };
                     wResP.Party.Add(mResP);
+                    wResP.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 30, 20, 30, 6) { Hp = 1000 });
                     var bResP = new Wild3Battle(0, wResP, [new Wild3Enemy("Slime", 5000, 1, 10, 1, 10)], randomSeed: seed);
                     mResP.Fp = 80;
                     bResP.ApplyEndOfTurnStatus(0);
-                    if (bResP.LastAttackResurrected && mResP.Hp > 0 && !mResP.Status.HasFlag(Wild3Status.Fallen))
+                    if (bResP.LastAttackResurrected && mResP.Hp == 800 && mResP.Fp == 0 && mResP.Status == Wild3Status.None)
                         poisonedResSaved = true;
                 }
                 if (!poisonedResSaved)
@@ -9225,6 +9227,105 @@ public partial class BoundaryContracts : Node
                 wInc.Party[0].Fp = 100;
                 if (!bInc.IsPartyFullyBronzed(0) || bInc.PartyAttack(0, 0) != 0 || bInc.PartyLockOn(0, 0) != 0 || bInc.PartyArcana(0, 0) != 0)
                     throw new InvalidOperationException("Wave 12: Full Bronze (stage 5) must block direct ARM shots, Force Abilities, and Arcana.");
+            }
+
+            // Wave 13 (SCUS_972.03 parity): #29 Resurrection FP=0 + Luck Mode 3 + last-survivor/vehicle gate (0x001FEE78..0x001FF218),
+            // unified ApplyPartyKoCleanup on secondary KO sites, Arcana/Force incapacitation gates, and Lombardia #114/#117/#118/#119.
+            {
+                // 1. #29 Resurrection zeroes FP, clears buffs/statuses, and rolls Luck Mode 3 when another ally lives; blocked on solo last-survivor wipe & vehicle battles.
+                bool resSawLuckDrop = false;
+                bool resVerified = false;
+                for (int seed = 1; seed <= 80; seed++)
+                {
+                    var wRes = new Wild3World(32);
+                    wRes.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 20) { Hp = 1, ResurrectionRank = 4, Luck = Wild3Luck.Best, Status = Wild3Status.Poison });
+                    wRes.Party.Add(new Wild3PartyMember("Clive", 20, 500, 40, 20, 20) { Hp = 500 });
+                    var bRes = new Wild3Battle(0, wRes, [new Wild3Enemy("Boss", 500, 200, 10, 10, 10, aim: 200)], randomSeed: seed);
+                    wRes.Party[0].Fp = 50;
+                    bRes.PartyShieldArcana(1, fpCost: 0, targetMember: 0);
+                    bRes.EnemyAttack(0, 0);
+                    if (bRes.LastAttackResurrected)
+                    {
+                        if (wRes.Party[0].Hp != 250 || wRes.Party[0].Fp != 0 || wRes.Party[0].Status != Wild3Status.None)
+                            throw new InvalidOperationException($"Wave 13: Resurrection must restore MaxHP*FP/100, zero FP, and clear statuses (hp={wRes.Party[0].Hp}, fp={wRes.Party[0].Fp}, st={wRes.Party[0].Status}).");
+                        if (bRes.IsMemberShielded(0))
+                            throw new InvalidOperationException("Wave 13: KO cleanup before Resurrection must clear temporary buffs (#26 Shield).");
+                        resVerified = true;
+                        if (wRes.Party[0].Luck < Wild3Luck.Best) resSawLuckDrop = true;
+                    }
+                }
+                if (!resVerified || !resSawLuckDrop)
+                    throw new InvalidOperationException($"Wave 13: Resurrection fallthrough (0x001FF200..0x001FF214) check failed: verified={resVerified}, luckDrop={resSawLuckDrop}.");
+
+                // Last-survivor total wipe must skip #29 Resurrection (0x001FEE78 -> 0x001530B0).
+                for (int seed = 1; seed <= 40; seed++)
+                {
+                    var wWipe = new Wild3World(32);
+                    wWipe.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 20) { Hp = 1, ResurrectionRank = 4, Luck = Wild3Luck.Best });
+                    var bWipe = new Wild3Battle(0, wWipe, [new Wild3Enemy("Boss", 500, 200, 10, 10, 10, aim: 200)], randomSeed: seed);
+                    wWipe.Party[0].Fp = 100;
+                    bWipe.EnemyAttack(0, 0);
+                    if (bWipe.LastAttackEvaded) continue;
+                    if (bWipe.LastAttackResurrected || wWipe.Party[0].Hp != 0 || bWipe.Outcome != Wild3BattleOutcome.Defeat)
+                        throw new InvalidOperationException($"Wave 13: Last-survivor wipe must NOT trigger #29 Resurrection (seed={seed}, hp={wWipe.Party[0].Hp}, outcome={bWipe.Outcome}).");
+                }
+
+                // 2. Reflected Arcana KO & Glass Shatter KO must run full ApplyPartyKoCleanup (clearing Shield/Protect/Hyper/FP).
+                var wRef = new Wild3World(32);
+                wRef.Party.Add(new Wild3PartyMember("Gallows", 20, 500, 30, 10, 120) { Hp = 10, Fp = 80 });
+                wRef.Party.Add(new Wild3PartyMember("Clive", 20, 500, 30, 10, 30) { Hp = 500, Fp = 80 });
+                var refFoe = new Wild3Enemy("Mirror", 5000, 10, 10, 10, 10) { Reflecting = true };
+                var bRef = new Wild3Battle(0, wRef, [refFoe], randomSeed: 7);
+                bRef.PartyShieldArcana(1, fpCost: 0, targetMember: 0);
+                bRef.PartyProtectArcana(1, fpCost: 0, targetMember: 0);
+                bRef.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire, power: 4);
+                if (wRef.Party[0].Hp != 0 || wRef.Party[0].Fp != 0 || bRef.IsMemberShielded(0) || bRef.IsMemberProtected(0))
+                    throw new InvalidOperationException("Wave 13: Reflected Arcana KO must clear Shield/Protect buffs and zero FP via ApplyPartyKoCleanup.");
+
+                // 3. CanCastPartyArcana on PartyArcImpulse / PartyDarkLuceid / PartyExploder, and incapacitation on PartySummonGuardian / PartyValiant.
+                var wGate = new Wild3World(32);
+                wGate.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 60) { Fp = 100, Status = Wild3Status.Amnesia, Mtc = 5 });
+                wGate.Party[0].SetMediumSlot(0, 0);
+                wGate.Party.Add(new Wild3PartyMember("Jet", 20, 500, 40, 20, 60) { Fp = 100, Status = Wild3Status.Sleep, Mtc = 5 });
+                wGate.Party[1].SetMediumSlot(0, 0);
+                var bGate = new Wild3Battle(0, wGate, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10) { ExploderRate = 100 }], randomSeed: 9);
+                if (bGate.PartyArcImpulse(0, 0) != 0 || bGate.PartyDarkLuceid(0, 0) != 0 || bGate.PartyExploder(0, 0) != 0)
+                    throw new InvalidOperationException("Wave 13: Amnesia must block PartyArcImpulse, PartyDarkLuceid, and PartyExploder.");
+                if (bGate.PartySummonGuardian(1, 0) != 0 || bGate.PartyValiant(1, 0) != 0)
+                    throw new InvalidOperationException("Wave 13: Sleep incapacitation must block PartySummonGuardian and PartyValiant.");
+
+                // 4. Lombardia #114 Missile Might ammo + #119 Reload + #118 Critical Dive + #117 Draconic Gunblaze FP/MGR scaling.
+                var wLom13 = new Wild3World(32);
+                wLom13.Party.Add(new Wild3PartyMember("Virginia", 30, 800, 60, 30, 60) { Fp = 100 });
+                wLom13.UnlockTransport(Wild3Transport.Lombardia);
+                wLom13.SetTransport(Wild3Transport.Lombardia);
+                var bLom13 = new Wild3Battle(0, wLom13, [new Wild3Enemy("SkyBoss", 50000, 20, 10, 10, 10)], randomSeed: 11);
+                int startMissiles = bLom13.LombardiaAmmo;
+                for (int m = 0; m < startMissiles; m++)
+                {
+                    if (!bLom13.ExecuteVehicleAction(0, 114, 0).Succeeded)
+                        throw new InvalidOperationException($"Wave 13: Lombardia #114 Missile Might failed with ammo remaining ({m}/{startMissiles}).");
+                }
+                if (bLom13.LombardiaAmmo != 0 || bLom13.ExecuteVehicleAction(0, 114, 0).Succeeded)
+                    throw new InvalidOperationException("Wave 13: Lombardia #114 must consume missiles and refuse to fire at 0 ammo (0x002171AC).");
+                if (!bLom13.ExecuteVehicleAction(0, 119, 0).Succeeded || bLom13.LombardiaAmmo != bLom13.LombardiaMaxAmmo)
+                    throw new InvalidOperationException("Wave 13: Lombardia #119 Reload must refill missiles to LombardiaMaxAmmo (0x00217634).");
+                var critDive = bLom13.ExecuteVehicleAction(0, 118, 0);
+                if (!critDive.Succeeded || critDive.Magnitude <= 0)
+                    throw new InvalidOperationException("Wave 13: Lombardia #118 Critical Dive must execute and deal positive damage (0x002174D4).");
+                // #117 Draconic Gunblaze scales proportionally with FP spent (100 FP > 25 FP on identical seed).
+                var wGb1 = new Wild3World(32); wGb1.Party.Add(new Wild3PartyMember("Virginia", 30, 800, 60, 30, 60) { Fp = 100 });
+                wGb1.UnlockTransport(Wild3Transport.Lombardia); wGb1.SetTransport(Wild3Transport.Lombardia);
+                var bGb1 = new Wild3Battle(0, wGb1, [new Wild3Enemy("SkyBoss", 50000, 20, 10, 10, 10)], randomSeed: 42);
+                wGb1.Party[0].Fp = 100;
+                int gb100 = bGb1.PartyDraconicGunblaze(0, 100);
+                var wGb2 = new Wild3World(32); wGb2.Party.Add(new Wild3PartyMember("Virginia", 30, 800, 60, 30, 60));
+                wGb2.UnlockTransport(Wild3Transport.Lombardia); wGb2.SetTransport(Wild3Transport.Lombardia);
+                var bGb2 = new Wild3Battle(0, wGb2, [new Wild3Enemy("SkyBoss", 50000, 20, 10, 10, 10)], randomSeed: 42);
+                wGb2.Party[0].Fp = 100;
+                int gb25 = bGb2.PartyDraconicGunblaze(0, 25);
+                if (gb25 <= 0 || gb100 < gb25 * 3)
+                    throw new InvalidOperationException($"Wave 13: #117 Draconic Gunblaze must scale proportionally with spent FP (100FP={gb100}, 25FP={gb25}).");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

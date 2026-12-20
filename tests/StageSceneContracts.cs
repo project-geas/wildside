@@ -2936,6 +2936,8 @@ public partial class StageSceneContracts : Node
                     SaveScreen(sbPath);
                 }
             }
+            // Clear Glass placed on Gallows for the status-buff capture above (Glass incapacitates actors per SCUS_972.03 0x00159E00).
+            content.World.Party[3].Status &= ~Wild3Status.Glass;
             // Guardian Summon is available below 100 FP and still plays the 3D cut-in.
             foreach (var pm in content.World.Party) pm.Fp = 43;
             int summoningMember = Math.Clamp(battleScene.ActiveMemberIndex, 0, content.World.Party.Count - 1);

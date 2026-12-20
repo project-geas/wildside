@@ -668,7 +668,6 @@ public sealed class Wild3Battle
     public bool IsPartyEvaHalved(int memberIndex) => _partyEvaHalved.Contains(memberIndex);
     public bool IsPartySlowed(int memberIndex) => _partySlowed.Contains(memberIndex);
     private readonly HashSet<int> _luckyShotKills = [];
-    private bool _sandcraftElementalAmmoCharged;
     /// <summary>Elemental affinity loaded into the Sandcraft Main Cannon via Action #101 (<c>Prepare elemental ammo.</c>).</summary>
     public Wild3Element SandcraftLoadedElement { get; private set; }
     private bool _sandcraftHarpoonAnchored;
@@ -842,6 +841,10 @@ public sealed class Wild3Battle
     public int SandcraftMaxAmmo { get; }
     /// <summary>Current remaining Sandcraft Main Cannon shells loaded in the magazine.</summary>
     public int SandcraftAmmo { get; private set; }
+    /// <summary>Maximum Lombardia missile capacity for the current battle (<c>SCUS_972.03 0x0059E38C</c>).</summary>
+    public int LombardiaMaxAmmo { get; }
+    /// <summary>Remaining Lombardia missiles (<c>SCUS_972.03 0x0059E38E</c>: decremented by #114 Missile Might at <c>0x002171AC</c>, refilled by #119 Reload at <c>0x00217634</c>).</summary>
+    public int LombardiaAmmo { get; private set; }
     /// <summary>
     /// Retail Sandcraft crew Guard stack count (<c>SCUS_972.03 0x005BE696</c>, <c>0x002157A8..0x002157F8</c>):
     /// incremented (<c>0..4</c>) by each crew member guarding in a Sandcraft battle and reset at end of round (<c>0x001FA3C4</c>).
@@ -976,29 +979,10 @@ public sealed class Wild3Battle
     private int ApplyPartyGlassShatterKo(int memberIndex, Wild3PartyMember target)
     {
         int shatterDmg = Math.Max(0, target.Hp);
-        _guarding.Remove(memberIndex);
-        _fullGuarding.Remove(memberIndex);
-        target.Status &= ~Wild3Status.Glass;
-        _partyStatusTurns.Remove((memberIndex, Wild3Status.Glass));
         target.Hp = 0;
-        target.Status |= Wild3Status.Fallen;
-        ClearPartyStatusTracking(memberIndex, ~Wild3Status.Fallen);
-        _valiantBuff.Remove(memberIndex);
-        _attachedElement.Remove(memberIndex);
-        _barrierHp.Remove(memberIndex);
-        _statusLockBuff.Remove(memberIndex);
-        _permanence.Remove(memberIndex);
-        _replaying.Remove(memberIndex);
-        _luckDelta.Remove(memberIndex);
-        _partyFragile.Remove(memberIndex);
-        _partyFeebleMind.Remove(memberIndex);
-        _partyEvaHalved.Remove(memberIndex);
-        _partySlowed.Remove(memberIndex);
-        _elementNullBoostTurns.Remove(memberIndex);
-        _elementAbsorbBoostTurns.Remove(memberIndex);
         _log.Add($"{target.Name} shattered from Glass!");
         TotalDamageTaken += shatterDmg;
-        TryResurrectOnKo(target);
+        ApplyPartyKoCleanup(memberIndex, target);
         return shatterDmg;
     }
 
@@ -1063,6 +1047,15 @@ public sealed class Wild3Battle
     /// Applies consistent retail KO state cleanup across all enemy damage paths: flags <see cref="Wild3Status.Fallen"/>,
     /// clears temporary buffs, debuffs, elemental counters, and status timers, then checks <see cref="TryResurrectOnKo"/>.
     /// </summary>
+    private bool HasOtherLivingPartyMember(int memberIndex)
+    {
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            if (i != memberIndex && World.Party[i].Hp > 0) return true;
+        }
+        return false;
+    }
+
     private void ApplyPartyKoCleanup(int memberIndex, Wild3PartyMember target)
     {
         target.Status = Wild3Status.Fallen;
@@ -1075,7 +1068,7 @@ public sealed class Wild3Battle
         _partySlowed.Remove(memberIndex);
         _elementNullBoostTurns.Remove(memberIndex);
         _elementAbsorbBoostTurns.Remove(memberIndex);
-        TryResurrectOnKo(target);
+        TryResurrectOnKo(memberIndex, target);
     }
 
     /// <summary>
@@ -1240,7 +1233,7 @@ public sealed class Wild3Battle
                     dmg = RetailFpDamageReduction(dmg, victim.Fp);
                     dmg = AbsorbWithBarrier(ai, dmg);
                     victim.Hp = Math.Max(0, victim.Hp - dmg);
-                    if (victim.Hp <= 0) { victim.Status |= Wild3Status.Fallen; ClearPartyStatusTracking(ai, ~Wild3Status.Fallen); TryResurrectOnKo(victim); }
+                    if (victim.Hp <= 0) ApplyPartyKoCleanup(ai, victim);
                     else { GainForcePoints(victim, RetailDamageTakenFpGain(dmg, victim.MaxHp)); }
                 }
                 Turn++;
@@ -1292,11 +1285,7 @@ public sealed class Wild3Battle
                 dmg = AbsorbWithBarrier(ai, dmg);
                 victim.Hp = Math.Max(0, victim.Hp - dmg);
                 if (victim.Hp <= 0)
-                {
-                    victim.Status |= Wild3Status.Fallen;
-                    ClearPartyStatusTracking(ai, ~Wild3Status.Fallen);
-                    TryResurrectOnKo(victim);
-                }
+                    ApplyPartyKoCleanup(ai, victim);
                 else
                 {
                     victim.Status &= ~Wild3Status.Sleep;
@@ -1953,6 +1942,8 @@ public sealed class Wild3Battle
         }
         SandcraftMaxAmmo = Math.Max(2, 2 + Math.Max(0, world.SandcraftCannonLevel) + (world.EquippedSandcraftCannon > 0 ? 1 : 0));
         SandcraftAmmo = SandcraftMaxAmmo;
+        LombardiaMaxAmmo = Math.Max(2, 2 + Math.Max(0, world.LombardiaLevel));
+        LombardiaAmmo = LombardiaMaxAmmo;
         _initialPartyState = new (int, int, int, Wild3Status)[world.Party.Count];
         for (int i = 0; i < world.Party.Count; i++)
         {
@@ -3646,24 +3637,32 @@ public sealed class Wild3Battle
     public static int RetailResurrectionHp(int maxHp, int currentFp) =>
         maxHp <= 0 || currentFp <= 0 ? 0 : Math.Max(1, maxHp * Math.Min(100, currentFp) / 100);
 
-    private bool TryResurrectOnKo(Wild3PartyMember target)
+    private bool TryResurrectOnKo(int memberIndex, Wild3PartyMember target)
     {
         if (target.Hp > 0) return false;
-        if (SkillRank(target, Wild3PersonalSkill.Resurrection) > 0 && target.Fp > 0
+        int idx = memberIndex >= 0 ? memberIndex : World.Party.IndexOf(target);
+        // SCUS_972.03 0x001FEE78..0x001FEEF4 & 0x001530B0: #29 Resurrection is skipped if no other party member
+        // is alive (total party wipe -> immediate Defeat) or in Sandcraft/Lombardia battles (0x58E340 & 0x2000),
+        // except scripted Formation 32 (0x20).
+        bool canAttemptResurrection = !IsSandcraftBattle && !IsLombardiaBattle
+            && (HasOtherLivingPartyMember(idx) || FormationId == 32);
+        bool resurrected = false;
+        if (canAttemptResurrection
+            && SkillRank(target, Wild3PersonalSkill.Resurrection) > 0 && target.Fp > 0
             && _random.Next(32) < RetailResurrectionThreshold(SkillRank(target, Wild3PersonalSkill.Resurrection), LuckTierOf(target)))
         {
             target.Hp = Math.Min(EffectiveBattleMaxHp(target), RetailResurrectionHp(target.MaxHp, target.Fp));
             target.Status &= ~Wild3Status.Fallen;
             LastAttackResurrected = true;
-            int idx = World.Party.IndexOf(target);
             if (idx >= 0) RecordPersonalSkillActivation(idx, 29);
             _log.Add($"{target.Name}'s Resurrection restored {target.Hp} HP!");
-            return true;
+            resurrected = true;
         }
-        // SCUS_972.03 0x001FF200..0x001FF214: confirmed KO zeroes FP and rolls Luck transition Mode 3 (downward-only penalty).
+        // SCUS_972.03 0x001FF174 -> 0x001FF178..0x001FF214: Resurrection has NO bypass branch around 0x001FF200;
+        // BOTH confirmed KO and Resurrection zero target FP to 0 and roll Luck transition Mode 3 (downward-only penalty).
         target.Fp = 0;
         target.Luck = Wild3World.RetailRollLuckTransition(target.Luck, 3, _random);
-        return false;
+        return resurrected;
     }
 
     private int ResolveArcanaCost(int memberIndex, int baseFpCost) =>
@@ -5011,7 +5010,7 @@ public sealed class Wild3Battle
         LastSummonInstantKoCount = 0;
         LastSummonStoppedTime = false;
         LastSummonInsufficientMtc = false;
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1) || IsHeartbroken(actor)) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, 1) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         int medId = actor.GetMediumSlot(mediumSlot);
         if (medId < 0) return 0;
         // SCUS_972.03 0x00157F04 / 0x0022315C: Summon requires Current MTC > 0 (0x664A18), else "Insufficient MTC!".
@@ -5273,7 +5272,7 @@ public sealed class Wild3Battle
         if (memberIndex < 0 || memberIndex >= World.Party.Count)
             return new Wild3VehicleActionOutcome(false, actionId, $"Action #{actionId}", 0, false, false, "Invalid crew member.");
         bool isSandcraftAct = actionId is >= 94 and <= 105;
-        bool isLombardiaAct = actionId is >= 110 and <= 117;
+        bool isLombardiaAct = actionId is >= 110 and <= 119;
         if ((isSandcraftAct && !IsSandcraftBattle) || (isLombardiaAct && !IsLombardiaBattle) || (!isSandcraftAct && !isLombardiaAct))
             return new Wild3VehicleActionOutcome(false, actionId, $"Action #{actionId}", 0, false, false, "Vehicle action unavailable.");
 
@@ -5284,7 +5283,7 @@ public sealed class Wild3Battle
         string name = _catalog is { SkillNames: { } sn } && actionId < sn.Count && sn[actionId].Length > 0
             ? sn[actionId]
             : $"Action #{actionId}";
-        if (!TryResolvePartyMember(memberIndex, out _, fpCost))
+        if (!TryResolvePartyMember(memberIndex, out _, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor))
             return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name} needs {fpCost} FP for {name}!");
 
         int targetIdx = enemyIndex >= 0 && enemyIndex < _enemies.Count && _enemies[enemyIndex].Alive
@@ -5343,11 +5342,11 @@ public sealed class Wild3Battle
                     return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name}: No bullets!");
                 actor.Fp -= fpCost;
                 SandcraftAmmo--;
-                float mult = _sandcraftElementalAmmoCharged ? 2.4f : 1.6f;
+                // SCUS_972.03 0x0021594C & 0x00216438: Main Gun applies loaded elemental shell affinity via ApplyElementalHit
+                // rather than an invented flat 1.5x non-elemental multiplier.
                 Wild3Element shellElem = SandcraftLoadedElement;
-                _sandcraftElementalAmmoCharged = false;
                 SandcraftLoadedElement = Wild3Element.None;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId, shellElem);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.6f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId, shellElem);
                 string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Main Gun{elemTag} for {dmg} ({SandcraftAmmo}/{SandcraftMaxAmmo} ammo)!");
             }
@@ -5357,7 +5356,6 @@ public sealed class Wild3Battle
                 int shellIdx = World.GetSandcraftShellCount(World.SelectedSandcraftShellIndex) > 0
                     ? World.SelectedSandcraftShellIndex
                     : World.FirstOwnedSandcraftShellIndex();
-                _sandcraftElementalAmmoCharged = true;
                 if (shellIdx >= 0 && World.TryConsumeSandcraftShell(shellIdx))
                 {
                     World.SelectSandcraftShell(shellIdx);
@@ -5377,10 +5375,10 @@ public sealed class Wild3Battle
                 actor.Fp -= fpCost;
                 int firedShells = SandcraftAmmo;
                 SandcraftAmmo = 0;
-                float ammoScale = 1.25f + firedShells * 0.35f;
-                float mult = _sandcraftElementalAmmoCharged ? ammoScale * 1.35f : ammoScale;
+                // SCUS_972.03 0x00215A9C..0x00215B68: Full Barrage scales linearly by remaining shells (base * ammo)
+                // and applies loaded elemental shell affinity (0x00216438) without an invented flat multiplier.
+                float mult = 1.6f * firedShells;
                 Wild3Element shellElem = SandcraftLoadedElement;
-                _sandcraftElementalAmmoCharged = false;
                 SandcraftLoadedElement = Wild3Element.None;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: true, actionId, shellElem);
                 string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
@@ -5447,9 +5445,13 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (DEF + MGR UP)!");
             case 114:
             {
+                // SCUS_972.03 0x002171A8..0x002171B8: #114 Missile Might consumes 1 missile from 0x0059E38E.
+                if (LombardiaAmmo <= 0)
+                    return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"Lombardia: No missiles!");
+                LombardiaAmmo--;
                 actor.Fp = Math.Min(100, actor.Fp + 8);
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.0f, World.LombardiaLevel * 16, allEnemies: false, actionId);
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia launches {name} for {dmg}!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia launches {name} for {dmg} ({LombardiaAmmo}/{LombardiaMaxAmmo} missiles)!");
             }
             case 115:
                 actor.Fp -= fpCost;
@@ -5482,6 +5484,21 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(dmg > 0, actionId, name, dmg, false, false,
                     dmg > 0 ? $"Lombardia unleashes {name} ({fpCost} FP) for {dmg}!" : $"{actor.Name} needs FP for {name}!");
             }
+            case 118:
+            {
+                // SCUS_972.03 0x002174D4..0x00217628: Lombardia Critical Dive = base * 3/2 * (2.0 + 0.25 * PS#22).
+                int critRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.CriticalHit));
+                float critMult = 1.5f * 1.5f * (2.0f + 0.25f * critRank);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, critMult, World.LombardiaLevel * 12, allEnemies: false, actionId);
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia unleashes critical strike for {dmg}!");
+            }
+            case 119:
+            {
+                // SCUS_972.03 0x00217630..0x00217650: Lombardia Reload copies maxAmmo (0x59E38C) -> ammo (0x59E38E).
+                LombardiaAmmo = LombardiaMaxAmmo;
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia reloads missiles ({LombardiaAmmo}/{LombardiaMaxAmmo})!");
+            }
         }
         return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "Unsupported vehicle action.");
     }
@@ -5501,12 +5518,11 @@ public sealed class Wild3Battle
             return new Wild3VehicleActionOutcome(false, 101, "Prepare elemental ammo.", 0, false, false, noElemNotice);
         Wild3ActionRecord? rec = GetActionRecord(101);
         int fpCost = rec?.FpMin ?? 0;
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost))
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor))
             return new Wild3VehicleActionOutcome(false, 101, "Prepare elemental ammo.", 0, false, false, $"{actor.Name} needs {fpCost} FP!");
         actor.Fp -= fpCost;
         World.TryConsumeSandcraftShell(elementIndex);
         World.SelectSandcraftShell(elementIndex);
-        _sandcraftElementalAmmoCharged = true;
         SandcraftLoadedElement = Wild3World.SandcraftShellElement(elementIndex);
         string shellLabel = executable is { SandcraftElementalShellLabels.Count: > 7 } && executable.SandcraftElementalShellLabels[elementIndex].Length > 0
             ? executable.SandcraftElementalShellLabels[elementIndex] : $"{SandcraftLoadedElement} elemental shell";
@@ -5526,8 +5542,9 @@ public sealed class Wild3Battle
             if (!allEnemies && ei != targetIdx) continue;
             Wild3Enemy enemy = _enemies[ei];
             int effDef = (enemy.EffectiveDefense) / 2;
+            // SCUS_972.03 0x002158C8/0x00215998/0x00215AF4/0x00217048/0x002171EC: vehicle variance is 80..119% (rand % 40 + 80).
             int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
-            int dmg = Math.Max(1, raw * (85 + _random.Next(31)) / 100);
+            int dmg = Math.Max(1, raw * (80 + _random.Next(40)) / 100);
             int dealt = element != Wild3Element.None
                 ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex)
                 : ApplyEnemyDamage(enemy, dmg, wakeSleep: true);
@@ -5555,17 +5572,21 @@ public sealed class Wild3Battle
 
     public int PartyDraconicGunblaze(int memberIndex, int fpCost = 50)
     {
-        if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost)) return 0;
+        if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
+        int spentFp = Math.Clamp(fpCost, 1, 100);
         actor.Fp -= fpCost;
         Wild3MediumBonus med = MediumBonus(actor);
+        // SCUS_972.03 0x002173D8..0x00217494: Draconic Gunblaze (#117) is a magic attack defending against
+        // target MGR (0x26DE) and scaled proportionally by spent FP (fp / 100) with 80..119% variance.
         int power = EffectivePartyBaseAttack(memberIndex, actor) + actor.Level * 2 + med.Atp + med.Mag + 25 + World.LombardiaLevel * 20;
         int total = 0;
         foreach (Wild3Enemy enemy in _enemies)
         {
             if (!enemy.Alive) continue;
-            int effDef = (enemy.EffectiveDefense) / 2;
-            int dmg = Math.Max(0, power * AttackPower - effDef) * (80 + _random.Next(40)) / 100;
-            total += ApplyEnemyDamage(enemy, dmg, wakeSleep: true);
+            int effMgr = enemy.EffectiveMagicDefense;
+            int baseDmg = Math.Max(0, power * AttackPower - effMgr) * spentFp / 100;
+            int dmg = Math.Max(0, baseDmg * (80 + _random.Next(40)) / 100);
+            total += ApplyEnemyDamage(enemy, dmg, wakeSleep: true, isMagic: true);
         }
         TotalDamageDealt += total;
         _log.Add($"Lombardia unleashes Draconic Gunblaze across all foes for {total}");
@@ -5768,10 +5789,13 @@ public sealed class Wild3Battle
         target.Hp = Math.Max(0, target.Hp - damage);
         TotalDamageTaken += damage;
         if (target.Hp <= 0)
-            ApplyPartyKoCleanup(memberIndex, target);
-        else { target.Status &= ~Wild3Status.Sleep; _partyStatusTurns.Remove((memberIndex, Wild3Status.Sleep)); }
-        if (target.Hp > 0)
         {
+            ApplyPartyKoCleanup(memberIndex, target);
+        }
+        else
+        {
+            target.Status &= ~Wild3Status.Sleep;
+            _partyStatusTurns.Remove((memberIndex, Wild3Status.Sleep));
             GainForcePoints(target, RetailDamageTakenFpGain(damage, target.MaxHp));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
             int targetLuckTier = LuckTierOf(target);
@@ -5876,7 +5900,7 @@ public sealed class Wild3Battle
         TotalDamageTaken += damage;
         if (target.Hp <= 0)
             ApplyPartyKoCleanup(memberIndex, target);
-        if (target.Hp > 0)
+        else
         {
             GainForcePoints(target, RetailDamageTakenFpGain(damage, target.MaxHp));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
@@ -6668,13 +6692,8 @@ public sealed class Wild3Battle
                     if (chance > 0 && _random.Next(100) < chance)
                     {
                         pm.Hp = 0;
-                        pm.Status |= Wild3Status.Fallen;
-                        _hasted.Remove(t); _hyper.Remove(t); _valiantBuff.Remove(t); _reflecting.Remove(t);
-                        _turbulence.Remove(t); _permanence.Remove(t); _replaying.Remove(t); _statusLockBuff.Remove(t); _barrierHp.Remove(t);
-                        _attachedElement.Remove(t); _luckDelta.Remove(t); _elementNullBoostTurns.Remove(t); _elementAbsorbBoostTurns.Remove(t);
-                        _partyFragile.Remove(t); _partyFeebleMind.Remove(t); _partyEvaHalved.Remove(t); _partySlowed.Remove(t);
                         LastEnemyInflictedStatus |= Wild3Status.Fallen;
-                        TryResurrectOnKo(pm);
+                        ApplyPartyKoCleanup(t, pm);
                     }
                     continue;
                 }
@@ -8015,9 +8034,7 @@ public sealed class Wild3Battle
         if (actual > 0) TotalDamageTaken += actual;
         if (member.Hp <= 0)
         {
-            member.Status |= Wild3Status.Fallen;
-            ClearPartyTemporaryBuffs(memberIndex);
-            TryResurrectOnKo(member);
+            ApplyPartyKoCleanup(memberIndex, member);
             if (Outcome == Wild3BattleOutcome.Ongoing) EvaluateOutcome();
         }
         return actual;
@@ -8037,11 +8054,7 @@ public sealed class Wild3Battle
         int actual = before - member.Hp;
         if (actual > 0) TotalDamageTaken += actual;
         if (member.Hp <= 0)
-        {
-            member.Status |= Wild3Status.Fallen;
-            ClearPartyTemporaryBuffs(memberIndex);
-            TryResurrectOnKo(member);
-        }
+            ApplyPartyKoCleanup(memberIndex, member);
         return actual;
     }
 
@@ -8096,10 +8109,7 @@ public sealed class Wild3Battle
             int bounced = AbsorbWithBarrier(memberIndex, Math.Max(1, ApplyElementalZoneMultiplier(baseDmg, elem)));
             actor.Hp = Math.Max(0, actor.Hp - bounced);
             if (actor.Hp <= 0)
-            {
-                actor.Status |= Wild3Status.Fallen;
-                TryResurrectOnKo(actor);
-            }
+                ApplyPartyKoCleanup(memberIndex, actor);
             LastPartyArcanaReflectedDamage = bounced;
             TotalDamageTaken += bounced;
             _log.Add($"{target.Name} reflected Arcana back at {actor.Name} for {bounced}!");
@@ -8412,6 +8422,7 @@ public sealed class Wild3Battle
         _attachedElement.Clear();
         _partyFragile.Clear();
         SandcraftAmmo = SandcraftMaxAmmo;
+        LombardiaAmmo = LombardiaMaxAmmo;
         _partyFeebleMind.Clear();
         _partyEvaHalved.Clear();
         _partySlowed.Clear();
@@ -8840,7 +8851,7 @@ public sealed class Wild3Battle
     {
         ClearLastBossIntercept();
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         actor.Fp -= fpCost;
         int effAtk = EffectivePartyBaseAttack(memberIndex, actor) + MediumBonus(actor).Atp;
         if (_hyper.ContainsKey(memberIndex)) effAtk *= 2;
@@ -9157,7 +9168,7 @@ public sealed class Wild3Battle
     public int PartyArcImpulse(int memberIndex, int enemyIndex, int fpCost = 32)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -9183,7 +9194,7 @@ public sealed class Wild3Battle
     public int PartyDarkLuceid(int memberIndex, int enemyIndex, int fpCost = 32)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -9208,7 +9219,7 @@ public sealed class Wild3Battle
     public int PartyExploder(int memberIndex, int enemyIndex, int fpCost = 64)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         actor.Fp -= effCost;
         int effRate = target.EffectiveVulnerability(target.ExploderRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
@@ -9218,11 +9229,7 @@ public sealed class Wild3Battle
         }
         int damage = Math.Max(0, actor.Hp);
         actor.Hp = 0;
-        actor.Status |= Wild3Status.Fallen;
-        _valiantBuff.Remove(memberIndex);
-        _attachedElement.Remove(memberIndex);
-        _barrierHp.Remove(memberIndex);
-        _statusLockBuff.Remove(memberIndex);
+        ApplyPartyKoCleanup(memberIndex, actor);
         damage = ApplyEnemyDamage(target, damage);
         TotalDamageDealt += damage;
         Turn++;
@@ -9772,10 +9779,7 @@ public sealed class Wild3Battle
                         int bounced = AbsorbWithBarrier(memberIndex, Math.Max(1, ApplyElementalZoneMultiplier(baseDmg, elem)));
                         actor.Hp = Math.Max(0, actor.Hp - bounced);
                         if (actor.Hp <= 0)
-                        {
-                            actor.Status |= Wild3Status.Fallen;
-                            TryResurrectOnKo(actor);
-                        }
+                            ApplyPartyKoCleanup(memberIndex, actor);
                         LastPartyArcanaReflectedDamage += bounced;
                         TotalDamageTaken += bounced;
                         LastCopiedPowerSummary = $"{e.Name} reflected Enemy Power back at {actor.Name} for {bounced}!";
@@ -9963,6 +9967,7 @@ public sealed class Wild3Battle
         SystemChronosActive = false;
         SystemChronosCasterIndex = -1;
         SandcraftAmmo = SandcraftMaxAmmo;
+        LombardiaAmmo = LombardiaMaxAmmo;
         for (int i = 0; i < Math.Min(World.Party.Count, _initialPartyState.Length); i++)
         {
             Wild3PartyMember pm = World.Party[i];
@@ -10710,10 +10715,7 @@ public sealed class Wild3Battle
             TotalDamageTaken += backfire;
             _log.Add($"HP drain backfired on {actor.Name} for {backfire}!");
             if (actor.Hp <= 0)
-            {
-                actor.Status |= Wild3Status.Fallen;
-                TryResurrectOnKo(actor);
-            }
+                ApplyPartyKoCleanup(memberIndex, actor);
             return;
         }
         if (!actor.Status.HasFlag(Wild3Status.Disease))
