@@ -3034,7 +3034,7 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("BattleScene Item command did not revive fallen ally with Revive Fruit.");
             content.World.RestAtInn();
 
-            // Battle Force Ability Lock On (guaranteed 1.5x CRIT) + Revive Arcana + Full Carrot + Force Level Up banner reset contract.
+            // Battle Force Ability Lock On (SCUS_972.03 0x1496C4 / 0x213DA4: 100% hit, +100% additive damage, suppresses random Critical) + Revive Arcana + Full Carrot + Force Level Up banner reset contract.
             content.World.RestAtInn();
             battleScene.StartEncounter(8); // Armordrake (7,000 HP)
             if (battleScene.AnyForceLevelUpBannerVisible)
@@ -3042,8 +3042,9 @@ public partial class StageSceneContracts : Node
             if (battleScene.BattleAlternateCostumesApplied != content.World.AlternateCostumesActive)
                 throw new InvalidOperationException("BattleScene EX File alternate costume state did not match Wild3World.AlternateCostumesActive.");
             content.World.Party[0].Fp = 50;
-            if (battleScene.ExecuteLockOn() <= 0 || battleScene.Battle?.LastAttackCritical != true)
-                throw new InvalidOperationException("BattleScene.ExecuteLockOn did not deal a guaranteed Critical shot.");
+            int lockOnSceneDmg = battleScene.ExecuteLockOn();
+            if (lockOnSceneDmg <= 0 || battleScene.Battle?.LastAttackCritical != false)
+                throw new InvalidOperationException($"BattleScene.ExecuteLockOn did not match retail Lock On (dmg={lockOnSceneDmg}, crit={battleScene.Battle?.LastAttackCritical}).");
             content.World.RestAtInn();
             battleScene.StartEncounter(98); // Low-ATK Gob so counterattack does not immediately re-KO revived ally
             content.World.Party[0].Fp = 50;

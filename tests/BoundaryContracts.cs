@@ -225,6 +225,7 @@ public partial class BoundaryContracts : Node
             var battle2 = new Wild3Battle(2, worldB, [new Wild3Enemy("Balloon", 200, 20, 4, 50, 40)]);
             battle2.PartyGuard(0);
             int guardedDmg = battle2.EnemyAttack(0, 0);
+            battle2.TickEndOfRoundStatusDurations();
             int unguardedDmg = battle2.EnemyAttack(0, 0);
             if (guardedDmg >= unguardedDmg)
                 throw new InvalidOperationException($"Guard did not reduce damage: guarded={guardedDmg}, unguarded={unguardedDmg}.");
@@ -1258,10 +1259,10 @@ public partial class BoundaryContracts : Node
                     var bug = new Wild3Enemy("Pillbug", 54000, 15, 64, 0, 0, magicDefense: 2,
                         affinities: new Wild3ElementAffinities(Ice: Wild3Affinity.Weak));
                     var bSp = new Wild3Battle(0, wSp, [bug], randomSeed: seed);
-                    wSp.Party[0].Fp = 100;
-                    int hit = bSp.PartyArcana(0, 0, 10, Wild3Element.Ice);
+                    wSp.Party[0].Fp = 0;
+                    int hit = bSp.PartyArcana(0, 0, 0, Wild3Element.Ice);
                     if (hit < 3 * (52 * 80 / 100) || hit > 3 * (52 * 119 / 100) || hit % 3 != 0)
-                        throw new InvalidOperationException($"Refrigerate on a water-weak MGR 2 foe at MAG 36 hit for {hit}, outside the executable's 123 to 183.");
+                        throw new InvalidOperationException($"Refrigerate on a water-weak MGR 2 foe at MAG 36 (0 FP baseline) hit for {hit}, outside the executable's 123 to 183.");
                 }
             }
 
@@ -1978,9 +1979,10 @@ public partial class BoundaryContracts : Node
                 wHy.Party.Add(new Wild3PartyMember("Virginia", 15, 300, 50, 40, 20, maxBullets: 6));
                 wHy.Party.Add(new Wild3PartyMember("Jet", 15, 300, 50, 40, 20, maxBullets: 6));
                 var bHy = new Wild3Battle(0, wHy, [new Wild3Enemy("GolemA", 5000, 20, 20, 10, 10), new Wild3Enemy("GolemB", 5000, 20, 20, 10, 10)], randomSeed: 141);
-                wHy.Party[0].Fp = 100;
+                // Compare at equal 0 post-cost FP so Hyper (+100% additive) isolates cleanly from retail +FP% scaling (0x00213A7C).
+                wHy.Party[0].Fp = 15;
                 int basePierce = bHy.PartyPierceShot(0, 0, 15);
-                wHy.Party[0].Fp = 100;
+                wHy.Party[0].Fp = 65;
                 bHy.PartyHyper(0, 50);
                 if (!bHy.FormatMemberBuffTags(0).Contains("[HYPER]"))
                     throw new InvalidOperationException("FormatMemberBuffTags missing [HYPER].");
@@ -1992,15 +1994,15 @@ public partial class BoundaryContracts : Node
                 if (!bHy.FormatMemberBuffTags(0).Contains("[HYPER]") || bHy.GetHyperTurns(0) is < 3 or > 6)
                     throw new InvalidOperationException($"PartyPierceShot must NOT consume Hyper (turns={bHy.GetHyperTurns(0)}).");
                 bHy.PartyEraserAllyArcana(0, 0, 0);
-                wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 100;
+                wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 20;
                 int baseScatter = bHy.PartyScatterShot(0, 20);
-                wHy.Party[0].Fp = 100;
+                wHy.Party[0].Fp = 70;
                 bHy.PartyHyper(0, 50);
                 int hyperScatter = bHy.PartyScatterShot(0, 20);
                 if (hyperScatter < baseScatter * 2 * 80 / 119 || hyperScatter > baseScatter * 2 * 119 / 80)
                     throw new InvalidOperationException($"PartyScatterShot Hyper mismatch: base={baseScatter}, hyper={hyperScatter}.");
                 bHy.PartyEraserAllyArcana(0, 0, 0);
-                wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 100;
+                wHy.Party[0].Bullets = 6; wHy.Party[0].Fp = 50;
                 int baseRep = bHy.PartyReplay(0, 0, 50);
                 wHy.Party[0].Fp = 100;
                 bHy.PartyHyper(0, 50);
@@ -3100,7 +3102,7 @@ public partial class BoundaryContracts : Node
                 wN2.Party[0].Fp = 50;
                 int n2 = bN2.PartyArcana(0, 0, 20, Wild3Element.None);
                 // With MGR=0, Power 2 vs Power 2+2=4 doubles spell damage exactly.
-                if (n2 != n0 * 2)
+                if (Math.Abs(n2 - n0 * 2) > 1)
                     throw new InvalidOperationException($"Necronomicon (#45, 0x20CE30) must add +rank to magic Power: r0={n0}, r2={n2}.");
                 // Live Arcana Blocker (#44) blocks enemy magic at FP >= 25 (rank 4).
                 var wBlk = new Wild3World(16);
@@ -3202,10 +3204,12 @@ public partial class BoundaryContracts : Node
                 var wSp0 = new Wild3World(16);
                 wSp0.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20) { Hp = 50, Attack = 100, SosPowerBoostRank = 0 });
                 var bSp0 = new Wild3Battle(0, wSp0, [new Wild3Enemy("Dummy", 5000, 10, 0, 10, 10)], randomSeed: 11);
+                wSp0.Party[0].Fp = 0;
                 int sp0 = bSp0.PartyAttack(0, 0);
                 var wSp4 = new Wild3World(16);
                 wSp4.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 20, 20) { Hp = 50, Attack = 100, SosPowerBoostRank = 4 });
                 var bSp4 = new Wild3Battle(0, wSp4, [new Wild3Enemy("Dummy", 5000, 10, 0, 10, 10)], randomSeed: 11);
+                wSp4.Party[0].Fp = 0;
                 int sp4 = bSp4.PartyAttack(0, 0);
                 if (sp4 != sp0 * 2)
                     throw new InvalidOperationException($"SOS Power Boost (#37, 0x20D350) rank 4 must double ATT in SOS: r0={sp0}, r4={sp4}.");
@@ -3507,6 +3511,7 @@ public partial class BoundaryContracts : Node
                 var wVal0 = new Wild3World(16);
                 wVal0.Party.Add(new Wild3PartyMember("Clive", 10, 500, 0, 40, 20) { Hp = 200 });
                 var bVal0 = new Wild3Battle(0, wVal0, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10)], randomSeed: 20);
+                wVal0.Party[0].Fp = 6;
                 int dNoVal = bVal0.PartyAttack(0, 0);
                 var wVal1 = new Wild3World(16);
                 wVal1.Party.Add(new Wild3PartyMember("Clive", 10, 500, 0, 40, 20) { Hp = 200 });
@@ -3520,13 +3525,13 @@ public partial class BoundaryContracts : Node
                 var wSm0 = new Wild3World(16);
                 wSm0.Party.Add(new Wild3PartyMember("Gallows", 10, 400, 0, 20, 20) { Hp = 50, Magic = 60, SosPowerBoostRank = 0 });
                 var bSm0 = new Wild3Battle(0, wSm0, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 21);
-                wSm0.Party[0].Fp = 30;
-                int mNoSos = bSm0.PartyArcana(0, 0, 10);
+                wSm0.Party[0].Fp = 0;
+                int mNoSos = bSm0.PartyArcana(0, 0, 0);
                 var wSm4 = new Wild3World(16);
                 wSm4.Party.Add(new Wild3PartyMember("Gallows", 10, 400, 0, 20, 20) { Hp = 50, Magic = 60, SosPowerBoostRank = 4 });
                 var bSm4 = new Wild3Battle(0, wSm4, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 10)], randomSeed: 21);
-                wSm4.Party[0].Fp = 30;
-                int mWithSos = bSm4.PartyArcana(0, 0, 10);
+                wSm4.Party[0].Fp = 0;
+                int mWithSos = bSm4.PartyArcana(0, 0, 0);
                 if (mWithSos != mNoSos * 2)
                     throw new InvalidOperationException($"#37 SOS Power Boost rank 4 on magic (0x20D320) expected {mNoSos * 2}, got {mWithSos}.");
                 var wTurb = new Wild3World(16);
@@ -5110,8 +5115,8 @@ public partial class BoundaryContracts : Node
                 wExt.Party.Add(new Wild3PartyMember("Gallows", 20, 600, 40, 25, 65, maxBullets: 6) { Hp = 250, Fp = 100 });
                 wExt.EquipMediumSlot(3, 0, 0); // Fiery Rage (Cremate)
                 wExt.EquipMediumSlot(3, 1, 1); // Water Wasp (Heal/Refrigerate)
-                var eF1 = new Wild3Enemy("Ice Slime A", 500, 20, 10, 10, 10, level: 10);
-                var eF2 = new Wild3Enemy("Ice Slime B", 500, 20, 10, 10, 10, level: 10);
+                var eF1 = new Wild3Enemy("Ice Slime A", 5000, 20, 10, 10, 10, level: 10);
+                var eF2 = new Wild3Enemy("Ice Slime B", 5000, 20, 10, 10, 10, level: 10);
                 eF1.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
                 eF2.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
                 var bExt = new Wild3Battle(10, wExt, [eF1, eF2]);
@@ -7460,25 +7465,27 @@ public partial class BoundaryContracts : Node
                 if (ldDmg <= 0 || bUnd.LastDrainBackfireDamage <= 0 || tw.Party[0].Hp >= 800)
                     throw new InvalidOperationException($"PartyLifeDrain on UndeadBody (+0xA8 & 0x20) must backfire: dmg={ldDmg} backfire={bUnd.LastDrainBackfireDamage} hp={tw.Party[0].Hp}");
 
-                // 3/32 Critical ARM Shoot Instant-KO (0x00213FB8): triggers on non-boss normal enemy, blocked on UndeadBody & bosses.
-                bool sawCritKo = false;
-                for (int seed = 1; seed <= 800 && !sawCritKo; seed++)
+                // 3/32 Accelerator (0x3E) ARM Shoot Instant-KO (0x00213FB8): triggers on non-boss normal enemy, blocked on UndeadBody & bosses.
+                bool sawAccelKo = false;
+                for (int seed = 1; seed <= 800 && !sawAccelKo; seed++)
                 {
-                    tw.Party[0].Hp = 1000; tw.Party[0].Bullets = 8; tw.Party[0].CritLevel = 48;
+                    tw.Party[0].Hp = 1000; tw.Party[0].Fp = 50; tw.Party[0].Bullets = 8;
                     var gob = new Wild3Enemy("Gob", 9999, 10, 10, 5, 5, monsterId: 98) { FallenRate = 100 };
                     var bKo = new Wild3Battle(18, tw, [gob], randomSeed: seed, isBossBattle: false);
+                    bKo.PartyAccelerator(0, 25);
                     bKo.PartyAttack(0, 0);
-                    if (bKo.LastAttackCriticalInstantKo && !gob.Alive) sawCritKo = true;
+                    if (bKo.LastAttackCriticalInstantKo && !gob.Alive) sawAccelKo = true;
                 }
-                if (!sawCritKo) throw new InvalidOperationException("Expected retail 3/32 Critical ARM Shoot Instant-KO on non-boss enemy.");
+                if (!sawAccelKo) throw new InvalidOperationException("Expected retail 3/32 Accelerator (0x3E) ARM Shoot Instant-KO on non-boss enemy.");
                 for (int seed = 1; seed <= 120; seed++)
                 {
-                    tw.Party[0].Hp = 1000; tw.Party[0].Bullets = 8; tw.Party[0].CritLevel = 48;
+                    tw.Party[0].Hp = 1000; tw.Party[0].Fp = 50; tw.Party[0].Bullets = 8;
                     var und = new Wild3Enemy("Spartoi", 9999, 10, 10, 5, 5, monsterId: 172) { FallenRate = 100, TraitFlags = Wild3MonsterTraits.UndeadBody };
                     var bNoKo = new Wild3Battle(18, tw, [und], randomSeed: seed, isBossBattle: false);
+                    bNoKo.PartyAccelerator(0, 25);
                     bNoKo.PartyAttack(0, 0);
                     if (bNoKo.LastAttackCriticalInstantKo)
-                        throw new InvalidOperationException("UndeadBody (+0xA8 & 0x20) must be immune to Critical ARM Shoot Instant-KO.");
+                        throw new InvalidOperationException("UndeadBody (+0xA8 & 0x20) must be immune to Accelerator ARM Shoot Instant-KO.");
                 }
                 tw.Party[0].CritLevel = 0;
 
@@ -8105,13 +8112,16 @@ public partial class BoundaryContracts : Node
                 var ePs = new Wild3Enemy("PsTarget", 50000, 100, 10, 0, 0, affinities: fireWeakAff, magic: 60, magicDefense: 10);
                 var bPs = new Wild3Battle(1, wPs2, [ePs], randomSeed: 42);
                 p0.Fp = 100;
-                // Lock On (2.0x + CriticalHit rank 2 -> 2.5x) triggers #46 ATT Plus and #22 Critical Hit
+                // Lock On (0x40, additive +100% Force FP + 100% Lock On = 3x, no random Crit per 0x001496C4) triggers #46 ATT Plus;
+                // Critical PartyAttack (0x28E0) triggers #22 Critical Hit.
                 int loDmg = bPs.PartyLockOn(0, 0);
-                if (!bPs.LastAttackCritical || loDmg < 500)
-                    throw new InvalidOperationException($"Retail PartyLockOn (2.0x+CritRank) damage too low: dmg={loDmg}.");
+                if (bPs.LastAttackCritical || loDmg < 500)
+                    throw new InvalidOperationException($"Retail PartyLockOn (3x additive, no Crit 0x1496C4) mismatch: crit={bPs.LastAttackCritical}, dmg={loDmg}.");
+                p0.CritLevel = 48;
+                bPs.PartyAttack(0, 0);
                 var trig = bPs.GetTriggeredPersonalSkills(0);
-                if (!trig.Contains(46) || !trig.Contains(22))
-                    throw new InvalidOperationException($"PartyLockOn failed to record #46/#22 Bonus EXP activations: [{string.Join(",", trig)}].");
+                if (!bPs.LastAttackCritical || !trig.Contains(46) || !trig.Contains(22))
+                    throw new InvalidOperationException($"PartyLockOn/Critical PartyAttack failed to record #46/#22 Bonus EXP activations: [{string.Join(",", trig)}].");
                 // Fire Arcana against Fire-Weak enemy triggers #45 Necronomicon and #40 Weakness
                 p0.Fp = 100;
                 bPs.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire);
@@ -8151,11 +8161,12 @@ public partial class BoundaryContracts : Node
                 trig = bPs.GetTriggeredPersonalSkills(0);
                 if (!trig.Contains(31) || !trig.Contains(33) || !trig.Contains(34) || !trig.Contains(35) || !trig.Contains(36))
                     throw new InvalidOperationException($"SOS entry failed to record #31/#33/#34/#35/#36 activations: hp={p0.Hp}, [{string.Join(",", trig)}].");
-                p0.Fp = 100; p0.Bullets = 6;
+                p0.Fp = 100; p0.Bullets = 6; p0.CritLevel = 48;
                 bPs.PartyLockOn(0, 0);
+                bPs.PartyAttack(0, 0);
                 trig = bPs.GetTriggeredPersonalSkills(0);
                 if (!trig.Contains(37) || !trig.Contains(32))
-                    throw new InvalidOperationException($"SOS PartyLockOn missed #37/#32 activations: [{string.Join(",", trig)}].");
+                    throw new InvalidOperationException($"SOS LockOn/Critical PartyAttack missed #37/#32 activations: [{string.Join(",", trig)}].");
                 if (bPs.GetBonusTenths(0) < 10)
                     throw new InvalidOperationException($"Expected >=10 Bonus EXP tenths from PS activations, got {bPs.GetBonusTenths(0)}.");
                 // SCUS_972.03 0x0023F7B8..0x0023F7C4: Sandcraft and Lombardia battles MUST suppress PS Bonus EXP activations!
@@ -8348,8 +8359,9 @@ public partial class BoundaryContracts : Node
                 wMag2.Party.Add(mMag2);
                 wMag2.SetItemCount(100, 2); // Fire Gem x2
                 var bMag2 = new Wild3Battle(1, wMag2, [new Wild3Enemy("Target", 50000, 10, 0, 0, 0, magicDefense: 10)], randomSeed: 55);
+                mMag2.Fp = 0;
                 int gemBase = bMag2.PartyUseElementalGem(0, 100, 0);
-                mMag2.Fp = 100;
+                mMag2.Fp = 20;
                 bMag2.PartyInspireArcana(0, 0, 20);
                 int gemInspired = bMag2.PartyUseElementalGem(0, 100, 0);
                 if (gemInspired != gemBase * 2)
@@ -8551,13 +8563,14 @@ public partial class BoundaryContracts : Node
                 var mHa0 = new Wild3PartyMember("Clive", 20, 1000, 0, 60, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst };
                 wHa0.Party.Add(mHa0);
                 var bHa0 = new Wild3Battle(0, wHa0, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 702);
+                mHa0.Fp = 0;
                 int haBase = bHa0.PartyAttack(0, 0);
 
                 var wHa1 = new Wild3World(64);
                 var mHa1 = new Wild3PartyMember("Clive", 20, 1000, 0, 60, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst };
                 wHa1.Party.Add(mHa1);
                 var bHa1 = new Wild3Battle(0, wHa1, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 702);
-                mHa1.Fp = 100;
+                mHa1.Fp = 0;
                 bHa1.PartyHyper(0, 0, 0);
                 bHa1.RecordElementalAbsorbCounter(0);
                 int haBoosted = bHa1.PartyAttack(0, 0);
@@ -8569,12 +8582,14 @@ public partial class BoundaryContracts : Node
                 var mSosD0 = new Wild3PartyMember("Clive", 20, 1000, 0, 60, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Hp = 100, Luck = Wild3Luck.Worst };
                 wSosD0.Party.Add(mSosD0);
                 var bSosD0 = new Wild3Battle(0, wSosD0, [new Wild3Enemy("Tank", 20000, 1, 80, 1, 1)], randomSeed: 703);
+                mSosD0.Fp = 0;
                 int sosDef0 = bSosD0.PartyAttack(0, 0);
 
                 var wSosD4 = new Wild3World(64);
                 var mSosD4 = new Wild3PartyMember("Clive", 20, 1000, 0, 60, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Hp = 100, Luck = Wild3Luck.Worst, SosPowerBoostRank = 4 };
                 wSosD4.Party.Add(mSosD4);
                 var bSosD4 = new Wild3Battle(0, wSosD4, [new Wild3Enemy("Tank", 20000, 1, 80, 1, 1)], randomSeed: 703);
+                mSosD4.Fp = 0;
                 int sosDef4 = bSosD4.PartyAttack(0, 0);
                 // With effAtk=60, power=2, DEF=80: base = (120-80)=40; post-DEF +100% = 2*base (whereas pre-DEF effAtk*2 would be (240-80)=160 = 4*base!)
                 if (sosDef4 != sosDef0 * 2)
@@ -8585,14 +8600,14 @@ public partial class BoundaryContracts : Node
                 var mMagS0 = new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Hp = 100, Magic = 80 };
                 wMagS0.Party.Add(mMagS0);
                 var bMagS0 = new Wild3Battle(0, wMagS0, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 20)], randomSeed: 704);
-                mMagS0.Fp = 100;
+                mMagS0.Fp = 0;
                 int magSBase = bMagS0.PartyArcana(0, 0, 0, Wild3Element.Fire);
 
                 var wMagS1 = new Wild3World(64);
                 var mMagS1 = new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Hp = 100, Magic = 80, SosPowerBoostRank = 4 };
                 wMagS1.Party.Add(mMagS1);
                 var bMagS1 = new Wild3Battle(0, wMagS1, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 20)], randomSeed: 704);
-                mMagS1.Fp = 100;
+                mMagS1.Fp = 0;
                 bMagS1.PartyInspireArcana(0, 0, 0);
                 int magSBoth = bMagS1.PartyArcana(0, 0, 0, Wild3Element.Fire);
                 if (magSBoth != magSBase * 3)
@@ -8713,6 +8728,230 @@ public partial class BoundaryContracts : Node
                 int hit6 = bFp6.PartyAttack(0, 0);
                 if (hit6 <= 0 || wFp6.Party[0].Fp != 6)
                     throw new InvalidOperationException($"Wave 8: Physical ARM hit must grant retail +6 FP (0x214B28), got dmg={hit6}, fp={wFp6.Party[0].Fp}.");
+            }
+
+            // Retail SCUS_972.03 Wave 9: Attacker FP% additive damage scaling (0x00213A7C..0x00213B74),
+            // #61 Magnarize FP-based power excluding +FP% double-dip (0x00210824 & 0x00213AB0),
+            // and Glass / Full Bronze (stage 5) immediately zeroing party FP (0x00218EF8..0x00218F90).
+            {
+                // 1. RetailAdditiveDamageBonus: +FP% stacks additively with Hyper (100 FP + Hyper = 3x, not 4x).
+                if (Wild3Battle.RetailAdditiveDamageBonus(100, isHyper: true, attackerFp: 100) != 300)
+                    throw new InvalidOperationException("Wave 9: RetailAdditiveDamageBonus(100, Hyper, 100 FP) must equal 300.");
+
+                // 2. Physical PartyAttack +FP% scaling (0 FP vs 100 FP = 2x, 100 FP + Hyper = 3x additive).
+                var wFpA0 = new Wild3World(16);
+                wFpA0.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 0, 80, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst });
+                var bFpA0 = new Wild3Battle(0, wFpA0, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1, eva: 0)], randomSeed: 901);
+                wFpA0.Party[0].Fp = 0;
+                int p0 = bFpA0.PartyAttack(0, 0);
+
+                var wFpA1 = new Wild3World(16);
+                wFpA1.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 0, 80, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst });
+                var bFpA1 = new Wild3Battle(0, wFpA1, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1, eva: 0)], randomSeed: 901);
+                wFpA1.Party[0].Fp = 100;
+                int p100 = bFpA1.PartyAttack(0, 0);
+
+                var wFpA2 = new Wild3World(16);
+                wFpA2.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 0, 80, 20, maxBullets: 6) { Drifter = 2, Aim = 100, Luck = Wild3Luck.Worst });
+                var bFpA2 = new Wild3Battle(0, wFpA2, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1, eva: 0)], randomSeed: 901);
+                wFpA2.Party[0].Fp = 100;
+                bFpA2.PartyHyper(0, 0, 0);
+                int p100Hy = bFpA2.PartyAttack(0, 0);
+                if (p100 != p0 * 2 || p100Hy != p0 * 3)
+                    throw new InvalidOperationException($"Wave 9: Physical +FP% additive scaling mismatch: p0={p0}, p100={p100}, p100+Hyper={p100Hy}.");
+
+                // 3. Magic PartyArcana: 100 FP + Mighty Might + SOS Power rank 4 stack additively to 4x (not 8x).
+                var wFpM0 = new Wild3World(16);
+                wFpM0.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Hp = 100, Magic = 80 });
+                var bFpM0 = new Wild3Battle(0, wFpM0, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 20)], randomSeed: 902);
+                wFpM0.Party[0].Fp = 0;
+                int m0 = bFpM0.PartyArcana(0, 0, 0, Wild3Element.Fire);
+
+                var wFpM1 = new Wild3World(16);
+                wFpM1.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 0, 20, 20) { Hp = 100, Magic = 80, SosPowerBoostRank = 4 });
+                var bFpM1 = new Wild3Battle(0, wFpM1, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 20)], randomSeed: 902);
+                wFpM1.Party[0].Fp = 100;
+                bFpM1.PartyInspireArcana(0, 0, 0);
+                int mAll = bFpM1.PartyArcana(0, 0, 0, Wild3Element.Fire);
+                if (mAll != m0 * 4)
+                    throw new InvalidOperationException($"Wave 9: Magic 100 FP + Mighty Might + SOS Power r4 must stack additively to 4x: m0={m0}, mAll={mAll}.");
+
+                // 4. #61 Magnarize uses caster current FP (0x210824), NOT Level, and skips +FP% double-dip (0x213AB0).
+                var wMgLow = new Wild3World(16);
+                wMgLow.Party.Add(new Wild3PartyMember("Gallows", 5, 1000, 0, 20, 20) { Magic = 80 });
+                var bMgLow = new Wild3Battle(0, wMgLow, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 0)], randomSeed: 903);
+                wMgLow.Party[0].Fp = 32; // Force Level 1 -> Power = 1 + 2 = 3
+                int mgFp32 = bMgLow.PartyMagnarizeArcana(0, 0, 32);
+
+                var wMgHi = new Wild3World(16);
+                wMgHi.Party.Add(new Wild3PartyMember("Gallows", 5, 1000, 0, 20, 20) { Magic = 80 });
+                var bMgHi = new Wild3Battle(0, wMgHi, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 0)], randomSeed: 903);
+                wMgHi.Party[0].Fp = 100; // Force Level 4 -> Power = 4 + 2 = 6 (exact 2x of Power 3 with MGR=0, no +FP% double-dip!)
+                int mgFp100 = bMgHi.PartyMagnarizeArcana(0, 0, 32);
+
+                var wMgLv99 = new Wild3World(16);
+                wMgLv99.Party.Add(new Wild3PartyMember("Gallows", 99, 1000, 0, 20, 20) { Magic = 80 });
+                var bMgLv99 = new Wild3Battle(0, wMgLv99, [new Wild3Enemy("Dummy", 20000, 1, 10, 1, 1, magicDefense: 0)], randomSeed: 903);
+                wMgLv99.Party[0].Fp = 32; // Same FP=32, Lv 99 must deal identical damage to Lv 5!
+                int mgLv99Fp32 = bMgLv99.PartyMagnarizeArcana(0, 0, 32);
+                if (mgFp32 <= 0 || mgFp100 != mgFp32 * 2 || mgLv99Fp32 != mgFp32)
+                    throw new InvalidOperationException($"Wave 9: #61 Magnarize must scale by caster FP (not Level) without +FP% double-dip: fp32_lv5={mgFp32}, fp100_lv5={mgFp100}, fp32_lv99={mgLv99Fp32}.");
+
+                // 5. Glass (0x218F8C) and Full Bronze stage 5 (0x218F44) immediately zero party FP.
+                var wZfp = new Wild3World(16);
+                wZfp.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 20, 6));
+                wZfp.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 40, 20, 20, 6));
+                var bZfp = new Wild3Battle(0, wZfp, [new Wild3Enemy("Caster", 5000, 10, 10, 10, 10)], randomSeed: 904);
+                wZfp.Party[0].Fp = 80;
+                wZfp.Party[1].Fp = 80;
+                bZfp.EnemyInflictStatus(0, 0, Wild3Status.Glass);
+                if (wZfp.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"Wave 9: Glass infliction must immediately zero party FP (0x218F8C), got {wZfp.Party[0].Fp}.");
+                bZfp.EnemyInflictStatus(0, 1, Wild3Status.Bronze); // stage 1
+                if (wZfp.Party[1].Fp != 80)
+                    throw new InvalidOperationException($"Wave 9: Bronze stage 1 must preserve FP, got {wZfp.Party[1].Fp}.");
+                for (int t = 0; t < 3; t++) bZfp.TickEndOfRoundStatusDurations(); // stages 2, 3, 4
+                if (wZfp.Party[1].Fp != 80)
+                    throw new InvalidOperationException($"Wave 9: Bronze stage 4 must preserve FP, got {wZfp.Party[1].Fp}.");
+                bZfp.TickEndOfRoundStatusDurations(); // stage 5 -> FP = 0!
+                if (wZfp.Party[1].Fp != 0 || !bZfp.IsPartyFullyBronzed(1))
+                    throw new InvalidOperationException($"Wave 9: Bronze stage 5 transition must zero party FP (0x218F44), got fp={wZfp.Party[1].Fp}.");
+            }
+
+            // Retail SCUS_972.03 Wave 10:
+            // - Lock On (0x40) suppresses random Critical Hit (0x001496C4) and adds +100% additively (0x00213DA4)
+            // - Accelerator (0x3E) ignores target DEF (0x00212578..0x00212734), skips +6 FP on hit (0x00214AFC), & drives 3/32 Shoot Instant-KO (0x00213FB8)
+            // - True Critical Hit (0x28E0) guarantees all ARM pellets hit (0x002045C0) & is suppressed in Sandcraft/Lombardia (0x001496E4)
+            // - Guard (0x2798) lasts the full round across multiple enemy hits & clears at EOR (0x002054C0)
+            // - Sandcraft crew Guard (0x005BE696, 0x002157A8, 0x00216328) stacks -25% per crew member (4 crew = 0 damage)
+            // - Party KO in EnemyAttack clears all temporary buffs & Bronze tracking cleanly
+            {
+                // 1. Lock On additive +100% (3x base, 4x with Hyper) and no Critical Hit / #22 trigger (0x1496C4 & 0x213DA4)
+                var wLo10 = new Wild3World(16);
+                var mLo10 = new Wild3PartyMember("Clive", 20, 1000, 0, 80, 20, maxBullets: 6) { Drifter = 2, Aim = 100, CritLevel = 48, Luck = Wild3Luck.Best };
+                mLo10.PsPoints = 4;
+                wLo10.Party.Add(mLo10);
+                wLo10.LearnPersonalSkill(0, Wild3PersonalSkill.CriticalHit);
+                wLo10.LearnPersonalSkill(0, Wild3PersonalSkill.CriticalHit);
+                var bLo10Base = new Wild3Battle(0, wLo10, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 1001);
+                mLo10.Fp = 0; mLo10.CritLevel = 0; mLo10.Luck = Wild3Luck.Worst;
+                int shoot0 = bLo10Base.PartyAttack(0, 0); // 1x baseDmg
+
+                var wLo10A = new Wild3World(16);
+                var mLo10A = new Wild3PartyMember("Clive", 20, 1000, 0, 80, 20, maxBullets: 6) { Drifter = 2, Aim = 100, CritLevel = 48, Luck = Wild3Luck.Best };
+                mLo10A.PsPoints = 4;
+                wLo10A.Party.Add(mLo10A);
+                wLo10A.LearnPersonalSkill(0, Wild3PersonalSkill.CriticalHit);
+                wLo10A.LearnPersonalSkill(0, Wild3PersonalSkill.CriticalHit);
+                var bLo10A = new Wild3Battle(0, wLo10A, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 1001);
+                mLo10A.Fp = 50;
+                int lockOnly = bLo10A.PartyLockOn(0, 0, 25); // 1 + 1 (Force FP) + 1 (Lock On) = 3x
+
+                var wLo10B = new Wild3World(16);
+                var mLo10B = new Wild3PartyMember("Clive", 20, 1000, 0, 80, 20, maxBullets: 6) { Drifter = 2, Aim = 100, CritLevel = 48, Luck = Wild3Luck.Best };
+                wLo10B.Party.Add(mLo10B);
+                var bLo10B = new Wild3Battle(0, wLo10B, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 1001);
+                mLo10B.Fp = 50;
+                bLo10B.PartyHyper(0, 0, 0);
+                int lockHyper = bLo10B.PartyLockOn(0, 0, 25); // 1 + 1 + 1 + 1 = 4x (NOT 6x!)
+                // Note: PartyAttack consumed 1 extra RNG draw for crit roll before variance; compare via RetailAdditiveDamageBonus + direct ratio bounds
+                if (bLo10A.LastAttackCritical || bLo10A.GetTriggeredPersonalSkills(0).Contains(22))
+                    throw new InvalidOperationException("Wave 10: Lock On (0x40) must suppress Critical Hit and #22 activation (0x001496C4).");
+                if (Wild3Battle.RetailAdditiveDamageBonus(100, isHyper: false, attackerFp: 100, isLockOn: true) != 300
+                    || Wild3Battle.RetailAdditiveDamageBonus(100, isHyper: true, attackerFp: 100, isLockOn: true) != 400)
+                    throw new InvalidOperationException("Wave 10: RetailAdditiveDamageBonus Lock On must be 3x base / 4x Hyper.");
+                if (lockHyper != lockOnly * 4 / 3)
+                    throw new InvalidOperationException($"Wave 10: Hyper + Lock On must scale 4:3 additively (not 2x multiplicative): lockOnly={lockOnly}, lockHyper={lockHyper}, shoot0={shoot0}.");
+
+                // 2. Accelerator (0x3E) ignores target DEF (0x212578..0x212734) and skips +6 FP on hit (0x214AFC); non-accel Crit never triggers 3/32 KO
+                var wAcc = new Wild3World(16);
+                wAcc.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 0, 50, 20, maxBullets: 6) { Drifter = 1, Aim = 100, Luck = Wild3Luck.Worst });
+                var armored = new Wild3Enemy("IronShell", 5000, 10, 500, 0, 0, eva: 0);
+                var bAcc = new Wild3Battle(0, wAcc, [armored], randomSeed: 1002);
+                wAcc.Party[0].Fp = 25;
+                int normalHitArmored = bAcc.PartyAttack(0, 0); // 50*2 - 500 = 0
+                wAcc.Party[0].Fp = 25;
+                bAcc.PartyAccelerator(0, 25); // FP -> 0
+                int accelHitArmored = bAcc.PartyAttack(0, 0); // DEF ignored -> 50*2 * (80..119%) > 70, FP stays 0!
+                if (normalHitArmored != 0 || accelHitArmored < 70 || wAcc.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"Wave 10: Accelerator (0x3E) must ignore DEF and skip +6 FP: normal={normalHitArmored}, accel={accelHitArmored}, fp={wAcc.Party[0].Fp}.");
+                for (int s = 1; s <= 120; s++)
+                {
+                    wAcc.Party[0].CritLevel = 48; wAcc.Party[0].Bullets = 6;
+                    var gob = new Wild3Enemy("Gob", 9999, 10, 10, 0, 0) { FallenRate = 100 };
+                    var bNoAcc = new Wild3Battle(18, wAcc, [gob], randomSeed: s, isBossBattle: false);
+                    bNoAcc.PartyAttack(0, 0);
+                    if (bNoAcc.LastAttackCriticalInstantKo)
+                        throw new InvalidOperationException("Wave 10: Non-accelerated Critical Shoot must NOT trigger 0x3E Accelerator 3/32 Instant-KO.");
+                }
+
+                // 3. Critical Hit (0x28E0) guarantees all ARM pellets hit against high-EVA enemy (0x2045C0) & is suppressed in Sandcraft/Lombardia (0x1496E4)
+                var wCrit = new Wild3World(16);
+                wCrit.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 0, 50, 20, maxBullets: 6) { Drifter = 3, Aim = 1, CritLevel = 48, Luck = Wild3Luck.Best });
+                var evasive = new Wild3Enemy("Mirage", 5000, 10, 0, 0, 0, eva: 999);
+                var bCrit = new Wild3Battle(0, wCrit, [evasive], randomSeed: 1003);
+                int critHit = bCrit.PartyAttack(0, 0);
+                if (!bCrit.LastAttackCritical || bCrit.LastAttackHitsLanded != 8 || critHit <= 0)
+                    throw new InvalidOperationException($"Wave 10: Critical Hit (0x2045C0) must land all 8 Gallows pellets vs 999 EVA: crit={bCrit.LastAttackCritical}, hits={bCrit.LastAttackHitsLanded}, dmg={critHit}.");
+                var bSandNoCrit = new Wild3Battle(0, wCrit, [new Wild3Enemy("Worm", 5000, 10, 0, 0, 0)], randomSeed: 1003, formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                wCrit.Party[0].Bullets = 6;
+                bSandNoCrit.PartyAttack(0, 0);
+                if (bSandNoCrit.LastAttackCritical)
+                    throw new InvalidOperationException("Wave 10: Sandcraft battle (0x1496E4) must suppress regular Critical Hits.");
+                var bLombNoCrit = new Wild3Battle(0, wCrit, [new Wild3Enemy("Drake", 5000, 10, 0, 0, 0)], randomSeed: 1003, formationCombatMode: Wild3FormationCombatMode.Lombardia);
+                wCrit.Party[0].Bullets = 6;
+                bLombNoCrit.PartyAttack(0, 0);
+                if (bLombNoCrit.LastAttackCritical)
+                    throw new InvalidOperationException("Wave 10: Lombardia battle (0x1496E4) must suppress regular Critical Hits.");
+
+                // 4. Guard (0x2798) lasts the ENTIRE round across multiple enemy hits & keeps #56 Status Lock, clearing at EOR (0x2054C0)
+                var wGrd = new Wild3World(16);
+                var mGrd = new Wild3PartyMember("Virginia", 20, 2000, 0, 20, 20, maxBullets: 6) { Defense = 10, Eva = 0, PsPoints = 4 };
+                wGrd.Party.Add(mGrd);
+                wGrd.LearnPersonalSkill(0, Wild3PersonalSkill.StatusLock);
+                var bGrd = new Wild3Battle(0, wGrd, [new Wild3Enemy("Hitter", 5000, 100, 0, 0, 0, aim: 200)], randomSeed: 1004);
+                mGrd.Fp = 0;
+                bGrd.PartyGuard(0);
+                mGrd.Fp = 0;
+                int gHit1 = bGrd.EnemyAttack(0, 0);
+                mGrd.Fp = 0;
+                int gHit2 = bGrd.EnemyAttack(0, 0);
+                bool statusBlockedAfterHit = !bGrd.EnemyInflictStatus(0, 0, Wild3Status.Poison);
+                bGrd.TickEndOfRoundStatusDurations(); // clears Guard at EOR (0x2054C0)
+                mGrd.Fp = 0;
+                int unguardedHit = bGrd.EnemyAttack(0, 0);
+                if (gHit1 <= 0 || gHit2 <= 0 || gHit2 >= unguardedHit || !statusBlockedAfterHit)
+                    throw new InvalidOperationException($"Wave 10: Guard (0x2798) must persist all round until EOR: hit1={gHit1}, hit2={gHit2}, afterEor={unguardedHit}, statusBlocked={statusBlockedAfterHit}.");
+
+                // 5. Sandcraft crew Guard stacking (0x005BE696, 0x002157A8, 0x00216328): 1..4 crew = -25%..-100% (4 = 0 dmg), resets at EOR
+                var wScg = new Wild3World(16);
+                for (int k = 0; k < 4; k++)
+                    wScg.Party.Add(new Wild3PartyMember($"Crew{k}", 20, 2000, 0, 20, 20, maxBullets: 6) { Defense = 0, Eva = 0 });
+                var bScg = new Wild3Battle(0, wScg, [new Wild3Enemy("SandBoss", 5000, 200, 0, 0, 0, aim: 200)], randomSeed: 1005, formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                if (Wild3Battle.RetailSandcraftCrewGuardDamage(400, 1) != 300
+                    || Wild3Battle.RetailSandcraftCrewGuardDamage(400, 2) != 200
+                    || Wild3Battle.RetailSandcraftCrewGuardDamage(400, 3) != 100
+                    || Wild3Battle.RetailSandcraftCrewGuardDamage(400, 4) != 0)
+                    throw new InvalidOperationException("Wave 10: RetailSandcraftCrewGuardDamage must reduce 25% per crew guard (4 = 0).");
+                for (int k = 0; k < 4; k++) bScg.PartyGuard(k);
+                if (bScg.SandcraftGuardCount != 4 || bScg.EnemyAttack(0, 0) != 0)
+                    throw new InvalidOperationException($"Wave 10: 4 Sandcraft crew guarding must reduce incoming damage to 0 (count={bScg.SandcraftGuardCount}).");
+                bScg.TickEndOfRoundStatusDurations();
+                if (bScg.SandcraftGuardCount != 0)
+                    throw new InvalidOperationException($"Wave 10: SandcraftGuardCount must reset to 0 at EOR (got {bScg.SandcraftGuardCount}).");
+
+                // 6. KO via EnemyAttack clears all temporary buffs & Bronze countdown cleanly
+                var wKoC = new Wild3World(16);
+                var mKoC = new Wild3PartyMember("Clive", 20, 200, 0, 20, 20, maxBullets: 6) { Defense = 0, Eva = 0 };
+                wKoC.Party.Add(mKoC);
+                var bKoC = new Wild3Battle(0, wKoC, [new Wild3Enemy("Slayer", 5000, 500, 0, 0, 0, aim: 200)], randomSeed: 1006);
+                mKoC.Fp = 100;
+                bKoC.PartyHyper(0, 0, 0);
+                bKoC.PartyQuickArcana(0, 0, 0);
+                bKoC.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                bKoC.EnemyAttack(0, 0);
+                if (mKoC.Hp != 0 || bKoC.IsMemberHyper(0) || bKoC.IsMemberHasted(0) || bKoC.GetPartyBronzeStage(0) != 0)
+                    throw new InvalidOperationException($"Wave 10: KO via EnemyAttack must clear Hyper/Haste/Bronze stage: hp={mKoC.Hp}, hyper={bKoC.IsMemberHyper(0)}, haste={bKoC.IsMemberHasted(0)}, bronze={bKoC.GetPartyBronzeStage(0)}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

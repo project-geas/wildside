@@ -8761,7 +8761,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         AdvanceMember(); RefreshView(); return true;
     }
 
-    /// <summary>Wild Arms 3 Force Ability — Lock On (25 FP + 1 bullet -> guaranteed 1.5x Critical ARM shot).</summary>
+    /// <summary>Wild Arms 3 Force Ability — Lock On (SCUS_972.03 0x1496C4 / 0x2041A4 / 0x213DA4: 25 FP + 1 bullet -> 100% hit, +100% additive damage, no random Critical).</summary>
     public int ExecuteLockOn()
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return 0;
@@ -8773,10 +8773,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _logLabel.Text = $"{actor.Name} needs 25 FP and 1 bullet for Lock On!";
             return 0;
         }
-        ShowDamagePopup($"-{dmg} LOCK ON CRIT!", new Color(1f, 0.90f, 0.25f));
+        ShowDamagePopup($"-{dmg} LOCK ON!", new Color(1f, 0.90f, 0.25f));
         PlayBattleSfx(0);
-        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} Lock On deals {dmg} CRIT!");
-        else { EnsureLivingTarget(); CounterAttack($"{actor.Name} Lock On deals {dmg} CRIT!"); AdvanceMember(); }
+        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} Lock On deals {dmg}!");
+        else { EnsureLivingTarget(); CounterAttack($"{actor.Name} Lock On deals {dmg}!"); AdvanceMember(); }
         RefreshView(); return dmg;
     }
 
