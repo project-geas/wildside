@@ -2640,9 +2640,33 @@ public sealed class Wild3Battle
                     if (_hasted.ContainsKey(i)) baseRfx = baseRfx * 3 / 2;
                     if (_partySlowed.Contains(i)) baseRfx = Math.Max(1, baseRfx / 2);
                 }
-                int rfx = _accelerated.Contains(i) ? 999 : baseRfx;
-                order.Add(new Wild3TurnActor(true, i, m.Name, rfx));
+                order.Add(new Wild3TurnActor(true, i, m.Name, baseRfx));
             }
+        }
+        // SCUS_972.03 0x00150A5C..0x00150B74: Manual Action Order (0x58E340 & 0x400000) walks party members in
+        // configured rank order and clamps each member's RFX to min(ownRfx, prevRfx - 1) BEFORE Accelerator (0x150C58) & sorting.
+        if (World.BattleManualActionOrder && order.Count > 1)
+        {
+            var byRank = new List<int>(order.Count);
+            for (int idx = 0; idx < order.Count; idx++) byRank.Add(idx);
+            byRank.Sort((ia, ib) =>
+            {
+                int cmp = World.GetManualActionRank(order[ia].Index).CompareTo(World.GetManualActionRank(order[ib].Index));
+                return cmp != 0 ? cmp : order[ia].Index.CompareTo(order[ib].Index);
+            });
+            for (int k = 1; k < byRank.Count; k++)
+            {
+                Wild3TurnActor prev = order[byRank[k - 1]];
+                Wild3TurnActor curr = order[byRank[k]];
+                if (curr.Reflex >= prev.Reflex)
+                    order[byRank[k]] = curr with { Reflex = prev.Reflex - 1 };
+            }
+        }
+        // SCUS_972.03 0x00150C58: Accelerator overrides turn-order RFX to 10000 (0x2710) after Manual Order clamping.
+        for (int idx = 0; idx < order.Count; idx++)
+        {
+            if (order[idx].IsParty && _accelerated.Contains(order[idx].Index))
+                order[idx] = order[idx] with { Reflex = 10000 };
         }
         for (int i = 0; i < Enemies.Count; i++)
         {
@@ -2658,35 +2682,6 @@ public sealed class Wild3Battle
             }
             return b.Reflex.CompareTo(a.Reflex);
         });
-        // SCUS_972.03 0x002E58F1..0x002E590D: Formation Action = Manual orders non-accelerated living party
-        // members by their configured manual turn ranks (0..3) across the party's RFX turn slots while preserving enemy interleaving.
-        if (World.BattleManualActionOrder)
-        {
-            var manualSlotPositions = new List<int>(World.Party.Count);
-            var manualActors = new List<Wild3TurnActor>(World.Party.Count);
-            for (int idx = 0; idx < order.Count; idx++)
-            {
-                if (order[idx].IsParty && !_accelerated.Contains(order[idx].Index))
-                {
-                    manualSlotPositions.Add(idx);
-                    manualActors.Add(order[idx]);
-                }
-            }
-            if (manualActors.Count > 1)
-            {
-                manualActors.Sort((a, b) =>
-                {
-                    int cmp = World.GetManualActionRank(a.Index).CompareTo(World.GetManualActionRank(b.Index));
-                    return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
-                });
-                for (int k = 0; k < manualSlotPositions.Count; k++)
-                {
-                    int slotIdx = manualSlotPositions[k];
-                    Wild3TurnActor actor = manualActors[k];
-                    order[slotIdx] = new Wild3TurnActor(true, actor.Index, actor.Name, order[slotIdx].Reflex);
-                }
-            }
-        }
         return order;
     }
 
@@ -2881,8 +2876,8 @@ public sealed class Wild3Battle
     /// Retail Elemental Gem damage (<c>SCUS_972.03</c> Actions #168..#175, Case 16 <c>0x002113E0..0x00211428</c>):
     /// <c>max(0, casterMag * 2 - targetMgr)</c>.
     /// </summary>
-    public static int RetailElementalGemDamage(int casterMag, int targetMgr, int protectMult = 16) =>
-        Math.Max(0, Math.Max(0, casterMag) * 2 * protectMult / 16 - Math.Max(0, targetMgr));
+    public static int RetailElementalGemDamage(int casterMag, int targetMgr) =>
+        Math.Max(0, Math.Max(0, casterMag) * 2 - Math.Max(0, targetMgr));
 
     /// <summary>
     /// Retail <c>Magnarize</c> Arcana power (<c>SCUS_972.03</c> Action #61, Case 5 <c>0x00210824..0x0021087C</c>):
@@ -4099,7 +4094,9 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out _, effCost) || !CanCastPartyArcana(actor)) return 0;
-        int amount = isRevive ? Math.Max(100, actor.Magic * 4 + 40) : Math.Max(40, actor.Magic * 4 + 40);
+        int mag = Math.Max(1, actor.Magic + MediumBonus(actor).Mag);
+        // SCUS_972.03 0x00212068..0x002120CC: Action #31 Heal uses (MAG * 3 / 2) * (80..119) / 100.
+        int amount = Math.Max(1, ((mag * 3) / 2) * (80 + _random.Next(40)) / 100);
         return PartyHealEnemy(memberIndex, enemyIndex, amount, effCost, isRevive);
     }
 
@@ -4145,7 +4142,7 @@ public sealed class Wild3Battle
         return baseDamage + bonus;
     }
 
-    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true, int casterMemberIndex = -1)
+    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true, int casterMemberIndex = -1, bool skipElementalZone = false)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
@@ -4158,8 +4155,9 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x002133A8..0x00213454: Fire element (bit 0) ignites Monster IDs 369..372 (Afro/Todd/Cat(?)/Shady) with 0x271B (5% MaxHP EOR burn).
         if (element == Wild3Element.Fire && enemyIdx >= 0 && target.MonsterId is >= 369 and <= 372 && _burningAfroEnemies.Add(enemyIdx))
             _log.Add($"{target.Name} caught fire!");
-        // SCUS_972.03 0x00213784..0x002137EC: elemental field zones apply 2.0x to matching element and 0.25x to opposing element across all elemental hits.
-        baseDamage = ApplyElementalZoneMultiplier(baseDamage, element);
+        // SCUS_972.03 0x00213704..0x002137EC: elemental field zones apply 2.0x/0.25x for kind 0..3 (skipped for kind=4 Elemental Gems).
+        if (!skipElementalZone)
+            baseDamage = ApplyElementalZoneMultiplier(baseDamage, element);
         Wild3Affinity aff = target.AffinityOf(element);
         LastElementalAffinity = aff;
         switch (aff)
@@ -4802,10 +4800,9 @@ public sealed class Wild3Battle
                 Wild3Enemy enemy = Enemies[i];
                 if (!enemy.Alive) continue;
                 int effMdf = enemy.EffectiveMagicDefense;
-                int baseDmg = RetailElementalGemDamage(effMag, effMdf, EnemyProtectMult(enemy));
-                // SCUS_972.03 0x00213AC8: Elemental Gems (#168..#175) are kind=4 and bypass +FP% scaling (keep Inspire/SOS).
-                baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg, skipFpScaling: true);
-                int dmg = ApplyElementalHit(baseDmg, gemElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+                // SCUS_972.03 0x002113E0 / 0x00213704 / 0x00213AC4 / 0x00213BBC: Elemental Gems (kind=4) bypass Protect, Zones, FP%, and Mighty Might.
+                int baseDmg = RetailElementalGemDamage(effMag, effMdf);
+                int dmg = ApplyElementalHit(baseDmg, gemElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true);
                 if (!enemy.Alive)
                 {
                     ushort killBits = ElementBitsOf(gemElem);
@@ -4927,8 +4924,8 @@ public sealed class Wild3Battle
             {
                 Wild3Enemy enemy = Enemies[i];
                 if (!enemy.Alive) continue;
-                int baseDmg = RetailElementalGemDamage(effMag, enemy.EffectiveMagicDefense, EnemyProtectMult(enemy));
-                int dmg = ApplyElementalHit(baseDmg, keyElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+                int baseDmg = RetailElementalGemDamage(effMag, enemy.EffectiveMagicDefense);
+                int dmg = ApplyElementalHit(baseDmg, keyElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true);
                 if (!enemy.Alive)
                 {
                     ushort killBits = ElementBitsOf(keyElem);
@@ -8734,10 +8731,9 @@ public sealed class Wild3Battle
         if (!World.TryConsumeItem(itemId)) return 0;
         int effMag = actor.SpellPower + MediumBonus(actor).Mag;
         int effMdf = target.EffectiveMagicDefense;
-        int baseDmg = RetailElementalGemDamage(effMag, effMdf, EnemyProtectMult(target));
-        // SCUS_972.03 0x00213AC8: Elemental Gems (#168..#175) are kind=4 and bypass +FP% scaling (keep Mighty Might).
-        baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg, skipFpScaling: true);
-        int damage = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+        // SCUS_972.03 0x002113E0 / 0x00213704 / 0x00213AC4 / 0x00213BBC: Elemental Gems (kind=4) bypass Protect, Zones, FP%, and Mighty Might.
+        int baseDmg = RetailElementalGemDamage(effMag, effMdf);
+        int damage = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true);
         if (!target.Alive)
         {
             ushort killBits = ElementBitsOf(elem);
@@ -11719,9 +11715,9 @@ public sealed class Wild3Battle
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
                 // SCUS_972.03 0x00234968 -> 0x0018E2E0: post-battle MTC level-up check
                 if (World.CheckAndApplyMtcLevelUp(member) > 0) _mtcLeveledUpMembers.Add(member.Name);
-                // Retail VIT auto-recovery + #58 Lifebringer (SCUS_972.03 0x00234A70..0x00234BC0; blocked by Disease).
+                // Retail VIT auto-recovery + #58 Lifebringer (SCUS_972.03 0x00234A24..0x00234BC0; skipped entirely when #146 Corpse Ring is held, or under Disease).
                 int vitEffMax = EffectiveBattleMaxHp(member);
-                if (member.Hp < vitEffMax && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
+                if (!hasCorpseRingVictory && member.Hp < vitEffMax && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
                 {
                     (int vitSpent, int recovered) = RetailVitRecovery(member.Hp, vitEffMax, member.Vit, SkillRank(member, Wild3PersonalSkill.Lifebringer));
                     member.Vit -= vitSpent;

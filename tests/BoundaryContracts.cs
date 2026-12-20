@@ -4818,8 +4818,9 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"RFX Order expected Jet(70) then Enemy(50), got {rfxOrd[0].Name} then {rfxOrd[1].Name}.");
                 wf.BattleManualActionOrder = true;
                 var manOrd = bOrder.GetTurnOrder();
-                if (!manOrd[0].IsParty || manOrd[0].Index != 0 || manOrd[1].IsParty || !manOrd[2].IsParty || manOrd[2].Index != 1)
-                    throw new InvalidOperationException($"Manual Order expected Virginia -> Enemy -> Jet, got {string.Join(", ", manOrd.Select(a => a.Name))}.");
+                // SCUS_972.03 0x00150A5C..0x00150B74: Virginia(30, rank 0) clamps Jet(70, rank 1) to 29 -> Enemy(50) -> Virginia(30) -> Jet(29)
+                if (manOrd[0].IsParty || !manOrd[1].IsParty || manOrd[1].Index != 0 || !manOrd[2].IsParty || manOrd[2].Index != 1)
+                    throw new InvalidOperationException($"Manual Order (0x00150A5C) expected Enemy -> Virginia -> Jet, got {string.Join(", ", manOrd.Select(a => a.Name))}.");
 
                 // Save round-trip preserves BattleManualActionOrder without breaking SaveVersion 27
                 byte[] savedBytes = wf.SaveToBytes();
@@ -8377,8 +8378,8 @@ public partial class BoundaryContracts : Node
                 mMag2.Fp = 20;
                 bMag2.PartyInspireArcana(0, 0, 20);
                 int gemInspired = bMag2.PartyUseElementalGem(0, 100, 0);
-                if (gemInspired != gemBase * 2)
-                    throw new InvalidOperationException($"0x26F2 (_inspired) must exactly double Elemental Gem damage: base={gemBase}, inspired={gemInspired}.");
+                if (gemInspired != gemBase)
+                    throw new InvalidOperationException($"Elemental Gem (kind=4, 0x00213BBC) must bypass 0x26F2 Mighty Might: base={gemBase}, inspired={gemInspired}.");
             }
 
             // Wave 5 retail parity (SCUS_972.03 0x00205550..0x002058D8, 0x001FD710, 0x002133A8..0x00213454, 0x00213B88):
@@ -9587,6 +9588,60 @@ public partial class BoundaryContracts : Node
                 int drDmg = bDr.PartyLifeDrain(0, 0, fpCost: 16);
                 if (drDmg <= 50 || wDr.Party[0].Hp != 112)
                     throw new InvalidOperationException($"Wave 17: PartyLifeDrain must clamp healed HP to target's pre-hit HP 12 (0x00213E70): dmg={drDmg}, hp={wDr.Party[0].Hp}.");
+            }
+
+            // Wave 18: SCUS_972.03 Manual Action Order RFX clamping (0x00150A5C), Accelerator 10000 RFX (0x00150C58),
+            // kind=4 Elemental Gem Protect/Zone/Mighty-Might exclusions (0x002113E0/0x00213704/0x00213BBC),
+            // PartyHealArcanaOnEnemy retail Heal formula (0x00212068), and #146 Corpse Ring post-battle VIT skip (0x00234A24).
+            {
+                // 1. Manual Action Order clamps later party RFX to prev-1; Accelerator (10000) beats a 1500-RFX hasted boss.
+                var w18 = new Wild3World(16);
+                w18.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20, 6) { Rfx = 40 });
+                w18.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 20, 20, 6) { Rfx = 120 });
+                w18.BattleManualActionOrder = true;
+                var eFast = new Wild3Enemy("Ragu", 5000, 50, 20, 10, 10, reflex: 999) { SpeedBoosted = true }; // EffectiveReflex = 1498
+                var b18 = new Wild3Battle(0, w18, [eFast], randomSeed: 1801);
+                var ordBefore = b18.GetTurnOrder();
+                if (ordBefore[0].IsParty || ordBefore[1].Index != 0 || ordBefore[1].Reflex != 40 || ordBefore[2].Index != 1 || ordBefore[2].Reflex != 39)
+                    throw new InvalidOperationException($"Wave 18: Manual Action Order RFX clamp mismatch: {string.Join(", ", ordBefore.Select(x => $"{x.Name}:{x.Reflex}"))}.");
+                w18.Party[1].Fp = 50; if (!b18.PartyAccelerator(1)) throw new InvalidOperationException("Wave 18: PartyAccelerator failed.");
+                var ordAcc = b18.GetTurnOrder();
+                if (!ordAcc[0].IsParty || ordAcc[0].Index != 1 || ordAcc[0].Reflex != 10000)
+                    throw new InvalidOperationException($"Wave 18: Accelerator must override RFX to 10000 (0x00150C58) above 1498-RFX boss: got {ordAcc[0].Name}:{ordAcc[0].Reflex}.");
+
+                // 2. Elemental Gem (kind=4) bypasses enemy Protect (0x26F3) and Elemental Field Zones (0x00213704).
+                var wG18 = new Wild3World(16);
+                wG18.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 100, 20, 20, 6) { Magic = 100 });
+                wG18.SetItemCount(100, 3); // Fire Gem x3
+                var zActs18 = new Wild3ActionRecord[405];
+                zActs18[366] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 0);
+                var eG18 = new Wild3Enemy("Dummy", 20000, 10, 10, 10, 10, magicDefense: 20);
+                var bG18 = new Wild3Battle(0, wG18, [eG18], actions: zActs18, randomSeed: 1802);
+                int gBase = bG18.PartyUseElementalGem(0, 100, 0);
+                eG18.MagicDefenseBoosted = true;
+                int gProt = bG18.PartyUseElementalGem(0, 100, 0);
+                bG18.ExecuteEnemyAction(0, 0, 366);
+                int gZone = bG18.PartyUseElementalGem(0, 100, 0);
+                if (bG18.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone || gBase != 180 || gProt != 180 || gZone != 180)
+                    throw new InvalidOperationException($"Wave 18: Elemental Gem (kind=4) must bypass Protect and Zones: base={gBase} prot={gProt} zone={gZone}.");
+
+                // 3. PartyHealArcanaOnEnemy uses retail Heal (#31) formula ((MAG*3/2)*(80..119)/100), not placeholder Magic*4+40.
+                var wHe = new Wild3World(16);
+                wHe.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 100, 20, 20, 6) { Magic = 100 });
+                var eHe = new Wild3Enemy("Slime", 5000, 10, 10, 10, 10) { Hp = 100 };
+                var bHe = new Wild3Battle(0, wHe, [eHe], randomSeed: 1803);
+                int heAmt = bHe.PartyHealArcanaOnEnemy(0, 0, fpCost: 12);
+                if (heAmt < 120 || heAmt > 179)
+                    throw new InvalidOperationException($"Wave 18: PartyHealArcanaOnEnemy must use retail Heal (150 * 80..119% = 120..178): got {heAmt}.");
+
+                // 4. Holding #146 Corpse Ring skips post-battle VIT recovery completely (SCUS_972.03 0x00234A24).
+                var wCrV = new Wild3World(16);
+                wCrV.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 200, 20, 6) { Hp = 1, Vit = 100, Aim = 100 });
+                wCrV.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                var bCrV = new Wild3Battle(0, wCrV, [new Wild3Enemy("Imp", 10, 1, 0, 10, 10, eva: 0)], randomSeed: 1804);
+                bCrV.PartyAttack(0, 0);
+                if (bCrV.Outcome != Wild3BattleOutcome.Victory || wCrV.Party[0].Vit != 100 || bCrV.LastVitRecoveredHp != 0)
+                    throw new InvalidOperationException($"Wave 18: #146 Corpse Ring must skip post-battle VIT recovery (0x00234A24): outcome={bCrV.Outcome} vit={wCrV.Party[0].Vit} rec={bCrV.LastVitRecoveredHp}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
