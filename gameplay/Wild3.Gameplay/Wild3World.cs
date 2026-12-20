@@ -1279,7 +1279,8 @@ public sealed class Wild3World(int valueCount)
             case Wild3ArmStat.Shot: m.ShotLevel++; m.ArmPower += 8; m.Attack += 8; break;
             case Wild3ArmStat.Hit: m.HitLevel++; m.ArmAim += 5; m.Aim = Math.Min(100, m.Aim + 5); break;
             case Wild3ArmStat.Bullets: m.BulletLevel++; m.MaxBullets++; m.Bullets = m.MaxBullets; break;
-            case Wild3ArmStat.Weight: m.WeightLevel++; m.Rfx += 5; break;
+            // SCUS_972.03 0x0029280C / 0x0018DFB0 / 0x00222980: WGT reduces Gatling FP/bullet (does not modify RFX)
+            case Wild3ArmStat.Weight: m.WeightLevel++; break;
             case Wild3ArmStat.Critical: m.CritLevel++; break;
         }
         return cost;
@@ -1357,7 +1358,6 @@ public sealed class Wild3World(int valueCount)
         m.ArmAim = Math.Max(0, m.ArmAim - m.HitLevel * 5);
         m.MaxBullets = Math.Max(1, m.MaxBullets - m.BulletLevel - generalUpgrades);
         m.Bullets = Math.Min(m.Bullets, m.MaxBullets);
-        m.Rfx = Math.Max(10, m.Rfx - m.WeightLevel * 5);
         m.ArmUpgradeLevel = m.ShotLevel = m.HitLevel = m.BulletLevel = m.WeightLevel = m.CritLevel = 0;
         Gella = (int)Math.Min(Wild3EventVm.MaxGella, (long)Gella + refund);
         return refund;

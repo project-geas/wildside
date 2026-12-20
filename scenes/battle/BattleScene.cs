@@ -99,23 +99,46 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private const float DiscModelScale = 0.1f;
 
     /// <summary>
-    /// Where the party starts, from the executable's battle set-up (0x1707E0): every Drifter stands on a circle of 350
-    /// about the battle's middle (35 in the battle's units), a lone one straight across from the enemies. Each next one
-    /// steps 0.02 radians along the circle from the one before until the two stand as far apart as their two sizes,
-    /// 50 each (0x167314), so 0.30 radians; the row is then turned so its middle is straight across. The longplay's
-    /// first battle stands Virginia so, facing the hall's stairs with the Gobs far ahead of her (10:04).
-    /// The first Drifter stands at the right as the party faces the enemies and the last at the left: the longplay's
-    /// command turn behind Gallows (part 2, 23:27) sees Jet, Clive and Virginia stand off to his right in that order.
+    /// Retail battle formation rings from <c>SCUS_972.03</c>:
+    /// <c>0x001700F0</c> places the 1..4 party Drifters (<c>0x58E352</c>) on radius <c>270</c> (<c>27f</c> battle units)
+    /// using the 4-row angle table at <c>0x002B4EA0</c> (<c>[0]</c>, <c>[-0.3, 0.3]</c>, <c>[-0.6, 0, 0.6]</c>,
+    /// <c>[-0.6, -0.2, 0.2, 0.6]</c>), with Drifter 0 on the right (+X) and Drifter 3 on the left (-X) facing -Z;
+    /// <c>0x001707E0</c> places the 1..12 enemies (<c>0x58E354</c>) on radius <c>350</c> (<c>35f</c> battle units),
+    /// stepping <c>0.02</c> rad along the circle by each combatant's body radius.
     /// </summary>
-    private const float PartyRing = 35f, EnemyLine = -27f;
+    private const float PartyRing = 27f, EnemyLine = -35f;
 
     /// <summary>
-    /// Where each enemy starts, from <c>0x1700F0</c> and the angle table at <c>0x002B4EA0</c>: on a circle of radius
-    /// 270 (27 in battle units) at angles [0], [-0.3, 0.3], [-0.6, 0, 0.6], [-0.6, -0.2, 0.2, 0.6] for 1 to 4 enemies.
+    /// Where each enemy starts, from <c>SCUS_972.03 0x001707E0</c>: on a circle of radius <c>350</c> (<c>35f</c> battle units),
+    /// stepping <c>0.02</c> rad from <c>3*PI/2</c> until chord separation covers adjacent body radii, then centered facing +Z.
     /// </summary>
-    private Vector3 EnemyStartPlace(int index, int count)
+    private static Vector3 EnemyStartPlace(int index, int count, IReadOnlyList<Wild3Enemy>? enemies = null)
     {
-        const float radius = 27f;
+        const float radiusPs2 = 350f, defaultSize = 50f, step = 0.02f;
+        float radius = MathF.Abs(EnemyLine);
+        var angles = new float[Math.Max(1, count)];
+        angles[0] = 3f * MathF.PI / 2f;
+        for (int i = 1; i < angles.Length; i++)
+        {
+            float prevSize = enemies is not null && i - 1 < enemies.Count && enemies[i - 1].BodyRadius > 0f ? enemies[i - 1].BodyRadius : defaultSize;
+            float curSize = enemies is not null && i < enemies.Count && enemies[i].BodyRadius > 0f ? enemies[i].BodyRadius : defaultSize;
+            float minDist = Math.Clamp(prevSize + curSize, 60f, 340f);
+            float angle = angles[i - 1];
+            do angle -= step;
+            while (2f * radiusPs2 * MathF.Sin((angles[i - 1] - angle) / 2f) < minDist && angles[i - 1] - angle < MathF.PI * 0.9f);
+            angles[i] = angle;
+        }
+        float turn = count <= 1 ? angles[0] : (angles[0] + angles[^1]) * 0.5f;
+        float at = angles[Math.Clamp(index, 0, angles.Length - 1)] - turn;
+        return new Vector3(radius * MathF.Sin(at), 0f, -radius * MathF.Cos(at));
+    }
+
+    /// <summary>
+    /// Where each Drifter starts, from <c>SCUS_972.03 0x001700F0</c> and the angle table at <c>0x002B4EA0</c>:
+    /// on a circle of radius <c>270</c> (<c>27f</c> battle units) facing the enemies at -Z.
+    /// </summary>
+    private Vector3 PartyStartPlace(int index, int count)
+    {
         float angle;
         if (count >= 1 && count <= Wild3Executable.BattleAngleRows && _content?.Executable?.BattlePlacementAngles is { } table)
         {
@@ -129,24 +152,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             angle = -0.6f + 1.2f * index / (count - 1);
         }
-        return new Vector3(radius * MathF.Sin(angle), 0f, -radius * MathF.Cos(angle));
-    }
-
-    private static Vector3 PartyStartPlace(int index, int count)
-    {
-        const float radius = 350f, size = 50f, step = 0.02f;
-        var angles = new float[Math.Max(1, count)];
-        angles[0] = 3f * MathF.PI / 2f;
-        for (int i = 1; i < angles.Length; i++)
-        {
-            float angle = angles[i - 1];
-            do angle -= step;
-            while (2f * radius * MathF.Sin((angles[i - 1] - angle) / 2f) < size + size);
-            angles[i] = angle;
-        }
-        float turn = count <= 1 ? angles[0] - MathF.PI : (angles[^1] - MathF.PI / 2f) / 2f;
-        float at = angles[Math.Clamp(index, 0, angles.Length - 1)] - turn;
-        return new Vector3(-PartyRing * MathF.Sin(at), 0f, -PartyRing * MathF.Cos(at));
+        return new Vector3(-PartyRing * MathF.Sin(angle), 0f, PartyRing * MathF.Cos(angle));
     }
 
     /// <summary>Aims the battle camera from <paramref name="eye"/> at <paramref name="look"/>, both in the battle's own space.</summary>
@@ -3878,7 +3884,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _enemyAnimIdOverride.Add(-1);
             _enemyAnimTimer.Add(0f);
             ArrayMesh? mesh3D = monFrames.Length > 0 ? monFrames[0] : _content.LoadMonsterMesh(monsterIds[i]);
-            Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length);
+            Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length, enemies);
             bool behindParty = initiative == Wild3EncounterInitiative.Surrounded && (i & 1) == 1;
             if (behindParty) baseEPos = new Vector3(baseEPos.X, 0f, PartyRing + 27f);
             baseEPos = ClampToRoomFloor(baseEPos);

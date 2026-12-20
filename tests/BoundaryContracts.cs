@@ -9763,6 +9763,75 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 19: SF=33 Energy Buster must include #54 Luck Boost (Worst+4=Best resists): exp={wEb.Party[0].Experience} drained={bEb.LastEnemyDrainedExp}.");
             }
 
+
+            // Wave 20 retail SCUS_972.03 parity:
+            // - Vehicle battles skip Stage 1 Rare Drop (0x001FF398: 0x58E340 & 0x8018) and suppress #50 Gella Boost (0x0018EE48).
+            // - PartyGuard #51 Force Charge & #52 Life Charge blocked by Confusion (0x00151714) and restricted to pilot slot 0 in vehicle battles (0x001516DC).
+            // - DealVehicleDamage uses full enemy DEF (0x002158A8/0x0021701C) rather than DEF/2; PartyDraconicGunblaze triggers magic counters (incomingCategory=1, 0x002173D8).
+            // - Fallback ARM Weight upgrade & RefundArmUpgrades do not mutate RFX (0x0029280C / 0x0018DFB0).
+            {
+                // 1. Sandcraft battle skips Stage 1 Rare Drop (0x1FF398) and suppresses #50 Gella Boost (0x18EE48).
+                var wVehDrop = new Wild3World(64) { Gella = 0 };
+                wVehDrop.UnlockTransport(Wild3Transport.Sandcraft);
+                wVehDrop.SetTransport(Wild3Transport.Sandcraft);
+                wVehDrop.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 100, 200, 20, maxBullets: 6) { GellaBoostRank = 4 });
+                var eVehDrop = new Wild3Enemy("SandBeast", 10, 10, 0, gellaReward: 100, expReward: 10, eva: 0,
+                    dropItemId: Wild3ItemIds.HealBerry, dropRate: 100, rareDropItemId: Wild3ItemIds.FullCarrot, rareDropRate: 100);
+                var bVehDrop = new Wild3Battle(0, wVehDrop, [eVehDrop], randomSeed: 2001);
+                bVehDrop.PartyAttack(0, 0);
+                if (bVehDrop.Outcome != Wild3BattleOutcome.Victory
+                    || bVehDrop.DroppedItems.Contains(Wild3ItemIds.FullCarrot)
+                    || !bVehDrop.DroppedItems.Contains(Wild3ItemIds.HealBerry)
+                    || bVehDrop.LastGainedGella != 100)
+                    throw new InvalidOperationException($"Wave 20: Vehicle battle must skip Stage 1 Rare Drop (0x1FF398) and #50 Gella Boost (0x18EE48): drops=[{string.Join(",", bVehDrop.DroppedItems)}] gella={bVehDrop.LastGainedGella}.");
+
+                // 2. PartyGuard #51 Force Charge & #52 Life Charge blocked by Confusion (0x151714) and restricted to pilot slot 0 in Sandcraft (0x1516DC).
+                var wGc = new Wild3World(64);
+                wGc.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 20)
+                    { Hp = 500, Status = Wild3Status.Confusion, ForceChargeRank = 1, LifeChargeRank = 4 });
+                var bGc = new Wild3Battle(0, wGc, [new Wild3Enemy("Dummy", 5000, 10, 0, 0, 0)], randomSeed: 2002);
+                wGc.Party[0].Fp = 10;
+                bGc.PartyGuard(0);
+                if (wGc.Party[0].Fp != 30 || wGc.Party[0].Hp != 500)
+                    throw new InvalidOperationException($"Wave 20: Confusion must block #51 Force Charge & #52 Life Charge on Guard (0x151714): fp={wGc.Party[0].Fp} hp={wGc.Party[0].Hp}.");
+
+                var wGv = new Wild3World(64);
+                wGv.UnlockTransport(Wild3Transport.Sandcraft);
+                wGv.SetTransport(Wild3Transport.Sandcraft);
+                wGv.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 20) { Hp = 500, ForceChargeRank = 1, LifeChargeRank = 4 });
+                wGv.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 50, 20) { Hp = 500, ForceChargeRank = 1, LifeChargeRank = 4 });
+                var bGv = new Wild3Battle(0, wGv, [new Wild3Enemy("SandBeast", 5000, 10, 0, 0, 0)], randomSeed: 2003);
+                wGv.Party[0].Fp = 10; wGv.Party[1].Fp = 10;
+                bGv.PartyGuard(0);
+                bGv.PartyGuard(1);
+                if (wGv.Party[0].Fp != 30 || wGv.Party[0].Hp != 500 || wGv.Party[1].Fp != 30 || wGv.Party[1].Hp != 500)
+                    throw new InvalidOperationException($"Wave 20: Sandcraft Guard suppresses #51/#52 via 0x18ED30 on all crew: p0=({wGv.Party[0].Fp},{wGv.Party[0].Hp}) p1=({wGv.Party[1].Fp},{wGv.Party[1].Hp}).");
+
+                // 3. PartyDraconicGunblaze (#117) triggers OnMagic (category 1) counter, NOT OnPhysical (category 0) (0x2173D8).
+                var acts20 = new Wild3ActionRecord[500];
+                acts20[200] = new Wild3ActionRecord(0, 0, 0, 2, Flags0: 0x01, Flags1: 0x00, Kind: 0, NameId: 0, SpecialFormula: 0, TargetScope: 1);
+                var wDg = new Wild3World(64);
+                wDg.UnlockTransport(Wild3Transport.Lombardia);
+                wDg.SetTransport(Wild3Transport.Lombardia);
+                wDg.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 80, 100, 20));
+                var eDg = new Wild3Enemy("SkyDragon", 50000, 10, 10, 0, 0, magicDefense: 10)
+                    { AiRules = [new Wild3MonsterAiRule(0, 200, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnMagic, 100, 0)] };
+                var bDg = new Wild3Battle(0, wDg, [eDg], randomSeed: 2004, actions: acts20);
+                wDg.Party[0].Fp = 100;
+                int dgDmg = bDg.PartyDraconicGunblaze(0, 50);
+                if (dgDmg <= 0 || bDg.LastEnemyCounterActionId != 200)
+                    throw new InvalidOperationException($"Wave 20: #117 Draconic Gunblaze must trigger OnMagic counter (0x2173D8): dmg={dgDmg} cnt={bDg.LastEnemyCounterActionId}.");
+
+                // 4. Fallback ARM Weight upgrade & RefundArmUpgrades must preserve RFX (0x29280C / 0x18DFB0).
+                var wWgt = new Wild3World(64) { Gella = 5000 };
+                wWgt.Party.Add(new Wild3PartyMember("Clive", 10, 500, 30, 30, 20) { Rfx = 42 });
+                wWgt.UpgradeArmStat(0, Wild3ArmStat.Weight);
+                int rfxAfterWgt = wWgt.Party[0].Rfx;
+                wWgt.RefundArmUpgrades(0);
+                if (rfxAfterWgt != 42 || wWgt.Party[0].Rfx != 42)
+                    throw new InvalidOperationException($"Wave 20: ARM Weight upgrade/refund must not modify RFX (0x29280C): after={rfxAfterWgt} refunded={wWgt.Party[0].Rfx}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
