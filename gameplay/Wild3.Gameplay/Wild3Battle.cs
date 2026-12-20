@@ -413,6 +413,8 @@ public sealed class Wild3Enemy(
     public bool AimBoosted { get; set; }
     /// <summary>True while protected by retail enemy Reflect (<c>BuffBits &amp; 0x0080</c>, e.g. Action #775 Reflect / #259 Arcana Disposal).</summary>
     public bool Reflecting { get; set; }
+    /// <summary>Remaining turns for temporary enemy Reflect (<c>SCUS_972.03 +0x26F8</c>, 3..6 turns; 0 = permanent/innate or inactive).</summary>
+    public int ReflectTurns { get; set; }
     /// <summary>True while protected by retail enemy Status Lock (<c>BuffBits &amp; 0x0100</c> / <c>BTLMON +0xBA</c>, combatant buff slot 9 = <c>4025</c>: blocks all statuses except Fallen).</summary>
     public bool StatusLocked { get; set; }
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xAA..+0xBA</c> innate battle-start buffs (<c>SCUS_972.03 0x0016FAB4..0x0016FC94</c>).</summary>
@@ -485,6 +487,7 @@ public sealed class Wild3Enemy(
         SpeedBoosted = false;
         AimBoosted = false;
         Reflecting = HasInnateReflect;
+        ReflectTurns = 0;
         StatusLocked = false;
         ActiveBoostTurns50 = 0;
         ActiveBoostTurns100 = 0;
@@ -634,7 +637,12 @@ public sealed class Wild3Battle
     public bool IsReplaying(int memberIndex) => _replaying.Contains(memberIndex);
     private readonly HashSet<int> _fullGuarding = [];
     private readonly Dictionary<int, int> _inspired = [];
-    private readonly HashSet<int> _reflecting = [];
+    // SCUS_972.03 +0x26F8 (0x08($16)): timed 3..6 turn Reflect buff (0x20A854/0x205830), NOT consumed on single bounce (0x14D9F8).
+    private readonly Dictionary<int, int> _reflecting = [];
+    /// <summary>True when party member <paramref name="memberIndex"/> has Reflect (<c>+0x26F8</c>) active.</summary>
+    public bool IsMemberReflecting(int memberIndex) => _reflecting.ContainsKey(memberIndex);
+    /// <summary>True when party member <paramref name="memberIndex"/> is currently Guarding (<c>+0x2798</c>).</summary>
+    public bool IsMemberGuarding(int memberIndex) => _guarding.Contains(memberIndex);
     private readonly HashSet<int> _invisible = [];
     private readonly Dictionary<int, int> _turbulence = [];
     private readonly Dictionary<int, int> _valiantBuff = [];
@@ -1216,6 +1224,12 @@ public sealed class Wild3Battle
                     e.ClearAllBuffs();
                     events.Add($"{e.Name} turned to bronze!");
                 }
+            }
+            // SCUS_972.03 0x00205830..0x0020584C: temporary enemy Reflect (+0x26F8) expires after 3..6 turns (innate stays permanent).
+            if (e.Reflecting && !e.HasInnateReflect && e.ReflectTurns > 0)
+            {
+                e.ReflectTurns--;
+                if (e.ReflectTurns <= 0) e.Reflecting = false;
             }
         }
 
@@ -3399,6 +3413,7 @@ public sealed class Wild3Battle
             DecrementTimedBuff(_turbulence, memberIndex);
             DecrementTimedBuff(_hasted, memberIndex);
             DecrementTimedBuff(_partyLuckUpTurns, memberIndex);
+            DecrementTimedBuff(_reflecting, memberIndex);
             DecrementTimedBuff(_statusLockBuff, memberIndex);
             DecrementTimedBuff(_valiantBuff, memberIndex);
         }
@@ -6058,6 +6073,22 @@ public sealed class Wild3Battle
         LastSosSupportTriggered = false;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
+        // SCUS_972.03 0x0014D9F8..0x0014DC20: Reflect (+0x26F8) re-targets enemy magic back at the caster BEFORE Arcana Blocker (0x203C98),
+        // persists for its full 3..6 turn duration (NOT consumed on single bounce), and resolves through full magic/elemental rules.
+        if (_reflecting.ContainsKey(memberIndex))
+        {
+            int refPow = actor.Magic > 0 ? actor.EffectiveMagic : (actor.AttackHalved ? actor.Attack / 2 : actor.Attack);
+            int refSpellPow = actionPower is > 0 ? actionPower.Value : ArcanaPower;
+            int refBase = Math.Max(1, (refPow * refSpellPow * EnemyProtectMult(actor) / 16 - actor.EffectiveMagicDefense) * 3 / 4) * (80 + _random.Next(40)) / 100;
+            if (actor.MagicBoosted) refBase += refBase;
+            int bounced = element != Wild3Element.None
+                ? ApplyElementalHit(refBase, element, actor, weaknessRank: 0, wakeSleep: false, isMagic: true)
+                : ApplyEnemyDamage(actor, refBase, wakeSleep: false);
+            LastReflectedDamage = bounced;
+            TotalDamageDealt += bounced;
+            _log.Add($"{target.Name} reflected magic back at {actor.Name} for {bounced}!");
+            Turn++; EvaluateOutcome(); return 0;
+        }
         // SCUS_972.03 0x00203C98..0x00203D5C: #44 Arcana Blocker nullifies enemy magic at FP >= 125 - 25 * rank
         if (RetailArcanaBlockerTriggers(target.Fp, SkillRank(target, Wild3PersonalSkill.ArcanaBlocker)))
         {
@@ -6069,16 +6100,6 @@ public sealed class Wild3Battle
             Turn++;
             EvaluateOutcome();
             return 0;
-        }
-        if (_reflecting.Remove(memberIndex))
-        {
-            int bounced = Math.Max(1, actor.Magic > 0 ? actor.EffectiveMagic : actor.Attack);
-            if (actor.MagicBoosted) bounced *= 2;
-            actor.Hp = Math.Max(0, actor.Hp - bounced);
-            LastReflectedDamage = bounced;
-            TotalDamageDealt += bounced;
-            _log.Add($"{target.Name} reflected magic back at {actor.Name} for {bounced}!");
-            Turn++; EvaluateOutcome(); return 0;
         }
         // SCUS_972.03 0x00210024..0x002100C0: fully Bronzed (stage 5) and Glass targets nullify magic/non-physical attacks BEFORE damage/ward calc (NO EFFECT!).
         if (IsPartyFullyBronzed(memberIndex) || target.Status.HasFlag(Wild3Status.Glass)) { Turn++; return 0; }
@@ -6354,7 +6375,7 @@ public sealed class Wild3Battle
                     if ((rec.BuffBits & 0x0008) != 0) { ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; }
                     if ((rec.BuffBits & 0x0010) != 0) { ally.EvaBoosted = true; ally.EvaHalved = false; }
                     if ((rec.BuffBits & 0x0020) != 0) { ally.SpeedBoosted = true; ally.SpeedHalved = false; }
-                    if ((rec.BuffBits & 0x0080) != 0) ally.Reflecting = true;
+                    if ((rec.BuffBits & 0x0080) != 0 && !ally.Reflecting) { ally.Reflecting = true; if (!ally.HasInnateReflect) ally.ReflectTurns = RetailBuffDuration(2, _buffDurationRandom); }
                     if ((rec.BuffBits & 0x0100) != 0) ally.StatusLocked = true;
                     if ((rec.BuffBits & 0x4000) != 0) { ally.AimBoosted = true; ally.AimHalved = false; }
                 }
@@ -7122,7 +7143,7 @@ public sealed class Wild3Battle
     private bool PartyMemberHasBuff(int idx) =>
         _shielded.ContainsKey(idx) || _protected.ContainsKey(idx)
         || _inspired.ContainsKey(idx) || _hasted.ContainsKey(idx) || _hyper.ContainsKey(idx) || _valiantBuff.ContainsKey(idx)
-        || _reflecting.Contains(idx) || _turbulence.ContainsKey(idx) || _permanence.Contains(idx) || _replaying.Contains(idx)
+        || _reflecting.ContainsKey(idx) || _turbulence.ContainsKey(idx) || _permanence.Contains(idx) || _replaying.Contains(idx)
         || _statusLockBuff.ContainsKey(idx) || _invisible.Contains(idx)
         || (_barrierHp.TryGetValue(idx, out int bp) && bp > 0)
         || (_attachedElement.TryGetValue(idx, out Wild3Element ae) && ae != Wild3Element.None)
@@ -7361,7 +7382,7 @@ public sealed class Wild3Battle
         4 => _turbulence.ContainsKey(idx),
         5 => _hasted.ContainsKey(idx),
         7 => _partyLuckUpTurns.ContainsKey(idx),
-        8 => _reflecting.Contains(idx),
+        8 => _reflecting.ContainsKey(idx),
         9 => _statusLockBuff.ContainsKey(idx),
         10 => _invisible.Contains(idx),
         11 => _permanence.Contains(idx),
@@ -8460,8 +8481,7 @@ public sealed class Wild3Battle
         }
         if (target.Reflecting)
         {
-            // SCUS_972.03 0x0016FC9C: InnateReflect (+0xA8 & 0x01) writes -1 (permanent); only temporary #775 Reflect is consumed.
-            if (!target.HasInnateReflect) target.Reflecting = false;
+            // SCUS_972.03 0x0014D9F8..0x0014DC20 & 0x00205830: Reflect (+0x26F8) persists for its 3..6 turn duration (or permanently if InnateReflect) and is NOT consumed on bounce.
             int bounced = ApplyReflectedMagicToParty(memberIndex, actor, baseDmg, elem);
             LastPartyArcanaReflectedDamage = bounced;
             _log.Add($"{target.Name} reflected Arcana back at {actor.Name} for {bounced}!");
@@ -8488,15 +8508,17 @@ public sealed class Wild3Battle
     public void PartyGuard(int memberIndex)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return;
-        _guarding.Add(memberIndex);
-        // SCUS_972.03 0x002157A8..0x002157F8 & 0x00217B84: Sandcraft (0x5BE696, 0..4) & Lombardia (0x5BE6FE, 0..5) crew Guard counters.
-        if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
-        else if (IsLombardiaBattle) LombardiaGuardCount = Math.Min(5, LombardiaGuardCount + 1);
+        // SCUS_972.03 0x0014FF74 & 0x00151714..0x00151888: Confusion (+0x2717) blocks Guard (+0x2798) and #51/#52 Guard triggers.
+        bool guardChargeAllowed = !actor.Status.HasFlag(Wild3Status.Confusion);
+        if (guardChargeAllowed)
+        {
+            _guarding.Add(memberIndex);
+            // SCUS_972.03 0x002157A8..0x002157F8 & 0x00217B84: Sandcraft (0x5BE696, 0..4) & Lombardia (0x5BE6FE, 0..5) crew Guard counters.
+            if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
+            else if (IsLombardiaBattle) LombardiaGuardCount = Math.Min(5, LombardiaGuardCount + 1);
+        }
         actor.Bullets = actor.MaxBullets;
         GainForcePoints(actor, 20);
-        // SCUS_972.03 0x00151714..0x00151888: #51 Force Charge (+25 FP) and #52 Life Charge (maxHp * 5 * rank / 100)
-        // are blocked by Confusion (+0x2717); vehicle battles suppress Personal Skills via SkillRank (0x0018ED30).
-        bool guardChargeAllowed = !actor.Status.HasFlag(Wild3Status.Confusion);
         if (guardChargeAllowed && SkillRank(actor, Wild3PersonalSkill.ForceCharge) > 0)
         {
             GainForcePoints(actor, 25);
@@ -9357,12 +9379,12 @@ public sealed class Wild3Battle
         return true;
     }
 
-    /// <summary>Casts Reflect Arcana (retail Action #47, 36 FP) on <paramref name="targetMember"/>, bouncing the next enemy magic attack back.</summary>
+    /// <summary>Casts Reflect Arcana (retail Action #47, 36 FP, <c>SCUS_972.03 +0x26F8</c>) on <paramref name="targetMember"/>, bouncing enemy magic back for 3..6 turns.</summary>
     public bool PartyReflectArcana(int memberIndex, int targetMember, int fpCost = 36)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (_reflecting.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
-        a.Fp -= effCost; _reflecting.Add(targetMember); Turn++; return true;
+        if (_reflecting.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
+        a.Fp -= effCost; SetTimedBuff(_reflecting, targetMember); Turn++; return true;
     }
 
     /// <summary>Casts Valiant/Inspire Arcana (retail Action #48, 24 FP) on <paramref name="targetMember"/>, boosting ARM attack damage.</summary>
@@ -9723,7 +9745,9 @@ public sealed class Wild3Battle
         }
         e.ClearAllBuffs();
         e.Cursed = false;
+        e.AttackHalved = false;
         e.DefenseHalved = false;
+        e.MagicHalved = false;
         e.MagicDefenseHalved = false;
         e.SpeedHalved = false;
         e.AimHalved = false;
@@ -9772,7 +9796,7 @@ public sealed class Wild3Battle
     /// </summary>
     public bool PartySynchronizerArcana(int memberIndex, int enemyIndex, int fpCost = 48)
     {
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) return false;
+        if (IsLombardiaBattle || IsSandcraftBattle || _synchronizedEnemyToAlly.ContainsKey(enemyIndex)) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
@@ -10004,7 +10028,7 @@ public sealed class Wild3Battle
                 if ((bb & 0x0010) != 0) { SetTimedBuff(_turbulence, pi); _partyEvaHalved.Remove(pi); }
                 if ((bb & 0x0020) != 0) { SetTimedBuff(_hasted, pi); _partySlowed.Remove(pi); }
                 if ((bb & 0x0040) != 0) { SetTimedBuff(_partyLuckUpTurns, pi); _partyLuckDownTurns.Remove(pi); }
-                if ((bb & 0x0080) != 0) _reflecting.Add(pi);
+                if ((bb & 0x0080) != 0) SetTimedBuff(_reflecting, pi);
                 if ((bb & 0x0100) != 0) SetTimedBuff(_statusLockBuff, pi);
             }
             LastCopiedPowerSucceeded = true;
@@ -10152,8 +10176,7 @@ public sealed class Wild3Battle
                     if (dmgSorceryRank > 0) baseDmg = baseDmg * (100 + dmgSorceryRank * 15) / 100;
                     if (!hitsAll && e.Reflecting)
                     {
-                        // SCUS_972.03 0x0016FC9C: InnateReflect (+0xA8 & 0x01) is permanent; temporary Reflect is consumed on bounce.
-                        if (!e.HasInnateReflect) e.Reflecting = false;
+                        // SCUS_972.03 0x0014D9F8..0x0014DC20: Reflect (+0x26F8) persists for its 3..6 turn duration (not consumed on bounce).
                         int bounced = ApplyReflectedMagicToParty(memberIndex, actor, baseDmg, elem);
                         LastPartyArcanaReflectedDamage += bounced;
                         LastCopiedPowerSummary = $"{e.Name} reflected Enemy Power back at {actor.Name} for {bounced}!";
@@ -10244,7 +10267,7 @@ public sealed class Wild3Battle
         var pool = new List<Wild3ArcanaSpell>(possessed.Count);
         foreach (Wild3ArcanaSpell sp in possessed)
         {
-            if (sp.Kind is Wild3ArcanaKind.Randomizer or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset) continue;
+            if (sp.Kind is Wild3ArcanaKind.Randomizer or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset or Wild3ArcanaKind.Attachment) continue;
             pool.Add(sp);
         }
         if (pool.Count > 0)
@@ -10623,7 +10646,7 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Escape:
             {
                 int effCost = ResolveArcanaCost(memberIndex, fpCost);
-                if (!TryResolvePartyMember(memberIndex, out _, effCost))
+                if (!TryResolvePartyMember(memberIndex, out _, effCost) || actor.Status.HasFlag(Wild3Status.Confusion))
                     return new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} failed or needs {effCost} FP!");
                 actor.Fp -= effCost;
                 Turn++;
@@ -11295,7 +11318,7 @@ public sealed class Wild3Battle
         System.Text.StringBuilder sb = new();
         if (_hyper.ContainsKey(memberIndex)) sb.Append(" [HYPER]");
         if (_inspired.ContainsKey(memberIndex)) sb.Append(" [INSPIRE]");
-        if (_reflecting.Contains(memberIndex)) sb.Append(" [REFLECT]");
+        if (_reflecting.ContainsKey(memberIndex)) sb.Append(" [REFLECT]");
         if (_hasted.ContainsKey(memberIndex)) sb.Append(" [HASTE]");
         if (_accelerated.Contains(memberIndex)) sb.Append(" [ACCEL]");
         if (_fullGuarding.Contains(memberIndex)) sb.Append(" [F-GUARD]");
