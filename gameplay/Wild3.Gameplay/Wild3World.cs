@@ -387,7 +387,17 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int FpAdvanceRank { get; set; }
     public int CounterRank { get; set; }
     public int EquippedGearId { get; set; } = -1;
+    /// <summary>Retail maximum MTC capacity (<c>SCUS_972.03 0x00226474 / 0x0018E268 / 0x0018E37C</c>: <c>100</c>).</summary>
+    public const int MaxMtcCap = 100;
     public int Vit { get; set; } = 100;
+    /// <summary>Current Material Charge (<c>SCUS_972.03 0x00664A18</c>, <c>+0x188</c>): starts at 1, spent on Guardian Summon (<c>0x00159DF4</c>), restored by Inn (<c>0x001B5350</c>) &amp; <c>#47 MTC Recovery</c> (<c>0x0018EF20</c>).</summary>
+    public int Mtc { get; set; } = 1;
+    /// <summary>Maximum Material Charge (<c>SCUS_972.03 0x00664A1A</c>, <c>+0x18A</c>): starts at 1, raised up to 100 by <c>#34 Growth Egg</c> (<c>0x00226468</c>) &amp; summon-kill MTC EXP (<c>0x0018E2E0</c>).</summary>
+    public int MaxMtc { get; set; } = 1;
+    /// <summary>Cumulative MTC EXP (<c>SCUS_972.03 0x006649E0</c>, <c>+0x150</c>) earned from Guardian Summon kills (<c>0x002005AC -> 0x0018E220</c>).</summary>
+    public int MtcExp { get; set; }
+    /// <summary>Retail MTC EXP growth rank (<c>SCUS_972.03 0x0067B3D8</c>, incremented by <c>0x0018E2E0</c> on each MTC level-up).</summary>
+    public int MtcGrowthLevel { get; set; }
     public Wild3Luck Luck { get; set; } = Wild3Luck.Normal;
     public string ArmName { get; set; } = name switch { "Virginia" => "Rapier Ez", "Jet" => "Airget-lamh B/V2", "Clive" => "Gungnir HAG35", "Gallows" => "Coyote M17F Mod", _ => "ARM" };
     public int ShotLevel { get; set; }
@@ -556,10 +566,15 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     public int ExpToNextLevel(IReadOnlyList<int> table) =>
         Level >= MaxLevel || Level < 1 || Level - 1 >= table.Count ? 0 : Math.Max(0, table[Level - 1] - Experience);
 
-    /// <summary>Applies one retail level-up (+25 MaxHp capped at 9999, full HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point) up to <see cref="MaxLevel"/>.</summary>
-    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null)
+    /// <summary>
+    /// Applies one retail level-up (<c>SCUS_972.03 0x0018E000..0x0018E200</c>) up to <see cref="MaxLevel"/>:
+    /// adds <c>newMaxHp - oldMaxHp</c> to current HP (suppressed when holding <c>#146 Corpse Ring</c> <c>0x92</c> at <c>0x0018E1B4</c>),
+    /// and grants +1 PS Point.
+    /// </summary>
+    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null, bool hasCorpseRing = false, Random? rng = null)
     {
         if (Level >= MaxLevel) return false;
+        int oldMaxHp = MaxHp;
         Level++;
         // a Drifter takes the disc's statistics for the new level (0x18E080); others keep the old steps
         if (statsByLevel is not null && Level - 1 < statsByLevel.Count)
@@ -571,9 +586,14 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
             Defense += 3;
             Rfx += 2;
         }
-        Hp = MaxHp;
+        int deltaHp = Math.Max(0, MaxHp - oldMaxHp);
+        if (!hasCorpseRing && Hp > 0)
+            Hp = Math.Min(MaxHp, Hp + deltaHp);
         Mp = MaxMp;
         PsPoints++;
+        // SCUS_972.03 0x0018E1E0 -> 0x0018C600(member, 1): Level-up rolls Luck transition Mode 1.
+        if (rng is not null)
+            Luck = Wild3World.RetailRollLuckTransition(Luck, 1, rng);
         return true;
     }
 
@@ -661,7 +681,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 36;
+    private const int SaveVersion = 37;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -1613,6 +1633,7 @@ public sealed class Wild3World(int valueCount)
             m.Hp = m.MaxHp;
             m.Mp = m.MaxMp;
             m.Vit = 100;
+            m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
             m.Status = Wild3Status.None;
             if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
             m.Bullets = m.MaxBullets;
@@ -2213,6 +2234,23 @@ public sealed class Wild3World(int valueCount)
         && GoldenMediumFlagBase + mediumIndex < _values.Length
         && _values[GoldenMediumFlagBase + mediumIndex] != 0;
 
+    /// <summary>
+    /// Retail bitmask of awakened Golden Mediums (<c>SCUS_972.03 0x0018D624..0x0018D634</c>):
+    /// bit <c>idx</c> (<c>0..11</c>) is set when event flag <c>1976 + idx</c> (<c>0x7B8 + idx</c>) is non-zero,
+    /// upgrading the Medium stat row in <c>0x004DD5C0</c> by <c>+13</c>.
+    /// </summary>
+    public int RetailAwakenedMediumMask
+    {
+        get
+        {
+            int mask = 0;
+            for (int i = 0; i < 12; i++)
+                if (GoldenMediumFlagBase + i < _values.Length && _values[GoldenMediumFlagBase + i] != 0)
+                    mask |= 1 << i;
+            return mask;
+        }
+    }
+
     /// <summary>Total count of Guardian Mediums (0..8) currently awakened to Gold.</summary>
     public int GoldenMediumTotalCount
     {
@@ -2640,8 +2678,9 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    // Exact retail 3x5x7 Luck transition probability table from SCUS_972.03 0x002E9D40 (read by 0x18C600):
-    // mode 0 = mild shift, mode 1 = balanced/Inn rest, mode 2 = guaranteed change (Hook 2117 / 0x18C710(2)).
+    // Exact retail 4x5x7 Luck transition probability table from SCUS_972.03 0x002E9D40 (read by 0x18C600):
+    // mode 0 = mild shift (0x1F81C8), mode 1 = balanced/Inn rest/Level-Up (0x18E1E0/0x1B537C),
+    // mode 2 = guaranteed change (Hook 2117 / 0x18C710(2)), mode 3 = KO downward-only shift (0x1FF214).
     // Each row sums to 16; column c (0..6) applies delta (c - 3) clamped to Wild3Luck 0..4.
     private static readonly byte[] RetailLuckTransitionTable =
     [
@@ -2663,15 +2702,21 @@ public sealed class Wild3World(int valueCount)
         0, 2, 6, 0, 6, 2, 0,
         2, 4, 6, 0, 4, 0, 0,
         3, 5, 8, 0, 0, 0, 0,
+        // mode 3 (KO penalty, 0x001FF214: downward-only shift)
+        0, 0, 0, 16, 0, 0, 0,
+        0, 0, 8, 8, 0, 0, 0,
+        0, 4, 6, 6, 0, 0, 0,
+        4, 4, 4, 4, 0, 0, 0,
+        4, 4, 4, 4, 0, 0, 0,
     ];
 
     /// <summary>
     /// Rolls a retail Luck tier transition (<c>SCUS_972.03 0x18C600</c>, table <c>0x002E9D40</c>) for
-    /// <paramref name="current"/> under <paramref name="mode"/> (0=mild, 1=rest, 2=forced change).
+    /// <paramref name="current"/> under <paramref name="mode"/> (0=mild, 1=rest/level-up, 2=forced change, 3=KO downward penalty).
     /// </summary>
     public static Wild3Luck RetailRollLuckTransition(Wild3Luck current, int mode, Random rng)
     {
-        int m = Math.Clamp(mode, 0, 2);
+        int m = Math.Clamp(mode, 0, 3);
         int cur = Math.Clamp((int)current, 0, 4);
         int rowBase = (m * 5 + cur) * 7;
         int roll = rng.Next(16) + 1;
@@ -2708,6 +2753,7 @@ public sealed class Wild3World(int valueCount)
             m.Status = Wild3Status.None;
             m.Bullets = m.MaxBullets;
             m.Vit = 100;
+            m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
             m.Luck = RetailRollLuckTransition(m.Luck, 1, r);
         }
         EncounterGauge = EncounterGaugeLimit;
@@ -2723,6 +2769,7 @@ public sealed class Wild3World(int valueCount)
             m.Status = Wild3Status.None;
             m.Bullets = m.MaxBullets;
             m.Vit = 100;
+            m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
             if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
         }
         EncounterGauge = EncounterGaugeLimit;
@@ -2819,7 +2866,7 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
-    /// Retail <c>#47 MTC Recovery</c> step threshold per bullet restored (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>):
+    /// Retail <c>#47 MTC Recovery</c> step threshold per MTC restored (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>):
     /// Rank 1 = 40,000, Rank 2 = 35,000, Rank 3 = 30,000, Rank 4 = 25,000; 0 when unlearned.
     /// </summary>
     public static int RetailMtcRecoveryThreshold(int mtcRecoveryRank) => mtcRecoveryRank switch
@@ -2833,8 +2880,9 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>
     /// Advances each party member's <c>#47 MTC Recovery</c> step accumulator by <paramref name="stepDelta"/>
-    /// (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>), restoring +1 bullet (up to <c>MaxBullets</c>) and resetting
-    /// the accumulator whenever a member reaches their rank threshold. Returns the total bullets restored.
+    /// (<c>SCUS_972.03</c> <c>0x0018EF20..0x0018F144</c>), restoring <c>+1</c> Current MTC (<c>0x664A18</c>, clamped to
+    /// <see cref="Wild3PartyMember.MaxMtc"/> <c>0x664A1A</c>) and resetting the accumulator whenever a member reaches their rank threshold.
+    /// Returns the total MTC points restored.
     /// </summary>
     public int AdvanceMtcRecoverySteps(int stepDelta)
     {
@@ -2852,14 +2900,70 @@ public sealed class Wild3World(int valueCount)
             if (m.MtcStepAccumulator >= threshold)
             {
                 m.MtcStepAccumulator = 0;
-                if (m.Bullets < m.MaxBullets)
+                if (m.Mtc < m.MaxMtc)
                 {
-                    m.Bullets++;
+                    m.Mtc++;
                     restored++;
                 }
             }
         }
         return restored;
+    }
+
+    /// <summary>
+    /// Retail MTC EXP threshold for growth rank <paramref name="mtcGrowthLevel"/> (<c>SCUS_972.03 0x0018E338..0x0018E36C</c>):
+    /// <c>(expWith0[rank + 1] - expWith0[rank]) * 100</c> against <c>0x004DBB30</c> (700 at rank 0, 1,900 at rank 1, 3,700 at rank 2...).
+    /// </summary>
+    public static long RetailMtcLevelUpThreshold(int mtcGrowthLevel, IReadOnlyList<int> experienceTable)
+    {
+        int rank = Math.Max(0, mtcGrowthLevel);
+        if (experienceTable is { Count: > 0 })
+        {
+            int prev = rank <= 0 ? 0 : (rank - 1 < experienceTable.Count ? experienceTable[rank - 1] : experienceTable[^1]);
+            int next = rank < experienceTable.Count ? experienceTable[rank] : experienceTable[^1];
+            long delta = Math.Max(0, next - prev);
+            return delta > 0 ? delta * 100L : long.MaxValue;
+        }
+        // Fallback cubic delta matching SCUS_972.03 0x004DBB30 when disc table is not loaded (rank 0 -> 700, rank 1 -> 1900, rank 2 -> 3700)
+        long r1 = rank + 1L;
+        long r0 = rank;
+        long d = (r1 * r1 * r1 + 6L * r1) - (r0 * r0 * r0 + 6L * r0);
+        return d * 100L;
+    }
+
+    /// <summary>
+    /// Awards retail Guardian-Summon kill MTC EXP (<c>SCUS_972.03 0x002005AC -> 0x0018E220</c>):
+    /// <c>max(1, (slainEnemyLevel * 100) / actor.Level)</c> when <see cref="Wild3PartyMember.MaxMtc"/> is below 100.
+    /// </summary>
+    public static int AddMtcExp(Wild3PartyMember member, int slainEnemyLevel)
+    {
+        if (member is null || member.MaxMtc >= Wild3PartyMember.MaxMtcCap) return 0;
+        int enemyLv = Math.Max(1, slainEnemyLevel);
+        int actorLv = Math.Max(1, member.Level);
+        int gain = Math.Max(1, (enemyLv * 100) / actorLv);
+        member.MtcExp = (int)Math.Min(int.MaxValue, (long)member.MtcExp + gain);
+        return gain;
+    }
+
+    /// <summary>
+    /// Evaluates post-battle MTC level-ups (<c>SCUS_972.03 0x00234968 -> 0x0018E2E0</c>):
+    /// increments <see cref="Wild3PartyMember.Mtc"/>, <see cref="Wild3PartyMember.MaxMtc"/>, and <see cref="Wild3PartyMember.MtcGrowthLevel"/>
+    /// while <see cref="Wild3PartyMember.MtcExp"/> meets <see cref="RetailMtcLevelUpThreshold"/> and <c>MaxMtc &lt; 100</c>.
+    /// </summary>
+    public int CheckAndApplyMtcLevelUp(Wild3PartyMember member)
+    {
+        if (member is null) return 0;
+        int gained = 0;
+        while (member.MaxMtc < Wild3PartyMember.MaxMtcCap)
+        {
+            long threshold = RetailMtcLevelUpThreshold(member.MtcGrowthLevel, ExperienceTable);
+            if (threshold <= 0 || member.MtcExp < threshold) break;
+            member.MaxMtc++;
+            member.Mtc = Math.Min(Wild3PartyMember.MaxMtcCap, member.Mtc + 1);
+            member.MtcGrowthLevel++;
+            gained++;
+        }
+        return gained;
     }
 
     /// <summary>
@@ -2901,9 +3005,16 @@ public sealed class Wild3World(int valueCount)
     /// Migrant Level at or above the formation's level is green and free; short of it, a gauge that covers the
     /// shortfall is white; otherwise red.
     /// </summary>
+    /// <summary>
+    /// Live effective Migrant Level (<c>SCUS_972.03 0x0018CEC0</c>): honors passive <see cref="Wild3ItemIds.MigrantSeal"/>
+    /// items held in inventory (<see cref="RetailMigrantLevel"/>) as well as explicit <see cref="MigrantLevel"/> upgrades,
+    /// capped at <see cref="MaxMigrantLevel"/> (20).
+    /// </summary>
+    public int EffectiveMigrantLevel => Math.Min(MaxMigrantLevel, Math.Max(MigrantLevel, RetailMigrantLevel));
+
     public Wild3EncounterTier EvaluateEncounterTier(int formationLevel)
     {
-        int margin = Math.Min(MigrantLevel, MaxMigrantLevel) - formationLevel;
+        int margin = EffectiveMigrantLevel - formationLevel;
         if (margin >= 0) return Wild3EncounterTier.GreenFree;
         return EncounterGauge + margin >= 0 ? Wild3EncounterTier.WhiteCancellable : Wild3EncounterTier.RedForced;
     }
@@ -2914,7 +3025,7 @@ public sealed class Wild3World(int valueCount)
         Wild3EncounterTier tier = EvaluateEncounterTier(formationLevel);
         if (tier == Wild3EncounterTier.RedForced) return false;
         if (tier == Wild3EncounterTier.WhiteCancellable)
-            EncounterGauge -= formationLevel - Math.Min(MigrantLevel, MaxMigrantLevel);
+            EncounterGauge -= formationLevel - EffectiveMigrantLevel;
         return true;
     }
 
@@ -3571,13 +3682,17 @@ public sealed class Wild3World(int valueCount)
             atpPct += p.AtpPct; dfpPct += p.DfpPct; magPct += p.MagPct; mgrPct += p.MgrPct;
             rfxPct += p.RfxPct; aimPct += p.AimPct; evaPct += p.EvaPct;
         }
+        // SCUS_972.03 0x0018D88C..0x0018DA38: Medium ATT% & AIM% scale character base stats (0x664A26/0x664A28)
+        // BEFORE adding ARM ArmPower (0x664A0C) & ArmAim (0x664A0E).
+        int baseAtp = Math.Max(0, member.Attack - member.ArmPower);
+        int baseAim = Math.Max(0, member.Aim - member.ArmAim);
         return new Wild3MediumBonus(
-            member.Attack * atpPct / 100,
+            baseAtp * atpPct / 100,
             member.Defense * dfpPct / 100,
             member.Magic * magPct / 100,
             member.SpellDefense * mgrPct / 100,
             member.Rfx * rfxPct / 100,
-            member.Aim * aimPct / 100,
+            baseAim * aimPct / 100,
             member.Eva * evaPct / 100);
     }
 
@@ -3587,6 +3702,10 @@ public sealed class Wild3World(int valueCount)
     /// iterative <c>-20%</c> KO penalties (minimum loss 1, floor 1 HP), and forces <c>1</c> when <see cref="Wild3ItemIds.CorpseRing"/>
     /// (<c>#146</c>) is held.
     /// </summary>
+    /// <summary>Live effective Max HP for <paramref name="member"/> (<c>SCUS_972.03 0x0018DD90..0x0018DEEC</c>), applying <c>KoCount</c> penalties and <c>#146 Corpse Ring</c>.</summary>
+    public int EffectiveMaxHp(Wild3PartyMember member, IReadOnlyList<Wild3MediumStatPercent>? statTable = null) =>
+        RetailEffectiveMaxHp(member, statTable, RetailAwakenedMediumMask, hasCorpseRing: GetItemCount(Wild3ItemIds.CorpseRing) > 0);
+
     public static int RetailEffectiveMaxHp(
         Wild3PartyMember member,
         IReadOnlyList<Wild3MediumStatPercent>? statTable = null,
@@ -3969,23 +4088,32 @@ public sealed class Wild3World(int valueCount)
     /// <summary>True when Duplicator door <paramref name="doorId"/> has been unlocked.</summary>
     public bool IsDoorUnlocked(int doorId) => doorId >= 0 && doorId < 64 && (OpenedDoors & (1UL << doorId)) != 0;
 
-    /// <summary>Opens a retail Grab Bag (item 21) or Big Grab Bag (item 22), awarding berries/carrots and Gella.</summary>
-    public bool OpenGrabBag(bool big)
+    /// <summary>EXP awarded by the most recent <see cref="OpenGrabBag"/> call (500 for Grab Bag, 1,000 for Big Grab Bag).</summary>
+    public int LastGrabBagExpGained { get; private set; }
+    /// <summary>Levels gained by the target Drifter on the most recent <see cref="OpenGrabBag"/> call.</summary>
+    public int LastGrabBagLevelsGained { get; private set; }
+
+    /// <summary>
+    /// Opens a retail Grab Bag (item 21, <c>+500 EXP</c> <c>0x1F4</c>) or Big Grab Bag (item 22, <c>+1,000 EXP</c> <c>0x3E8</c>)
+    /// on <paramref name="memberIndex"/> (<c>SCUS_972.03 0x002261E4..0x002263A4</c>), rejecting Drifters at Lv100 and
+    /// applying every crossed level-up against <see cref="ExperienceTable"/>.
+    /// </summary>
+    public bool OpenGrabBag(bool big, int memberIndex = 0)
     {
+        LastGrabBagExpGained = 0;
+        LastGrabBagLevelsGained = 0;
         int itemId = big ? Wild3ItemIds.BigGrabBag : Wild3ItemIds.GrabBag;
-        if (!TryConsumeItem(itemId)) return false;
-        if (big)
-        {
-            SetItemCount(Wild3ItemIds.PotionBerry, GetItemCount(Wild3ItemIds.PotionBerry) + 2);
-            SetItemCount(Wild3ItemIds.FullCarrot, GetItemCount(Wild3ItemIds.FullCarrot) + 1);
-            AddGella(500);
-        }
-        else
-        {
-            SetItemCount(Wild3ItemIds.HealBerry, GetItemCount(Wild3ItemIds.HealBerry) + 2);
-            SetItemCount(Wild3ItemIds.MiniCarrot, GetItemCount(Wild3ItemIds.MiniCarrot) + 1);
-            AddGella(150);
-        }
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
+        if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(itemId)) return false;
+        int expGain = big ? 1000 : 500;
+        int maxExp = ExperienceTable.Count > 0 ? ExperienceTable[^1] : int.MaxValue;
+        m.Experience = (int)Math.Min(maxExp, (long)m.Experience + expGain);
+        LastGrabBagExpGained = expGain;
+        int beforeLevel = m.Level;
+        bool hasCorpseRing = GetItemCount(Wild3ItemIds.CorpseRing) > 0;
+        while (m.Level < Wild3PartyMember.MaxLevel && m.Level - 1 < ExperienceTable.Count && m.Experience >= ExperienceTable[m.Level - 1])
+            m.ApplyLevelUp(StatsFor(m), hasCorpseRing);
+        LastGrabBagLevelsGained = m.Level - beforeLevel;
         return true;
     }
 
@@ -4045,12 +4173,18 @@ public sealed class Wild3World(int valueCount)
         return Wild3ExUnlock.None;
     }
 
-    /// <summary>Uses a retail LVL Apple (item 23) to grant +1 Level (+25 HP, +4 ATP, +3 DFP, +2 RFX, +1 PS Point).</summary>
+    /// <summary>
+    /// Uses a retail LVL Apple (item 23, <c>SCUS_972.03 0x002263A4..0x00226440</c>) to grant +1 Level
+    /// and sync <see cref="Wild3PartyMember.Experience"/> to the new level's floor in <see cref="ExperienceTable"/>.
+    /// </summary>
     public bool UseLvlApple(int memberIndex)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
-        m.ApplyLevelUp(StatsFor(m));
+        bool hasCorpseRing = GetItemCount(Wild3ItemIds.CorpseRing) > 0;
+        m.ApplyLevelUp(StatsFor(m), hasCorpseRing);
+        if (m.Level >= 2 && m.Level - 2 < ExperienceTable.Count)
+            m.Experience = ExperienceTable[m.Level - 2];
         return true;
     }
 
@@ -4058,7 +4192,9 @@ public sealed class Wild3World(int valueCount)
     public bool UseTinyFlower(int memberIndex)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
-        if (m.Hp <= 0 || m.Luck >= Wild3Luck.Best || !TryConsumeItem(Wild3ItemIds.TinyFlower)) return false;
+        // SCUS_972.03 0x002261A0..0x002261D0: checks effective Luck (0x664A2A = min(4, baseLuck + PS#54)) < 4 before incrementing base Luck.
+        int effLuck = Math.Min(4, (int)m.Luck + Math.Max(0, GetEffectivePersonalSkillRank(m, Wild3PersonalSkill.LuckBoost)));
+        if (m.Hp <= 0 || effLuck >= (int)Wild3Luck.Best || m.Luck >= Wild3Luck.Best || !TryConsumeItem(Wild3ItemIds.TinyFlower)) return false;
         m.Luck = (Wild3Luck)((int)m.Luck + 1);
         return true;
     }
@@ -4155,12 +4291,18 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Uses a retail Growth Egg (item 34) on a living Drifter to grant +3 Personal Skill Points.</summary>
+    /// <summary>
+    /// Uses a retail Growth Egg (item 34, <c>SCUS_972.03 0x00226440..0x002264D0</c>: <c>"Raises MTC by one. Consumable."</c>)
+    /// on a living Drifter below <see cref="Wild3PartyMember.MaxMtcCap"/> (100), raising both <see cref="Wild3PartyMember.MaxMtc"/>
+    /// and <see cref="Wild3PartyMember.Mtc"/> by +1.
+    /// </summary>
     public bool UseGrowthEgg(int memberIndex)
     {
-        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.Hp <= 0 || !TryConsumeItem(Wild3ItemIds.GrowthEgg))
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.Hp <= 0
+            || m.MaxMtc >= Wild3PartyMember.MaxMtcCap || !TryConsumeItem(Wild3ItemIds.GrowthEgg))
             return false;
-        m.PsPoints += 3;
+        m.MaxMtc++;
+        m.Mtc = Math.Min(Wild3PartyMember.MaxMtcCap, m.Mtc + 1);
         return true;
     }
 
@@ -4418,20 +4560,17 @@ public sealed class Wild3World(int valueCount)
         if (!TryGetPartyMember(memberIndex, out _)) return 0;
         int qty = GetItemCount(itemId);
         if (qty <= 0) return 0;
-        Wild3PartyMember target = _party[memberIndex];
-        int greenThumb = GetEffectivePersonalSkillRank(target, Wild3PersonalSkill.GreenThumb);
-        int heal = Wild3Battle.RetailBerryHeal(itemId, greenThumb);
+        // SCUS_972.03 0x00225B90..0x00225D64: Camp berries heal flat 300/1000/3000 HP (no #48 Green Thumb in Camp),
+        // blocked by Disease (0x168 high nibble) and clamped to EffectiveMaxHp (0x6649F0, honoring Medium HP% & KoCount).
+        int heal = Wild3Battle.RetailBerryHeal(itemId, greenThumbRank: 0);
         if (heal <= 0) return 0;
-        if (target.Hp <= 0 || target.Hp >= target.MaxHp) return 0;
-        if (target.Status.HasFlag(Wild3Status.Disease) && itemId != Wild3ItemIds.Nectar) return 0;
+        Wild3PartyMember target = _party[memberIndex];
+        int effMax = EffectiveMaxHp(target);
+        if (target.Hp <= 0 || target.Hp >= effMax) return 0;
+        if (target.Status.HasFlag(Wild3Status.Disease)) return 0;
         SetItemCount(itemId, qty - 1);
-        if (itemId == Wild3ItemIds.Nectar)
-        {
-            target.Status = Wild3Status.None;
-            target.KoCount = 0;
-        }
         int before = target.Hp;
-        target.Hp = Math.Min(target.MaxHp, target.Hp + heal);
+        target.Hp = Math.Min(effMax, target.Hp + heal);
         return target.Hp - before;
     }
 
@@ -4464,27 +4603,32 @@ public sealed class Wild3World(int valueCount)
             case Wild3ItemIds.HealBerry:
             case Wild3ItemIds.PotionBerry:
             case Wild3ItemIds.MegaBerry:
-            case Wild3ItemIds.Nectar:
             {
                 if (!hasMember) { outcome = "No Drifter available."; return false; }
                 int restored = HealMemberWithItem(itemId, memberIndex);
                 if (restored > 0)
                 {
-                    outcome = $"{who} recovered +{restored} HP ({m.Hp}/{m.MaxHp})!";
-                    return true;
-                }
-                if (itemId == Wild3ItemIds.Nectar && m.Hp > 0 && (m.Status != Wild3Status.None || m.KoCount > 0))
-                {
-                    SetItemCount(itemId, GetItemCount(itemId) - 1);
-                    m.Status = Wild3Status.None;
-                    m.KoCount = 0;
-                    outcome = $"{who}'s condition and Max HP fully recovered!";
+                    outcome = $"{who} recovered +{restored} HP ({m.Hp}/{EffectiveMaxHp(m)})!";
                     return true;
                 }
                 outcome = m.Hp <= 0 ? $"{who} is KO'd (use Revive Fruit or Ambrosia)."
                     : m.Status.HasFlag(Wild3Status.Disease) ? $"{who} is Diseased (cure Disease first)."
                     : $"{who}'s HP is already full.";
                 return false;
+            }
+            case Wild3ItemIds.Nectar:
+            {
+                // SCUS_972.03 0x00225F20..0x00225F84: Camp Nectar exclusively clears KoCount (0x664A3E) and restores Max HP.
+                if (!hasMember) { outcome = "No Drifter available."; return false; }
+                if (m.KoCount <= 0)
+                {
+                    outcome = $"{who}'s Max HP is not reduced.";
+                    return false;
+                }
+                SetItemCount(itemId, GetItemCount(itemId) - 1);
+                m.KoCount = 0;
+                outcome = $"{who}'s Max HP was restored to {EffectiveMaxHp(m)}!";
+                return true;
             }
             case Wild3ItemIds.ReviveFruit:
             {
@@ -4499,19 +4643,19 @@ public sealed class Wild3World(int valueCount)
             }
             case Wild3ItemIds.Ambrosia:
             {
-                bool needed = false;
-                foreach (Wild3PartyMember pm in _party)
-                    if (pm.Hp < pm.MaxHp || pm.Vit < 100 || pm.Status != Wild3Status.None || pm.KoCount > 0) { needed = true; break; }
-                if (!needed) { outcome = "Party is already fully restored."; return false; }
-                SetItemCount(itemId, GetItemCount(itemId) - 1);
-                foreach (Wild3PartyMember pm in _party)
+                // SCUS_972.03 0x0022605C..0x00226170: Camp Ambrosia is single-target on selected Drifter — restores full
+                // EffectiveMaxHp and cures all lingering statuses (does NOT refill VIT, clear KoCount, or heal other allies).
+                if (!hasMember) { outcome = "No Drifter available."; return false; }
+                int effMax = EffectiveMaxHp(m);
+                if (m.Hp >= effMax && m.Status == Wild3Status.None)
                 {
-                    pm.Hp = pm.MaxHp;
-                    pm.Vit = 100;
-                    pm.Status = Wild3Status.None;
-                    pm.KoCount = 0;
+                    outcome = $"{who} is already fully restored.";
+                    return false;
                 }
-                outcome = "Ambrosia restored full HP, VIT, and status for the entire party!";
+                SetItemCount(itemId, GetItemCount(itemId) - 1);
+                m.Hp = effMax;
+                m.Status = Wild3Status.None;
+                outcome = $"Ambrosia restored {who}'s full HP and status!";
                 return true;
             }
             case Wild3ItemIds.RightHalf:
@@ -4541,8 +4685,10 @@ public sealed class Wild3World(int valueCount)
                 outcome = ActiveTransport == Wild3Transport.Horse ? "Already riding Horse." : "Horse is not yet unlocked.";
                 return false;
             case Wild3ItemIds.GrowthEgg:
-                if (hasMember && UseGrowthEgg(memberIndex)) { outcome = $"{who} gained +3 PS Points (Total: {m.PsPoints})!"; return true; }
-                outcome = "Cannot use Growth Egg right now.";
+                if (hasMember && UseGrowthEgg(memberIndex)) { outcome = $"{who}'s MTC rose to {m.Mtc}/{m.MaxMtc}!"; return true; }
+                outcome = hasMember && m.MaxMtc >= Wild3PartyMember.MaxMtcCap
+                    ? $"{who}'s MTC is already at maximum (100)."
+                    : "Cannot use Growth Egg right now.";
                 return false;
             case Wild3ItemIds.MigrantSeal:
                 if (UseMigrantSealItem()) { outcome = $"Migrant Level rose to Lv{MigrantLevel}!"; return true; }
@@ -4551,8 +4697,18 @@ public sealed class Wild3World(int valueCount)
             case Wild3ItemIds.GrabBag:
             case Wild3ItemIds.BigGrabBag:
             {
-                if (OpenGrabBag(itemId == Wild3ItemIds.BigGrabBag)) { outcome = "Opened Grab Bag!"; return true; }
-                outcome = "Could not open Grab Bag.";
+                bool big = itemId == Wild3ItemIds.BigGrabBag;
+                int tgtIdx = hasMember ? memberIndex : ActiveLeaderIndex;
+                if (OpenGrabBag(big, tgtIdx))
+                {
+                    string lvSuffix = LastGrabBagLevelsGained > 0 && TryGetPartyMember(tgtIdx, out Wild3PartyMember lvM)
+                        ? $" (Reached Lv{lvM.Level}!)" : "";
+                    outcome = $"{who} gained +{LastGrabBagExpGained} EXP{lvSuffix}!";
+                    return true;
+                }
+                outcome = hasMember && m.Level >= Wild3PartyMember.MaxLevel
+                    ? $"{who} is already at maximum level."
+                    : "Could not open Grab Bag.";
                 return false;
             }
             default:
@@ -4581,14 +4737,12 @@ public sealed class Wild3World(int valueCount)
             return ReviveMember(memberIndex, Wild3ItemIds.ReviveFruit) ? (Wild3ItemIds.ReviveFruit, m.Hp) : (-1, 0);
         if (m.Status.HasFlag(Wild3Status.Disease))
         {
-            int nec = HealMemberWithItem(Wild3ItemIds.Nectar, memberIndex);
-            if (nec > 0) return (Wild3ItemIds.Nectar, nec);
             int curedBy = CureBestStatusOutOfBattle(memberIndex);
             return (curedBy, 0);
         }
-        if (m.Hp < m.MaxHp)
+        if (m.Hp < EffectiveMaxHp(m))
         {
-            ReadOnlySpan<int> healers = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.Nectar];
+            ReadOnlySpan<int> healers = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry];
             foreach (int id in healers)
             {
                 int healed = HealMemberWithItem(id, memberIndex);
@@ -4744,13 +4898,13 @@ public sealed class Wild3World(int valueCount)
         ReadOnlySpan<int> remedies = [
             Wild3ItemIds.Medicine, Wild3ItemIds.PixieDust, Wild3ItemIds.Pinwheel, Wild3ItemIds.Antidote,
             Wild3ItemIds.BreathMint, Wild3ItemIds.ToyHammer, Wild3ItemIds.PeppyAcorn,
-            Wild3ItemIds.SeedPowder, Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot, Wild3ItemIds.Nectar,
+            Wild3ItemIds.SeedPowder, Wild3ItemIds.Magicleanser, Wild3ItemIds.HolyRoot,
         ];
         foreach (int itemId in remedies)
         {
             int qty = GetItemCount(itemId);
             if (qty <= 0) continue;
-            Wild3Status mask = itemId == Wild3ItemIds.Nectar ? ~Wild3Status.Fallen : ResolveStatusCureMask(itemId);
+            Wild3Status mask = ResolveStatusCureMask(itemId);
             if ((m.Status & mask) == Wild3Status.None) continue;
             SetItemCount(itemId, qty - 1);
             m.Status &= ~mask;
@@ -4996,6 +5150,10 @@ public sealed class Wild3World(int valueCount)
             writer.Write(member.LightWardRank);
             writer.Write(member.DarkWardRank);
             writer.Write(member.KoCount);
+            writer.Write(member.Mtc);
+            writer.Write(member.MaxMtc);
+            writer.Write(member.MtcExp);
+            writer.Write(member.MtcGrowthLevel);
         }
         writer.Write(_items.Length);
         for (int i = 0; i < _items.Length; i++) writer.Write(_items[i]);
@@ -5268,7 +5426,12 @@ public sealed class Wild3World(int valueCount)
                 LightWardRank = version >= 24 ? reader.ReadInt32() : 0,
                 DarkWardRank = version >= 24 ? reader.ReadInt32() : 0,
                 KoCount = version >= 25 ? reader.ReadInt32() : 0,
+                Mtc = version >= 37 ? Math.Clamp(reader.ReadInt32(), 0, Wild3PartyMember.MaxMtcCap) : 1,
+                MaxMtc = version >= 37 ? Math.Clamp(reader.ReadInt32(), 1, Wild3PartyMember.MaxMtcCap) : 1,
+                MtcExp = version >= 37 ? Math.Max(0, reader.ReadInt32()) : 0,
+                MtcGrowthLevel = version >= 37 ? Math.Max(0, reader.ReadInt32()) : 0,
             });
+            if (_party[^1].Mtc > _party[^1].MaxMtc) _party[^1].Mtc = _party[^1].MaxMtc;
         }
         if (version >= 2)
         {

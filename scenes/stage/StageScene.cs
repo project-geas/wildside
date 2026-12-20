@@ -5695,19 +5695,21 @@ public partial class StageScene : Node3D
         return true;
     }
 
-    /// <summary>Uses a held Growth Egg (item 34) on the selected Drifter to grant +3 Personal Skill Points.</summary>
+    /// <summary>Uses a held Growth Egg (item 34, <c>SCUS_972.03 0x00226440..0x002264D0</c>) on the selected Drifter to raise Max/Current MTC by +1 (cap 100).</summary>
     public bool UseCampGrowthEgg()
     {
         int idx = _content.World.ActiveLeaderIndex;
         if (!_content.World.UseGrowthEgg(idx))
         {
-            _campStatus = "No Growth Egg held (or selected Drifter is KO'd).";
+            bool atCap = idx >= 0 && idx < _content.World.Party.Count && _content.World.Party[idx].MaxMtc >= Wild3PartyMember.MaxMtcCap;
+            _campStatus = atCap ? "MTC is already at maximum (100)." : "No Growth Egg held (or selected Drifter is KO'd).";
             PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
         }
-        _campStatus = $"{_content.World.Party[idx].Name} absorbed Growth Egg (+3 PS Points)!";
-        PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        Wild3PartyMember m = _content.World.Party[idx];
+        _campStatus = $"{m.Name} absorbed Growth Egg (MTC {m.Mtc}/{m.MaxMtc})!";
+        PlayRetailUiSfx(Wild3Executable.LevelUpFanfareSfxId);
         RefreshCampMenu();
         return true;
     }
@@ -6364,17 +6366,22 @@ public partial class StageScene : Node3D
             RefreshCampMenu();
             return Wild3ItemIds.RelicCoin;
         }
-        if (_content.World.OpenGrabBag(big: true))
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (_content.World.OpenGrabBag(big: true, idx))
         {
-            _campStatus = $"Opened Big Grab Bag! (Gella: {_content.World.Gella}G)";
-            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            Wild3PartyMember m = _content.World.Party[idx];
+            string lvTxt = _content.World.LastGrabBagLevelsGained > 0 ? $" (Lv{m.Level}!)" : "";
+            _campStatus = $"{m.Name} opened Big Grab Bag (+{_content.World.LastGrabBagExpGained} EXP{lvTxt})!";
+            PlayRetailUiSfx(_content.World.LastGrabBagLevelsGained > 0 ? Wild3Executable.LevelUpFanfareSfxId : Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return Wild3ItemIds.BigGrabBag;
         }
-        if (_content.World.OpenGrabBag(big: false))
+        if (_content.World.OpenGrabBag(big: false, idx))
         {
-            _campStatus = $"Opened Grab Bag! (Gella: {_content.World.Gella}G)";
-            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            Wild3PartyMember m = _content.World.Party[idx];
+            string lvTxt = _content.World.LastGrabBagLevelsGained > 0 ? $" (Lv{m.Level}!)" : "";
+            _campStatus = $"{m.Name} opened Grab Bag (+{_content.World.LastGrabBagExpGained} EXP{lvTxt})!";
+            PlayRetailUiSfx(_content.World.LastGrabBagLevelsGained > 0 ? Wild3Executable.LevelUpFanfareSfxId : Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return Wild3ItemIds.GrabBag;
         }
@@ -6755,7 +6762,7 @@ public partial class StageScene : Node3D
                 string rowTag = m.BackRow ? " [BACK]" : "";
                 string stTag = m.Status != Wild3Status.None ? $" [{m.Status}]" : "";
                 string luckLbl = _content.Executable?.FormatLuckRating(m.Luck) ?? m.Luck.ToString().ToUpperInvariant();
-                lines.Add($"{lead}{m.Name,-8} Lv{m.Level,-2} HP {m.Hp,3}/{m.MaxHp,-3} VIT {m.Vit,3}% Luck:{luckLbl,-6} {expTag,-8} [{med}]{rowTag}{stTag}");
+                lines.Add($"{lead}{m.Name,-8} Lv{m.Level,-2} HP {m.Hp,3}/{m.MaxHp,-3} VIT {m.Vit,3}% MTC {m.Mtc,2}/{m.MaxMtc,-2} Luck:{luckLbl,-6} {expTag,-8} [{med}]{rowTag}{stTag}");
             }
             if (_content.Catalog is { } catalog)
             {
@@ -6836,7 +6843,9 @@ public partial class StageScene : Node3D
                     int tblIdx = Wild3World.MediumStatTableIndex(mid);
                     if (tblIdx >= 0 && tblIdx < exeMed.MediumStatBonuses.Count)
                     {
-                        Wild3MediumStatPercent p = exeMed.MediumStatBonuses[tblIdx];
+                        int awakenedMask = _content.World.RetailAwakenedMediumMask;
+                        int entryIdx = ((awakenedMask & (1 << tblIdx)) != 0 && tblIdx + 13 < exeMed.MediumStatBonuses.Count) ? tblIdx + 13 : tblIdx;
+                        Wild3MediumStatPercent p = exeMed.MediumStatBonuses[entryIdx];
                         var sp = new List<string>(4);
                         if (p.AtpPct != 0) sp.Add($"ATT{p.AtpPct:+0;-0}%");
                         if (p.DfpPct != 0) sp.Add($"DEF{p.DfpPct:+0;-0}%");

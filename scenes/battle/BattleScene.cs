@@ -1870,7 +1870,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Text(Rs(0, "Results"), 73f, 31f, 90f, StatusLight, false, 18);
         if (page == 1)
         {
-            if (battle.LeveledUpMembers.Count > 0) PlayBattleUiSfx(Wild3Executable.LevelUpFanfareSfxId);
+            if (battle.LeveledUpMembers.Count > 0 || battle.MtcLeveledUpMembers.Count > 0) PlayBattleUiSfx(Wild3Executable.LevelUpFanfareSfxId);
             Box(65f, 44f, 277f, 108f);
             Box(65f, 113f, 277f, 241f);
             Box(283f, 44f, 515f, 241f);
@@ -2001,8 +2001,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 CountExp(0);
                 if (expGain > 0) root.CreateTween().TweenMethod(Callable.From<int>(CountExp), 0, expGain, expGain / ResultsCountPerSecond).SetDelay(1f / 60f);
-                if (battle.LeveledUpMembers.Contains(m.Name))
-                    Text("LEVEL UP!", x + 135f, y0 + 126f, 100f, Color.Color8(170, 52, 0), true, 14, HorizontalAlignment.Right);
+                bool lvUp = battle.LeveledUpMembers.Contains(m.Name);
+                bool mtcUp = battle.MtcLeveledUpMembers.Contains(m.Name);
+                if (lvUp || mtcUp)
+                    Text(lvUp && mtcUp ? "LVL/MTC UP!" : (lvUp ? "LEVEL UP!" : "MTC UP!"), x + 135f, y0 + 126f, 105f, Color.Color8(170, 52, 0), true, 14, HorizontalAlignment.Right);
                 if (m.Hp > 0 && m.Status == Wild3Status.None)
                 {
                     if (_conditionGreenWordTex is not null)
@@ -4177,17 +4179,26 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         switch (_selectedCommand)
         {
             case 8:
-                if (battle.Escape())
+                if (battle.IsBossBattle)
+                {
+                    string bossMsg = RetailBattleCombatMessage(36, "You can't escape from this battle!");
+                    ShowDamagePopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f));
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                    _logLabel.Text = bossMsg;
+                }
+                else if (battle.PartyEscape(_activeMember))
                 {
                     ShowDamagePopup("ESCAPED!", new Color(0.55f, 0.90f, 1f));
                     PlayBattleSfx(0);
-                    _logLabel.Text = "Escaped safely!";
+                    _logLabel.Text = $"{actor.Name}{RetailBattleCombatMessage(14, " and company escapes!")}";
                 }
                 else
                 {
-                    ShowDamagePopup("CAN'T ESCAPE!", new Color(1f, 0.45f, 0.35f));
-                    PlayBattleSfx(0);
-                    _logLabel.Text = "Can't escape from a boss battle!";
+                    string failMsg = RetailBattleCombatMessage(18, "Couldn't escape!");
+                    ShowDamagePopup(failMsg, new Color(1f, 0.55f, 0.35f));
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                    CounterAttack(failMsg);
+                    AdvanceMember();
                 }
                 RefreshView();
                 return;
@@ -4262,7 +4273,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 string gName = _content.Catalog is { } cat && medId >= 0 && medId < cat.GuardianNames.Count
                     ? cat.GuardianNames[medId] : "Guardian";
                 if (battle.Turn == turn)
-                    _logLabel.Text = $"{actor.Name} needs at least 1 FP and an equipped Guardian Medium!";
+                {
+                    if (battle.LastSummonInsufficientMtc)
+                    {
+                        _logLabel.Text = RetailBattleCombatMessage(23, "Insufficient MTC!");
+                        PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                    }
+                    else
+                    {
+                        _logLabel.Text = $"{actor.Name} needs at least 1 FP and an equipped Guardian Medium!";
+                    }
+                }
                 else if (battle.LastSummonHealedParty)
                 {
                     ShowDamagePopup($"+{sumDmg} HP ({gName.ToUpperInvariant()})", new Color(0.32f, 0.95f, 0.45f));
@@ -5222,6 +5243,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             GetViewport().SetInputAsHandled();
                             return;
                         }
+                        if (entry.Kind == Wild3BattleCommandKind.Summon && fActor.Mtc <= 0)
+                        {
+                            _logLabel.Text = RetailBattleCombatMessage(23, "Insufficient MTC!");
+                            PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                            GetViewport().SetInputAsHandled();
+                            return;
+                        }
                         if (entry.Kind is Wild3BattleCommandKind.Gatling or Wild3BattleCommandKind.LockOn or Wild3BattleCommandKind.FinestArts && Battle is { IsArmJammed: true })
                         {
                             _logLabel.Text = RetailBattleNotice(5, "The ARM is jammed!");
@@ -5581,7 +5609,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         string gName = _content.Catalog is { } cat && mId < cat.GuardianNames.Count ? cat.GuardianNames[mId] : $"Guardian #{mId}";
                         string sFpCostLbl = _content.Executable is { ForceAbilityMenuLabels.Count: > 2 } && _content.Executable.ForceAbilityMenuLabels[1].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[1] : "FP Cost";
                         string sFpAllLbl = _content.Executable is { ForceAbilityMenuLabels.Count: > 2 } && _content.Executable.ForceAbilityMenuLabels[2].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[2] : "All";
-                        _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [{sFpCostLbl}: {sFpAllLbl}]", Wild3BattleCommandKind.Summon, slot, false, summonHint));
+                        _subMenuItems.Add(new SubMenuEntry($"Summon {gName} [{sFpCostLbl}: {sFpAllLbl} | MTC {actor.Mtc}/{actor.MaxMtc}]", Wild3BattleCommandKind.Summon, slot, false,
+                            actor.Mtc > 0 ? summonHint : RetailBattleCombatMessage(23, "Insufficient MTC!")));
                     }
                 }
                 if (actor.Bullets == 0 && actor.Fp >= 100)
@@ -5780,7 +5809,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 string luckLbl = _content.Executable?.FormatLuckRating(m.Luck) ?? m.Luck.ToString().ToUpperInvariant();
                 var pSub = _content.Executable?.ParameterSubtitleLabels;
                 string PSub(int idx, string fb) => pSub is not null && idx < pSub.Count && pSub[idx].Length > 0 ? pSub[idx] : fb;
-                _subMenuItems.Add(new SubMenuEntry($"{m.Name}  Lv{m.Level}  HP {m.Hp}/{m.MaxHp}  VIT {m.Vit}%", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs (Parameter / Personal Skill / Arcana / ARM Specs)"));
+                _subMenuItems.Add(new SubMenuEntry($"{m.Name}  Lv{m.Level}  HP {m.Hp}/{m.MaxHp}  VIT {m.Vit}%  MTC {m.Mtc}/{m.MaxMtc}", Wild3BattleCommandKind.Guard, 0, false, "Press Circle to cycle Status tabs (Parameter / Personal Skill / Arcana / ARM Specs)"));
                 _subMenuItems.Add(new SubMenuEntry($"FP {m.Fp}/100  Row: {(m.BackRow ? "BACK" : "FRONT")}  LCK {PSub(7, "(Luck)")}: {luckLbl}", Wild3BattleCommandKind.Guard, 0, false, $"LCK {PSub(7, "(Luck)")}: {luckLbl}"));
                 _subMenuItems.Add(new SubMenuEntry($"ATT {m.Attack}  DEF {m.Defense}  MAG {m.SpellPower}  MGR {m.SpellDefense}", Wild3BattleCommandKind.Guard, 0, false, $"{PSub(8, "(Attack)")} / {PSub(0, "(Defense)")} / {PSub(1, "(Magic)")} / {PSub(2, "(Resistance)")}"));
                 _subMenuItems.Add(new SubMenuEntry($"RFX {m.Rfx}  AIM {m.Aim}  EVA {m.Eva}  ARM {m.Bullets}/{m.MaxBullets}", Wild3BattleCommandKind.Guard, 0, false, $"{PSub(4, "(Reflex)")} / {PSub(9, "(Accuracy)")} / {PSub(3, "(Evasion)")}"));
@@ -5948,8 +5977,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         (Wild3ItemIds.PotionBerry, "Potion Berry", false, true, "Restores 1000 HP"),
         (Wild3ItemIds.MegaBerry, "Mega Berry", false, true, "Restores 3000 HP"),
         (Wild3ItemIds.ReviveFruit, "Revive Fruit", false, true, "Revives a fallen ally (25% HP)"),
-        (Wild3ItemIds.Nectar, "Nectar", false, true, "Full HP, clears KO penalty & ailments"),
-        (Wild3ItemIds.Ambrosia, "Ambrosia", false, false, "Full HP, revives & cures entire party"),
+        (Wild3ItemIds.Nectar, "Nectar", false, true, "Restores Max HP reduced by KO"),
+        (Wild3ItemIds.Ambrosia, "Ambrosia", false, true, "Full HP, revives & cures one ally"),
         (Wild3ItemIds.Antidote, "Antidote", false, true, "Cures Poison"),
         (Wild3ItemIds.Medicine, "Medicine", false, true, "Cures Disease"),
         (Wild3ItemIds.PixieDust, "Pixie Dust", false, true, "Cures Paralysis"),
@@ -6510,6 +6539,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     battle.ApplyEndOfTurnStatus(pi);
             if (!battle.SystemChronosActive && battle.Outcome == Wild3BattleOutcome.Ongoing)
             {
+                for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                    if (_content.World.Party[pi].Hp > 0)
+                        battle.TickBuffDurations(pi);
                 IReadOnlyList<string> statusTicks = battle.TickEndOfRoundStatusDurations();
                 if (battle.LastBronzeCountdownTicked)
                     PlayBattleUiSfx(Wild3Battle.RetailBronzeCountdownTickSfxId);
@@ -7067,6 +7099,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             else _logLabel.Text = summary;
                         }
                     }
+                    else if (battle.LastSummonInsufficientMtc)
+                    {
+                        string mtcMsg = RetailBattleCombatMessage(23, "Insufficient MTC!");
+                        ShowProjectedPopup(mtcMsg, new Color(1f, 0.45f, 0.30f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
+                        PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                        _logLabel.Text = mtcMsg;
+                    }
                     else
                     {
                         ShowProjectedPopup("NEED FP!", new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
@@ -7442,7 +7481,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         bool hasHealAlly = step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count;
                         int healTarget = hasHealAlly ? step.AllyTargetIndex : step.ActorIndex;
-                        if (step.Param == Wild3ItemIds.ReviveFruit)
+                        if (step.Param is Wild3ItemIds.ReviveFruit or Wild3ItemIds.Ambrosia)
                         {
                             if (_content.World.Party[healTarget].Hp > 0)
                             {
@@ -8607,7 +8646,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (mostMissing > 0)
         {
-            ReadOnlySpan<int> berries = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.Nectar];
+            ReadOnlySpan<int> berries = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry];
             foreach (int berry in berries)
             {
                 if (_content.World.GetItemCount(berry) <= 0) continue;
@@ -8709,7 +8748,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         ShowDamagePopup("SHIELD!", new Color(0.72f, 0.56f, 1.0f), Wild3DrifterBattleClip.Arcana);
         PlayBattleSfx(1);
-        CounterAttack($"{_content.World.Party[_activeMember].Name} casts Shield! (Magic damage halved)");
+        CounterAttack($"{_content.World.Party[_activeMember].Name} casts Shield! (Physical damage reduced)");
         AdvanceMember(); RefreshView(); return true;
     }
 
@@ -8722,7 +8761,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         AdvanceMember(); RefreshView(); return true;
     }
 
-    /// <summary>Wild Arms 3 Force Ability — Lock On (25 FP + 1 bullet -> guaranteed 1.5x Critical ARM shot).</summary>
+    /// <summary>Wild Arms 3 Force Ability — Lock On (SCUS_972.03 0x1496C4 / 0x2041A4 / 0x213DA4: 25 FP + 1 bullet -> 100% hit, +100% additive damage, no random Critical).</summary>
     public int ExecuteLockOn()
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle) return 0;
@@ -8734,10 +8773,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _logLabel.Text = $"{actor.Name} needs 25 FP and 1 bullet for Lock On!";
             return 0;
         }
-        ShowDamagePopup($"-{dmg} LOCK ON CRIT!", new Color(1f, 0.90f, 0.25f));
+        ShowDamagePopup($"-{dmg} LOCK ON!", new Color(1f, 0.90f, 0.25f));
         PlayBattleSfx(0);
-        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} Lock On deals {dmg} CRIT!");
-        else { EnsureLivingTarget(); CounterAttack($"{actor.Name} Lock On deals {dmg} CRIT!"); AdvanceMember(); }
+        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} Lock On deals {dmg}!");
+        else { EnsureLivingTarget(); CounterAttack($"{actor.Name} Lock On deals {dmg}!"); AdvanceMember(); }
         RefreshView(); return dmg;
     }
 
@@ -9403,6 +9442,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _commandHintLabel.Text = CommandHints[_selectedCommand];
             }
             else if (_selectedCommand == 3 && !hasMedium) _commandHintLabel.Text = "Equip a Guardian Medium in Camp to Summon!";
+            else if (_selectedCommand == 3 && active is { Mtc: <= 0 }) _commandHintLabel.Text = RetailBattleCombatMessage(23, "Insufficient MTC!");
             else if (_selectedCommand == 3 && active is { Fp: < 1 }) _commandHintLabel.Text = "Summon requires at least 1 FP.";
             else if (_selectedCommand == 3 && active is { Fp: >= 1 } && Battle is not null && Battle.SelectBestMediumSlot(_activeMember, _selectedEnemy) is >= 0 and var bestSlot)
             {

@@ -1415,18 +1415,19 @@ public partial class StageContracts : Node
             if (nameWorld.Party[1].Name != "Jett" || nameLoaded.DrifterName(1) != "Jett" || nameLoaded.DrifterName(0) is not null || nameLoaded.Party[1].Name != "Jett")
                 throw new InvalidOperationException($"Enter Name's Jett did not rename the party or survive a save: {nameWorld.Party[1].Name}, {nameLoaded.DrifterName(1)}.");
 
-            // Phase 301: Retail Teleport Orb fast-travel & Growth Egg (+3 PS Points) contracts.
+            // Phase 301: Retail Teleport Orb fast-travel & Growth Egg (+1 MTC / +1 MaxMtc, SCUS_972.03 0x00226440) contracts.
             var orbWorld = new Wild3World(256);
             arcCatalog.EnsureDefaultParty(orbWorld);
             if (orbWorld.UseTeleportOrb(5) || orbWorld.UseGrowthEgg(0))
                 throw new InvalidOperationException("UseTeleportOrb/UseGrowthEgg must fail when item stock is 0.");
             orbWorld.SetItemCount(Wild3ItemIds.TeleportOrb, 1);
             orbWorld.SetItemCount(Wild3ItemIds.GrowthEgg, 1);
-            int psBefore = orbWorld.Party[0].PsPoints;
+            int mtcBefore = orbWorld.Party[0].Mtc;
+            int maxMtcBefore = orbWorld.Party[0].MaxMtc;
             if (!orbWorld.UseTeleportOrb(5, 2) || orbWorld.StageModule != 5 || orbWorld.MapSlice != 2 || orbWorld.GetItemCount(Wild3ItemIds.TeleportOrb) != 0)
                 throw new InvalidOperationException("UseTeleportOrb did not consume orb and update destination stage/slice.");
-            if (!orbWorld.UseGrowthEgg(0) || orbWorld.Party[0].PsPoints != psBefore + 3 || orbWorld.GetItemCount(Wild3ItemIds.GrowthEgg) != 0)
-                throw new InvalidOperationException("UseGrowthEgg did not consume egg and award +3 PS Points.");
+            if (!orbWorld.UseGrowthEgg(0) || orbWorld.Party[0].Mtc != mtcBefore + 1 || orbWorld.Party[0].MaxMtc != maxMtcBefore + 1 || orbWorld.GetItemCount(Wild3ItemIds.GrowthEgg) != 0)
+                throw new InvalidOperationException("UseGrowthEgg did not consume egg and raise MTC/MaxMtc by +1.");
 
             // Phase 302: Wild3Host live BGM (Bank 1), BattleStarted, and SceneChangeRequested event wiring.
             var evtWorld = new Wild3World(256);

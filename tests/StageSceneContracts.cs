@@ -1682,12 +1682,20 @@ public partial class StageSceneContracts : Node
             if (!scene.UseCampTentRest() || overlayContent.World.Party[0].Hp != overlayContent.World.Party[0].MaxHp)
                 throw new InvalidOperationException("StageScene.UseCampTentRest did not restore party HP.");
 
-            // Field -> StartBattleOverlay -> Escape -> Confirm -> Return-to-Field contract.
+            // Field -> StartBattleOverlay -> Retail SCUS_972.03 0x00208C20 Escape (FP% roll: 0 FP fails, 100 FP escapes) -> Return-to-Field contract.
             var escapeBattle = scene.StartBattleOverlay(98);
-            escapeBattle.SelectCommand(8); // Escape
+            foreach (var pm in overlayContent.World.Party) pm.Fp = 0;
+            escapeBattle.SelectCommand(8); // Escape at 0 FP -> retail fail ("Couldn't escape!")
             escapeBattle.ConfirmCommand();
-            if (escapeBattle.Battle is not { Outcome: Wild3BattleOutcome.Escaped })
-                throw new InvalidOperationException($"Escape command did not yield Escaped outcome (got {escapeBattle.Battle?.Outcome}).");
+            if (escapeBattle.Battle is not { Outcome: Wild3BattleOutcome.Ongoing }
+                || !escapeBattle.BattleLogText.Contains("Couldn't escape", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Escape at 0 FP must fail with retail message: outcome={escapeBattle.Battle?.Outcome}, log={escapeBattle.BattleLogText}.");
+            foreach (var pm in overlayContent.World.Party) pm.Fp = 100;
+            escapeBattle.SelectCommand(8); // Escape at 100 FP -> guaranteed retail escape
+            escapeBattle.ConfirmCommand();
+            if (escapeBattle.Battle is not { Outcome: Wild3BattleOutcome.Escaped }
+                || !escapeBattle.BattleLogText.Contains("escapes", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException($"Escape at 100 FP did not yield Escaped outcome: outcome={escapeBattle.Battle?.Outcome}, log={escapeBattle.BattleLogText}.");
             escapeBattle.ConfirmCommand(); // Dismiss Escaped banner -> BattleFinished -> Return to Field
             await Frames(2);
             if (scene.BattleOverlayOpen)
@@ -2911,13 +2919,14 @@ public partial class StageSceneContracts : Node
             content.World.Party[2].Fp = 60;
             content.World.Party[3].Fp = 60;
             content.World.Party[1].Status |= Wild3Status.Poison;
-            content.World.Party[3].Status |= Wild3Status.Glass;
             if (!battleScene.CastProtectArcana() || battleScene.Battle?.PartyProtected != true)
                 throw new InvalidOperationException("BattleScene.CastProtectArcana did not activate PartyProtected.");
             if (!battleScene.CastShieldArcana() || battleScene.Battle?.PartyShielded != true)
                 throw new InvalidOperationException("BattleScene.CastShieldArcana did not activate PartyShielded.");
             if (battleScene.ExecuteCrossfire() <= 0)
                 throw new InvalidOperationException("BattleScene.ExecuteCrossfire did not deal damage.");
+            // Place Glass on Gallows strictly for the status-buff screenshot capture (cleared right after).
+            content.World.Party[3].Status |= Wild3Status.Glass;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-status-buffs=", StringComparison.Ordinal))
@@ -2928,6 +2937,8 @@ public partial class StageSceneContracts : Node
                     SaveScreen(sbPath);
                 }
             }
+            // Clear Glass placed on Gallows for the status-buff capture above (Glass incapacitates actors per SCUS_972.03 0x00159E00).
+            content.World.Party[3].Status &= ~Wild3Status.Glass;
             // Guardian Summon is available below 100 FP and still plays the 3D cut-in.
             foreach (var pm in content.World.Party) pm.Fp = 43;
             int summoningMember = Math.Clamp(battleScene.ActiveMemberIndex, 0, content.World.Party.Count - 1);
@@ -3026,7 +3037,7 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("BattleScene Item command did not revive fallen ally with Revive Fruit.");
             content.World.RestAtInn();
 
-            // Battle Force Ability Lock On (guaranteed 1.5x CRIT) + Revive Arcana + Full Carrot + Force Level Up banner reset contract.
+            // Battle Force Ability Lock On (SCUS_972.03 0x1496C4 / 0x213DA4: 100% hit, +100% additive damage, suppresses random Critical) + Revive Arcana + Full Carrot + Force Level Up banner reset contract.
             content.World.RestAtInn();
             battleScene.StartEncounter(8); // Armordrake (7,000 HP)
             if (battleScene.AnyForceLevelUpBannerVisible)
@@ -3034,8 +3045,9 @@ public partial class StageSceneContracts : Node
             if (battleScene.BattleAlternateCostumesApplied != content.World.AlternateCostumesActive)
                 throw new InvalidOperationException("BattleScene EX File alternate costume state did not match Wild3World.AlternateCostumesActive.");
             content.World.Party[0].Fp = 50;
-            if (battleScene.ExecuteLockOn() <= 0 || battleScene.Battle?.LastAttackCritical != true)
-                throw new InvalidOperationException("BattleScene.ExecuteLockOn did not deal a guaranteed Critical shot.");
+            int lockOnSceneDmg = battleScene.ExecuteLockOn();
+            if (lockOnSceneDmg <= 0 || battleScene.Battle?.LastAttackCritical != false)
+                throw new InvalidOperationException($"BattleScene.ExecuteLockOn did not match retail Lock On (dmg={lockOnSceneDmg}, crit={battleScene.Battle?.LastAttackCritical}).");
             content.World.RestAtInn();
             battleScene.StartEncounter(98); // Low-ATK Gob so counterattack does not immediately re-KO revived ally
             content.World.Party[0].Fp = 50;
@@ -3387,17 +3399,17 @@ public partial class StageSceneContracts : Node
                 if (content.World.GetItemCount(100) != 1 || battleScene.Battle.Enemies[0].Hp >= enemyHpBefore)
                     throw new InvalidOperationException($"BattleScene animated Fire Gem (#100) failed: qty={content.World.GetItemCount(100)}, hp={battleScene.Battle.Enemies[0].Hp}/{enemyHpBefore}.");
 
-                // Live Ambrosia revives fallen allies (regression: must not be intercepted by ResolveStatusCureMask) and TeleportOrb escapes non-boss encounters with retail SYS[12] Battle UI SFX.
+                // Live single-target Ambrosia (SCUS_972.03 Act#165 TargetScope=0) revives/cures fallen ally p1 (regression: must not be intercepted by ResolveStatusCureMask) and TeleportOrb escapes non-boss encounters with retail SYS[12] Battle UI SFX.
                 p1.Hp = 0;
-                p0.Status = Wild3Status.Poison | Wild3Status.Amnesia;
+                p1.Status = Wild3Status.Fallen | Wild3Status.Poison;
                 content.World.SetItemCount(Wild3ItemIds.Ambrosia, 1);
                 content.World.SetItemCount(Wild3ItemIds.TeleportOrb, 1);
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Ambrosia);
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
                 for (int f = 0; f < 420 && battleScene.IsExecutingRound; f++) battleScene._Process(0.05);
-                if (p1.Hp != p1.MaxHp || p0.Status != Wild3Status.None || content.World.GetItemCount(Wild3ItemIds.Ambrosia) != 0)
-                    throw new InvalidOperationException($"BattleScene animated Ambrosia failed to revive/cure party: p1Hp={p1.Hp}/{p1.MaxHp}, p0St={p0.Status}.");
+                if (p1.Hp != p1.MaxHp || p1.Status != Wild3Status.None || content.World.GetItemCount(Wild3ItemIds.Ambrosia) != 0)
+                    throw new InvalidOperationException($"BattleScene animated Ambrosia failed to revive/cure fallen ally p1: p1Hp={p1.Hp}/{p1.MaxHp}, p1St={p1.Status}.");
                 battleScene.StartEncounter(98); // Non-boss Gob
                 battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Item, 0, Wild3ItemIds.TeleportOrb);
                 for (int m = 1; m < content.World.Party.Count; m++) battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
@@ -3668,6 +3680,7 @@ public partial class StageSceneContracts : Node
             battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
 
             // Phase 300: BattleScene Force Arts suite (Pierce Shot, Scatter Shot, Transfer FP, Hyper, Replay, Valiant, Double Command).
+            content.World.RestAtInn();
             battleScene.StartEncounter(8, 98);
             foreach (var pm in content.World.Party) { pm.Fp = 100; pm.Bullets = pm.MaxBullets; }
             if (battleScene.ExecuteSelectedForceArt() <= 0)
@@ -3675,10 +3688,12 @@ public partial class StageSceneContracts : Node
             battleScene.CycleForceArt(1); // Scatter Shot
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Scatter Shot) failed.");
+            battleScene.StartEncounter(8);
             battleScene.CycleForceArt(1); // Transfer FP
-            foreach (var pm in content.World.Party) pm.Fp = 60;
-            if (battleScene.ExecuteSelectedForceArt() != 25)
-                throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Transfer FP) failed.");
+            foreach (var pm in content.World.Party) { pm.Hp = pm.MaxHp; pm.Status = Wild3Status.None; pm.Fp = 60; }
+            int xferRes = battleScene.ExecuteSelectedForceArt();
+            if (xferRes != 25)
+                throw new InvalidOperationException($"BattleScene ExecuteSelectedForceArt (Transfer FP) failed: res={xferRes} outcome={battleScene.Battle?.Outcome} log={battleScene.BattleLogText}");
             battleScene.CycleForceArt(1); // Hyper
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Hyper) failed.");
@@ -3689,6 +3704,7 @@ public partial class StageSceneContracts : Node
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Replay) failed.");
             battleScene.CycleForceArt(1); // Valiant
+            battleScene.StartEncounter(8);
             foreach (var pm in content.World.Party) { pm.Hp = Math.Max(1, pm.MaxHp / 2); pm.Fp = 100; pm.Bullets = pm.MaxBullets; }
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Valiant) failed.");
@@ -4617,6 +4633,7 @@ public partial class StageSceneContracts : Node
                 rcHelp.World.ControllerCustomize = prevCtrlCustom;
                 helpBtl.ToggleSystemWindow();
                 // Retail 0x002EFE00 Luck rating + 0x002E3728 Parameter subtitle + 0x002DD210 Copied Enemy Power description in Battle Status
+                rcHelp.World.Party[0].Luck = Wild3Luck.Normal;
                 rcHelp.World.Party[0].SetCopiedEnemyPowers([203]);
                 helpBtl.OpenStatusSubMenu();
                 helpBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true }); // Row 1 = FP / Row / LCK (Luck): NORMAL
@@ -4794,8 +4811,8 @@ public partial class StageSceneContracts : Node
                 AddChild(lombBtl);
                 lombBtl.StartEncounter(Wild3EncounterInitiative.Preemptive, 1, 1);
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-                if (!lombBtl.BattleLogText.Contains("Preemptive strike!", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Expected retail 0x002DE7A8[0] Preemptive strike! in battle log, got: {lombBtl.BattleLogText}");
+                if (lombBtl.Battle?.Initiative != Wild3EncounterInitiative.Normal || lombBtl.BattleLogText.Contains("Preemptive strike!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"SCUS_972.03 0x16DAE4: Lombardia battle must suppress Preemptive initiative, got init={lombBtl.Battle?.Initiative} log={lombBtl.BattleLogText}");
                 // Navigate Lombardia Level 0 -> Fight -> Dragon ARM (Right) and verify 0x002D7C30 retail description
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right = Dragon ARM
@@ -4804,8 +4821,16 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Expected retail 0x002D7C30 Lombardia Dragon ARM description, got: {lombBtl.ActiveSubMenuHintText}");
                 RemoveChild(lombBtl);
                 lombBtl.Free();
-                // Verify Defeat without Gimel Coin on a Foot battle increments GameOverCount exactly once
+                // Verify retail 0x002DE7A8[0] Preemptive strike! on a Foot encounter, then Defeat without Gimel Coin increments GameOverCount
                 rcVeh.World.SetTransport(Wild3Transport.Foot);
+                var footPreBtl = new Scenes.Battle.BattleScene();
+                AddChild(footPreBtl);
+                footPreBtl.StartEncounter(Wild3EncounterInitiative.Preemptive, 1, 1);
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                if (!footPreBtl.BattleLogText.Contains("Preemptive strike!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Expected retail 0x002DE7A8[0] Preemptive strike! in foot battle log, got: {footPreBtl.BattleLogText}");
+                RemoveChild(footPreBtl);
+                footPreBtl.Free();
                 var defBtl = new Scenes.Battle.BattleScene();
                 AddChild(defBtl);
                 defBtl.StartEncounter(Wild3EncounterInitiative.Normal, 397);
@@ -5801,6 +5826,23 @@ public partial class StageSceneContracts : Node
                 if (exScene.ActiveHook2060AnimSpeed(0) != -1000)
                     throw new InvalidOperationException($"Hook 2060 reverse speed mismatch: {exScene.ActiveHook2060AnimSpeed(0)}.");
                 exScene.HandleScriptStageHook(2119, 0, 0, 0, 0, 0, 0); // Live avatar + ECN HUD sync without throwing
+
+                // Retail SCUS_972.03 MTC (Material Charge) Camp Growth Egg (#34) & Grab Bag (#21/+500 EXP) live UI/SFX parity
+                if (rcVeh.World is { } mtcW && mtcW.Party.Count > 0)
+                {
+                    int mtcBefore = mtcW.Party[0].Mtc;
+                    int maxMtcBefore = mtcW.Party[0].MaxMtc;
+                    mtcW.SetItemCount(Wild3ItemIds.GrowthEgg, 1);
+                    if (!exScene.UseCampGrowthEgg() || mtcW.Party[0].Mtc != mtcBefore + 1 || mtcW.Party[0].MaxMtc != maxMtcBefore + 1
+                        || exScene.LastUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
+                        throw new InvalidOperationException($"StageScene.UseCampGrowthEgg must raise MTC (+1/+1) and play 0x8010: mtc={mtcW.Party[0].Mtc}/{mtcW.Party[0].MaxMtc}, sfx=0x{exScene.LastUiSfxId:X}.");
+                    mtcW.SetItemCount(Wild3ItemIds.RelicCoin, 0);
+                    mtcW.SetItemCount(Wild3ItemIds.BigGrabBag, 0);
+                    mtcW.SetItemCount(Wild3ItemIds.GrabBag, 1);
+                    int expBeforeGb = mtcW.Party[0].Experience;
+                    if (exScene.UseCampRelicOrGrabBag() != Wild3ItemIds.GrabBag || mtcW.Party[0].Experience != expBeforeGb + 500)
+                        throw new InvalidOperationException($"StageScene.UseCampRelicOrGrabBag(GrabBag) must award +500 EXP: before={expBeforeGb}, after={mtcW.Party[0].Experience}.");
+                }
 
                 RemoveChild(exScene);
                 exScene.Free();
