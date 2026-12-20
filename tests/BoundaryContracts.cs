@@ -6913,7 +6913,7 @@ public partial class BoundaryContracts : Node
                 bModes.EnemyTakeTurn(3, 0); // #467 Great Booster 0x403F
                 if (!pumpkin.Charged || !pumpkin.DefenseBoosted || !pumpkin.MagicBoosted || !pumpkin.MagicDefenseBoosted
                     || !pumpkin.EvaBoosted || !pumpkin.SpeedBoosted || !pumpkin.AimBoosted
-                    || pumpkin.EffectiveMagic != 120 || pumpkin.EffectiveAim != 150)
+                    || pumpkin.EffectiveMagic != 120 || pumpkin.EffectiveAim != 200)
                     throw new InvalidOperationException("#467 Great Booster (0x403F) must boost ATT, DEF, MAG, MGR, EVA, RFX, and AIM.");
 
                 bModes.PartyLuckUpArcana(0, 0, fpCost: 0); // Luck +1
@@ -8675,51 +8675,55 @@ public partial class BoundaryContracts : Node
                 if (pGlPhys != 600 || wPgl.Party[0].Hp != 0 || wPgl.Party[0].Status.HasFlag(Wild3Status.Glass) || !wPgl.Party[0].Status.HasFlag(Wild3Status.Fallen))
                     throw new InvalidOperationException($"Wave 8: Physical EnemyAttack must 100% shatter Glass party member (dmg={pGlPhys}, hp={wPgl.Party[0].Hp}, status={wPgl.Party[0].Status}).");
 
-                // 3. Enemy Bronze stages 1..4 progressive stat-zeroing (0x00208630..0x002087AC).
+                // 3. Enemy Bronze stages 1..4 exact retail stat-zeroing (SCUS_972.03 0x00208640..0x002087AC):
+                // Stage 1: RFX (+0x26E4)=0, Stage 2: EVA (+0x26E2)=0, Stage 3: ATT (+0x26D8)=0, Stage 4: AIM (+0x26E0)=0.
                 var eBr = new Wild3Enemy("BronzeFoe", 1000, 80, 20, 10, 10, reflex: 50, aim: 60, eva: 40);
                 eBr.Status |= Wild3Status.Bronze;
                 eBr.BronzeStage = 1;
-                if (eBr.EffectiveEva != 0 || eBr.EffectiveAim != 60 || eBr.EffectiveAttack != 80 || eBr.EffectiveReflex != 50)
-                    throw new InvalidOperationException($"Wave 8: Enemy Bronze stage 1 mismatch: eva={eBr.EffectiveEva} aim={eBr.EffectiveAim} atk={eBr.EffectiveAttack} rfx={eBr.EffectiveReflex}.");
+                if (eBr.EffectiveReflex != 0 || eBr.EffectiveEva != 40 || eBr.EffectiveAttack != 80 || eBr.EffectiveAim != 60)
+                    throw new InvalidOperationException($"Wave 16: Enemy Bronze stage 1 must zero RFX only: rfx={eBr.EffectiveReflex} eva={eBr.EffectiveEva} atk={eBr.EffectiveAttack} aim={eBr.EffectiveAim}.");
                 eBr.BronzeStage = 2;
-                if (eBr.EffectiveEva != 0 || eBr.EffectiveAim != 0 || eBr.EffectiveAttack != 80 || eBr.EffectiveReflex != 50)
-                    throw new InvalidOperationException($"Wave 8: Enemy Bronze stage 2 mismatch: eva={eBr.EffectiveEva} aim={eBr.EffectiveAim} atk={eBr.EffectiveAttack} rfx={eBr.EffectiveReflex}.");
+                if (eBr.EffectiveReflex != 0 || eBr.EffectiveEva != 0 || eBr.EffectiveAttack != 80 || eBr.EffectiveAim != 60)
+                    throw new InvalidOperationException($"Wave 16: Enemy Bronze stage 2 must zero RFX+EVA: rfx={eBr.EffectiveReflex} eva={eBr.EffectiveEva} atk={eBr.EffectiveAttack} aim={eBr.EffectiveAim}.");
                 eBr.BronzeStage = 3;
-                if (eBr.EffectiveEva != 0 || eBr.EffectiveAim != 0 || eBr.EffectiveAttack != 0 || eBr.EffectiveReflex != 50)
-                    throw new InvalidOperationException($"Wave 8: Enemy Bronze stage 3 mismatch: eva={eBr.EffectiveEva} aim={eBr.EffectiveAim} atk={eBr.EffectiveAttack} rfx={eBr.EffectiveReflex}.");
+                if (eBr.EffectiveReflex != 0 || eBr.EffectiveEva != 0 || eBr.EffectiveAttack != 0 || eBr.EffectiveAim != 60)
+                    throw new InvalidOperationException($"Wave 16: Enemy Bronze stage 3 must zero RFX+EVA+ATT: rfx={eBr.EffectiveReflex} eva={eBr.EffectiveEva} atk={eBr.EffectiveAttack} aim={eBr.EffectiveAim}.");
                 eBr.BronzeStage = 4;
-                if (eBr.EffectiveEva != 0 || eBr.EffectiveAim != 0 || eBr.EffectiveAttack != 0 || eBr.EffectiveReflex != 0)
-                    throw new InvalidOperationException($"Wave 8: Enemy Bronze stage 4 mismatch: eva={eBr.EffectiveEva} aim={eBr.EffectiveAim} atk={eBr.EffectiveAttack} rfx={eBr.EffectiveReflex}.");
+                if (eBr.EffectiveReflex != 0 || eBr.EffectiveEva != 0 || eBr.EffectiveAttack != 0 || eBr.EffectiveAim != 0)
+                    throw new InvalidOperationException($"Wave 16: Enemy Bronze stage 4 must zero RFX+EVA+ATT+AIM: rfx={eBr.EffectiveReflex} eva={eBr.EffectiveEva} atk={eBr.EffectiveAttack} aim={eBr.EffectiveAim}.");
 
-                // 4. Party Bronze stages 1..4: Stage 1 EVA=0, Stage 2 AIM=0, Stage 3 ARM ATP=0, Stage 4 RFX=0.
+                // 4. Party Bronze stages 1..4 (0x00208640..0x0020875C): Stage 1 RFX=0 (EVA intact), Stage 2 EVA=0, Stage 3 base ATT=0 (bare ArmPower), Stage 4 AIM=0.
                 var wPbr = new Wild3World(16);
-                wPbr.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 120, 20, 20, 6) { ArmPower = 100, Eva = 999, Aim = 100, Rfx = 80 });
+                wPbr.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 120, 120, 20, 6) { ArmPower = 20, Eva = 999, Aim = 100, Rfx = 80 });
                 var eBrTgt = new Wild3Enemy("Target", 5000, 20, 10, 10, 10, reflex: 10, aim: 10, eva: 50);
                 var bPbr = new Wild3Battle(0, wPbr, [eBrTgt], randomSeed: 7);
-                bPbr.EnemyInflictStatus(0, 0, Wild3Status.Bronze); // stage 1
+                bPbr.EnemyInflictStatus(0, 0, Wild3Status.Bronze); // stage 1: RFX=0, EVA still 999
+                Wild3TurnActor vaOrder = bPbr.GetTurnOrder().First(a => a.IsParty && a.Index == 0);
+                if (vaOrder.Reflex != 0)
+                    throw new InvalidOperationException($"Wave 16: Party Bronze stage 1 must zero turn-order RFX (got {vaOrder.Reflex}).");
                 int st1Hit = bPbr.EnemyAttack(0, 0);
-                if (bPbr.LastAttackEvaded || st1Hit <= 0)
-                    throw new InvalidOperationException($"Wave 8: Party Bronze stage 1 must zero EVA so 999 EVA cannot evade (evaded={bPbr.LastAttackEvaded}, dmg={st1Hit}).");
-                bPbr.TickEndOfRoundStatusDurations(); // stage 2 (AIM=0)
-                int st2Shot = bPbr.PartyAttack(0, 0);
-                if (!bPbr.LastAttackEvaded || st2Shot != 0)
-                    throw new InvalidOperationException($"Wave 8: Party Bronze stage 2 must zero AIM so shot misses EVA>0 foe (evaded={bPbr.LastAttackEvaded}, dmg={st2Shot}).");
+                if (!bPbr.LastAttackEvaded || st1Hit != 0)
+                    throw new InvalidOperationException($"Wave 16: Party Bronze stage 1 keeps 999 EVA intact (evaded={bPbr.LastAttackEvaded}, dmg={st1Hit}).");
+                bPbr.TickEndOfRoundStatusDurations(); // stage 2: EVA=0
+                int st2Hit = bPbr.EnemyAttack(0, 0);
+                if (bPbr.LastAttackEvaded || st2Hit <= 0)
+                    throw new InvalidOperationException($"Wave 16: Party Bronze stage 2 must zero EVA so 999 EVA cannot evade (evaded={bPbr.LastAttackEvaded}, dmg={st2Hit}).");
+                bPbr.TickEndOfRoundStatusDurations(); // stage 3: base ATT=0, ATT=ArmPower (20 vs 120)
+                bPbr.TickEndOfRoundStatusDurations(); // stage 4: AIM=0
+                int st4Shot = bPbr.PartyAttack(0, 0);
+                if (!bPbr.LastAttackEvaded || st4Shot != 0)
+                    throw new InvalidOperationException($"Wave 16: Party Bronze stage 4 must zero AIM so shot misses EVA>0 foe (evaded={bPbr.LastAttackEvaded}, dmg={st4Shot}).");
                 var eUnarmed = new Wild3Enemy("UnarmedCheck", 5000, 10, 10, 10, 10, eva: 0);
                 var wUn = new Wild3World(16);
-                wUn.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 120, 20, 20, 6) { ArmPower = 100, Aim = 100, Rfx = 80 });
+                wUn.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 120, 120, 20, 6) { ArmPower = 20, Aim = 100, Rfx = 80 });
                 var bUn = new Wild3Battle(0, wUn, [eUnarmed], randomSeed: 21);
                 int armedDmg = bUn.PartyAttack(0, 0);
                 bUn.EnemyInflictStatus(0, 0, Wild3Status.Bronze); // stage 1
                 bUn.TickEndOfRoundStatusDurations(); // stage 2
-                bUn.TickEndOfRoundStatusDurations(); // stage 3 (ARM ATP=0 -> unarmed Attack 20 instead of 120)
-                int unarmedDmg = bUn.PartyAttack(0, 0);
-                if (unarmedDmg >= armedDmg / 2)
-                    throw new InvalidOperationException($"Wave 8: Party Bronze stage 3 must drop ARM ATP=0 (armed={armedDmg}, unarmed={unarmedDmg}).");
-                bUn.TickEndOfRoundStatusDurations(); // stage 4 (RFX=0)
-                var orderBr4 = bUn.GetTurnOrder();
-                Wild3TurnActor vaOrder = orderBr4.First(a => a.IsParty && a.Index == 0);
-                if (vaOrder.Reflex != 0)
-                    throw new InvalidOperationException($"Wave 8: Party Bronze stage 4 must zero turn-order RFX (got {vaOrder.Reflex}).");
+                bUn.TickEndOfRoundStatusDurations(); // stage 3 (base ATT=0 -> bare ArmPower 20 instead of 120)
+                int br3Dmg = bUn.PartyAttack(0, 0);
+                if (br3Dmg >= armedDmg / 2)
+                    throw new InvalidOperationException($"Wave 16: Party Bronze stage 3 must strip base ATT leaving bare ArmPower (full={armedDmg}, br3={br3Dmg}).");
 
                 // 5. #52 Life Charge Corpse Ring (#146) zero-heal guard (0x00151860..0x00151888) & +6 FP physical hit gain (0x00214B28).
                 var wLc = new Wild3World(16);
@@ -9479,6 +9483,24 @@ public partial class BoundaryContracts : Node
                     || bInc15.PartyUseCarrot(0, Wild3ItemIds.MiniCarrot) || bInc15.PartyAccelerator(0) || bInc15.PartyFullGuard(0)
                     || bInc15.PartyUseItem(Wild3ItemIds.HealBerry, 0, userMember: 0) != 0)
                     throw new InvalidOperationException("Wave 15D: Paralysis must block Guard/Reload/Focus/Wait/Cards/TinyFlower/Carrot/Accelerator/FullGuard/UseItem.");
+            }
+
+            // Wave 16: Retail AimBoosted 200% (0x00207D58..0x00207DBC) & Medium ATT%/AIM% scaling base stats without ArmPower/ArmAim (0x0018D88C..0x0018DA38).
+            {
+                var eAim = new Wild3Enemy("Sniper", 500, 30, 10, 10, 10, aim: 60) { AimBoosted = true };
+                if (eAim.EffectiveAim != 120)
+                    throw new InvalidOperationException($"Wave 16: AimBoosted (0x26F6, 0x00207D58) must double AIM (60 -> 120), got {eAim.EffectiveAim}.");
+
+                var med16 = new Wild3MediumStatPercent[12];
+                med16[2] = new Wild3MediumStatPercent(30, 0, 0, 0, 0, 0, 0, 0); // Moor Gault (+30% ATT)
+                med16[5] = new Wild3MediumStatPercent(0, 0, 0, 0, 0, 30, 0, 0); // Stare Roe (+30% AIM)
+                var m16 = new Wild3PartyMember("Virginia", 20, 800, 30, 150, 30, 6) { ArmPower = 50, Aim = 140, ArmAim = 40 };
+                m16.EquippedMediumId = 1; // Moor Gault -> idx 2
+                m16.MediumSlot1 = 10;     // Stare Roe -> idx 5
+                var b16 = Wild3World.TotalMediumBonus(m16, med16);
+                // Base ATT = 150 - 50 = 100 -> +30% = +30 (NOT 150*30%=45); Base AIM = 140 - 40 = 100 -> +30% = +30 (NOT 140*30%=42)
+                if (b16.Atp != 30 || b16.Aim != 30)
+                    throw new InvalidOperationException($"Wave 16: Medium ATT%/AIM% (0x0018D88C) must exclude ArmPower/ArmAim: atp={b16.Atp} aim={b16.Aim}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

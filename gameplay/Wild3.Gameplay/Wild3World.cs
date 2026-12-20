@@ -3682,13 +3682,17 @@ public sealed class Wild3World(int valueCount)
             atpPct += p.AtpPct; dfpPct += p.DfpPct; magPct += p.MagPct; mgrPct += p.MgrPct;
             rfxPct += p.RfxPct; aimPct += p.AimPct; evaPct += p.EvaPct;
         }
+        // SCUS_972.03 0x0018D88C..0x0018DA38: Medium ATT% & AIM% scale character base stats (0x664A26/0x664A28)
+        // BEFORE adding ARM ArmPower (0x664A0C) & ArmAim (0x664A0E).
+        int baseAtp = Math.Max(0, member.Attack - member.ArmPower);
+        int baseAim = Math.Max(0, member.Aim - member.ArmAim);
         return new Wild3MediumBonus(
-            member.Attack * atpPct / 100,
+            baseAtp * atpPct / 100,
             member.Defense * dfpPct / 100,
             member.Magic * magPct / 100,
             member.SpellDefense * mgrPct / 100,
             member.Rfx * rfxPct / 100,
-            member.Aim * aimPct / 100,
+            baseAim * aimPct / 100,
             member.Eva * evaPct / 100);
     }
 
