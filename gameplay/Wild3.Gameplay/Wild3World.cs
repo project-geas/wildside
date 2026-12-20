@@ -2081,6 +2081,14 @@ public sealed class Wild3World(int valueCount)
     public const int BattleStartedFlag = 2043;
     public const int BattleEndedFlag = 2045;
     public const int GunnerArenaActiveFlag = 645;
+    /// <summary>Retail flag (<c>Flag[659]</c> / <c>0x293</c>, <c>SCUS_972.03 0x001F7370</c>) enabling dungeon Black Box (<c>F#150</c>) encounter injection.</summary>
+    public const int BlackBoxEnabledFlag = 659;
+    /// <summary>Retail script register <c>V[106]</c> (<c>SCUS_972.03 0x0066B418</c>) counting Black Box encounters/defeats (<c>0..99</c>).</summary>
+    public const int BlackBoxEncountersRegister = 106;
+    /// <summary>Retail script register <c>V[107]</c> (<c>SCUS_972.03 0x0066B41C</c>) storing <c>Party[0].Level</c> when Black Box was last encountered (<c>0x001B6FC0</c>).</summary>
+    public const int BlackBoxLastLevelRegister = 107;
+    /// <summary>Retail Black Box dungeon encounter formation ID (<c>0x96 = 150</c>, <c>SCUS_972.03 0x001F73C0</c>).</summary>
+    public const int BlackBoxFormationId = 150;
     public const int BattleCountRegister = 40;
     public const int BattleTurnsRegister = 101;
     public const int BattleResultRegister = 108;
@@ -2102,6 +2110,23 @@ public sealed class Wild3World(int valueCount)
     /// <summary>True while a Gunner's Heaven Arena match is active (<c>Flag[645] != 0</c>, <c>SCUS_972.03 0x00232E14</c>).</summary>
     public bool IsGunnerArenaActive =>
         GunnerArenaActiveFlag < _values.Length && _values[GunnerArenaActiveFlag] != 0;
+
+    /// <summary>
+    /// Returns true when retail dungeon encounter selection should append Black Box (<c>F#150</c>, <c>0x96</c>) to the active dungeon pool
+    /// (<c>SCUS_972.03 0x001F7370..0x001F73DC</c>): <c>Flag[659] != 0</c>, <c>V[106] &lt; 99</c>, and <c>V[107] != Party[0].Level</c>.
+    /// </summary>
+    public bool ShouldInjectBlackBoxEncounter() =>
+        BlackBoxEnabledFlag < _values.Length && _values[BlackBoxEnabledFlag] != 0
+        && BlackBoxEncountersRegister < ScriptRegisters.Count && ScriptRegisters[BlackBoxEncountersRegister] < 99
+        && BlackBoxLastLevelRegister < ScriptRegisters.Count && Party.Count > 0
+        && ScriptRegisters[BlackBoxLastLevelRegister] != Party[0].Level;
+
+    /// <summary>Records <c>V[107] = Party[0].Level</c> upon encountering Black Box (<c>SCUS_972.03 0x001B6FC0..0x001B6FD4</c>).</summary>
+    public void RecordBlackBoxEncounterLevel()
+    {
+        if (BlackBoxLastLevelRegister < ScriptRegisters.Count && Party.Count > 0)
+            ScriptRegisters[BlackBoxLastLevelRegister] = Party[0].Level;
+    }
 
     /// <summary>
     /// Writes the retail battle-end contract to game flags and script registers (<c>SCUS_972.03 0x233520..0x233558</c>,

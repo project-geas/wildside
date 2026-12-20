@@ -654,10 +654,18 @@ public sealed record Wild3EncounterGroup(
     }
 
     /// <summary>Draws one formation ID from this group using retail <c>L0..L4</c> list weighting, or <c>-1</c> if empty.</summary>
-    public int DrawFormation(Wild3EncounterInitiative initiative, Random rng)
+    public int DrawFormation(Wild3EncounterInitiative initiative, Random rng, Wild3World? world = null)
     {
         IReadOnlyList<int> pool = SelectList(initiative, rng);
-        return pool.Count == 0 ? -1 : pool[rng.Next(pool.Count)];
+        if (pool.Count == 0) return -1;
+        // SCUS_972.03 0x001F7370..0x001F73DC: append Formation #150 (0x96, Black Box) to non-empty dungeon pool
+        // when Flag[659] != 0, V[106] < 99, and V[107] != Party[0].Level.
+        if (world is not null && world.ShouldInjectBlackBoxEncounter())
+        {
+            int pick = rng.Next(pool.Count + 1);
+            return pick == pool.Count ? Wild3World.BlackBoxFormationId : pool[pick];
+        }
+        return pool[rng.Next(pool.Count)];
     }
 }
 
