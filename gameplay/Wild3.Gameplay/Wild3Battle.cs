@@ -5629,7 +5629,8 @@ public sealed class Wild3Battle
             if (!_enemies[ei].Alive) continue;
             if (!allEnemies && ei != targetIdx) continue;
             Wild3Enemy enemy = _enemies[ei];
-            int effDef = (enemy.EffectiveDefense) / 2;
+            // SCUS_972.03 0x002158A8/0x00215960/0x00215AAC/0x0021701C/0x002171CC/0x002174F4: vehicle physical attacks subtract full enemy DEF (0x26DA).
+            int effDef = enemy.EffectiveDefense;
             // SCUS_972.03 0x002158C8/0x002163C0/0x00217048: vehicle variance is 80..119%, enemy Shield (0x26F1) scales by 12/16.
             int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower * EnemyShieldMult(enemy) / 16 - effDef) * multiplier));
             int dmg = Math.Max(1, raw * (80 + _random.Next(40)) / 100);
@@ -5683,7 +5684,7 @@ public sealed class Wild3Battle
         {
             if (!_enemies[ei].Alive) continue;
             _enemies[ei].LastAttackerMemberIndex = memberIndex;
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 0, Wild3Element.None, incomingActionId: 117, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, Wild3Element.None, incomingActionId: 117, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
@@ -8341,15 +8342,15 @@ public sealed class Wild3Battle
         if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
         actor.Bullets = actor.MaxBullets;
         GainForcePoints(actor, 20);
-        // SCUS_972.03 0x00151764..0x00151790: #51 Force Charge adds +25 FP on Defend
-        if (SkillRank(actor, Wild3PersonalSkill.ForceCharge) > 0)
+        // SCUS_972.03 0x00151714..0x00151888: #51 Force Charge (+25 FP) and #52 Life Charge (maxHp * 5 * rank / 100)
+        // are blocked by Confusion (+0x2717); vehicle battles suppress Personal Skills via SkillRank (0x0018ED30).
+        bool guardChargeAllowed = !actor.Status.HasFlag(Wild3Status.Confusion);
+        if (guardChargeAllowed && SkillRank(actor, Wild3PersonalSkill.ForceCharge) > 0)
         {
             GainForcePoints(actor, 25);
             RecordPersonalSkillActivation(memberIndex, 51);
         }
-        // SCUS_972.03 0x001517A0..0x00151888: #52 Life Charge activates on Defend and heals (maxHp * 5 * rank) / 100,
-        // zeroed if Diseased (0x2711) or holding #146 Corpse Ring (0x92).
-        if (SkillRank(actor, Wild3PersonalSkill.LifeCharge) > 0)
+        if (guardChargeAllowed && SkillRank(actor, Wild3PersonalSkill.LifeCharge) > 0)
         {
             RecordPersonalSkillActivation(memberIndex, 52);
             if (!actor.Status.HasFlag(Wild3Status.Disease) && World.GetItemCount(Wild3ItemIds.CorpseRing) == 0)
@@ -11704,8 +11705,8 @@ public sealed class Wild3Battle
                 // did not award an item.
                 bool luckyKill = _luckyShotKills.Contains(ei);
                 bool droppedRareStage = false;
-                // SCUS_972.03 0x001FF3DC..0x001FF720: boss formations (FormationEscapeBlocked) skip Stage 1 rare drop and roll Stage 2 directly
-                if (!IsBossBattle && enemy.RareDropItemId >= 0 && enemy.RareDropRate > 0 && _droppedItems.Count < SpoilsLimit
+                // SCUS_972.03 0x001FF398 (0x58E340 & 0x8018) & 0x001FF3DC: boss, Sandcraft, and Lombardia battles skip Stage 1 rare drop and roll Stage 2 directly
+                if (!IsBossBattle && !IsSandcraftBattle && !IsLombardiaBattle && enemy.RareDropItemId >= 0 && enemy.RareDropRate > 0 && _droppedItems.Count < SpoilsLimit
                     && (luckyKill || _random.Next(100) < enemy.RareDropRate))
                 {
                     int awarded = enemy.RareDropItemId;
@@ -11753,11 +11754,12 @@ public sealed class Wild3Battle
                 gellaBoostHolders += Math.Max(0, SkillRank(m, Wild3PersonalSkill.GellaBoost));
                 if (SkillRank(m, Wild3PersonalSkill.ExpBoost) > maxExpBoostRank) maxExpBoostRank = SkillRank(m, Wild3PersonalSkill.ExpBoost);
             }
-            // SCUS_972.03 0x00200070..0x002000DC + 0x00233E80..0x00233ED8: Gella Card doubles enemy Gella into
-            // battle baseGella (0x5BED40), then #50 Gella Boost adds +baseGella when rand % 100 <= 25 * 0x18EE10(50) (4x combined).
+            // SCUS_972.03 0x00200070..0x002000DC + 0x00233E80..0x00233ED8 + 0x0018EE48: Gella Card doubles enemy Gella into
+            // battle baseGella (0x5BED40), then #50 Gella Boost adds +baseGella when rand % 100 <= 25 * 0x18EE10(50)
+            // (0x18EE10 returns 0 in Sandcraft/Lombardia vehicle battles).
             int baseGella = GellaCardActive ? totalGella * 2 : totalGella;
             int finalGella = baseGella;
-            if (RollGellaBoost(gellaBoostHolders, _random))
+            if (!IsSandcraftBattle && !IsLombardiaBattle && RollGellaBoost(gellaBoostHolders, _random))
             {
                 finalGella += baseGella;
                 _bonusTags.Add("Gella Boost (2x Gella)");

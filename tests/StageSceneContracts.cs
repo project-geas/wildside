@@ -3729,8 +3729,9 @@ public partial class StageSceneContracts : Node
                 content.World.SetPrologueSoloParty(catalog, drifter);
                 battleScene.StartEncounter(98);
                 battleScene._Process(0);
+                // SCUS_972.03 0x001700F0 places the party (0x58E352) on radius 270 (27f battle units) at angle 0 for solo Drifter.
                 if (battleScene.FindChild($"Drifter_{drifter}", true, false) is not Node3D { Visible: true } solo
-                    || solo.Position.DistanceTo(new Vector3(0f, 0f, 35f)) > 0.01f)
+                    || solo.Position.DistanceTo(new Vector3(0f, 0f, 27f)) > 0.01f)
                     throw new InvalidOperationException($"Solo Drifter {drifter} did not start at the middle of the party's side.");
             }
             if (content.LoadBattleMap(4) is not { } miasma || miasma.Model.Parts.Count(part => part.IsAdditive) != 1)
