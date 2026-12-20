@@ -64,6 +64,10 @@ public readonly record struct Wild3ActionRecord(
     public int BattleEffectOdtIndex => NameId >= 40 && NameId - 40 < Wild3BattleArenaArchive.BattleObjectSectorCount ? NameId - 40 : -1;
     /// <summary>True when this action uses magic damage (<c>+0x0A == 1</c>, or <c>Kind == 1</c> with <c>ActionSubKind</c> 0 or 6 such as <c>#515 Arcana Disaster</c>).</summary>
     public bool IsMagicAttack => ActionSubKind == 1 || (ActionSubKind is 0 or 6 && Kind == 1);
+    /// <summary>True when retail action byte <c>+0x0A</c> bit 2 (<c>0x04</c>) marks the action as bypassing Reflect (<c>SCUS_972.03 0x0014D92C..0x0014D938</c>, e.g. support Arcana, <c>#43 Eraser</c>, <c>#515 Arcana Disaster</c>).</summary>
+    public bool BypassesReflect => (ActionSubKind & 0x04) != 0;
+    /// <summary>True when retail Reflect (<c>+0x26F8</c>) can bounce this action (<c>SCUS_972.03 0x0014D8AC..0x0014D938</c>: <c>Kind == 1</c> Arcana without <c>+0x0A &amp; 0x04</c>).</summary>
+    public bool IsReflectable => Kind == 1 && !BypassesReflect;
 
     /// <summary>True when <see cref="TargetScope"/> (<c>+0x1E</c>) targets an entire side (3, 4, 5, 7, or 0xF).</summary>
     public bool TargetsAll => TargetScope is 3 or 4 or 5 or 7 or 0xF;

@@ -395,28 +395,45 @@ public sealed class Wild3Enemy(
         return string.Join("  ", parts);
     }
     public bool AttackHalved { get; set; }
+    public int AttackHalvedTurns { get; set; }
     public bool DefenseHalved { get; set; }
+    public int DefenseHalvedTurns { get; set; }
     public bool MagicHalved { get; set; }
+    public int MagicHalvedTurns { get; set; }
     public bool MagicDefenseHalved { get; set; }
+    public int MagicDefenseHalvedTurns { get; set; }
     public bool SpeedHalved { get; set; }
+    public int SpeedHalvedTurns { get; set; }
+    public int AimHalvedTurns { get; set; }
+    public int EvaHalvedTurns { get; set; }
+    public int CursedTurns { get; set; }
+    /// <summary>Remaining turns for retail enemy ATT Up / Hyper (<c>SCUS_972.03 +0x26F0</c>, 3..6 turns; 0 = legacy synthetic telegraph or inactive).</summary>
+    public int ChargedTurns { get; set; }
     /// <summary>True while buffed by retail enemy DEF Up (<c>BuffBits &amp; 0x0002</c>, e.g. Zips up / Epidermal Shell).</summary>
     public bool DefenseBoosted { get; set; }
+    public int DefenseBoostedTurns { get; set; }
     /// <summary>True while buffed by retail enemy MAG Up (<c>BuffBits &amp; 0x0004</c>, e.g. Action #467 Great Booster).</summary>
     public bool MagicBoosted { get; set; }
+    public int MagicBoostedTurns { get; set; }
     /// <summary>True while buffed by retail enemy MGR Up (<c>BuffBits &amp; 0x0008</c>, e.g. Action #758 Protect).</summary>
     public bool MagicDefenseBoosted { get; set; }
+    public int MagicDefenseBoostedTurns { get; set; }
     /// <summary>True while buffed by retail enemy EVA Up (<c>BuffBits &amp; 0x0010</c>, e.g. Action #768 Turbulence).</summary>
     public bool EvaBoosted { get; set; }
+    public int EvaBoostedTurns { get; set; }
     /// <summary>True while buffed by retail enemy RFX Up (<c>BuffBits &amp; 0x0020</c>, e.g. Action #769 Quick).</summary>
     public bool SpeedBoosted { get; set; }
+    public int SpeedBoostedTurns { get; set; }
     /// <summary>True while buffed by retail enemy AIM Up (<c>BuffBits &amp; 0x4000</c>, e.g. Action #467 Great Booster).</summary>
     public bool AimBoosted { get; set; }
+    public int AimBoostedTurns { get; set; }
     /// <summary>True while protected by retail enemy Reflect (<c>BuffBits &amp; 0x0080</c>, e.g. Action #775 Reflect / #259 Arcana Disposal).</summary>
     public bool Reflecting { get; set; }
     /// <summary>Remaining turns for temporary enemy Reflect (<c>SCUS_972.03 +0x26F8</c>, 3..6 turns; 0 = permanent/innate or inactive).</summary>
     public int ReflectTurns { get; set; }
     /// <summary>True while protected by retail enemy Status Lock (<c>BuffBits &amp; 0x0100</c> / <c>BTLMON +0xBA</c>, combatant buff slot 9 = <c>4025</c>: blocks all statuses except Fallen).</summary>
     public bool StatusLocked { get; set; }
+    public int StatusLockedTurns { get; set; }
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xAA..+0xBA</c> innate battle-start buffs (<c>SCUS_972.03 0x0016FAB4..0x0016FC94</c>).</summary>
     public Wild3MonsterStartBuffs StartBuffs { get; set; }
     /// <summary>Retail <c>BTL/BTLMON.BIN</c> sub-block 7 <c>+0xE0</c> float32 3D monster model scale (<c>SCUS_972.03 0x0021ECBC / 0x002418C8</c>).</summary>
@@ -478,33 +495,69 @@ public sealed class Wild3Enemy(
     public bool HasAnyActiveBuff => Charged || Countering || DefenseBoosted || MagicBoosted || MagicDefenseBoosted || EvaBoosted || SpeedBoosted || AimBoosted || Reflecting || StatusLocked || ActiveBoostTurns50 > 0 || ActiveBoostTurns100 > 0;
     public void ClearAllBuffs()
     {
-        Charged = false;
+        Charged = false; ChargedTurns = 0;
         Countering = false;
-        DefenseBoosted = false;
-        MagicBoosted = false;
-        MagicDefenseBoosted = false;
-        EvaBoosted = false;
-        SpeedBoosted = false;
-        AimBoosted = false;
+        DefenseBoosted = false; DefenseBoostedTurns = 0;
+        MagicBoosted = false; MagicBoostedTurns = 0;
+        MagicDefenseBoosted = false; MagicDefenseBoostedTurns = 0;
+        EvaBoosted = false; EvaBoostedTurns = 0;
+        SpeedBoosted = false; SpeedBoostedTurns = 0;
+        AimBoosted = false; AimBoostedTurns = 0;
         Reflecting = HasInnateReflect;
         ReflectTurns = 0;
-        StatusLocked = false;
+        StatusLocked = false; StatusLockedTurns = 0;
         ActiveBoostTurns50 = 0;
         ActiveBoostTurns100 = 0;
     }
 
-    /// <summary>Applies retail <c>BTL/BTLMON.BIN +0xAA..+0xBA</c> battle-start innate buffs (<c>SCUS_972.03 0x0016FAB4..0x0016FC94</c>).</summary>
-    public void ApplyStartBuffs()
+    /// <summary>Clears all 8 retail enemy stat/Curse debuffs and their turn timers (<c>SCUS_972.03 +0x2700..+0x2708</c>).</summary>
+    public void ClearAllDebuffs()
+    {
+        AttackHalved = false; AttackHalvedTurns = 0;
+        DefenseHalved = false; DefenseHalvedTurns = 0;
+        MagicHalved = false; MagicHalvedTurns = 0;
+        MagicDefenseHalved = false; MagicDefenseHalvedTurns = 0;
+        EvaHalved = false; EvaHalvedTurns = 0;
+        SpeedHalved = false; SpeedHalvedTurns = 0;
+        AimHalved = false; AimHalvedTurns = 0;
+        Cursed = false; CursedTurns = 0;
+    }
+
+    /// <summary>Applies retail <c>BTL/BTLMON.BIN +0xAA..+0xBA</c> timed battle-start buffs (<c>SCUS_972.03 0x0016FAB4..0x0016FC94</c>, 3..6 turns via <c>0x206A80</c>).</summary>
+    public void ApplyStartBuffs(Random? rng = null)
     {
         if (StartBuffs == Wild3MonsterStartBuffs.None) return;
-        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.AttackUp)) Charged = true;
-        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.DefenseUp)) DefenseBoosted = true;
-        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.MagicUp)) MagicBoosted = true;
-        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.MagicDefenseUp)) MagicDefenseBoosted = true;
-        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.EvaUp)) EvaBoosted = true;
-        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.SpeedUp)) SpeedBoosted = true;
-        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.Reflect)) Reflecting = true;
-        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.StatusLock)) StatusLocked = true;
+        int Roll() => Wild3Battle.RetailBuffDuration(2, rng ?? Random.Shared);
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.AttackUp)) { Charged = true; ChargedTurns = Roll(); }
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.DefenseUp)) { DefenseBoosted = true; DefenseBoostedTurns = Roll(); }
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.MagicUp)) { MagicBoosted = true; MagicBoostedTurns = Roll(); }
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.MagicDefenseUp)) { MagicDefenseBoosted = true; MagicDefenseBoostedTurns = Roll(); }
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.EvaUp)) { EvaBoosted = true; EvaBoostedTurns = Roll(); }
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.SpeedUp)) { SpeedBoosted = true; SpeedBoostedTurns = Roll(); }
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.Reflect)) { Reflecting = true; if (!HasInnateReflect) ReflectTurns = Roll(); }
+        if (StartBuffs.HasFlag(Wild3MonsterStartBuffs.StatusLock)) { StatusLocked = true; StatusLockedTurns = Roll(); }
+    }
+
+    /// <summary>Decrements all active timed enemy buff (<c>+0x26F0..+0x26F9</c>) and debuff (<c>+0x2700..+0x2708</c>) counters at end of round (<c>SCUS_972.03 0x0020572C..0x002059F4</c>).</summary>
+    public void TickTimedBuffsAndDebuffs()
+    {
+        if (Charged && ChargedTurns > 0 && --ChargedTurns <= 0) Charged = false;
+        if (DefenseBoosted && DefenseBoostedTurns > 0 && --DefenseBoostedTurns <= 0) DefenseBoosted = false;
+        if (MagicBoosted && MagicBoostedTurns > 0 && --MagicBoostedTurns <= 0) MagicBoosted = false;
+        if (MagicDefenseBoosted && MagicDefenseBoostedTurns > 0 && --MagicDefenseBoostedTurns <= 0) MagicDefenseBoosted = false;
+        if (EvaBoosted && EvaBoostedTurns > 0 && --EvaBoostedTurns <= 0) EvaBoosted = false;
+        if (SpeedBoosted && SpeedBoostedTurns > 0 && --SpeedBoostedTurns <= 0) SpeedBoosted = false;
+        if (AimBoosted && AimBoostedTurns > 0 && --AimBoostedTurns <= 0) AimBoosted = false;
+        if (Reflecting && !HasInnateReflect && ReflectTurns > 0 && --ReflectTurns <= 0) Reflecting = false;
+        if (StatusLocked && StatusLockedTurns > 0 && --StatusLockedTurns <= 0) StatusLocked = false;
+        if (AttackHalved && AttackHalvedTurns > 0 && --AttackHalvedTurns <= 0) AttackHalved = false;
+        if (DefenseHalved && DefenseHalvedTurns > 0 && --DefenseHalvedTurns <= 0) DefenseHalved = false;
+        if (MagicHalved && MagicHalvedTurns > 0 && --MagicHalvedTurns <= 0) MagicHalved = false;
+        if (MagicDefenseHalved && MagicDefenseHalvedTurns > 0 && --MagicDefenseHalvedTurns <= 0) MagicDefenseHalved = false;
+        if (EvaHalved && EvaHalvedTurns > 0 && --EvaHalvedTurns <= 0) EvaHalved = false;
+        if (SpeedHalved && SpeedHalvedTurns > 0 && --SpeedHalvedTurns <= 0) SpeedHalved = false;
+        if (AimHalved && AimHalvedTurns > 0 && --AimHalvedTurns <= 0) AimHalved = false;
+        if (Cursed && CursedTurns > 0 && --CursedTurns <= 0) Cursed = false;
     }
 
     /// <summary>Mirrors target Drifter combat stats onto this enemy (<c>#580 Install Data</c>, <c>M#135 Doppelganger</c>).</summary>
@@ -1225,12 +1278,8 @@ public sealed class Wild3Battle
                     events.Add($"{e.Name} turned to bronze!");
                 }
             }
-            // SCUS_972.03 0x00205830..0x0020584C: temporary enemy Reflect (+0x26F8) expires after 3..6 turns (innate stays permanent).
-            if (e.Reflecting && !e.HasInnateReflect && e.ReflectTurns > 0)
-            {
-                e.ReflectTurns--;
-                if (e.ReflectTurns <= 0) e.Reflecting = false;
-            }
+            // SCUS_972.03 0x0020572C..0x002059F4: tick all timed enemy buffs (+0x26F0..+0x26F9) & debuffs (+0x2700..+0x2708).
+            e.TickTimedBuffsAndDebuffs();
         }
 
         EvaluateOutcome();
@@ -1574,8 +1623,12 @@ public sealed class Wild3Battle
 
     /// <summary>Damage bounced back to the caster by Reflect Arcana on the most recent <see cref="EnemyMagicAttack"/> (0 if none).</summary>
     public int LastReflectedDamage { get; private set; }
-    /// <summary>Damage bounced back to the casting party member when hitting an enemy with <see cref="Wild3Enemy.Reflecting"/>.</summary>
+    /// <summary>Damage bounced back when hitting an enemy with <see cref="Wild3Enemy.Reflecting"/>.</summary>
     public int LastPartyArcanaReflectedDamage { get; private set; }
+    /// <summary>True when <c>M#186 Scarecrow</c> random-target Reflect (<c>SCUS_972.03 0x0014DA78..0x0014DBA8</c>) redirected a reflected spell onto an enemy instead of a party member.</summary>
+    public bool LastReflectedTargetWasEnemy { get; private set; }
+    /// <summary>Target index (party or enemy) struck by the most recent reflected party spell, or <c>-1</c>.</summary>
+    public int LastReflectedTargetIndex { get; private set; } = -1;
     /// <summary>True when the most recent enemy turn caused the enemy to flee via <c>Flags0 &amp; 0x10</c>.</summary>
     public bool LastEnemyFled { get; private set; }
     /// <summary>Retail item ID stolen from the party on the most recent enemy turn (<c>Flags1 &amp; 0x04</c>), or -1.</summary>
@@ -1839,9 +1892,9 @@ public sealed class Wild3Battle
         foreach (Wild3Enemy ally in Enemies)
         {
             if (!ally.Alive) continue;
-            if (zone == Wild3BattleFieldZone.DefenseField) { ally.DefenseBoosted = true; ally.DefenseHalved = false; LastEnemyAppliedBuffBits |= 0x0002; }
-            else if (zone == Wild3BattleFieldZone.ResistanceField) { ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; LastEnemyAppliedBuffBits |= 0x0008; }
-            else if (zone == Wild3BattleFieldZone.HasteField) { ally.SpeedBoosted = true; ally.SpeedHalved = false; LastEnemyAppliedBuffBits |= 0x0020; }
+            if (zone == Wild3BattleFieldZone.DefenseField) { if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.DefenseBoosted = true; ally.DefenseHalved = false; ally.DefenseHalvedTurns = 0; LastEnemyAppliedBuffBits |= 0x0002; }
+            else if (zone == Wild3BattleFieldZone.ResistanceField) { if (!ally.MagicDefenseBoosted) ally.MagicDefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; ally.MagicDefenseHalvedTurns = 0; LastEnemyAppliedBuffBits |= 0x0008; }
+            else if (zone == Wild3BattleFieldZone.HasteField) { if (!ally.SpeedBoosted) ally.SpeedBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.SpeedBoosted = true; ally.SpeedHalved = false; ally.SpeedHalvedTurns = 0; LastEnemyAppliedBuffBits |= 0x0020; }
             // SCUS_972.03 0x001FD5B0..0x001FD630: elemental zone activation immediately triggers enemy Active50/Active100 boosts for that element.
             if (zoneElem != Wild3Element.None)
             {
@@ -2078,12 +2131,15 @@ public sealed class Wild3Battle
             foreach (Wild3Element el in AllRetailElements)
                 nf.SetElementAffinity(el, Wild3Affinity.Normal);
         }
-        // SCUS_972.03 0x0016FAB4..0x0016FCB8: apply BTLMON.BIN +0xAA..+0xBA innate start buffs and +0xA8 bit 0 permanent InnateReflect.
+        // SCUS_972.03 0x0016FAB4..0x0016FCB8: apply BTLMON.BIN +0xAA..+0xBA timed start buffs (3..6 turns via 0x206A80) and +0xA8 bit 0 permanent InnateReflect.
         foreach (Wild3Enemy en in Enemies)
         {
-            en.ApplyStartBuffs();
+            en.ApplyStartBuffs(_buffDurationRandom);
             if (en.HasInnateReflect) en.Reflecting = true;
         }
+        // SCUS_972.03 0x001B6FC0..0x001B6FD4: encountering Black Box (F#150) records Party[0].Level into V[107] (0x66B41C).
+        if (FormationId == Wild3World.BlackBoxFormationId)
+            World.RecordBlackBoxEncounterLevel();
         // SCUS_972.03 0x0024A770..0x0024A79C: F#1101 Siegfried begins with scripted invulnerability (bit 0x04) until end of round 4.
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
@@ -5497,7 +5553,7 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} maneuvers the Sandcraft — crew speed boosted!");
             case 95:
                 actor.Fp -= fpCost;
-                foreach (Wild3Enemy e in _enemies) if (e.Alive) { e.AttackHalved = true; e.Charged = false; }
+                foreach (Wild3Enemy e in _enemies) if (e.Alive) { if (!e.AttackHalved) e.AttackHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.AttackHalved = true; e.Charged = false; e.ChargedTurns = 0; }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} fires Flash Bomb — enemy offense weakened!");
             case 96:
@@ -5513,7 +5569,7 @@ public sealed class Wild3Battle
                 actor.Fp -= fpCost;
                 _sandcraftHarpoonAnchored = true;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.3f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                if (targetIdx >= 0 && _enemies[targetIdx].Alive) { _enemies[targetIdx].SpeedHalved = true; _enemies[targetIdx].SpeedBoosted = false; }
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive) { Wild3Enemy te = _enemies[targetIdx]; if (!te.SpeedHalved) te.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); te.SpeedHalved = true; te.SpeedBoosted = false; te.SpeedBoostedTurns = 0; }
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Harpoon for {dmg} and anchors target!");
             }
             case 98:
@@ -5525,10 +5581,11 @@ public sealed class Wild3Battle
                 if (targetIdx >= 0 && _enemies[targetIdx].Alive)
                 {
                     // SCUS_972.03 0x00215860: Harpoon applies EVA Down (+0x2704) on target.
-                    _enemies[targetIdx].DefenseHalved = true;
-                    _enemies[targetIdx].DefenseBoosted = false;
-                    _enemies[targetIdx].EvaHalved = true;
-                    _enemies[targetIdx].EvaBoosted = false;
+                    Wild3Enemy te = _enemies[targetIdx];
+                    if (!te.DefenseHalved) te.DefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
+                    te.DefenseHalved = true; te.DefenseBoosted = false; te.DefenseBoostedTurns = 0;
+                    if (!te.EvaHalved) te.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
+                    te.EvaHalved = true; te.EvaBoosted = false; te.EvaBoostedTurns = 0;
                 }
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} retracts Harpoon for {dmg} (enemy DEF/EVA down)!");
             }
@@ -5536,7 +5593,7 @@ public sealed class Wild3Battle
             {
                 actor.Fp -= fpCost;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.2f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                if (targetIdx >= 0 && _enemies[targetIdx].Alive) { _enemies[targetIdx].DefenseHalved = true; _enemies[targetIdx].DefenseBoosted = false; }
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive) { Wild3Enemy te = _enemies[targetIdx]; if (!te.DefenseHalved) te.DefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); te.DefenseHalved = true; te.DefenseBoosted = false; te.DefenseBoostedTurns = 0; }
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} unleashes Harpoon Barrage for {dmg}!");
             }
             // Sandcraft Main Cannon (100..102): SCUS_972.03 0x002D7978 requires loaded Sandcraft cannon ammo
@@ -5980,7 +6037,8 @@ public sealed class Wild3Battle
         if (_partyFragile.ContainsKey(memberIndex)) effDef /= 2;
         int atk = actor.EffectiveAttack;
         bool wasCharged = actor.Charged;
-        if (wasCharged) actor.Charged = false;
+        // SCUS_972.03 0x00213B88 & 0x0020572C: retail timed ATT+ (+0x26F0, ChargedTurns > 0) lasts 3..6 rounds; only legacy synthetic telegraphs (ChargedTurns == 0) consume on hit.
+        if (wasCharged && actor.ChargedTurns <= 0) actor.Charged = false;
         // the executable's attack (0x21242C, 0x21256C, 0x21259C): (ATT x power x m / 16 - DEF) at 80 to 119 percent,
         // where m starts at 16, drops to 12 under Shield (0x26F1, skipped in Sandcraft/Lombardia at 0x2163A8/0x217C20), and drops by 4 under Guard (0x2798, lasts full round until 0x2054C0)
         bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
@@ -6058,7 +6116,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's magic attack using its retail <c>MAG</c> stat against <paramref name="memberIndex"/>.</summary>
-    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None)
+    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -6073,9 +6131,9 @@ public sealed class Wild3Battle
         LastSosSupportTriggered = false;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
-        // SCUS_972.03 0x0014D9F8..0x0014DC20: Reflect (+0x26F8) re-targets enemy magic back at the caster BEFORE Arcana Blocker (0x203C98),
+        // SCUS_972.03 0x0014D8AC..0x0014DC20: Reflect (+0x26F8) re-targets Kind==1 Arcana (without +0x0A&0x04) back at the caster BEFORE Arcana Blocker (0x203C98),
         // persists for its full 3..6 turn duration (NOT consumed on single bounce), and resolves through full magic/elemental rules.
-        if (_reflecting.ContainsKey(memberIndex))
+        if (reflectable && _reflecting.ContainsKey(memberIndex))
         {
             int refPow = actor.Magic > 0 ? actor.EffectiveMagic : (actor.AttackHalved ? actor.Attack / 2 : actor.Attack);
             int refSpellPow = actionPower is > 0 ? actionPower.Value : ArcanaPower;
@@ -6369,15 +6427,15 @@ public sealed class Wild3Battle
             {
                 foreach (Wild3Enemy ally in allyTargets)
                 {
-                    if ((rec.BuffBits & 0x0001) != 0) { ally.Charged = true; ally.AttackHalved = false; }
-                    if ((rec.BuffBits & 0x0002) != 0) { ally.DefenseBoosted = true; ally.DefenseHalved = false; }
-                    if ((rec.BuffBits & 0x0004) != 0) { ally.MagicBoosted = true; ally.MagicHalved = false; }
-                    if ((rec.BuffBits & 0x0008) != 0) { ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; }
-                    if ((rec.BuffBits & 0x0010) != 0) { ally.EvaBoosted = true; ally.EvaHalved = false; }
-                    if ((rec.BuffBits & 0x0020) != 0) { ally.SpeedBoosted = true; ally.SpeedHalved = false; }
+                    if ((rec.BuffBits & 0x0001) != 0) { if (!ally.Charged) ally.ChargedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.Charged = true; ally.AttackHalved = false; ally.AttackHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0002) != 0) { if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.DefenseBoosted = true; ally.DefenseHalved = false; ally.DefenseHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0004) != 0) { if (!ally.MagicBoosted) ally.MagicBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.MagicBoosted = true; ally.MagicHalved = false; ally.MagicHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0008) != 0) { if (!ally.MagicDefenseBoosted) ally.MagicDefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; ally.MagicDefenseHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0010) != 0) { if (!ally.EvaBoosted) ally.EvaBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.EvaBoosted = true; ally.EvaHalved = false; ally.EvaHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0020) != 0) { if (!ally.SpeedBoosted) ally.SpeedBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.SpeedBoosted = true; ally.SpeedHalved = false; ally.SpeedHalvedTurns = 0; }
                     if ((rec.BuffBits & 0x0080) != 0 && !ally.Reflecting) { ally.Reflecting = true; if (!ally.HasInnateReflect) ally.ReflectTurns = RetailBuffDuration(2, _buffDurationRandom); }
-                    if ((rec.BuffBits & 0x0100) != 0) ally.StatusLocked = true;
-                    if ((rec.BuffBits & 0x4000) != 0) { ally.AimBoosted = true; ally.AimHalved = false; }
+                    if ((rec.BuffBits & 0x0100) != 0) { if (!ally.StatusLocked) ally.StatusLockedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.StatusLocked = true; }
+                    if ((rec.BuffBits & 0x4000) != 0) { if (!ally.AimBoosted) ally.AimBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.AimBoosted = true; ally.AimHalved = false; ally.AimHalvedTurns = 0; }
                 }
                 LastEnemyAppliedBuffBits = rec.BuffBits;
             }
@@ -6398,8 +6456,10 @@ public sealed class Wild3Battle
             {
                 foreach (Wild3Enemy ally in allyTargets)
                 {
+                    if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom);
                     ally.DefenseBoosted = true;
                     ally.DefenseHalved = false;
+                    ally.DefenseHalvedTurns = 0;
                 }
                 LastEnemyAppliedBuffBits |= 0x0002;
             }
@@ -6409,10 +6469,14 @@ public sealed class Wild3Battle
             {
                 foreach (Wild3Enemy ally in allyTargets)
                 {
+                    if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom);
                     ally.DefenseBoosted = true;
                     ally.DefenseHalved = false;
+                    ally.DefenseHalvedTurns = 0;
+                    if (!ally.MagicDefenseBoosted) ally.MagicDefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom);
                     ally.MagicDefenseBoosted = true;
                     ally.MagicDefenseHalved = false;
+                    ally.MagicDefenseHalvedTurns = 0;
                 }
                 LastEnemyAppliedBuffBits |= 0x000A;
             }
@@ -6633,7 +6697,7 @@ public sealed class Wild3Battle
             int aliveCount = Math.Max(1, LivingEnemyCount);
             bool isPhysicalSf = rec.SpecialFormula == 25;
             bool wasCharged = isPhysicalSf && actor.Charged;
-            if (wasCharged) actor.Charged = false;
+            if (wasCharged && actor.ChargedTurns <= 0) actor.Charged = false;
             int totalDrainCap = 0;
             foreach (int t in targets)
             {
@@ -6790,7 +6854,7 @@ public sealed class Wild3Battle
                     if (World.Party[i].Hp > 0) living.Add(i);
                 if (living.Count == 0) break;
                 int picked = living[_random.Next(living.Count)];
-                totalDamage += EnemyMagicAttack(enemyIndex, picked, disasterPow, strikeElem);
+                totalDamage += EnemyMagicAttack(enemyIndex, picked, disasterPow, strikeElem, reflectable: rec.IsReflectable);
                 strikes++;
             }
             LastArcanaDisasterHitCount = strikes;
@@ -6821,11 +6885,11 @@ public sealed class Wild3Battle
                     if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                     if (wasCharged) actor.Charged = true;
                     int dealt = isMagic
-                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem)
+                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable)
                         : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem);
                     totalDamage += dealt;
                 }
-                if (wasCharged) actor.Charged = false;
+                if (wasCharged && actor.ChargedTurns <= 0) actor.Charged = false;
                 if (rec.DrainsHp && totalDamage > 0 && actor.Alive && !actor.Status.HasFlag(Wild3Status.Disease))
                 {
                     int before = actor.Hp;
@@ -7097,13 +7161,17 @@ public sealed class Wild3Battle
                 break;
             }
             case 225: // Zips up. (M#349 Dario defensive shell)
+                if (!actor.DefenseBoosted) actor.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom);
                 actor.DefenseBoosted = true;
                 actor.DefenseHalved = false;
+                actor.DefenseHalvedTurns = 0;
                 LastEnemyAppliedBuffBits |= 0x0002;
                 break;
             case 226: // Loses nerve. (M#352 Romero evasion boost, SCUS_972.03 BuffBits=0x0010)
+                if (!actor.EvaBoosted) actor.EvaBoostedTurns = RetailBuffDuration(2, _buffDurationRandom);
                 actor.EvaBoosted = true;
                 actor.EvaHalved = false;
+                actor.EvaHalvedTurns = 0;
                 LastEnemyAppliedBuffBits |= 0x0010;
                 break;
             case 753: // Float (M#135 Doppelganger / M#406 Moss Fungus)
@@ -7354,7 +7422,6 @@ public sealed class Wild3Battle
         6 => e.AimBoosted,
         8 => e.Reflecting,
         9 => e.StatusLocked,
-        14 => e.AimBoosted,
         _ => false,
     };
 
@@ -8482,9 +8549,9 @@ public sealed class Wild3Battle
         if (target.Reflecting)
         {
             // SCUS_972.03 0x0014D9F8..0x0014DC20 & 0x00205830: Reflect (+0x26F8) persists for its 3..6 turn duration (or permanently if InnateReflect) and is NOT consumed on bounce.
-            int bounced = ApplyReflectedMagicToParty(memberIndex, actor, baseDmg, elem);
+            // SCUS_972.03 0x0014DA78..0x0014DBA8: M#186 (0xBA, Scarecrow) reflects spells to ANY random living combatant (party or enemy).
+            int bounced = ApplyReflectedPartyArcana(memberIndex, actor, target, baseDmg, elem, SkillRank(actor, Wild3PersonalSkill.Weakness));
             LastPartyArcanaReflectedDamage = bounced;
-            _log.Add($"{target.Name} reflected Arcana back at {actor.Name} for {bounced}!");
             Turn++;
             EvaluateOutcome();
             return 0;
@@ -8502,6 +8569,59 @@ public sealed class Wild3Battle
         Turn++;
         EvaluateOutcome();
         return damage;
+    }
+
+    /// <summary>
+    /// Resolves a reflected party Arcana (<c>SCUS_972.03 0x0014D9F8..0x0014DC20</c>):
+    /// <c>M#186 Scarecrow (0xBA)</c> redirects to a random living combatant across both sides (<c>0x0014DA78..0x0014DBA8</c>);
+    /// all other reflecting enemies bounce back to <paramref name="caster"/>.
+    /// </summary>
+    private int ApplyReflectedPartyArcana(
+        int casterMemberIndex,
+        Wild3PartyMember caster,
+        Wild3Enemy reflectingEnemy,
+        int baseDmg,
+        Wild3Element elem,
+        int weaknessRank)
+    {
+        LastReflectedTargetWasEnemy = false;
+        LastReflectedTargetIndex = casterMemberIndex;
+        if (reflectingEnemy.MonsterId == 186)
+        {
+            var candidates = new List<(bool IsEnemy, int Index)>(World.Party.Count + Enemies.Count);
+            for (int pi = 0; pi < World.Party.Count; pi++)
+                if (World.Party[pi].Hp > 0) candidates.Add((false, pi));
+            for (int ei = 0; ei < Enemies.Count; ei++)
+                if (Enemies[ei].Alive) candidates.Add((true, ei));
+            if (candidates.Count > 0)
+            {
+                (bool isEnemy, int idx) = candidates[_random.Next(candidates.Count)];
+                LastReflectedTargetWasEnemy = isEnemy;
+                LastReflectedTargetIndex = idx;
+                if (isEnemy)
+                {
+                    Wild3Enemy foeTarget = Enemies[idx];
+                    int foeDmg = foeTarget.IsMagicImmune
+                        ? 0
+                        : ApplyElementalHit(baseDmg, elem, foeTarget, weaknessRank, casterMemberIndex: casterMemberIndex);
+                    if (!foeTarget.Alive)
+                    {
+                        ushort killBits = ElementBitsOf(elem);
+                        if (killBits != 0) _elementalKillBits[idx] = killBits;
+                    }
+                    TotalDamageDealt += foeDmg;
+                    _log.Add($"{reflectingEnemy.Name} reflected Arcana onto {foeTarget.Name} for {foeDmg}!");
+                    return foeDmg;
+                }
+                Wild3PartyMember partyTarget = World.Party[idx];
+                int partyBounced = ApplyReflectedMagicToParty(idx, partyTarget, baseDmg, elem);
+                _log.Add($"{reflectingEnemy.Name} reflected Arcana onto {partyTarget.Name} for {partyBounced}!");
+                return partyBounced;
+            }
+        }
+        int bounced = ApplyReflectedMagicToParty(casterMemberIndex, caster, baseDmg, elem);
+        _log.Add($"{reflectingEnemy.Name} reflected Arcana back at {caster.Name} for {bounced}!");
+        return bounced;
     }
 
     /// <summary>Sets party member <paramref name="memberIndex"/> to guard, halving incoming damage and granting +20 FP.</summary>
@@ -8711,11 +8831,15 @@ public sealed class Wild3Battle
         Wild3Element elem = bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None;
         LastAttackDefNull = false;
         int totalDamage = 0;
+        LastPartyArcanaReflectedDamage = 0;
+        LastReflectedTargetWasEnemy = false;
+        LastReflectedTargetIndex = -1;
         int extNecroRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
         if (extNecroRank > 0) RecordPersonalSkillActivation(memberIndex, 45);
         int extPower = ArcanaPower + extNecroRank;
-        foreach (Wild3Enemy enemy in Enemies)
+        for (int ei = 0; ei < Enemies.Count; ei++)
         {
+            Wild3Enemy enemy = Enemies[ei];
             if (!enemy.Alive) continue;
             int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
             int effMDef = enemy.EffectiveMagicDefense;
@@ -8724,7 +8848,26 @@ public sealed class Wild3Battle
             int baseDmg = Math.Max(0, (effMag * extPower * EnemyProtectMult(enemy) / 16 - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
             baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg, overrideFp: 100);
             if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) baseDmg = baseDmg * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
-            totalDamage += ApplyElementalHit(baseDmg, elem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+            // SCUS_972.03 0x0014D95C..0x0014DA20: Reflect checks every target even on multi-target Extension Arcana.
+            if (enemy.Reflecting)
+            {
+                int bounced = ApplyReflectedPartyArcana(memberIndex, actor, enemy, baseDmg, elem, SkillRank(actor, Wild3PersonalSkill.Weakness));
+                LastPartyArcanaReflectedDamage += bounced;
+                continue;
+            }
+            if (enemy.IsMagicImmune)
+            {
+                LastAttackNullifiedByTrait = true;
+                ApplyRetailBossPerHitOnEnemy(ei, enemy, 0, isMagic: true, elem);
+                continue;
+            }
+            int hit = ApplyElementalHit(baseDmg, elem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+            if (!enemy.Alive)
+            {
+                ushort killBits = ElementBitsOf(elem);
+                if (killBits != 0) _elementalKillBits[ei] = killBits;
+            }
+            totalDamage += hit;
         }
         TotalDamageDealt += totalDamage;
         ClearLastEnemyCounter();
@@ -8774,11 +8917,9 @@ public sealed class Wild3Battle
         {
             enemy.Hp = enemy.MaxHp;
             enemy.ClearAllBuffs();
+            enemy.ClearAllDebuffs();
             enemy.Airborne = false;
             enemy.ScriptedInvulnerable = false;
-            enemy.DefenseHalved = false;
-            enemy.MagicDefenseHalved = false;
-            enemy.SpeedHalved = false;
         }
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
@@ -9047,7 +9188,9 @@ public sealed class Wild3Battle
         int rate = target.EffectiveVulnerability(target.DefDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         target.DefenseHalved = true;
+        target.DefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
         target.DefenseBoosted = false;
+        target.DefenseBoostedTurns = 0;
         Turn++;
         return true;
     }
@@ -9141,7 +9284,8 @@ public sealed class Wild3Battle
         if (!TryResolveEnemy(enemyIndex, out Wild3Enemy actor)) return 0;
         int atk = actor.EffectiveAttack;
         bool wasCharged = actor.Charged;
-        if (wasCharged) actor.Charged = false;
+        // SCUS_972.03 0x00213B88 & 0x0020572C: retail timed ATT+ (+0x26F0, ChargedTurns > 0) lasts 3..6 rounds; only legacy synthetic telegraphs (ChargedTurns == 0) consume on hit.
+        if (wasCharged && actor.ChargedTurns <= 0) actor.Charged = false;
         bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
         int totalDamage = 0;
         for (int i = 0; i < World.Party.Count; i++)
@@ -9284,7 +9428,7 @@ public sealed class Wild3Battle
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.MgrDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
-        e.MagicDefenseHalved = true; e.MagicDefenseBoosted = false; Turn++; return true;
+        e.MagicDefenseHalved = true; e.MagicDefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicDefenseBoosted = false; e.MagicDefenseBoostedTurns = 0; Turn++; return true;
     }
 
     public bool PartySlowArcana(int memberIndex, int enemyIndex, int fpCost = 8)
@@ -9294,7 +9438,7 @@ public sealed class Wild3Battle
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.RfxDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
-        e.SpeedHalved = true; e.SpeedBoosted = false; Turn++; return true;
+        e.SpeedHalved = true; e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.SpeedBoosted = false; e.SpeedBoostedTurns = 0; Turn++; return true;
     }
 
     /// <summary>Inflicts retail ATT Down (<c>SCUS_972.03 0x00207E1C</c>, <c>ATT * 50 / 100</c>) gated by <c>AttDownRate</c> (<c>+0x58</c>).</summary>
@@ -9305,7 +9449,7 @@ public sealed class Wild3Battle
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.AttDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
-        e.AttackHalved = true; e.Charged = false; Turn++; return true;
+        e.AttackHalved = true; e.AttackHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.Charged = false; e.ChargedTurns = 0; Turn++; return true;
     }
 
     /// <summary>Inflicts retail MAG Down (<c>SCUS_972.03 0x00207EEC</c>, <c>MAG * 50 / 100</c>) gated by <c>MagDownRate</c> (<c>+0x5C</c>).</summary>
@@ -9316,7 +9460,7 @@ public sealed class Wild3Battle
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.MagDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
-        e.MagicHalved = true; e.MagicBoosted = false; Turn++; return true;
+        e.MagicHalved = true; e.MagicHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicBoosted = false; e.MagicBoostedTurns = 0; Turn++; return true;
     }
 
     /// <summary>Inflicts retail AIM Down (<c>BTLMON.BIN +0x60</c>, <c>AIM * 50 / 100</c>) gated by <see cref="Wild3Enemy.AimDownRate"/>.</summary>
@@ -9327,7 +9471,7 @@ public sealed class Wild3Battle
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.AimDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
-        e.AimHalved = true; e.AimBoosted = false; Turn++; return true;
+        e.AimHalved = true; e.AimHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.AimBoosted = false; e.AimBoostedTurns = 0; Turn++; return true;
     }
 
     /// <summary>Inflicts retail EVA Down (<c>BTLMON.BIN +0x62</c>, <c>EVA * 50 / 100</c>) gated by <see cref="Wild3Enemy.EvaDownRate"/>.</summary>
@@ -9338,7 +9482,7 @@ public sealed class Wild3Battle
         a.Fp -= effCost;
         int rate = e.EffectiveVulnerability(e.EvaDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
-        e.EvaHalved = true; e.EvaBoosted = false; Turn++; return true;
+        e.EvaHalved = true; e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.EvaBoosted = false; e.EvaBoostedTurns = 0; Turn++; return true;
     }
 
     /// <summary>
@@ -9650,7 +9794,10 @@ public sealed class Wild3Battle
         {
             Wild3Enemy e = _enemies[ei];
             if (!e.Alive) continue;
+            if (!e.SpeedHalved) e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
             e.SpeedHalved = true;
+            e.SpeedBoosted = false;
+            e.SpeedBoostedTurns = 0;
             if (GetBattleCounter(0) == 0 && ((FormationId is 53 or 78 or 97 && ei == 0) || (FormationId == 90 && ei == 2)))
             {
                 SetBattleCounter(0, 1);
@@ -9744,14 +9891,7 @@ public sealed class Wild3Battle
             return false;
         }
         e.ClearAllBuffs();
-        e.Cursed = false;
-        e.AttackHalved = false;
-        e.DefenseHalved = false;
-        e.MagicHalved = false;
-        e.MagicDefenseHalved = false;
-        e.SpeedHalved = false;
-        e.AimHalved = false;
-        e.EvaHalved = false;
+        e.ClearAllDebuffs();
         e.ClearElementAffinityOverrides();
         _synchronizedEnemyToAlly.Remove(enemyIndex);
         Turn++;
@@ -9768,6 +9908,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.Cursed) return false;
         a.Fp -= effCost;
         e.Cursed = true;
+        e.CursedTurns = RetailDebuffDuration(2, _buffDurationRandom);
         Turn++;
         return true;
     }
@@ -10086,13 +10227,13 @@ public sealed class Wild3Battle
                 Wild3Enemy e = Enemies[ei];
                 bool hitAny = false;
                 bool Roll(int baseRate) { int r = e.EffectiveVulnerability(baseRate); return r > 0 && (r >= 100 || _random.Next(100) < r); }
-                if ((db & 0x0001) != 0 && !e.AttackHalved && Roll(e.AttDownRate)) { e.AttackHalved = true; e.Charged = false; hitAny = true; }
-                if ((db & 0x0002) != 0 && !e.DefenseHalved && Roll(e.DefDownRate)) { e.DefenseHalved = true; e.DefenseBoosted = false; hitAny = true; }
-                if ((db & 0x0004) != 0 && !e.MagicHalved && Roll(e.MagDownRate)) { e.MagicHalved = true; e.MagicBoosted = false; hitAny = true; }
-                if ((db & 0x0008) != 0 && !e.MagicDefenseHalved && Roll(e.MgrDownRate)) { e.MagicDefenseHalved = true; e.MagicDefenseBoosted = false; hitAny = true; }
-                if ((db & 0x0010) != 0 && !e.EvaHalved && Roll(e.EvaDownRate)) { e.EvaHalved = true; e.EvaBoosted = false; hitAny = true; }
-                if ((db & 0x0020) != 0 && !e.SpeedHalved && Roll(e.RfxDownRate)) { e.SpeedHalved = true; e.SpeedBoosted = false; hitAny = true; }
-                if ((db & 0x0100) != 0 && !e.AimHalved && Roll(e.AimDownRate)) { e.AimHalved = true; e.AimBoosted = false; hitAny = true; }
+                if ((db & 0x0001) != 0 && !e.AttackHalved && Roll(e.AttDownRate)) { e.AttackHalved = true; e.AttackHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.Charged = false; e.ChargedTurns = 0; hitAny = true; }
+                if ((db & 0x0002) != 0 && !e.DefenseHalved && Roll(e.DefDownRate)) { e.DefenseHalved = true; e.DefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.DefenseBoosted = false; e.DefenseBoostedTurns = 0; hitAny = true; }
+                if ((db & 0x0004) != 0 && !e.MagicHalved && Roll(e.MagDownRate)) { e.MagicHalved = true; e.MagicHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicBoosted = false; e.MagicBoostedTurns = 0; hitAny = true; }
+                if ((db & 0x0008) != 0 && !e.MagicDefenseHalved && Roll(e.MgrDownRate)) { e.MagicDefenseHalved = true; e.MagicDefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicDefenseBoosted = false; e.MagicDefenseBoostedTurns = 0; hitAny = true; }
+                if ((db & 0x0010) != 0 && !e.EvaHalved && Roll(e.EvaDownRate)) { e.EvaHalved = true; e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.EvaBoosted = false; e.EvaBoostedTurns = 0; hitAny = true; }
+                if ((db & 0x0020) != 0 && !e.SpeedHalved && Roll(e.RfxDownRate)) { e.SpeedHalved = true; e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.SpeedBoosted = false; e.SpeedBoostedTurns = 0; hitAny = true; }
+                if ((db & 0x0100) != 0 && !e.AimHalved && Roll(e.AimDownRate)) { e.AimHalved = true; e.AimHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.AimBoosted = false; e.AimBoostedTurns = 0; hitAny = true; }
                 if (hitAny) applied++;
             }
             LastCopiedPowerSucceeded = applied > 0;
@@ -10174,12 +10315,12 @@ public sealed class Wild3Battle
                     // Elemental zone 2.0x/0.25x is applied in ApplyElementalHit (and below on Reflect bounce).
                     baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg);
                     if (dmgSorceryRank > 0) baseDmg = baseDmg * (100 + dmgSorceryRank * 15) / 100;
-                    if (!hitsAll && e.Reflecting)
+                    // SCUS_972.03 0x0014D8AC..0x0014DC20: Reflect bounces Kind==1 Arcana without +0x0A&0x04 (even multi-target) and M#186 Scarecrow redirects randomly.
+                    if ((rec is null || rec.Value.IsReflectable) && e.Reflecting)
                     {
-                        // SCUS_972.03 0x0014D9F8..0x0014DC20: Reflect (+0x26F8) persists for its 3..6 turn duration (not consumed on bounce).
-                        int bounced = ApplyReflectedMagicToParty(memberIndex, actor, baseDmg, elem);
+                        int bounced = ApplyReflectedPartyArcana(memberIndex, actor, e, baseDmg, elem, SkillRank(actor, Wild3PersonalSkill.Weakness));
                         LastPartyArcanaReflectedDamage += bounced;
-                        LastCopiedPowerSummary = $"{e.Name} reflected Enemy Power back at {actor.Name} for {bounced}!";
+                        LastCopiedPowerSummary = $"{e.Name} reflected Enemy Power for {bounced}!";
                         continue;
                     }
                 }
@@ -10327,14 +10468,7 @@ public sealed class Wild3Battle
         BattleFlagBit0Set = false;
         foreach (Wild3Enemy e in Enemies)
         {
-            e.DefenseHalved = false;
-            e.MagicDefenseHalved = false;
-            e.SpeedHalved = false;
-            e.AttackHalved = false;
-            e.MagicHalved = false;
-            e.AimHalved = false;
-            e.EvaHalved = false;
-            e.Cursed = false;
+            e.ClearAllDebuffs();
             e.Status = Wild3Status.None;
             e.ClearAllBuffs();
         }

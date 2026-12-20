@@ -7924,16 +7924,22 @@ public partial class BoundaryContracts : Node
                 refW.Party.Clear();
                 refW.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 120, 20, 80) { Fp = 100, Bullets = 8, MaxBullets = 8, Magic = 60 });
                 var refActs = new Wild3ActionRecord[400];
-                refActs[228] = new Wild3ActionRecord(0x01, 16, 16, 3, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 24); // Caloric Sphere (Fire)
+                refActs[33] = new Wild3ActionRecord(0x01, 16, 16, 3, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 24); // Cremate (Kind=1 Arcana, reflectable)
+                refActs[228] = new Wild3ActionRecord(0x01, 16, 16, 3, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 24); // Caloric Sphere (Kind=2 monster skill, bypasses Reflect)
                 refActs[365] = new Wild3ActionRecord(0x10, 0, 0, 0, 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 4); // Water Zone
                 refActs[230] = new Wild3ActionRecord(0x10, 16, 16, 3, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 26); // Hydro Launcher (Water)
 
                 var reflector = new Wild3Enemy("Zeins", 2000, 30, 10, 0, 0, monsterId: 150) { TraitFlags = Wild3MonsterTraits.InnateReflect };
                 var bRef = new Wild3Battle(18, refW, [reflector], randomSeed: 3, actions: refActs);
-                refW.Party[0].SetCopiedEnemyPowers([228, 230]);
-                int refHit = bRef.PartyUseCopiedEnemyPower(0, 228, 0);
+                refW.Party[0].SetCopiedEnemyPowers([33, 228, 230]);
+                // SCUS_972.03 0x0014D8AC..0x0014D938: Kind==1 Arcana bounces off InnateReflect; Kind==2 monster skill bypasses Reflect!
+                int refHit = bRef.PartyUseCopiedEnemyPower(0, 33, 0);
                 if (refHit != 0 || bRef.LastPartyArcanaReflectedDamage <= 0 || refW.Party[0].Hp >= 1000 || !reflector.Reflecting)
-                    throw new InvalidOperationException($"Copied magic Enemy Power #228 must bounce off InnateReflect enemy without consuming Reflect: hit={refHit} bounced={bRef.LastPartyArcanaReflectedDamage} hp={refW.Party[0].Hp} refl={reflector.Reflecting}");
+                    throw new InvalidOperationException($"Copied Kind==1 Arcana #33 must bounce off InnateReflect enemy without consuming Reflect: hit={refHit} bounced={bRef.LastPartyArcanaReflectedDamage} hp={refW.Party[0].Hp} refl={reflector.Reflecting}");
+                refW.Party[0].Hp = 1000; refW.Party[0].Fp = 100;
+                int bypassHit = bRef.PartyUseCopiedEnemyPower(0, 228, 0);
+                if (bypassHit <= 0 || refW.Party[0].Hp != 1000)
+                    throw new InvalidOperationException($"Copied Kind==2 Monster Skill #228 must bypass Reflect (0x0014D8BC): hit={bypassHit} hp={refW.Party[0].Hp}");
 
                 // Water Zone boosts copied Water Enemy Power #230 by +50%
                 var plainFoe = new Wild3Enemy("Dummy", 4000, 10, 10, 0, 0, magicDefense: 10, monsterId: 151)
@@ -10046,6 +10052,129 @@ public partial class BoundaryContracts : Node
                 w23V.Party[0].Fp = 100;
                 if (b23V.PartySynchronizerArcana(0, 0, fpCost: 48))
                     throw new InvalidOperationException("Wave 23: #62 Synchronizer must be blocked in Lombardia battles (0x20E270).");
+            }
+
+            // Wave 24 SCUS_972.03 parity:
+            // 1. Timed Enemy StartBuffs (0x16FAB4..0x16FC94), timed enemy buffs/debuffs/Curse (0x20572C..0x2059F4), & persistent timed ATT+ (0x213B88).
+            // 2. Retail Reflect gate: Kind==1 && (ActionSubKind & 0x04) == 0 (0x14D8AC..0x14D938), PartyExtension Reflect/MagicImmune, & M#186 Scarecrow random-target Reflect (0x14DA78).
+            // 3. Dungeon Black Box F#150 encounter injection (0x1F7370..0x1F73DC) & V[107]=Party[0].Level recording (0x1B6FC0).
+            {
+                var w24 = new Wild3World(2000);
+                w24.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 100, 30, 60) { Fp = 100, Magic = 90, Bullets = 8, MaxBullets = 8 });
+                var e24 = new Wild3Enemy("TimedBoss", 5000, 80, 30, 100, 100, magic: 80, magicDefense: 20)
+                {
+                    StartBuffs = Wild3MonsterStartBuffs.AttackUp | Wild3MonsterStartBuffs.DefenseUp | Wild3MonsterStartBuffs.StatusLock,
+                };
+                var b24 = new Wild3Battle(1, w24, [e24], randomSeed: 40);
+                if (!e24.Charged || e24.ChargedTurns is < 3 or > 6 || !e24.DefenseBoosted || e24.DefenseBoostedTurns is < 3 or > 6 || !e24.StatusLocked || e24.StatusLockedTurns is < 3 or > 6)
+                    throw new InvalidOperationException($"Wave 24: Enemy StartBuffs must roll 3..6 turns (0x16FAB4): chg={e24.ChargedTurns} def={e24.DefenseBoostedTurns} lock={e24.StatusLockedTurns}.");
+                // Timed retail ATT+ (+0x26F0) must NOT be consumed by a single EnemyAttack (0x213B88).
+                b24.EnemyAttack(0, 0);
+                if (!e24.Charged || e24.ChargedTurns < 3)
+                    throw new InvalidOperationException($"Wave 24: Timed retail ATT+ must persist across attacks (0x213B88): chg={e24.Charged} turns={e24.ChargedTurns}.");
+                for (int r = 0; r < 6; r++) b24.TickEndOfRoundStatusDurations();
+                if (e24.Charged || e24.DefenseBoosted || e24.StatusLocked)
+                    throw new InvalidOperationException($"Wave 24: Timed enemy StartBuffs must expire within 6 rounds (0x20572C): chg={e24.Charged} def={e24.DefenseBoosted} lock={e24.StatusLocked}.");
+
+                // Timed enemy debuffs (Fragile + Curse) roll 3..6 turns and expire via TickEndOfRoundStatusDurations (0x2058D8..0x2059F4).
+                w24.Party[0].Fp = 100;
+                if (!b24.PartyFragileArcana(0, 0, fpCost: 6) || e24.DefenseHalvedTurns is < 3 or > 6)
+                    throw new InvalidOperationException($"Wave 24: PartyFragileArcana must roll 3..6 turn debuff timer, got {e24.DefenseHalvedTurns}.");
+                if (!b24.PartyCurseArcana(0, 0, fpCost: 48) || e24.CursedTurns is < 3 or > 6)
+                    throw new InvalidOperationException($"Wave 24: PartyCurseArcana must roll 3..6 turn timer (0x2059D8), got {e24.CursedTurns}.");
+                for (int r = 0; r < 6; r++) b24.TickEndOfRoundStatusDurations();
+                if (e24.DefenseHalved || e24.Cursed)
+                    throw new InvalidOperationException($"Wave 24: Enemy debuffs/Curse must expire within 6 rounds: def={e24.DefenseHalved} curse={e24.Cursed}.");
+
+                // Enemy magic Reflect gate (0x14D8AC..0x14D938): Kind==1 Arcana (#761) reflects; Kind==2 monster skill (#228) & #515 Arcana Disaster (ActionSubKind=6, bit 0x04) bypass Reflect!
+                var act24 = new Wild3ActionRecord[800];
+                act24[761] = new Wild3ActionRecord(0x01, 0, 0, 3, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1); // Kind=1 reflectable Arcana
+                act24[228] = new Wild3ActionRecord(0x01, 0, 0, 3, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1); // Kind=2 monster skill -> bypasses Reflect
+                act24[515] = new Wild3ActionRecord(0x00, 0, 0, 4, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 6, TargetScope: 1); // #515 Arcana Disaster (+0x0A & 0x04) -> bypasses Reflect
+                if (!act24[761].IsReflectable || act24[228].IsReflectable || act24[515].IsReflectable)
+                    throw new InvalidOperationException("Wave 24: Wild3ActionRecord.IsReflectable mismatch for #761/#228/#515.");
+
+                var w24R = new Wild3World(2000);
+                w24R.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 100, 30, 60) { Fp = 100, Magic = 90 });
+                var casterFoe = new Wild3Enemy("Mage", 4000, 40, 20, 10, 10, magic: 90, magicDefense: 10)
+                {
+                    ActionIds = [761], Actions = ["Cremate"],
+                    AiRules = [new Wild3MonsterAiRule(0, 761, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var b24R = new Wild3Battle(1, w24R, [casterFoe], randomSeed: 41, actions: act24);
+                b24R.PartyReflectArcana(0, 0, fpCost: 25);
+                int hpBefore761 = w24R.Party[0].Hp;
+                b24R.EnemyTakeTurn(0, 0);
+                if (w24R.Party[0].Hp != hpBefore761 || b24R.LastReflectedDamage <= 0)
+                    throw new InvalidOperationException($"Wave 24: Enemy Kind==1 Arcana #761 must bounce off party Reflect: hp={w24R.Party[0].Hp} refl={b24R.LastReflectedDamage}.");
+                // Kind==2 monster skill #228 bypasses party Reflect
+                casterFoe.AiRules = [new Wild3MonsterAiRule(0, 228, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)];
+                int dmg228 = b24R.EnemyTakeTurn(0, 0);
+                if (dmg228 <= 0 || b24R.LastReflectedDamage != 0)
+                    throw new InvalidOperationException($"Wave 24: Enemy Kind==2 monster skill #228 must bypass party Reflect (0x14D8BC): dmg={dmg228} refl={b24R.LastReflectedDamage}.");
+                // #515 Arcana Disaster (+0x0A & 0x04) bypasses party Reflect
+                casterFoe.AiRules = [new Wild3MonsterAiRule(0, 515, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)];
+                int dmg515 = b24R.EnemyTakeTurn(0, 0);
+                if (dmg515 <= 0 || b24R.LastReflectedDamage != 0)
+                    throw new InvalidOperationException($"Wave 24: Enemy #515 Arcana Disaster (+0x0A & 0x04) must bypass party Reflect (0x14D92C): dmg={dmg515} refl={b24R.LastReflectedDamage}.");
+
+                // PartyExtension reflects off reflecting enemies (0x14D95C) & skips IsMagicImmune enemies
+                var w24E = new Wild3World(2000);
+                w24E.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 100, 30, 60) { Fp = 100, Magic = 90 });
+                var reflFoe = new Wild3Enemy("ReflectFoe", 4000, 40, 20, 10, 10, magicDefense: 10) { TraitFlags = Wild3MonsterTraits.InnateReflect };
+                var immFoe = new Wild3Enemy("ImmuneFoe", 4000, 40, 20, 10, 10, magicDefense: 10) { TraitFlags = Wild3MonsterTraits.MagicImmune };
+                var b24E = new Wild3Battle(1, w24E, [reflFoe, immFoe], randomSeed: 42);
+                int extDealt = b24E.PartyExtension(0, fpCost: 25);
+                if (extDealt != 0 || b24E.LastPartyArcanaReflectedDamage <= 0 || immFoe.Hp != 4000 || reflFoe.Hp != 4000)
+                    throw new InvalidOperationException($"Wave 24: PartyExtension must bounce off Reflect and nullify on MagicImmune: dealt={extDealt} refl={b24E.LastPartyArcanaReflectedDamage} immHp={immFoe.Hp}.");
+
+                // M#186 Scarecrow (0xBA) random-target Reflect (0x14DA78..0x14DBA8): hits both party AND enemy targets across repeated casts.
+                var w24S = new Wild3World(2000);
+                w24S.Party.Add(new Wild3PartyMember("Virginia", 25, 5000, 100, 30, 60) { Fp = 100, Magic = 90 });
+                var scarecrow = new Wild3Enemy("Scarecrow", 9000, 40, 20, 10, 10, magicDefense: 10, monsterId: 186) { TraitFlags = Wild3MonsterTraits.InnateReflect };
+                var b24S = new Wild3Battle(1, w24S, [scarecrow], randomSeed: 43);
+                bool hitParty = false, hitEnemy = false;
+                for (int k = 0; k < 20; k++)
+                {
+                    w24S.Party[0].Fp = 100;
+                    w24S.Party[0].Hp = 5000;
+                    scarecrow.Hp = 9000;
+                    b24S.PartyArcana(0, 0, fpCost: 16);
+                    if (b24S.LastReflectedTargetWasEnemy) hitEnemy = true; else hitParty = true;
+                }
+                if (!hitParty || !hitEnemy)
+                    throw new InvalidOperationException($"Wave 24: M#186 Scarecrow Reflect must redirect randomly across party & enemies (0x14DA78): hitParty={hitParty} hitEnemy={hitEnemy}.");
+
+                // Dungeon Black Box F#150 encounter injection (0x1F7370..0x1F73DC) & V[107]=Party[0].Level recording (0x1B6FC0).
+                var wBb = new Wild3World(2000);
+                wBb.Party.Add(new Wild3PartyMember("Virginia", 18, 1000, 50, 20, 40));
+                var grpBb = new Wild3EncounterGroup(new Wild3EncounterOpenings(100, 0, 0, 0), 0, 0, 0, 0, [[11], [11], [11], [11], [11]]);
+                if (wBb.ShouldInjectBlackBoxEncounter())
+                    throw new InvalidOperationException("Wave 24: Black Box must not inject when Flag[659] is 0.");
+                wBb[Wild3World.BlackBoxEnabledFlag] = 1;
+                if (!wBb.ShouldInjectBlackBoxEncounter())
+                    throw new InvalidOperationException("Wave 24: Black Box must inject when Flag[659]=1, V[106]<99, V[107]!=Party[0].Level.");
+                var rngBb = new Random(7);
+                bool saw150 = false, saw11 = false;
+                for (int k = 0; k < 30; k++)
+                {
+                    int fId = grpBb.DrawFormation(Wild3EncounterInitiative.Normal, rngBb, wBb);
+                    if (fId == Wild3World.BlackBoxFormationId) saw150 = true;
+                    if (fId == 11) saw11 = true;
+                }
+                if (!saw150 || !saw11)
+                    throw new InvalidOperationException($"Wave 24: Dungeon DrawFormation must mix F#150 into pool (0x1F73C0): saw150={saw150} saw11={saw11}.");
+                // Starting F#150 battle records V[107] = Party[0].Level (0x1B6FC0), suppressing repeat injection until Virginia levels up!
+                var _ = new Wild3Battle(Wild3World.BlackBoxFormationId, wBb, [new Wild3Enemy("Black Box", 500, 20, 10, 10, 10, monsterId: 146)], randomSeed: 1);
+                if (wBb.ScriptRegisters[Wild3World.BlackBoxLastLevelRegister] != 18 || wBb.ShouldInjectBlackBoxEncounter())
+                    throw new InvalidOperationException($"Wave 24: Starting F#150 must record V[107]=Party[0].Level=18 (0x1B6FC0): v107={wBb.ScriptRegisters[Wild3World.BlackBoxLastLevelRegister]}.");
+                // V[106] == 99 permanently disables Black Box injection even after level-up.
+                wBb.Party[0].Level = 19;
+                if (!wBb.ShouldInjectBlackBoxEncounter())
+                    throw new InvalidOperationException("Wave 24: Black Box should re-enable after Party[0].Level changes.");
+                wBb.ScriptRegisters[Wild3World.BlackBoxEncountersRegister] = 99;
+                if (wBb.ShouldInjectBlackBoxEncounter())
+                    throw new InvalidOperationException("Wave 24: Black Box must stop injecting when V[106] >= 99 (0x1F7390).");
             }
 
 GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

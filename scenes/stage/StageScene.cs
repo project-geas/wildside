@@ -8427,7 +8427,7 @@ public partial class StageScene : Node3D
             groupIndex = floor < 11 ? 0 : (floor < 31 ? 1 : (floor < 61 ? 2 : 3));
         }
         if (map.EncounterGroup(map.Slices[StageSlice], groupIndex) is { } group)
-            return group.DrawFormation(initiative, _encounterRandom);
+            return group.DrawFormation(initiative, _encounterRandom, _content.World);
         IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice], groupIndex);
         return formations.Count == 0 ? -1 : formations[_encounterRandom.Next(formations.Count)];
     }
