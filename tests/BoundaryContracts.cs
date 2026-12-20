@@ -3257,8 +3257,9 @@ public partial class BoundaryContracts : Node
                 var bFa = new Wild3Battle(0, wFa, [new Wild3Enemy("Boss", 9999, 10, 999, 10, 10)], randomSeed: 7);
                 wFa.Party[0].Fp = 100;
                 int faDmg = bFa.PartyFinestArts(0, 0);
-                if (faDmg < 3200 || faDmg > 4799)
-                    throw new InvalidOperationException($"Finest Arts rank 4 (#26) out of retail 80..119% band of 4000: got {faDmg}.");
+                // SCUS_972.03 0x002127B0..0x002128B4 + 0x00213AEC: base 4000 * (80..119%) * 2 (Force Ability +100% FP) = 6400..9520.
+                if (faDmg < 6400 || faDmg > 9598)
+                    throw new InvalidOperationException($"Finest Arts rank 4 (#26) out of retail 2x (0x213AEC) 80..119% band of 4000: got {faDmg}.");
                 if (Wild3Battle.RetailDefNullThreshold(0, 4) != 0 || Wild3Battle.RetailDefNullThreshold(4, 4) != 9)
                     throw new InvalidOperationException("DEF Null (#28, 0x210500) threshold mismatch.");
                 bool sawDefNull = false, sawAutoReload = false;
@@ -4060,11 +4061,13 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 29: FP Plus (#38) must add +2 FP and +1 Bonus EXP tenth (fp={w29.Party[0].Fp}, bonus={b29.GetBonusTenths(0)}).");
                 w29.SetItemCount(Wild3ItemIds.LuckyCard, 1);
                 b29.PartyUseLuckyCard(0);
-                // Re-apply Glass/Bronze to test ClearBattleOnlyStatuses clears them while keeping Poison/Amnesia, and prevents second FP Plus trigger on attack
-                w29.Party[0].Status = Wild3Status.Poison | Wild3Status.Glass | Wild3Status.Bronze;
+                // Inflict stage-1 Bronze (still able to act; stage 5 & Glass incapacitate per SCUS_972.03) on member 0 and Glass+Bronze on member 1 to test ClearBattleOnlyStatuses clears them while keeping Poison/Amnesia
+                w29.Party[0].Status = Wild3Status.Poison;
+                b29.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                w29.Party[1].Status = Wild3Status.Amnesia | Wild3Status.Glass | Wild3Status.Bronze;
                 b29.PartyAttack(0, 0);
-                // Expected multTenths for Virginia: 10 (base) + 1 (FP Plus bonus) + 2 (ExpBoost) + 10 (LuckyCard) = 23 -> 230 EXP!
-                if (b29.Outcome != Wild3BattleOutcome.Victory || b29.LastGainedExpPerMember[0] != 230 || b29.LastGainedExpPerMember[1] != 0)
+                // Expected multTenths for Virginia: 10 (base) + 2 (FP Plus on Guard + Attack; stage-1 Bronze still gains FP per 0x1FDB4C) + 2 (ExpBoost) + 10 (LuckyCard) = 24 -> 240 EXP!
+                if (b29.Outcome != Wild3BattleOutcome.Victory || b29.LastGainedExpPerMember[0] != 240 || b29.LastGainedExpPerMember[1] != 0)
                     throw new InvalidOperationException($"Wave 29: Per-Drifter Bonus EXP + Lucky Card (+1.0x) mismatch: exp0={b29.LastGainedExpPerMember[0]}, exp1={b29.LastGainedExpPerMember[1]}.");
                 if (w29.Party[0].Status != Wild3Status.Poison || w29.Party[1].Status != Wild3Status.Amnesia)
                     throw new InvalidOperationException($"Wave 29: ClearBattleOnlyStatuses must clear Glass/Bronze and preserve Poison/Amnesia (s0={w29.Party[0].Status}, s1={w29.Party[1].Status}).");
@@ -9118,6 +9121,110 @@ public partial class BoundaryContracts : Node
                     if (bSpec.Initiative != Wild3EncounterInitiative.Normal)
                         throw new InvalidOperationException($"Wave 11: Formation #{fid} must suppress Surrounded (0x16DAF8..0x16DB28), got {bSpec.Initiative}.");
                 }
+            }
+
+            // Wave 12: Retail SCUS_972.03 Finest Arts / Replay Force Ability +100% FP scaling (0x213AEC) & Element Attachment,
+            // #25 Defender / #24 ATT Blocker / #23 Counterattack incapacitation & vehicle gates (0x14CE30 / 0x2048B4),
+            // and consistent Sleep/Paralysis/Glass/Full-Bronze action gating.
+            {
+                // 1. Finest Arts Element Attachment (3.0x Weak, 0 Null) + PartyRetailGatling Finest Arts 2x Force FP scaling.
+                var wFaEl = new Wild3World(64);
+                wFaEl.Party.Add(new Wild3PartyMember("Jet", 10, 500, 40, 50, 20) { Bullets = 0, FinestArtsRank = 4 });
+                var fireWeak = new Wild3Enemy("IceBoss", 40000, 10, 999, 10, 10, affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Weak));
+                var bFaEl = new Wild3Battle(0, wFaEl, [fireWeak], randomSeed: 7);
+                wFaEl.Party[0].Fp = 100;
+                bFaEl.PartyAttachmentArcana(0, 0, Wild3Element.Fire, fpCost: 0);
+                int faFireWeak = bFaEl.PartyFinestArts(0, 0);
+                // 4000 * (80..119%) * 2 (Force FP) * 3 (Weak) = 19200..28794
+                if (faFireWeak < 19200 || faFireWeak > 28800)
+                    throw new InvalidOperationException($"Wave 12: Fire-attached Finest Arts vs Fire-Weak must deal 2x(Force)*3x(Weak) of 4000: got {faFireWeak}.");
+
+                var fireNull = new Wild3Enemy("FireBoss", 40000, 10, 999, 10, 10, affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Null));
+                var bFaNull = new Wild3Battle(0, wFaEl, [fireNull], randomSeed: 7);
+                wFaEl.Party[0].Fp = 100;
+                bFaNull.PartyAttachmentArcana(0, 0, Wild3Element.Fire, fpCost: 0);
+                if (bFaNull.PartyFinestArts(0, 0) != 0)
+                    throw new InvalidOperationException("Wave 12: Fire-attached Finest Arts vs Fire-Null enemy must deal 0.");
+
+                // PartyRetailGatling chained Finest Arts also uses 100% Force FP (0x213AEC).
+                var wRg = new Wild3World(64);
+                wRg.Party.Add(new Wild3PartyMember("Jet", 10, 500, 40, 50, 20, maxBullets: 1) { Bullets = 1, FinestArtsRank = 4 });
+                var bRg = new Wild3Battle(0, wRg, [new Wild3Enemy("Tank", 40000, 10, 999, 10, 10)], randomSeed: 7);
+                wRg.Party[0].Fp = 100;
+                int rgTotal = bRg.PartyRetailGatling(0, 0);
+                if (!bRg.LastFinestArtsTriggered || rgTotal < 6400)
+                    throw new InvalidOperationException($"Wave 12: PartyRetailGatling Finest Arts must include +100% Force FP scaling: triggered={bRg.LastFinestArtsTriggered}, dmg={rgTotal}.");
+
+                // PartyReplay uses +100% Force FP regardless of remaining post-spend FP.
+                var wRepA = new Wild3World(64);
+                wRepA.Party.Add(new Wild3PartyMember("Clive", 20, 500, 40, 60, 20, maxBullets: 2) { Bullets = 2 });
+                var bRepA = new Wild3Battle(0, wRepA, [new Wild3Enemy("Dummy", 20000, 10, 10, 10, 10)], randomSeed: 11);
+                wRepA.Party[0].Fp = 50; // post-spend 0
+                int rep50 = bRepA.PartyReplay(0, 0, 50);
+
+                var wRepB = new Wild3World(64);
+                wRepB.Party.Add(new Wild3PartyMember("Clive", 20, 500, 40, 60, 20, maxBullets: 2) { Bullets = 2 });
+                var bRepB = new Wild3Battle(0, wRepB, [new Wild3Enemy("Dummy", 20000, 10, 10, 10, 10)], randomSeed: 11);
+                wRepB.Party[0].Fp = 100; // post-spend 50
+                int rep100 = bRepB.PartyReplay(0, 0, 50);
+                if (rep50 <= 0 || rep50 != rep100)
+                    throw new InvalidOperationException($"Wave 12: PartyReplay Force Ability must use fixed 100% FP scaling (0x213AEC): at50={rep50}, at100={rep100}.");
+
+                // 2. #25 Defender & #24 ATT Blocker blocked by Sleep/Paralysis/Confusion/Glass/Bronze5 & Sandcraft/Lombardia.
+                foreach (Wild3Status bad in new[] { Wild3Status.Sleep, Wild3Status.Paralysis, Wild3Status.Confusion, Wild3Status.Glass })
+                {
+                    var wDef = new Wild3World(64);
+                    wDef.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 40, 10));
+                    wDef.Party.Add(new Wild3PartyMember("Clive", 20, 500, 40, 40, 10) { DefenderRank = 4, Luck = Wild3Luck.Best, Status = bad });
+                    var bDef = new Wild3Battle(0, wDef, [new Wild3Enemy("Hitter", 2000, 30, 10, 10, 10)], randomSeed: 1);
+                    for (int k = 0; k < 25; k++)
+                    {
+                        wDef.Party[0].Hp = 500;
+                        wDef.Party[1].Status = bad;
+                        bDef.EnemyAttack(0, 0);
+                        if (bDef.LastDefenderCoverIndex == 1)
+                            throw new InvalidOperationException($"Wave 12: #25 Defender (0x14CE30) must not trigger while afflicted with {bad}.");
+                    }
+
+                    var wBlk = new Wild3World(64);
+                    wBlk.Party.Add(new Wild3PartyMember("Jet", 20, 500, 40, 40, 10) { AttBlockerRank = 4, Luck = Wild3Luck.Best, Status = bad });
+                    var bBlk = new Wild3Battle(0, wBlk, [new Wild3Enemy("Hitter", 2000, 30, 10, 10, 10)], randomSeed: 1);
+                    for (int k = 0; k < 25; k++)
+                    {
+                        wBlk.Party[0].Hp = 500;
+                        wBlk.Party[0].Status = bad;
+                        bBlk.EnemyAttack(0, 0);
+                        if (bBlk.LastAttackBlocked)
+                            throw new InvalidOperationException($"Wave 12: #24 ATT Blocker (0x2048B4) must not trigger while afflicted with {bad}.");
+                    }
+                }
+                // Sandcraft / Lombardia also block #25 Defender & #24 ATT Blocker
+                var wVehBlk = new Wild3World(64);
+                wVehBlk.Party.Add(new Wild3PartyMember("Jet", 20, 500, 40, 40, 10) { AttBlockerRank = 4, Luck = Wild3Luck.Best });
+                wVehBlk.Party.Add(new Wild3PartyMember("Clive", 20, 500, 40, 40, 10) { DefenderRank = 4, Luck = Wild3Luck.Best });
+                var bVehBlk = new Wild3Battle(0, wVehBlk, [new Wild3Enemy("Worm", 2000, 30, 10, 10, 10)], randomSeed: 1, formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                for (int k = 0; k < 25; k++)
+                {
+                    wVehBlk.Party[0].Hp = 500;
+                    bVehBlk.EnemyAttack(0, 0);
+                    if (bVehBlk.LastAttackBlocked || bVehBlk.LastDefenderCoverIndex >= 0)
+                        throw new InvalidOperationException("Wave 12: Sandcraft battle must suppress #24 ATT Blocker and #25 Defender.");
+                }
+
+                // 3. Direct Party Action incapacitation gate (Glass / Full Bronze / Sleep / Paralysis).
+                var wInc = new Wild3World(64);
+                wInc.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 40, 20, maxBullets: 4) { Bullets = 4, Hp = 200 });
+                var bInc = new Wild3Battle(0, wInc, [new Wild3Enemy("Foe", 2000, 20, 10, 10, 10)], randomSeed: 3);
+                wInc.Party[0].Fp = 100;
+                wInc.Party[0].Status = Wild3Status.Glass;
+                if (bInc.PartyAttack(0, 0) != 0 || bInc.PartyGatling(0, 0) != 0 || bInc.PartyRetailGatling(0, 0) != 0
+                    || bInc.PartyLockOn(0, 0) != 0 || bInc.PartyReplay(0, 0) != 0 || bInc.PartyArcana(0, 0) != 0 || bInc.PartyHealArcana(0, 0) != 0)
+                    throw new InvalidOperationException("Wave 12: Glass status must block direct ARM shots, Force Abilities, and Arcana.");
+                wInc.Party[0].Status = Wild3Status.None;
+                for (int bs = 0; bs < 5; bs++) bInc.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                wInc.Party[0].Fp = 100;
+                if (!bInc.IsPartyFullyBronzed(0) || bInc.PartyAttack(0, 0) != 0 || bInc.PartyLockOn(0, 0) != 0 || bInc.PartyArcana(0, 0) != 0)
+                    throw new InvalidOperationException("Wave 12: Full Bronze (stage 5) must block direct ARM shots, Force Abilities, and Arcana.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

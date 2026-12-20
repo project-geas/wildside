@@ -3677,6 +3677,7 @@ public partial class StageSceneContracts : Node
             battleScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
 
             // Phase 300: BattleScene Force Arts suite (Pierce Shot, Scatter Shot, Transfer FP, Hyper, Replay, Valiant, Double Command).
+            content.World.RestAtInn();
             battleScene.StartEncounter(8, 98);
             foreach (var pm in content.World.Party) { pm.Fp = 100; pm.Bullets = pm.MaxBullets; }
             if (battleScene.ExecuteSelectedForceArt() <= 0)
@@ -3684,10 +3685,12 @@ public partial class StageSceneContracts : Node
             battleScene.CycleForceArt(1); // Scatter Shot
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Scatter Shot) failed.");
+            battleScene.StartEncounter(8);
             battleScene.CycleForceArt(1); // Transfer FP
-            foreach (var pm in content.World.Party) pm.Fp = 60;
-            if (battleScene.ExecuteSelectedForceArt() != 25)
-                throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Transfer FP) failed.");
+            foreach (var pm in content.World.Party) { pm.Hp = pm.MaxHp; pm.Status = Wild3Status.None; pm.Fp = 60; }
+            int xferRes = battleScene.ExecuteSelectedForceArt();
+            if (xferRes != 25)
+                throw new InvalidOperationException($"BattleScene ExecuteSelectedForceArt (Transfer FP) failed: res={xferRes} outcome={battleScene.Battle?.Outcome} log={battleScene.BattleLogText}");
             battleScene.CycleForceArt(1); // Hyper
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Hyper) failed.");
@@ -3698,6 +3701,7 @@ public partial class StageSceneContracts : Node
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Replay) failed.");
             battleScene.CycleForceArt(1); // Valiant
+            battleScene.StartEncounter(8);
             foreach (var pm in content.World.Party) { pm.Hp = Math.Max(1, pm.MaxHp / 2); pm.Fp = 100; pm.Bullets = pm.MaxBullets; }
             if (battleScene.ExecuteSelectedForceArt() <= 0)
                 throw new InvalidOperationException("BattleScene ExecuteSelectedForceArt (Valiant) failed.");

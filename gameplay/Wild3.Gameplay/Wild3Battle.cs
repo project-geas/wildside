@@ -803,9 +803,34 @@ public sealed class Wild3Battle
     /// Retail Arcana casting gate (<c>SCUS_972.03 0x0024BBA0..0x0024BC0C</c>): blocks casting when the Drifter is
     /// afflicted with Amnesia (<c>+0x2714</c>), Heartbroken, or under enemy/field Arcana seal (Reset allowed in AntiArcanaZone).
     /// </summary>
+    /// <summary>
+    /// Retail action incapacitation check (<c>SCUS_972.03</c>): a Drifter afflicted with Sleep (<c>+0x2713</c>),
+    /// non-immune Paralysis (<c>+0x2716</c>), Glass (<c>+0x2717</c>), or Full Bronze stage 5 (<c>+0x2719 == 5</c>) cannot act.
+    /// </summary>
+    private bool IsPartyIncapacitatedToAct(int memberIndex, Wild3PartyMember actor)
+    {
+        Wild3Status imm = Wild3World.ResolveGear(actor.EquippedGearId).Immunity;
+        if (actor.Status.HasFlag(Wild3Status.Paralysis) && !imm.HasFlag(Wild3Status.Paralysis)) return true;
+        if ((actor.Status & (Wild3Status.Sleep | Wild3Status.Glass)) != Wild3Status.None) return true;
+        return IsPartyFullyBronzed(memberIndex);
+    }
+
+    /// <summary>
+    /// Retail reflex-skill incapacitation check (<c>SCUS_972.03 0x0014CE30..0x0014CF90</c> #25 Defender,
+    /// <c>0x002048B4..0x002049C8</c> #24 ATT Blocker, <c>0x0021431C..0x00214474</c> #23 Counterattack):
+    /// blocked by Sleep, Confusion, Paralysis, Glass, Full Bronze (stage 5), and Sandcraft/Lombardia battles.
+    /// </summary>
+    private bool IsPartyIncapacitatedForReflexSkill(int memberIndex, Wild3PartyMember m) =>
+        IsSandcraftBattle
+        || IsLombardiaBattle
+        || (m.Status & (Wild3Status.Sleep | Wild3Status.Confusion | Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+        || IsPartyFullyBronzed(memberIndex);
+
     private bool _bypassArcanaSealForMystic;
     private bool CanCastPartyArcana(Wild3PartyMember actor, bool isResetArcana = false)
     {
+        int idx = World.Party.IndexOf(actor);
+        if (idx >= 0 && IsPartyIncapacitatedToAct(idx, actor)) return false;
         if (IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia)) return false;
         if (_bypassArcanaSealForMystic) return true;
         if (IsArcanaSealedByEnemy) return false;
@@ -4221,8 +4246,7 @@ public sealed class Wild3Battle
             if (World.AutoReload) { PartyReload(memberIndex); return 0; }
             return 0;
         }
-        Wild3Status imm = Wild3World.ResolveGear(actor.EquippedGearId).Immunity;
-        if ((actor.Status.HasFlag(Wild3Status.Paralysis) && !imm.HasFlag(Wild3Status.Paralysis)) || actor.Status.HasFlag(Wild3Status.Sleep)) return 0;
+        if (IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         if (!ignoreConfusionSkip && actor.Status.HasFlag(Wild3Status.Confusion) && _random.Next(100) < 50) { Turn++; return 0; }
         actor.Bullets--;
         bool isAccelerated = _accelerated.Remove(memberIndex);
@@ -4377,7 +4401,7 @@ public sealed class Wild3Battle
         ClearLastBossIntercept();
         if (IsArmJammed) return 0;
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets <= 0) return 0;
         _invisible.Remove(memberIndex);
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
@@ -4434,7 +4458,7 @@ public sealed class Wild3Battle
         ClearLastBossIntercept();
         if (IsArmJammed) return 0;
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets <= 0) return 0;
         int drifter = ResolveDrifterIndex(actor, memberIndex);
         int fpPerBullet = RetailGatlingFpPerBullet(drifter, actor.WeightLevel);
         int maxShots = RetailGatlingShotCount(actor.Fp, actor.Bullets, drifter, actor.WeightLevel);
@@ -4476,15 +4500,26 @@ public sealed class Wild3Battle
             }
         }
         else totalDamage = ApplyEnemyDamage(target, totalDamage, wakeSleep: true);
-        // SCUS_972.03 0x002127B0..0x002128B4: 100 FP Gatling that empties the clip with #26 Finest Arts chains into Finest Arts!
+        // SCUS_972.03 0x002127B0..0x002128B4 & 0x00213AEC: 100 FP Gatling that empties the clip with #26 Finest Arts chains into Finest Arts!
+        // Force Ability uses 100% FP scaling (0x00213AEC) and flows through Element Attachment (0x00213360..0x00213554).
         if (startedAtFullFp && actor.Bullets == 0 && SkillRank(actor, Wild3PersonalSkill.FinestArts) > 0 && target.Alive)
         {
             LastFinestArtsTriggered = true;
             RecordPersonalSkillActivation(memberIndex, 26);
             actor.Fp = 0;
             int faBase = RetailFinestArtsBaseDamage(effAtk, shotPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
-            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper);
-            totalDamage += ApplyEnemyDamage(target, faDmg, wakeSleep: true);
+            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper, attackerFpOverride: 100);
+            if (attached != Wild3Element.None)
+            {
+                faDmg = ApplyElementalHit(faDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
+                if (!target.Alive)
+                {
+                    ushort killBits = ElementBitsOf(attached);
+                    if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+                }
+            }
+            else faDmg = ApplyEnemyDamage(target, faDmg, wakeSleep: true);
+            totalDamage += faDmg;
         }
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
@@ -4507,7 +4542,7 @@ public sealed class Wild3Battle
         ClearLastBossIntercept();
         if (IsArmJammed) return 0;
         if (targetEnemyIndices is null || targetEnemyIndices.Count == 0) return 0;
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets <= 0) return 0;
         int firstLiving = FirstLivingEnemyIndex();
         if (firstLiving < 0) return 0;
         int drifter = ResolveDrifterIndex(actor, memberIndex);
@@ -4569,8 +4604,19 @@ public sealed class Wild3Battle
             RecordPersonalSkillActivation(memberIndex, 26);
             actor.Fp = 0;
             int faBase = RetailFinestArtsBaseDamage(effAtk, shotPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
-            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper);
-            totalDamage += ApplyEnemyDamage(Enemies[finalIdx], faDmg, wakeSleep: true);
+            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper, attackerFpOverride: 100);
+            Wild3Enemy finalTarget = Enemies[finalIdx];
+            if (attached != Wild3Element.None)
+            {
+                faDmg = ApplyElementalHit(faDmg, attached, finalTarget, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
+                if (!finalTarget.Alive)
+                {
+                    ushort killBits = ElementBitsOf(attached);
+                    if (killBits != 0) _elementalKillBits[finalIdx] = killBits;
+                }
+            }
+            else faDmg = ApplyEnemyDamage(finalTarget, faDmg, wakeSleep: true);
+            totalDamage += faDmg;
         }
 
         TotalDamageDealt += totalDamage;
@@ -5623,7 +5669,7 @@ public sealed class Wild3Battle
             {
                 if (di == memberIndex) continue;
                 Wild3PartyMember ally = World.Party[di];
-                if (ally.Hp <= 0 || SkillRank(ally, Wild3PersonalSkill.Defender) <= 0) continue;
+                if (ally.Hp <= 0 || SkillRank(ally, Wild3PersonalSkill.Defender) <= 0 || IsPartyIncapacitatedForReflexSkill(di, ally)) continue;
                 if (_random.Next(32) < RetailLuck32Threshold(SkillRank(ally, Wild3PersonalSkill.Defender), LuckTierOf(ally)))
                 {
                     memberIndex = di;
@@ -5674,8 +5720,8 @@ public sealed class Wild3Battle
                 return 0;
             }
         }
-        // SCUS_972.03 0x00204A1C..0x00204AC4: #24 ATT Blocker nullifies physical hit when rand() % 32 < (luckTier - 2) + rank * 3
-        if (SkillRank(target, Wild3PersonalSkill.AttBlocker) > 0 && _random.Next(32) < RetailLuck32Threshold(SkillRank(target, Wild3PersonalSkill.AttBlocker), LuckTierOf(target)))
+        // SCUS_972.03 0x002048B4..0x00204AC4: #24 ATT Blocker nullifies physical hit when rand() % 32 < (luckTier - 2) + rank * 3 (blocked by incapacitation & Sandcraft/Lombardia)
+        if (!IsPartyIncapacitatedForReflexSkill(memberIndex, target) && SkillRank(target, Wild3PersonalSkill.AttBlocker) > 0 && _random.Next(32) < RetailLuck32Threshold(SkillRank(target, Wild3PersonalSkill.AttBlocker), LuckTierOf(target)))
         {
             LastAttackBlocked = true;
             RecordPersonalSkillActivation(memberIndex, 24);
@@ -5729,10 +5775,8 @@ public sealed class Wild3Battle
             GainForcePoints(target, RetailDamageTakenFpGain(damage, target.MaxHp));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
             int targetLuckTier = LuckTierOf(target);
-            // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze==5 and Sandcraft battles.
-            bool counterIncapacitated = IsSandcraftBattle
-                || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Sleep | Wild3Status.Confusion)) != Wild3Status.None
-                || IsPartyFullyBronzed(memberIndex);
+            // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze==5 and Sandcraft/Lombardia battles.
+            bool counterIncapacitated = IsPartyIncapacitatedForReflexSkill(memberIndex, target);
             bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(SkillRank(target, Wild3PersonalSkill.Counter), targetLuckTier);
             // SCUS_972.03 0x00214540..0x00214594 & 0x001565D4..0x001565E8: #23 Counterattack queues a standard ARM Shoot
             // (actionId=0, category=0x0A, targetCount=1) via QueuePriorityBattleAction; rank scales proc chance only, not damage.
@@ -8011,10 +8055,9 @@ public sealed class Wild3Battle
     public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None, int? power = null, bool allowBossIntercept = true, bool skipFpScaling = false)
     {
         ClearLastBossIntercept();
-        if (IsArcanaSealed) return 0;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia)) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         target.LastAttackerMemberIndex = memberIndex;
         int castFp = actor.Fp;
         actor.Fp -= effCost;
@@ -8206,7 +8249,7 @@ public sealed class Wild3Battle
         ClearLastBossIntercept();
         if (IsArmJammed) return 0;
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets <= 0) return 0;
         target.LastAttackerMemberIndex = memberIndex;
         _invisible.Remove(memberIndex);
         actor.Bullets--;
@@ -8269,7 +8312,7 @@ public sealed class Wild3Battle
     {
         if (IsArcanaSealed) return 0;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia)) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || !CanCastPartyArcana(actor)) return 0;
         actor.Fp -= effCost;
         LastElementalAffinity = Wild3Affinity.Normal;
         int firstAlive = -1;
@@ -8406,7 +8449,7 @@ public sealed class Wild3Battle
     /// Wild Arms 3 Ultimate Force Ability — Finest Arts: requires 100 FP and 0 ARM bullets; spends 100 FP
     /// to unleash a 5-hit armor-piercing barrage against <paramref name="enemyIndex"/>.
     /// </summary>
-    private int ApplyArmDamageModifiers(int memberIndex, Wild3PartyMember actor, int damage, bool isHyper)
+    private int ApplyArmDamageModifiers(int memberIndex, Wild3PartyMember actor, int damage, bool isHyper, int? attackerFpOverride = null)
     {
         int sosRank = actor.IsInSos ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
         if (sosRank > 0) RecordPersonalSkillActivation(memberIndex, 37);
@@ -8419,7 +8462,7 @@ public sealed class Wild3Battle
             valiantMissingHp: valiantMissing,
             isElementNullBoost: GetElementNullBoostTurns(memberIndex) > 0,
             isElementAbsorbBoost: GetElementAbsorbBoostTurns(memberIndex) > 0,
-            attackerFp: actor.Fp);
+            attackerFp: attackerFpOverride ?? actor.Fp);
         if (IsSandcraftBattle) damage = damage * (100 + World.SandcraftCannonLevel * 12) / 100;
         return damage;
     }
@@ -8429,7 +8472,7 @@ public sealed class Wild3Battle
         ClearLastBossIntercept();
         if (IsArmJammed) return 0;
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || IsHeartbroken(actor) || actor.Bullets != 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, 100) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets != 0) return 0;
         target.LastAttackerMemberIndex = memberIndex;
         _invisible.Remove(memberIndex);
         LastFinestArtsTriggered = true;
@@ -8443,20 +8486,30 @@ public sealed class Wild3Battle
         if (SkillRank(actor, Wild3PersonalSkill.FinestArts) > 0)
         {
             RecordPersonalSkillActivation(memberIndex, 26);
-            // SCUS_972.03 0x002127B0..0x002128B4: #26 Finest Arts deals (effAtk * power * rank * 10) * (80..119) / 100
+            // SCUS_972.03 0x002127B0..0x002128B4 & 0x00213AEC: #26 Finest Arts deals (effAtk * power * rank * 10) * (80..119) / 100 with 100% Force FP scaling
             int baseDmg = RetailFinestArtsBaseDamage(effAtk, atkPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
-            totalDamage = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, baseDmg), isHyper);
+            totalDamage = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, baseDmg), isHyper, attackerFpOverride: 100);
         }
         else
         {
-            int perHit = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, effAtk * atkPower), isHyper);
+            int perHit = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, effAtk * atkPower), isHyper, attackerFpOverride: 100);
             totalDamage = perHit * 5;
         }
-        totalDamage = ApplyEnemyDamage(target, totalDamage, wakeSleep: true);
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        if (attached != Wild3Element.None)
+        {
+            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
+            if (!target.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else totalDamage = ApplyEnemyDamage(target, totalDamage, wakeSleep: true);
         TotalDamageDealt += totalDamage;
         target.LastAttackerMemberIndex = memberIndex;
         ClearLastEnemyCounter();
-        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, Wild3Element.None, incomingActionId: 0, hitLanded: totalDamage > 0);
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: totalDamage > 0);
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -8468,7 +8521,7 @@ public sealed class Wild3Battle
         ClearLastBossIntercept();
         if (IsArmJammed) return 0;
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets <= 0) return 0;
         _invisible.Remove(memberIndex);
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
@@ -8491,7 +8544,8 @@ public sealed class Wild3Battle
         for (int s = 0; s < shots; s++)
         {
             int shotDmg = Math.Max(0, effAtk * shotPower - effDef) * (80 + _random.Next(40)) / 100;
-            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: actor.Fp);
+            // SCUS_972.03 0x00213AEC: Force Ability uses 100% FP scaling.
+            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, actor.IsInSos, valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
             totalDamage += shotDmg;
         }
         Wild3Element attached = GetAttachedElement(memberIndex);
@@ -10716,12 +10770,13 @@ public sealed class Wild3Battle
 
     public int PartyPierceShot(int memberIndex, int enemyIndex, int fpCost = 15)
     {
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy t, fpCost) || a.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy t, fpCost) || IsPartyIncapacitatedToAct(memberIndex, a) || a.Bullets <= 0) return 0;
+        int castFp = a.Fp;
         a.Bullets--; a.Fp -= fpCost;
         int effAtk = a.Attack + MediumBonus(a).Atp;
         int effDef = (t.EffectiveDefense) / 2;
         int dmg = Math.Max(0, effAtk * (AttackPower + Math.Max(0, SkillRank(a, Wild3PersonalSkill.Attacker))) - effDef) * (80 + _random.Next(40)) / 100;
-        dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, _hyper.ContainsKey(memberIndex));
+        dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, _hyper.ContainsKey(memberIndex), attackerFpOverride: castFp);
         Wild3Element attached = GetAttachedElement(memberIndex);
         if (attached != Wild3Element.None)
         {
@@ -10738,7 +10793,8 @@ public sealed class Wild3Battle
 
     public int PartyScatterShot(int memberIndex, int fpCost = 20)
     {
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || a.Bullets < 2) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember a, fpCost) || IsPartyIncapacitatedToAct(memberIndex, a) || a.Bullets < 2) return 0;
+        int castFp = a.Fp;
         a.Bullets -= 2; a.Fp -= fpCost;
         int effAtk = a.Attack + MediumBonus(a).Atp;
         bool isHyper = _hyper.ContainsKey(memberIndex);
@@ -10750,7 +10806,7 @@ public sealed class Wild3Battle
             if (!e.Alive) continue;
             int effDef = e.EffectiveDefense;
             int dmg = Math.Max(0, effAtk * (AttackPower + Math.Max(0, SkillRank(a, Wild3PersonalSkill.Attacker))) - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
-            dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, isHyper);
+            dmg = ApplyArmDamageModifiers(memberIndex, a, dmg, isHyper, attackerFpOverride: castFp);
             if (attached != Wild3Element.None)
             {
                 dmg = ApplyElementalHit(dmg, attached, e, SkillRank(a, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
