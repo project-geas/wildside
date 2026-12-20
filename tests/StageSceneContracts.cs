@@ -5628,6 +5628,8 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException("Live F#88 Lombardia did not go airborne on round 7.");
                         // Live #17 System Chronos solo-turn queueing in BattleScene
                         int prevRfx0 = rcVeh.World.Party[0].Rfx;
+                        bool prevManualOrd0 = rcVeh.World.BattleManualActionOrder;
+                        rcVeh.World.BattleManualActionOrder = false;
                         rcVeh.World.Party[0].Hp = rcVeh.World.Party[0].MaxHp;
                         rcVeh.World.Party[0].Status = Wild3Status.None;
                         rcVeh.World.Party[0].Rfx = 999;
@@ -5642,6 +5644,7 @@ public partial class StageSceneContracts : Node
                         lombLive.ConsumeSystemChronosTurn();
                         lombLive.ConsumeSystemChronosTurn();
                         rcVeh.World.Party[0].Rfx = prevRfx0;
+                        rcVeh.World.BattleManualActionOrder = prevManualOrd0;
                         for (int r = 0; r < 3; r++) lombLive.ExecuteEndOfRoundMonsterMechanics();
                         if (lombLive.Enemies[0].Airborne)
                             throw new InvalidOperationException("Live F#88 Lombardia did not land on round 10.");
