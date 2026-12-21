@@ -740,7 +740,7 @@ public partial class StageScene : Node3D
         long seconds = (long)_content.World.PlayTimeSeconds;
         string time = $"{Math.Min(999, seconds / 3600):000}:{seconds / 60 % 60:00}:{seconds % 60:00}";
         int ecnLimit = Math.Max(10, _content.World.EncounterGaugeLimit);
-        int ecn = Math.Clamp(_content.World.EncounterGauge, 0, ecnLimit), level = Math.Clamp(_content.World.MigrantLevel, 0, 99);
+        int ecn = Math.Clamp(_content.World.EncounterGauge, 0, ecnLimit), level = Math.Clamp(_content.World.EffectiveMigrantLevel, 0, 99);
         bool showAbyssFloor = string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase);
         int floorNum = showAbyssFloor ? Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100) : StageFloorNumber;
         if (_floorCounterLabel is not null)
@@ -6464,7 +6464,7 @@ public partial class StageScene : Node3D
         var lines = new List<string>
         {
             $"{tabBar}   [L/R]",
-            $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}{(StageFloorNumber > 0 ? $" [FLOOR:{StageFloorNumber:D3}]" : "")}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.MigrantLevel}  ECN:{_content.World.EncounterGauge}/{_content.World.EncounterGaugeLimit}  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
+            $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}{(StageFloorNumber > 0 ? $" [FLOOR:{StageFloorNumber:D3}]" : "")}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.EffectiveMigrantLevel}  ECN:{_content.World.EncounterGauge}/{_content.World.EncounterGaugeLimit}  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
             "------------------------------------------------------------------------",
         };
         if (_campPage == 0 && _campItemMenuOpen) // INTERACTIVE CAMP ITEM INVENTORY (0x002E3390 / 0x002DFB88)
@@ -8399,7 +8399,11 @@ public partial class StageScene : Node3D
         Wild3EncounterInitiative init = _encounterFormation >= 0 ? _encounterInitiative : RollEncounterInitiative();
         int[] monsters = StageEncounterFormation(out int formation, init);
         if (monsters.Length > 0)
+        {
+            // SCUS_972.03 0x001F81C8 -> 0x0018C710(0): random encounter start rolls party-wide Mode-0 Luck shift.
+            _content.World.RerollPartyLuck(0, _encounterRandom);
             StartBattleOverlay(init, monsters, formation, -1);
+        }
     }
 
     /// <summary>

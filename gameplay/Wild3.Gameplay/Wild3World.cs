@@ -2704,11 +2704,11 @@ public sealed class Wild3World(int valueCount)
         return itemId;
     }
 
-    public bool RestAtInn(int cost = 50, IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null)
+    public bool RestAtInn(int cost = 50, IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null, Random? rng = null)
     {
         if (cost < 0 || Gella < cost) return false;
         Gella -= cost;
-        RestorePartyAtRest(mediumStatTable);
+        RestorePartyAtRest(mediumStatTable, rng);
         return true;
     }
 
@@ -2793,8 +2793,9 @@ public sealed class Wild3World(int valueCount)
         EncounterGauge = EncounterGaugeLimit;
     }
 
-    private void RestorePartyAtRest(IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null)
+    private void RestorePartyAtRest(IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null, Random? rng = null)
     {
+        Random r = rng ?? Random.Shared;
         foreach (Wild3PartyMember m in _party)
         {
             m.KoCount = 0; // SCUS_972.03 0x001B5320: Inn rest clears KO Max HP penalty counter
@@ -2804,7 +2805,8 @@ public sealed class Wild3World(int valueCount)
             m.Bullets = m.MaxBullets;
             m.Vit = 100;
             m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
-            if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
+            // SCUS_972.03 0x001B537C -> 0x0018C600(member, 1): Inn rest rolls retail Mode-1 Luck transition.
+            m.Luck = RetailRollLuckTransition(m.Luck, 1, r);
         }
         EncounterGauge = EncounterGaugeLimit;
     }
@@ -2886,6 +2888,38 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Recharges the Encounter Gauge (ECN) by <paramref name="amount"/>, clamped to 0..EncounterGaugeLimit.</summary>
     public void RechargeEncounterGauge(int amount) =>
         EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, EncounterGaugeLimit);
+
+    /// <summary>
+    /// Applies a retail dungeon Field Gem pickup (<c>SCUS_972.03 0x001AD35C..0x001AD3D4</c>):
+    /// object <c>202</c> (Large Blue Gem) adds <c>+5</c> VIT and <c>205</c> (Small Blue Gem) adds <c>+1</c> VIT to all party members
+    /// via <c>0x0018E420</c> (capped at 100); object <c>200</c> (Large White Gem) adds <c>10%</c> of <see cref="EncounterGaugeLimit"/>
+    /// and <c>203</c> (Small White Gem) adds <c>1%</c> of <see cref="EncounterGaugeLimit"/> via <c>0x0018E4B0</c>.
+    /// Returns the applied VIT/ECN delta, or <c>-1</c> if <paramref name="gemObjectId"/> is not a retail Field Gem.
+    /// </summary>
+    public int CollectRetailFieldGem(int gemObjectId)
+    {
+        switch (gemObjectId)
+        {
+            case 202:
+            case 205:
+            {
+                int vitAdd = gemObjectId == 202 ? 5 : 1;
+                foreach (Wild3PartyMember m in _party)
+                    m.Vit = Math.Min(100, m.Vit + vitAdd);
+                return vitAdd;
+            }
+            case 200:
+            case 203:
+            {
+                int pct = gemObjectId == 200 ? 10 : 1;
+                int ecnAdd = EncounterGaugeLimit * pct / 100;
+                RechargeEncounterGauge(ecnAdd);
+                return ecnAdd;
+            }
+            default:
+                return -1;
+        }
+    }
 
     /// <summary>
     /// Retail post-battle ECN recharge (<c>SCUS_972.03</c> <c>0x00117068..0x001170D8</c>):
@@ -4142,7 +4176,7 @@ public sealed class Wild3World(int valueCount)
     /// on <paramref name="memberIndex"/> (<c>SCUS_972.03 0x002261E4..0x002263A4</c>), rejecting Drifters at Lv100 and
     /// applying every crossed level-up against <see cref="ExperienceTable"/>.
     /// </summary>
-    public bool OpenGrabBag(bool big, int memberIndex = 0)
+    public bool OpenGrabBag(bool big, int memberIndex = 0, Random? rng = null)
     {
         LastGrabBagExpGained = 0;
         LastGrabBagLevelsGained = 0;
@@ -4155,8 +4189,9 @@ public sealed class Wild3World(int valueCount)
         LastGrabBagExpGained = expGain;
         int beforeLevel = m.Level;
         bool hasCorpseRing = GetItemCount(Wild3ItemIds.CorpseRing) > 0;
+        Random r = rng ?? Random.Shared;
         while (m.Level < Wild3PartyMember.MaxLevel && m.Level - 1 < ExperienceTable.Count && m.Experience >= ExperienceTable[m.Level - 1])
-            m.ApplyLevelUp(StatsFor(m), hasCorpseRing, effectiveMaxHpResolver: p => EffectiveMaxHp(p));
+            m.ApplyLevelUp(StatsFor(m), hasCorpseRing, r, effectiveMaxHpResolver: p => EffectiveMaxHp(p));
         LastGrabBagLevelsGained = m.Level - beforeLevel;
         return true;
     }
@@ -4221,12 +4256,12 @@ public sealed class Wild3World(int valueCount)
     /// Uses a retail LVL Apple (item 23, <c>SCUS_972.03 0x002263A4..0x00226440</c>) to grant +1 Level
     /// and sync <see cref="Wild3PartyMember.Experience"/> to the new level's floor in <see cref="ExperienceTable"/>.
     /// </summary>
-    public bool UseLvlApple(int memberIndex)
+    public bool UseLvlApple(int memberIndex, Random? rng = null)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
         bool hasCorpseRing = GetItemCount(Wild3ItemIds.CorpseRing) > 0;
-        m.ApplyLevelUp(StatsFor(m), hasCorpseRing, effectiveMaxHpResolver: p => EffectiveMaxHp(p));
+        m.ApplyLevelUp(StatsFor(m), hasCorpseRing, rng ?? Random.Shared, effectiveMaxHpResolver: p => EffectiveMaxHp(p));
         if (m.Level >= 2 && m.Level - 2 < ExperienceTable.Count)
             m.Experience = ExperienceTable[m.Level - 2];
         return true;
