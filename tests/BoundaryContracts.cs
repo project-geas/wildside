@@ -11294,6 +11294,110 @@ public partial class BoundaryContracts : Node
                 if (m37.Hp != 1)
                     throw new InvalidOperationException($"Wave 37: FullRestoreAtScriptRest with #146 Corpse Ring must clamp HP to EffectiveMaxHp (1), got {m37.Hp}.");
             }
+            {
+                // Wave 38 (SCUS_972.03 0x001FE6A0, 0x00205F98..0x002060AC, 0x0020786C, 0x00215BAC..0x00215D34, 0x002170C8..0x002173D0, 0x00217E54..0x00217EAC):
+                // 1) Lombardia #115 Overdrive (0x5BE70E): non-refreshing 3..6 timer, doubles ALL FP gains (0x1FE6A4),
+                //    and on expiration arms 3 turns of Overheat (0x5BE710) with +200% (3x) incoming damage (0x217E94).
+                var w38L = new Wild3World(64);
+                w38L.UnlockTransport(Wild3Transport.Lombardia);
+                w38L.SetTransport(Wild3Transport.Lombardia);
+                w38L.Party.Add(new Wild3PartyMember("Virginia", 30, 9999, 100, 30, 50, 6) { Fp = 50, Eva = 0 });
+                var b38L = new Wild3Battle(0, w38L, [new Wild3Enemy("SkyBoss38", 99999, 120, 20, 10, 10, aim: 999)], randomSeed: 3801);
+                w38L.Party[0].Fp = 50;
+                if (!b38L.ExecuteVehicleAction(0, 115, 0).Succeeded || b38L.LombardiaOverdriveTurns is < 3 or > 6)
+                    throw new InvalidOperationException($"Wave 38: Lombardia #115 Overdrive must arm 3..6 turns (0x5BE70E), got {b38L.LombardiaOverdriveTurns}.");
+                int odStart = b38L.LombardiaOverdriveTurns;
+                b38L.TickEndOfRoundStatusDurations();
+                if (b38L.LombardiaOverdriveTurns != odStart - 1)
+                    throw new InvalidOperationException($"Wave 38: Lombardia Overdrive must decrement by 1 at EOR: {odStart} -> {b38L.LombardiaOverdriveTurns}.");
+                // Non-refresh while active (0x217284)
+                b38L.ExecuteVehicleAction(0, 115, 0);
+                if (b38L.LombardiaOverdriveTurns != odStart - 1)
+                    throw new InvalidOperationException($"Wave 38: Lombardia #115 must not refresh while active: expected {odStart - 1}, got {b38L.LombardiaOverdriveTurns}.");
+                // Double FP gain during Overdrive (0x1FE6A4: #110 grants +6 * 2 = +12 FP)
+                w38L.Party[0].Fp = 10;
+                b38L.ExecuteVehicleAction(0, 110, 0);
+                if (w38L.Party[0].Fp != 22)
+                    throw new InvalidOperationException($"Wave 38: Lombardia #115 Overdrive must double FP gains (+12 for #110, 0x1FE6A4): expected 22, got {w38L.Party[0].Fp}.");
+                // Tick Overdrive down to 0 -> must arm 3 turns of Overheat (0x5BE710 = 3)
+                while (b38L.LombardiaOverdriveTurns > 0) b38L.TickEndOfRoundStatusDurations();
+                if (b38L.LombardiaOverheatTurns != 3)
+                    throw new InvalidOperationException($"Wave 38: Lombardia Overdrive expiry must arm 3 turns of Overheat (0x5BE710): got {b38L.LombardiaOverheatTurns}.");
+                // Verify Overheat deals 3x (+200%) incoming damage compared to an identical non-overheated Lombardia battle
+                var w38Base = new Wild3World(64);
+                w38Base.UnlockTransport(Wild3Transport.Lombardia);
+                w38Base.SetTransport(Wild3Transport.Lombardia);
+                w38Base.Party.Add(new Wild3PartyMember("Virginia", 30, 9999, 100, 30, 50, 6) { Fp = 0, Eva = 0 });
+                var b38Base = new Wild3Battle(0, w38Base, [new Wild3Enemy("SkyBoss38B", 99999, 120, 20, 10, 10, aim: 999)], randomSeed: 3802);
+                w38Base.Party[0].Fp = 0;
+                var w38Heat = new Wild3World(64);
+                w38Heat.UnlockTransport(Wild3Transport.Lombardia);
+                w38Heat.SetTransport(Wild3Transport.Lombardia);
+                w38Heat.Party.Add(new Wild3PartyMember("Virginia", 30, 9999, 100, 30, 50, 6) { Fp = 0, Eva = 0 });
+                var b38Heat = new Wild3Battle(0, w38Heat, [new Wild3Enemy("SkyBoss38H", 99999, 120, 20, 10, 10, aim: 999)], randomSeed: 3802);
+                b38Heat.ExecuteVehicleAction(0, 115, 0);
+                while (b38Heat.LombardiaOverdriveTurns > 0) b38Heat.TickEndOfRoundStatusDurations();
+                w38Heat.Party[0].Fp = 0;
+                int dmgNormalLom = b38Base.EnemyAttack(0, 0);
+                int dmgOverheatLom = b38Heat.EnemyAttack(0, 0);
+                if (dmgNormalLom <= 0 || dmgOverheatLom != dmgNormalLom * 3)
+                    throw new InvalidOperationException($"Wave 38: Lombardia Overheat (0x5BE710) must deal 3x incoming damage (0x217E94): normal={dmgNormalLom}, overheat={dmgOverheatLom}.");
+                // Overheat decrements 3 -> 2 -> 1 -> 0 across 3 EORs
+                b38Heat.TickEndOfRoundStatusDurations();
+                b38Heat.TickEndOfRoundStatusDurations();
+                b38Heat.TickEndOfRoundStatusDurations();
+                if (b38Heat.LombardiaOverheatTurns != 0)
+                    throw new InvalidOperationException($"Wave 38: Lombardia Overheat must expire after 3 EORs, got {b38Heat.LombardiaOverheatTurns}.");
+
+                // 2) Lombardia #114 Missile Might (0x2171DC: 16/10 = 1.6x of #110) & #112/#113 non-refresh timers
+                var w38M1 = new Wild3World(64); w38M1.UnlockTransport(Wild3Transport.Lombardia); w38M1.SetTransport(Wild3Transport.Lombardia);
+                w38M1.Party.Add(new Wild3PartyMember("Virginia", 30, 9999, 100, 30, 50, 6) { Fp = 0 });
+                var b38M1 = new Wild3Battle(0, w38M1, [new Wild3Enemy("Target", 99999, 10, 20, 10, 10)], randomSeed: 3803);
+                w38M1.Party[0].Fp = 0;
+                int dmg110 = b38M1.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                var w38M2 = new Wild3World(64); w38M2.UnlockTransport(Wild3Transport.Lombardia); w38M2.SetTransport(Wild3Transport.Lombardia);
+                w38M2.Party.Add(new Wild3PartyMember("Virginia", 30, 9999, 100, 30, 50, 6) { Fp = 0 });
+                var b38M2 = new Wild3Battle(0, w38M2, [new Wild3Enemy("Target", 99999, 10, 20, 10, 10)], randomSeed: 3803);
+                w38M2.Party[0].Fp = 0;
+                int dmg114 = b38M2.ExecuteVehicleAction(0, 114, 0).Magnitude;
+                if (dmg110 <= 0 || Math.Abs(dmg114 - dmg110 * 16 / 10) > 2)
+                    throw new InvalidOperationException($"Wave 38: Lombardia #114 Missile Might must be 16/10 (1.6x) of #110 (0x2171DC): #110={dmg110}, #114={dmg114}.");
+
+                // 3) Lombardia #116 Heal (0x2172E4) & Sandcraft #105 Repair (0x215C64) use MAG * (80..119), independent of MaxHp
+                var w38H = new Wild3World(64); w38H.UnlockTransport(Wild3Transport.Lombardia); w38H.SetTransport(Wild3Transport.Lombardia);
+                w38H.Party.Add(new Wild3PartyMember("Virginia", 30, 99999, 50, 30, 20, 6) { Hp = 1, Fp = 100, Magic = 40 });
+                var b38H = new Wild3Battle(0, w38H, [new Wild3Enemy("Target", 99999, 10, 20, 10, 10)], randomSeed: 3804);
+                w38H.Party[0].Fp = 100;
+                int lomHeal = b38H.ExecuteVehicleAction(0, 116, 0).Magnitude;
+                // MAG=40 -> 40 * (80..119) = 3200..4760 (old synthetic 35% of 99999 would be ~35000!)
+                if (lomHeal < 40 * 80 || lomHeal > 40 * 119)
+                    throw new InvalidOperationException($"Wave 38: Lombardia #116 Heal must be MAG*(80..119) (3200..4760, 0x2172E4), got {lomHeal}.");
+
+                var w38R = new Wild3World(64); w38R.UnlockTransport(Wild3Transport.Sandcraft); w38R.SetTransport(Wild3Transport.Sandcraft);
+                w38R.Party.Add(new Wild3PartyMember("Virginia", 30, 99999, 50, 30, 20, 6) { Hp = 1, Fp = 100, Magic = 35 });
+                var b38R = new Wild3Battle(0, w38R, [new Wild3Enemy("Target", 99999, 10, 20, 10, 10)], randomSeed: 3805);
+                w38R.Party[0].Fp = 100;
+                int scHeal = b38R.ExecuteVehicleAction(0, 105, 0).Magnitude;
+                // MAG=35 -> 35 * (80..119) = 2800..4165 (old synthetic 40% of 99999 would be ~40000!)
+                if (scHeal < 35 * 80 || scHeal > 35 * 119)
+                    throw new InvalidOperationException($"Wave 38: Sandcraft #105 Repair must be MAG*(80..119) (2800..4165, 0x215C64), got {scHeal}.");
+
+                // 4) Sandcraft #104 (0x5BE698[crewIdx]): non-refreshing 3..6 timer, persists across EOR, ticks down on crew Sandcraft action (0x204EB0)
+                var w38Sc = new Wild3World(64); w38Sc.UnlockTransport(Wild3Transport.Sandcraft); w38Sc.SetTransport(Wild3Transport.Sandcraft);
+                w38Sc.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 80, 30, 50, 6) { Fp = 100, Rfx = 40 });
+                var b38Sc = new Wild3Battle(0, w38Sc, [new Wild3Enemy("SandFoe38", 99999, 10, 20, 10, 10)], randomSeed: 3806);
+                w38Sc.Party[0].Fp = 100;
+                b38Sc.ExecuteVehicleAction(0, 104, 0);
+                int scSpd0 = b38Sc.GetSandcraftSpeedTurns(0);
+                if (scSpd0 is < 3 or > 6 || !b38Sc.IsMemberHasted(0))
+                    throw new InvalidOperationException($"Wave 38: Sandcraft #104 must arm 3..6 action timer (0x5BE698), got {scSpd0}.");
+                b38Sc.TickEndOfRoundStatusDurations();
+                if (b38Sc.GetSandcraftSpeedTurns(0) != scSpd0)
+                    throw new InvalidOperationException($"Wave 38: Sandcraft #104 timer must NOT tick at EOR (ticks on crew action 0x204EB0): {scSpd0} -> {b38Sc.GetSandcraftSpeedTurns(0)}.");
+                b38Sc.ExecuteVehicleAction(0, 100, 0);
+                if (b38Sc.GetSandcraftSpeedTurns(0) != scSpd0 - 1)
+                    throw new InvalidOperationException($"Wave 38: Sandcraft #104 timer must decrement on crew action (0x204EB0): {scSpd0} -> {b38Sc.GetSandcraftSpeedTurns(0)}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
