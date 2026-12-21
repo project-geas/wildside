@@ -10159,7 +10159,8 @@ public sealed class Wild3Battle
         int coins = World.GetItemCount(Wild3ItemIds.GimelCoin);
         if (coins <= 0) return false;
         World.SetItemCount(Wild3ItemIds.GimelCoin, coins - 1);
-        World.ContinueCount++;
+        // SCUS_972.03 0x00232E84..0x00232EA4: Gimel Coin continue counter caps at 999.
+        if (World.ContinueCount < 999) World.ContinueCount++;
         _partyBronzeStage.Clear();
         _partyStatusTurns.Clear();
         foreach (Wild3PartyMember member in World.Party)
