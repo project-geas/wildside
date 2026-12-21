@@ -52,8 +52,11 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
     /// <summary>Retail World Screen item ID (<c>0x1F</c>): hidden from the town shop once owned (<c>SCUS_972.03 0x2986B0</c>).</summary>
     public const int WorldScreenItemId = 0x1F;
 
-    /// <summary>Retail game flag (<c>0x79A</c>) hiding EX File Key (<c>#97</c>) in the Black Market once acquired (<c>0x298A08</c>).</summary>
+    /// <summary>Retail game flag (<c>0x79A</c> / 1946) hiding EX File Key (<c>#97</c>) in the Black Market once purchased (<c>0x298A08</c>/<c>0x299334</c>).</summary>
     public const int ExFileKeyPurchasedFlag = 0x79A;
+
+    /// <summary>Retail game flag (<c>0x7B1</c> / 1969) set when acquiring the Black Market EX File Key (<c>#97</c>, <c>0x299308..0x29930C</c>).</summary>
+    public const int ExFileKeyAcquiredFlag = 0x7B1;
 
     /// <summary>Retail base game-flag offset (<c>itemId + 0xF3B</c>) unlocking discovered Ward Gears in the Black Market (<c>0x298998</c>).</summary>
     public const int BlackMarketGearFlagOffset = 0xF3B;
@@ -99,17 +102,18 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
                 return reviveFruitGardenCount >= 100;
             case Wild3ItemIds.GimelCoin:    // 0x18 (24): unlocked while holding Relic Coin (#25 / 0x19)
                 return world.GetItemCount(Wild3ItemIds.RelicCoin) > 0;
-            case Wild3ItemIds.GrowthEgg:    // 0x22 (34): unlocked when sum of party levels >= 50 (0x32)
+            case Wild3ItemIds.GrowthEgg:    // 0x22 (34): unlocked when sum of Drifter 0..3 MaxMtc (+0x18A / 0x664A1A) >= 50 (SCUS_972.03 0x00298958..0x00298994)
             {
-                int levelSum = 0;
+                int maxMtcSum = 0;
                 for (int i = 0; i < Math.Min(4, world.Party.Count); i++)
-                    levelSum += world.Party[i].Level;
-                return levelSum >= 50;
+                    maxMtcSum += world.Party[i].MaxMtc;
+                return maxMtcSum >= 50;
             }
             case >= 0x25 and <= 0x2C:       // Status Ward Gears (#37..#44)
             case 0x2E:                      // Holy Grail (#46)
             case >= 0x30 and <= 0x37:       // Elemental Ward Rings (#48..#55)
-                return HasFlag(itemId + BlackMarketGearFlagOffset) || world.GetItemCount(itemId) > 0;
+                // SCUS_972.03 0x00298998..0x002989B0: strictly gated by sell-discovery flag (itemId + 0xF3B set at 0x0029940C).
+                return HasFlag(itemId + BlackMarketGearFlagOffset);
             default:
                 return false;
         }
@@ -209,12 +213,24 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
                 new Wild3ShopEntry(Wild3ItemIds.TeleportOrb, 150),
             ]);
 
+    private static bool IsOneTimeUniqueShopItem(int itemId) =>
+        itemId is WorldScreenItemId or Wild3ItemIds.ExFileKey;
+
+    private static bool IsOneTimeUniqueItemAlreadyOwned(Wild3World world, int itemId) => itemId switch
+    {
+        WorldScreenItemId => world.GetItemCount(WorldScreenItemId) > 0,
+        Wild3ItemIds.ExFileKey => ExFileKeyPurchasedFlag < world.ValueCount && world[ExFileKeyPurchasedFlag] != 0,
+        _ => false,
+    };
+
     /// <summary>Buys <paramref name="quantity"/> units of <paramref name="stockIndex"/> into <paramref name="world"/>.</summary>
     public bool Buy(Wild3World world, int stockIndex, int quantity = 1)
     {
         if (quantity <= 0 || stockIndex < 0 || stockIndex >= Stock.Count) return false;
         Wild3ShopEntry entry = Stock[stockIndex];
         if (entry.ItemId < 0 || entry.ItemId >= Wild3Catalog.ItemCount || entry.BuyPrice < 0) return false;
+        if (IsOneTimeUniqueShopItem(entry.ItemId) && (quantity > 1 || IsOneTimeUniqueItemAlreadyOwned(world, entry.ItemId)))
+            return false;
         int current = world.GetItemCount(entry.ItemId);
         if (current + quantity > 99) return false;
         long totalCost = (long)entry.BuyPrice * quantity;
@@ -224,18 +240,26 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         if (entry.ItemId == Wild3ItemIds.ExFileKey)
         {
             world.AwardExFileKey(quantity);
+            // SCUS_972.03 0x00299308..0x00299334: purchasing Black Market EX File Key sets both Flag 1969 (0x7B1) & Flag 1946 (0x79A).
+            if (ExFileKeyAcquiredFlag < world.ValueCount)
+                world[ExFileKeyAcquiredFlag] = 1;
             if (ExFileKeyPurchasedFlag < world.ValueCount)
                 world[ExFileKeyPurchasedFlag] = 1;
         }
         return true;
     }
 
-    /// <summary>Returns the maximum number of units of <paramref name="stockIndex"/> the player can currently buy (capped by Gella and 99-stack limit).</summary>
+    /// <summary>Returns the maximum number of units of <paramref name="stockIndex"/> the player can currently buy (capped by Gella, 99-stack limit, and 1-copy unique shop items).</summary>
     public int MaxBuyable(Wild3World world, int stockIndex)
     {
         if (stockIndex < 0 || stockIndex >= Stock.Count) return 0;
         Wild3ShopEntry entry = Stock[stockIndex];
         if (entry.ItemId < 0 || entry.ItemId >= Wild3Catalog.ItemCount || entry.BuyPrice < 0) return 0;
+        if (IsOneTimeUniqueShopItem(entry.ItemId))
+        {
+            if (IsOneTimeUniqueItemAlreadyOwned(world, entry.ItemId)) return 0;
+            return entry.BuyPrice <= 0 || world.Gella >= entry.BuyPrice ? 1 : 0;
+        }
         int room = Math.Max(0, 99 - world.GetItemCount(entry.ItemId));
         if (entry.BuyPrice <= 0) return room;
         return Math.Min(room, world.Gella / entry.BuyPrice);
@@ -288,6 +312,14 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         {
             if (m.EquippedGearId == itemId && ++equippedCopies > remaining)
                 m.EquippedGearId = -1;
+        }
+        // SCUS_972.03 0x002993F4..0x00299414: selling any Ward Gear (#37..#55 / 0x25..0x37) sets Flag[itemId + 0xF3B]
+        // so it permanently unlocks for repurchase in the Black Market.
+        if (itemId is >= 0x25 and <= 0x37)
+        {
+            int bmFlag = itemId + BlackMarketGearFlagOffset;
+            if (bmFlag < world.ValueCount)
+                world[bmFlag] = 1;
         }
         int payout = (int)Math.Min(int.MaxValue, earned);
         world.AddGella(payout);
