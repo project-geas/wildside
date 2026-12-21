@@ -12362,6 +12362,42 @@ public partial class BoundaryContracts : Node
                 if (b50V.Outcome != Wild3BattleOutcome.Victory || b50V.LastGainedExp != 100)
                     throw new InvalidOperationException($"Wave 50: Sandcraft battle must suppress post-battle Lucky Card +1.0x EXP (0x23410C): got {b50V.LastGainedExp}.");
             }
+            {
+                // Wave 51 (SCUS_972.03 0x00219638/0x00219890/0x002199F0/0x00219F10/0x0021A070/0x0021A860, 0x0021929C, 0x00209190/0x002101F0):
+                // 1) Monster AI party scans skip #36 SOS Invisible Drifters (-24114/+0x279A), EnemyHasSpecialStatus excludes Cursed (+0x2708), and PartyMemberHasBuff excludes Invisible.
+                var w51 = new Wild3World(16);
+                w51.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 80, 20) { Hp = 1000, SosInvisibleRank = 1, Status = Wild3Status.Poison });
+                w51.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 30, 80, 20) { Hp = 1000 });
+                var foe51 = new Wild3Enemy("Scanner", 2000, 120, 10, 10, 10, aim: 200) { Cursed = true, CursedTurns = 3 };
+                var b51 = new Wild3Battle(0, w51, [foe51], randomSeed: 5101);
+                w51.Party[0].Fp = 100;
+                b51.PartyShieldArcana(0);
+                // Drop Virginia into SOS (<= 25% of 1000 = 250) so #36 SOS Invisible activates
+                w51.Party[0].Hp = 210;
+                b51.EnemyAttack(0, 0, actionPower: 1);
+                if (!b51.IsInvisible(0))
+                    throw new InvalidOperationException($"Wave 51 setup failed: Virginia did not enter SOS Invisible (hp={w51.Party[0].Hp}).");
+                var ctx51 = b51.BuildMonsterAiContext(0);
+                if (ctx51.SelfHasSpecialStatus || !ctx51.SelfHasDebuff)
+                    throw new InvalidOperationException($"Wave 51: Cursed (+0x2708) must be in SelfHasDebuff ONLY, not SelfHasSpecialStatus (0x219F20): spec={ctx51.SelfHasSpecialStatus}, deb={ctx51.SelfHasDebuff}.");
+                if (ctx51.PartyHasBuff || ctx51.PartyHasSpecialStatus || ctx51.FindPartyWithBuff?.Invoke() != -1 || ctx51.FindPartyWithSpecialStatus?.Invoke() != -1 || ctx51.FindPartyInHpRange?.Invoke(0, 30) != -1)
+                    throw new InvalidOperationException("Wave 51: Monster AI party scans must skip #36 SOS Invisible Drifter 0 (0x219638..0x21A860).");
+
+                // 2) PartyReplay honors IsPhysicalImmune (0 dmg, trait flag), Glass shatter KO, and IsFullyBronzed.
+                var w51R = new Wild3World(16);
+                w51R.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 30, 100, 20, maxBullets: 6) { Aim = 200 });
+                var imm51 = new Wild3Enemy("PhysImm", 1000, 10, 10, 10, 10, eva: 0) { TraitFlags = Wild3MonsterTraits.PhysicalImmune }; // PhysicalImmune
+                var glass51 = new Wild3Enemy("GlassFoe", 1000, 10, 10, 10, 10, eva: 0) { Status = Wild3Status.Glass };
+                var b51R = new Wild3Battle(0, w51R, [imm51, glass51], randomSeed: 5110);
+                w51R.Party[0].Fp = 100;
+                int repImm = b51R.PartyReplay(0, 0);
+                if (repImm != 0 || !b51R.LastAttackNullifiedByTrait || imm51.Hp != 1000)
+                    throw new InvalidOperationException($"Wave 51: PartyReplay must nullify on IsPhysicalImmune: dmg={repImm}, trait={b51R.LastAttackNullifiedByTrait}, hp={imm51.Hp}.");
+                w51R.Party[0].Fp = 100;
+                int repGlass = b51R.PartyReplay(0, 1);
+                if (repGlass != 1000 || glass51.Alive)
+                    throw new InvalidOperationException($"Wave 51: PartyReplay must shatter Glass target: dmg={repGlass}, alive={glass51.Alive}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
