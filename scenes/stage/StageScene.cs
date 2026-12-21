@@ -3053,8 +3053,8 @@ public partial class StageScene : Node3D
         string ride = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
         int ecnLimit = _content.World.EncounterGaugeLimit, ecnFilled = Math.Clamp(_content.World.EncounterGauge, 0, ecnLimit);
         string ecnBar = "[" + new string('*', ecnFilled) + new string('-', ecnLimit - ecnFilled) + "]";
-        Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel);
-        string baseHud = $"ECN {ecnBar} {ecnFilled}/{ecnLimit}  Migrant Lv{_content.World.MigrantLevel}{ride}";
+        Wild3EncounterTier ecnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel, _encounterInitiative);
+        string baseHud = $"ECN {ecnBar} {ecnFilled}/{ecnLimit}  Migrant Lv{_content.World.EffectiveMigrantLevel}{ride}";
         string extra = _encounterWarningActive ? "" : _toolFeedback;
         _ecnLabel.Text = extra.Length > 0 ? $"{baseHud}\n{extra}" : baseHud;
         if (_field.Actors.TryGetValue("0", out Node3D? pNode)
@@ -3075,6 +3075,7 @@ public partial class StageScene : Node3D
 
     /// <summary>The level of the formation the "!" stands for, 0 with none.</summary>
     public int EncounterFormationLevel => _content.Executable?.FormationLevel(_encounterFormation) ?? 0;
+    public Wild3EncounterInitiative EncounterInitiative => _encounterInitiative;
 
     private const float OverworldStartPs2X = 13600f;
     private const float OverworldStartPs2Z = 8800f;
@@ -3188,7 +3189,7 @@ public partial class StageScene : Node3D
     public bool TryCancelEncounter()
     {
         if (!_encounterWarningActive) return false;
-        if (!_content.World.TryCancelEncounter(EncounterFormationLevel))
+        if (!_content.World.TryCancelEncounter(EncounterFormationLevel, _encounterInitiative))
         {
             LastEncounterNotice = _content.Executable is { BattleCombatMessages.Count: > 23 } && _content.Executable.BattleCombatMessages[23].Length > 0
                 ? _content.Executable.BattleCombatMessages[23]
@@ -8459,7 +8460,7 @@ public partial class StageScene : Node3D
         if (weights is not { } w) return Wild3EncounterInitiative.Normal;
         return Wild3Battle.RollEncounterInitiative(
             w.Normal, w.EnemyFirst, w.PartyFirst, w.EnemyLast,
-            _content.World.Party, _encounterRandom, _content.World);
+            _content.World.Party, _encounterRandom, _content.World, isOverworld: InOverworld);
     }
 
     private ColorRect? _movieBackdrop;

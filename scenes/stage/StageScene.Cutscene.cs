@@ -3459,7 +3459,7 @@ public partial class StageScene
             else if (hook == 35)
             {
                 // STG/STGEVTP.BIN d13.bin hook 35 (0x8beb90 -> 0x18cec0): current Migrant Level (min(20, MigrantSeals + 1)) -> V[0].
-                WriteScriptRegister(0, Math.Clamp(_content.World.MigrantLevel, 1, 20));
+                WriteScriptRegister(0, _content.World.EffectiveMigrantLevel);
             }
             return;
         }

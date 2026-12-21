@@ -1063,26 +1063,32 @@ public partial class StageSceneContracts : Node
                     SaveScreen(eaPath);
                 }
             }
-            // the hideout's formations are level 2 and 3 against Migrant Level 1: white, spending the shortfall
+            // the hideout's formations are level 2 and 3 against Migrant Level 1: white, spending the shortfall (unless Ambush/Surrounded forced Red per 0x1F8038)
             int hideoutLevel = scene.EncounterFormationLevel, ecnBefore = rc.World.EncounterGauge;
             if (hideoutLevel is not (2 or 3))
                 throw new InvalidOperationException($"Room 9's formation is level {hideoutLevel}; the hideout's are 2 and 3.");
-            if (!scene.TryCancelEncounter() || scene.EncounterWarningActive)
-                throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
-            if (!scene.EncounterCancelBannerActive)
-                throw new InvalidOperationException("StageScene.TryCancelEncounter did not activate retail SYS[1] CANCELLED!! sprite.");
-            if (rc.World.EncounterGauge != ecnBefore - (hideoutLevel - rc.World.MigrantLevel))
-                throw new InvalidOperationException($"A white cancel left the gauge at {rc.World.EncounterGauge} from {ecnBefore}; it spends the shortfall.");
-            // a Migrant Level at the formation's own level cancels green, for nothing
-            int savedMigrant = rc.World.MigrantLevel;
-            rc.World.MigrantLevel = Wild3World.MaxMigrantLevel;
-            for (int frame = 0; frame < 4200 && !scene.EncounterWarningActive; frame++) scene.RecordFieldStep(4f);
-            int ecnGreenBefore = rc.World.EncounterGauge;
-            if (!scene.EncounterWarningActive || !scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnGreenBefore)
-                throw new InvalidOperationException("A green \"!\" must cancel for nothing.");
-            rc.World.MigrantLevel = savedMigrant;
-            // a red "!" (shortfall exceeds ECN gauge) cannot cancel and surfaces retail BattleCombatMessages[23] ("Insufficient MTC!")
+            if (scene.EncounterInitiative is not (Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded))
             {
+                if (!scene.TryCancelEncounter() || scene.EncounterWarningActive)
+                    throw new InvalidOperationException("StageScene.TryCancelEncounter did not clear encounter warning.");
+                if (!scene.EncounterCancelBannerActive)
+                    throw new InvalidOperationException("StageScene.TryCancelEncounter did not activate retail SYS[1] CANCELLED!! sprite.");
+                if (rc.World.EncounterGauge != ecnBefore - (hideoutLevel - rc.World.EffectiveMigrantLevel))
+                    throw new InvalidOperationException($"A white cancel left the gauge at {rc.World.EncounterGauge} from {ecnBefore}; it spends the shortfall.");
+            }
+            // Use temporary EagleEyeRank=4 so subsequent green & insufficient-ECN checks deterministically roll non-Ambush
+            int savedEagle = rc.World.Party.Count > 0 ? rc.World.Party[0].EagleEyeRank : 0;
+            if (rc.World.Party.Count > 0) rc.World.Party[0].EagleEyeRank = 4;
+            int savedMigrant = rc.World.MigrantLevel;
+            if (!scene.EncounterWarningActive)
+            {
+                rc.World.MigrantLevel = Wild3World.MaxMigrantLevel;
+                for (int frame = 0; frame < 4200 && !scene.EncounterWarningActive; frame++) scene.RecordFieldStep(4f);
+                int ecnGreenBefore = rc.World.EncounterGauge;
+                if (!scene.EncounterWarningActive || !scene.TryCancelEncounter() || rc.World.EncounterGauge != ecnGreenBefore)
+                    throw new InvalidOperationException("A green \"!\" must cancel for nothing.");
+                rc.World.MigrantLevel = savedMigrant;
+                // a red "!" (shortfall exceeds ECN gauge) cannot cancel and surfaces retail BattleCombatMessages[23] ("Insufficient MTC!")
                 int savedEcn = rc.World.EncounterGauge;
                 rc.World.MigrantLevel = 1;
                 rc.World.EncounterGauge = 0;
@@ -1096,6 +1102,7 @@ public partial class StageSceneContracts : Node
                 rc.World.MigrantLevel = savedMigrant;
                 rc.World.EncounterGauge = savedEcn;
             }
+            if (rc.World.Party.Count > 0) rc.World.Party[0].EagleEyeRank = savedEagle;
             rc.World.UnlockTransport(Wild3Transport.Lombardia);
             if (scene.CycleFieldTransport() != Wild3Transport.Lombardia)
                 throw new InvalidOperationException("StageScene.CycleFieldTransport did not mount Lombardia.");
