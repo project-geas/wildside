@@ -12398,6 +12398,127 @@ public partial class BoundaryContracts : Node
                 if (repGlass != 1000 || glass51.Alive)
                     throw new InvalidOperationException($"Wave 51: PartyReplay must shatter Glass target: dmg={repGlass}, alive={glass51.Alive}.");
             }
+
+            // Wave 52: Retail SCUS_972.03 parity for #43/#772 Eraser exact 32-byte wipe (0x20DAA0..0x20DAE4),
+            // #62 Synchronizer full status+debuff mirror / direct debuff immunity / Fallen Instant-Death propagation / Accelerator 3/32 KO skip
+            // (0x1FE7A0, 0x1FEBB8..0x1FED38, 0x20AF50, 0x20C144, 0x21400C), and #53 Vanish System Chronos suppression (0x20939C).
+            {
+                // (1) #43/#772 Eraser: clears only +0x26F0..+0x270F, requires >=1 active buff/debuff, preserves Attachment/Distortion/Accelerator/Weaken/Synchronizer
+                var w52E = new Wild3World(64);
+                w52E.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 40) { Magic = 60 });
+                var acts52 = new Wild3ActionRecord[800];
+                acts52[765] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 765, SpecialFormula: 0, ActionSubKind: 2, DebuffBits: 0x0002, TargetScope: 1);
+                acts52[772] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 772, SpecialFormula: 0, ActionSubKind: 7, TargetScope: 1);
+                var foe52E = new Wild3Enemy("EraserDummy", 4000, 30, 10, 10, 10, affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Absorb))
+                {
+                    EraserRate = 100, WeakenRate = 100, SynchronizerRate = 100,
+                };
+                var b52E = new Wild3Battle(1, w52E, [foe52E], randomSeed: 5201, actions: acts52);
+                w52E.Party[0].Fp = 100;
+                if (b52E.PartyDispelArcana(0, 0, 24))
+                    throw new InvalidOperationException("Wave 52: PartyDispelArcana must fail when enemy has neither buffs nor debuffs (0x20DAA0..0x20DAC8).");
+                w52E.Party[0].Fp = 100;
+                if (b52E.PartyEraserAllyArcana(0, 0, 24))
+                    throw new InvalidOperationException("Wave 52: PartyEraserAllyArcana must fail when ally has neither buffs nor debuffs (0x20DAA0..0x20DAC8).");
+                w52E.Party[0].Fp = 100;
+                if (!b52E.PartyWeakenArcana(0, 0, Wild3Element.Fire, 32) || foe52E.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Weak)
+                    throw new InvalidOperationException("Wave 52: Weaken setup failed.");
+                w52E.Party[0].Fp = 100;
+                if (!b52E.PartySynchronizerArcana(0, 0, 48) || b52E.GetSynchronizedAlly(0) != 0)
+                    throw new InvalidOperationException("Wave 52: Synchronizer setup failed.");
+                foe52E.DefenseBoosted = true; foe52E.DefenseBoostedTurns = 4;
+                w52E.Party[0].Fp = 100;
+                if (!b52E.PartyDispelArcana(0, 0, 24) || foe52E.DefenseBoosted)
+                    throw new InvalidOperationException("Wave 52: PartyDispelArcana must clear DefenseBoosted.");
+                if (foe52E.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Weak || b52E.GetSynchronizedAlly(0) != 0)
+                    throw new InvalidOperationException("Wave 52: #43 Eraser must preserve Weaken (+0x2730) and Synchronizer (+0x279C).");
+                // Ally Eraser & Enemy #772 Eraser preserve Attachment (+0x2790), Distortion (+0x2796), Accelerator (0x3E), while clearing debuffs even with no buffs
+                w52E.Party[0].Fp = 100;
+                b52E.PartyAttachmentArcana(0, 0, Wild3Element.Fire, 0);
+                b52E.PartyDistortionArcana(0, 0, 0);
+                b52E.PartyAccelerator(0, 0);
+                b52E.ExecuteEnemyAction(0, 0, 765); // Fragile debuff on Virginia (no buffs in +0x26F0..+0x26FF)
+                if (!b52E.IsPartyFragile(0) || !foe52E.DefenseHalved)
+                    throw new InvalidOperationException("Wave 52: Fragile on synchronized Drifter must mirror DefenseHalved to bound enemy (0x1FE7A0/0x20C144).");
+                b52E.ExecuteEnemyAction(0, 0, 772); // Enemy #772 Eraser on debuff-only Drifter
+                if (!b52E.LastEnemyErasedPartyBuffs || b52E.IsPartyFragile(0) || foe52E.DefenseHalved)
+                    throw new InvalidOperationException("Wave 52: Enemy #772 Eraser must clear debuffs even without buffs and sync removal to bound enemy.");
+                if (b52E.GetAttachedElement(0) != Wild3Element.Fire || b52E.GetBarrierHp(0) <= 0 || !b52E.FormatMemberBuffTags(0).Contains("[ACCEL]"))
+                    throw new InvalidOperationException("Wave 52: #772 Eraser must preserve Attachment, Distortion Barrier, and Accelerator.");
+                b52E.PartyShieldArcana(0, 0);
+                w52E.Party[0].Fp = 100;
+                if (!b52E.PartyEraserAllyArcana(0, 0, 24) || b52E.IsMemberShielded(0))
+                    throw new InvalidOperationException("Wave 52: PartyEraserAllyArcana must clear Shield.");
+                if (b52E.GetAttachedElement(0) != Wild3Element.Fire || b52E.GetBarrierHp(0) <= 0 || !b52E.FormatMemberBuffTags(0).Contains("[ACCEL]"))
+                    throw new InvalidOperationException("Wave 52: PartyEraserAllyArcana must preserve Attachment, Distortion Barrier, and Accelerator.");
+
+                // (2) #62 Synchronizer: copies status+debuffs bypassing enemy StatusLocked, cures mirror back, blocks direct debuff/status & Accelerator 3/32 KO, and propagates Instant Death (Fallen while Hp>0)
+                var w52S = new Wild3World(64);
+                w52S.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 60, 20, 40) { Status = Wild3Status.Poison, Bullets = 6 });
+                w52S.Party.Add(new Wild3PartyMember("Jet", 20, 2000, 60, 20, 40));
+                var acts52S = new Wild3ActionRecord[800];
+                acts52S[765] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 765, SpecialFormula: 0, ActionSubKind: 2, DebuffBits: 0x0002, TargetScope: 1);
+                acts52S[790] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 790, SpecialFormula: 0, ActionSubKind: 2, SpecialStatusBits: 0x0002, TargetScope: 1); // Fallen instant death
+                var lockedSyncFoe = new Wild3Enemy("LockedSync", 5000, 10, 10, 10, 10)
+                {
+                    SynchronizerRate = 100, StatusLocked = true, SleepRate = 100, DefDownRate = 100, FallenRate = 100,
+                };
+                var keepAliveFoe = new Wild3Enemy("Witness", 5000, 200, 10, 10, 10) { SynchronizerRate = 100 };
+                var b52S = new Wild3Battle(1, w52S, [lockedSyncFoe, keepAliveFoe], randomSeed: 5202, actions: acts52S);
+                b52S.ExecuteEnemyAction(0, 0, 765); // Fragile on Virginia before Sync
+                w52S.Party[0].Fp = 100;
+                if (!b52S.PartySynchronizerArcana(0, 0, 48))
+                    throw new InvalidOperationException("Wave 52: Synchronizer cast on StatusLocked foe failed.");
+                if (!lockedSyncFoe.Status.HasFlag(Wild3Status.Poison) || !lockedSyncFoe.DefenseHalved)
+                    throw new InvalidOperationException("Wave 52: SyncHelper (0x1FE7A0) must copy Poison + Fragile bypassing enemy StatusLocked.");
+                // Direct debuffs/statuses on synchronized enemy must be skipped (0x20AF50)
+                w52S.Party[0].Fp = 100;
+                if (b52S.PartySleepArcana(0, 0, 32) || lockedSyncFoe.Asleep)
+                    throw new InvalidOperationException("Wave 52: Direct PartySleepArcana must skip synchronized enemy (0x20AF50).");
+                if (b52S.TryInflictEnemyStatus(0, Wild3Status.Confusion) || lockedSyncFoe.Status.HasFlag(Wild3Status.Confusion))
+                    throw new InvalidOperationException("Wave 52: Direct TryInflictEnemyStatus must skip synchronized enemy (0x20AF50).");
+                // Curing Poison on Virginia via Remedy mirrors cure to synchronized enemy
+                w52S.Party[0].Fp = 100;
+                if (!b52S.PartyRemedyArcana(0, 0, 32) || lockedSyncFoe.Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 52: Remedy cure on Drifter must clear Poison on synchronized enemy (0x1FE7A0/0x20C144).");
+                // Accelerator Shoot 3/32 Instant-KO must never trigger on synchronized enemy (0x21400C)
+                for (int trial = 0; trial < 80; trial++)
+                {
+                    lockedSyncFoe.Hp = 5000;
+                    w52S.Party[0].Bullets = 6; w52S.Party[0].Fp = 100;
+                    b52S.PartyAccelerator(0, 0);
+                    b52S.PartyAttack(0, 0);
+                    if (b52S.LastAttackCriticalInstantKo)
+                        throw new InvalidOperationException("Wave 52: Accelerator 3/32 Instant-KO must be blocked on synchronized enemy (0x21400C).");
+                }
+                // Instant Death (Fallen while Hp>0) propagates to synchronized enemy (0x1FEBB8..0x1FED38), whereas normal HP-depletion KO does NOT (0x1FEBBC)
+                lockedSyncFoe.Hp = 5000; w52S.Party[0].Hp = 2000;
+                b52S.ExecuteEnemyAction(0, 0, 790);
+                if (w52S.Party[0].Hp != 0 || lockedSyncFoe.Alive || !keepAliveFoe.Alive)
+                    throw new InvalidOperationException($"Wave 52: Drifter Fallen Instant Death (Hp>0) must propagate KO to synchronized enemy (drifterHp={w52S.Party[0].Hp}, foeAlive={lockedSyncFoe.Alive}).");
+                w52S.Party[1].Fp = 100;
+                if (!b52S.PartySynchronizerArcana(1, 1, 48))
+                    throw new InvalidOperationException("Wave 52: Synchronizer setup on Jet/Witness failed.");
+                w52S.Party[1].Hp = 1;
+                b52S.EnemyAttack(1, 1); // Normal HP-depletion KO on Jet
+                if (w52S.Party[1].Hp != 0 || !keepAliveFoe.Alive)
+                    throw new InvalidOperationException($"Wave 52: Normal HP-depletion KO must NOT KO synchronized enemy (jetHp={w52S.Party[1].Hp}, witnessAlive={keepAliveFoe.Alive}).");
+
+                // (3) #53 Vanish suppressed while SystemChronosActive (0x20939C..0x2093B8)
+                var w52V = new Wild3World(64);
+                w52V.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 40) { Fp = 100 });
+                w52V.Party[0].SetMediumSlot(0, 9); // Dan Dairam -> System Chronos
+                var foe52V = new Wild3Enemy("VanChronos", 4000, 10, 10, 10, 10) { FallenRate = 100 };
+                if (Wild3Battle.RetailVanishChance(100, foe52V, isBoss: false, isSynchronized: false, systemChronosActive: true) != 0)
+                    throw new InvalidOperationException("Wave 52: RetailVanishChance must return 0 while SystemChronosActive (0x20939C).");
+                var b52V = new Wild3Battle(1, w52V, [foe52V], randomSeed: 5203);
+                b52V.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Summon, 0, 0)]);
+                if (!b52V.SystemChronosActive)
+                    throw new InvalidOperationException("Wave 52: Dan Dairam summon did not activate SystemChronosActive.");
+                w52V.Party[0].Fp = 100;
+                if (b52V.PartyVanishArcana(0, 0, 48) || !foe52V.Alive)
+                    throw new InvalidOperationException("Wave 52: PartyVanishArcana must fail while SystemChronosActive (0x20939C).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
