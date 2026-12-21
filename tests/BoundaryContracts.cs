@@ -11080,6 +11080,94 @@ public partial class BoundaryContracts : Node
                 if (w35Ecn.RetailPostBattleEcnRecharge() != 6)
                     throw new InvalidOperationException($"Wave 35: #43 ECN Gauge Charge (0x00117084/0x0018EE10) must sum ranks (1+3+2=6), got {w35Ecn.RetailPostBattleEcnRecharge()}.");
             }
+            // Wave 36 SCUS_972.03 parity:
+            // (1) ApplyEnemyDamage order (0x15C8D8..0x15CA90): Zone /5 -> Level*1000 cap -> 0x245370 Boss modifiers (Melody -350, Hobgob 2x)
+            // (2) F#313 Gespenst Zone 13 shroud (0x24206C / 0x15CCD4): auto-opens shrouded, blocks non-Light damage, Light dispels & damages
+            // (3) #146 Corpse Ring party heal-to-1-HP reversal (0x15CBF0..0x15CC30) on PartyHealEnemy / PartyHealArcanaOnEnemy
+            // (4) Zone 9 ResistanceField /5 on #31 Heal & #18 Sacred Blood (0x15C968..0x15C9B0)
+            // (5) #50 Pickpocket Arcana gating (Amnesia/Misery), Reflect, IsMagicImmune, and F#102 Siegfried Teardrop seal (0x14D92C/0x208E94/0x246BE4)
+            {
+                // 1) Melody (F#77) under Zone 8 DefenseField: raw ~1000 physical -> /5 (~200) -> -350 = 0 (NOT (1000-350)/5 = 130)
+                var w36Mel = new Wild3World(64);
+                w36Mel.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 500, 20, 20) { Aim = 200, Fp = 0 });
+                var mel36 = new Wild3Enemy("Melody", 5000, 10, 0, 10, 0, eva: 0);
+                var z36Acts = new Wild3ActionRecord[500];
+                z36Acts[497] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 8);
+                z36Acts[498] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 9);
+                var b36Mel = new Wild3Battle(77, w36Mel, [mel36], randomSeed: 1, actions: z36Acts);
+                b36Mel.ExecuteEnemyAction(0, 0, 497);
+                int melDmg = b36Mel.PartyAttack(0, 0);
+                if (melDmg != 0)
+                    throw new InvalidOperationException($"Wave 36: Melody -350 (0x15CA8C) must run AFTER DefenseField /5 (0x15C938): expected 0, got {melDmg}.");
+
+                // 2) F#313 Gespenst auto-opens with BattleFlagBit0Set=true, blocks non-Light damage (0x15CCD4), Light dispels & damages
+                var w36G = new Wild3World(64);
+                w36G.Party.Add(new Wild3PartyMember("Virginia", 30, 800, 200, 20, 20) { Magic = 200, Aim = 200, Fp = 100 });
+                var gesp36 = new Wild3Enemy("Gespenst", 4000, 40, 10, 0, 10, eva: 0, monsterId: 187);
+                var b36G = new Wild3Battle(313, w36G, [gesp36], randomSeed: 1);
+                if (!b36G.BattleFlagBit0Set)
+                    throw new InvalidOperationException("Wave 36: F#313 Gespenst must initialize shrouded (BattleFlagBit0Set=true, 0x00242080).");
+                int shroudDmg = b36G.PartyAttack(0, 0);
+                if (shroudDmg != 0 || gesp36.Hp != 4000 || !b36G.BattleFlagBit0Set)
+                    throw new InvalidOperationException($"Wave 36: Shrouded F#313 Gespenst must block non-Light damage (0x0015CCD4): dmg={shroudDmg}, hp={gesp36.Hp}, flag={b36G.BattleFlagBit0Set}.");
+                int lightDmg = b36G.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Light, power: 2);
+                if (lightDmg <= 0 || gesp36.Hp >= 4000 || b36G.BattleFlagBit0Set)
+                    throw new InvalidOperationException($"Wave 36: Light hit on F#313 Gespenst must dispel shroud and deal damage: dmg={lightDmg}, hp={gesp36.Hp}, flag={b36G.BattleFlagBit0Set}.");
+
+                // 3) #146 Corpse Ring party heal-to-1-HP reversal (0x0015CC00..0x0015CC30)
+                var w36Cr = new Wild3World(64);
+                w36Cr.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 50, 20, 20) { Magic = 100, Fp = 100 });
+                w36Cr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                var crEnemy = new Wild3Enemy("Golem", 5000, 40, 20, 0, 10);
+                var b36Cr = new Wild3Battle(1, w36Cr, [crEnemy], randomSeed: 1);
+                int crRes = b36Cr.PartyHealArcanaOnEnemy(0, 0, fpCost: 12);
+                if (crRes != -4999 || crEnemy.Hp != 1)
+                    throw new InvalidOperationException($"Wave 36: #146 Corpse Ring party heal (0x0015CC1C) must drop target to 1 HP: res={crRes}, hp={crEnemy.Hp}.");
+
+                // 4) Zone 9 ResistanceField divides #31 Heal & #18 Sacred Blood by 5 (0x0015C968..0x0015C9B0)
+                var w36Rf = new Wild3World(64);
+                w36Rf.Party.Add(new Wild3PartyMember("Gallows", 30, 2000, 50, 20, 20) { Hp = 100, Magic = 200, Fp = 100, Mtc = 2 });
+                w36Rf.Party[0].SetMediumSlot(0, 3); // Raftina (#18 Sacred Blood)
+                var b36RfNorm = new Wild3Battle(1, w36Rf, [new Wild3Enemy("Slime", 500, 10, 5, 0, 5)], randomSeed: 42);
+                int healNorm = b36RfNorm.PartyHealArcana(0, 0, fpCost: 12);
+                w36Rf.Party[0].Hp = 100; w36Rf.Party[0].Fp = 100;
+                var b36RfZone = new Wild3Battle(1, w36Rf, [new Wild3Enemy("Slime", 500, 10, 5, 0, 5)], randomSeed: 42, actions: z36Acts);
+                b36RfZone.ExecuteEnemyAction(0, 0, 498);
+                int healZone = b36RfZone.PartyHealArcana(0, 0, fpCost: 12);
+                if (healZone != healNorm / 5)
+                    throw new InvalidOperationException($"Wave 36: ResistanceField must divide #31 Heal by 5 (0x0015C970): norm={healNorm}, zone={healZone}.");
+                w36Rf.Party[0].Hp = 100; w36Rf.Party[0].Fp = 50; w36Rf.Party[0].Mtc = 2;
+                int sbZone = b36RfZone.PartySummonGuardian(0, mediumSlot: 0);
+                // 50% of 2000 + 1 = 1001, / 5 = 200
+                if (sbZone != 200)
+                    throw new InvalidOperationException($"Wave 36: ResistanceField must divide #18 Sacred Blood (Kind==3) by 5 (0x0015C97C): expected 200, got {sbZone}.");
+
+                // 5) #50 Pickpocket Arcana: blocked by Amnesia/Misery, Reflect, IsMagicImmune, and seals F#102 Siegfried Teardrop
+                var pickSpell = Wild3Catalog.ResolveMediumArcana(11)[1]; // #50 Pickpocket (32 FP)
+                var w36Pk = new Wild3World(64);
+                w36Pk.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 50, 20, 20) { Fp = 100, Status = Wild3Status.Amnesia });
+                var pkFoe = new Wild3Enemy("Siegfried", 5000, 40, 20, 0, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100);
+                var b36Pk = new Wild3Battle(102, w36Pk, [pkFoe], randomSeed: 1);
+                if (b36Pk.ExecuteArcanaSpell(0, pickSpell, 0).Succeeded || pkFoe.Stolen)
+                    throw new InvalidOperationException("Wave 36: Amnesia must block #50 Pickpocket Arcana.");
+                w36Pk.Party[0].Status = Wild3Status.None;
+                w36Pk.Party[0].Fp = 100;
+                pkFoe.Reflecting = true;
+                Wild3ArcanaOutcome pkRefl = b36Pk.ExecuteArcanaSpell(0, pickSpell, 0);
+                if (!pkRefl.Succeeded || pkFoe.Stolen || b36Pk.GetBattleCounter(0) != 0)
+                    throw new InvalidOperationException("Wave 36: Reflect must bounce #50 Pickpocket without stealing or sealing Siegfried.");
+                pkFoe.Reflecting = false;
+                var immFoe = new Wild3Enemy("MagicNull", 5000, 40, 20, 0, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100) { TraitFlags = Wild3MonsterTraits.MagicImmune };
+                var b36PkImm = new Wild3Battle(1, w36Pk, [immFoe], randomSeed: 1);
+                w36Pk.Party[0].Fp = 100;
+                Wild3ArcanaOutcome pkImm = b36PkImm.ExecuteArcanaSpell(0, pickSpell, 0);
+                if (!pkImm.Succeeded || immFoe.Stolen || !b36PkImm.LastAttackNullifiedByTrait)
+                    throw new InvalidOperationException("Wave 36: IsMagicImmune must nullify #50 Pickpocket without stealing.");
+                w36Pk.Party[0].Fp = 100;
+                Wild3ArcanaOutcome pkSieg = b36Pk.ExecuteArcanaSpell(0, pickSpell, 0);
+                if (!pkSieg.Succeeded || !pkFoe.Stolen || b36Pk.GetBattleCounter(0) != 1)
+                    throw new InvalidOperationException($"Wave 36: #50 Pickpocket Arcana on F#102 Siegfried must steal and seal Teardrop (c0=1): ok={pkSieg.Succeeded}, stolen={pkFoe.Stolen}, c0={b36Pk.GetBattleCounter(0)}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
