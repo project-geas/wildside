@@ -1655,6 +1655,8 @@ public sealed class Wild3World(int valueCount)
 
         // SCUS_972.03 0x0012F3B4..0x0012F560: reset Secret Garden plots & crops to initial New Game defaults.
         ResetRetailGarden();
+        // SCUS_972.03 0x0012F888..0x0012F8D8 & 0x004DBA78: reset field Tool slots to New Game defaults (Jet Boomerang #3, Clive Bombs #6).
+        ResetToolSlotsToNewGame();
 
         // SCUS_972.03 0x0012F98C..0x0012F9DC: reset Sandcraft parts to starter loadout (0, 8, 16, 24).
         Array.Clear(_sandcraftOwnedParts);
@@ -2437,6 +2439,9 @@ public sealed class Wild3World(int valueCount)
             ScriptRegisters[BattleResetRegister] = 0;
         if (BattleTurnsRegister < ScriptRegisters.Count)
             ScriptRegisters[BattleTurnsRegister] = Math.Max(0, turnsElapsed);
+        // SCUS_972.03 0x00116FD8..0x00116FDC: clear V[111] battle BGM override on battle exit so it never leaks to the next encounter.
+        if (BattleBgmRegister < ScriptRegisters.Count)
+            ScriptRegisters[BattleBgmRegister] = 0;
         // SCUS_972.03 0x00232E84..0x00232EA0: V[40] counter increments up to 999 (slti at, v0, 999).
         if (BattleCountRegister < ScriptRegisters.Count && ScriptRegisters[BattleCountRegister] < 999)
             ScriptRegisters[BattleCountRegister]++;
@@ -2839,6 +2844,9 @@ public sealed class Wild3World(int valueCount)
     public bool SowRetailGardenCrop(int plotIndex, int cropIndex)
     {
         if (plotIndex < 0 || plotIndex >= RetailGardenPlotCount || cropIndex < 0 || cropIndex >= RetailGardenCropCount)
+            return false;
+        // SCUS_972.03 0x002719F0..0x00271A44: cannot sow an unlocked crop whose HarvestStock is already at 99 (must harvest first).
+        if (_retailGardenCropStock[cropIndex] >= 99)
             return false;
         if (!_retailGardenCropUnlocked[cropIndex])
         {
@@ -4449,9 +4457,45 @@ public sealed class Wild3World(int valueCount)
     /// Hands tool <paramref name="number"/> over as retail's script does (the writer of expression tag 0x2A, 0x172310):
     /// it goes into member number/3's slot number%3, so each tool has one place.
     /// </summary>
+    /// <summary>Retail New Game / New Game EX starting tool slots (<c>SCUS_972.03 0x004DBA78</c>, loaded by <c>0x0012F888..0x0012F8D8</c>): Jet starts with Boomerang (<c>#3</c>) and Clive starts with Bombs (<c>#6</c>).</summary>
+    public static readonly short[] RetailStartingToolSlots = [-1, -1, -1, 3, -1, -1, 6, -1, -1, -1, -1, -1];
+
+    /// <summary>Resets all 12 Drifter tool slots to retail New Game defaults (<c>SCUS_972.03 0x004DBA78</c>) and clears active tool slot cursors to 0.</summary>
+    public void ResetToolSlotsToNewGame()
+    {
+        Array.Copy(RetailStartingToolSlots, _toolSlots, _toolSlots.Length);
+        Array.Clear(_activeToolSlots);
+    }
+
     public void GiveTool(int number)
     {
         if (number is >= 0 and < 12) _toolSlots[number] = (short)number;
+    }
+
+    /// <summary>
+    /// Advances the retail countdown timer (<c>SCUS_972.03 0x00116488..0x00116578</c>) by <paramref name="frames"/> 60Hz ticks
+    /// when <see cref="NoSaveEventFlag"/> (<c>Flag[2022]</c>) is active: decrements <c>V[101]</c> (<c>0x0066B404</c>) and,
+    /// upon reaching <c>0</c>, clears <c>Flag[2022]</c> and returns <c>true</c> (event <c>2021</c> timeout).
+    /// </summary>
+    public bool TickRetailCountdownTimer(int frames = 1)
+    {
+        if (frames <= 0 || NoSaveEventFlag >= _values.Length || _values[NoSaveEventFlag] == 0)
+            return false;
+        if (BattleTurnsRegister >= ScriptRegisters.Count) return false;
+        int remaining = ScriptRegisters[BattleTurnsRegister];
+        if (remaining <= 0)
+        {
+            _values[NoSaveEventFlag] = 0;
+            return true;
+        }
+        int next = Math.Max(0, remaining - frames);
+        ScriptRegisters[BattleTurnsRegister] = next;
+        if (next == 0)
+        {
+            _values[NoSaveEventFlag] = 0;
+            return true;
+        }
+        return false;
     }
 
     /// <summary>When true, party members automatically reload when attempting to shoot with 0 bullets.</summary>
@@ -4942,12 +4986,30 @@ public sealed class Wild3World(int valueCount)
         return ResolveMemberTools(idx)[slot];
     }
 
-    /// <summary>Cycles the active lead Drifter's equipped field Tool across their 3 retail Tools.</summary>
-    public Wild3Tool CycleActiveTool(int delta = 1)
+    /// <summary>
+    /// Cycles the active lead Drifter's equipped field Tool across their 3 retail slots.
+    /// When <paramref name="ownedOnly"/> is true (<c>SCUS_972.03 0x0018E9DC..0x0018EA68</c>), skips unobtained (<c>-1</c>) tool slots.
+    /// </summary>
+    public Wild3Tool CycleActiveTool(int delta = 1, bool ownedOnly = false)
     {
         int drifter = ActiveLeaderDrifterId;
         int idx = drifter is >= 0 and < 4 ? drifter : Math.Clamp(ActiveLeaderIndex, 0, 3);
-        _activeToolSlots[idx] = ((_activeToolSlots[idx] + delta) % 3 + 3) % 3;
+        int step = delta >= 0 ? 1 : -1;
+        if (!ownedOnly)
+        {
+            _activeToolSlots[idx] = ((_activeToolSlots[idx] + delta) % 3 + 3) % 3;
+            return ActiveTool;
+        }
+        int start = _activeToolSlots[idx];
+        for (int tries = 0; tries < 3; tries++)
+        {
+            int cand = ((start + step * (tries + 1)) % 3 + 3) % 3;
+            if (ToolInSlot(idx, cand) >= 0)
+            {
+                _activeToolSlots[idx] = cand;
+                return ActiveTool;
+            }
+        }
         return ActiveTool;
     }
 
