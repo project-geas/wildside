@@ -83,10 +83,12 @@ public readonly record struct Wild3ActionRecord(
 
     /// <summary>True when retail <c>Flags0</c> bit 1 (<c>0x02</c>) or <c>ActionSubKind == 5</c> marks an HP healing action.</summary>
     public bool IsHeal => (Flags0 & 0x02) != 0 || ActionSubKind == 5;
-    /// <summary>True when retail <c>Flags0</c> bit 2 (<c>0x04</c>) drains target FP (e.g. Laughing Gas, Power Smash).</summary>
-    public bool DrainsFp => (Flags0 & 0x04) != 0;
-    /// <summary>True when retail <c>Flags0</c> bit 3 (<c>0x08</c>) drains target EXP (e.g. Action #443).</summary>
-    public bool DrainsExp => (Flags0 & 0x08) != 0;
+    /// <summary>True when retail <c>Flags0</c> bit 2 (<c>0x04</c>) cancels the target's queued turn when attacker RFX &gt;= target RFX (<c>SCUS_972.03 0x0020FB24 -> 0x001FE840</c>, #204/#372/#378/#408).</summary>
+    public bool CancelsTargetTurn => (Flags0 & 0x04) != 0;
+    public bool DrainsFp => CancelsTargetTurn;
+    /// <summary>True when retail <c>Flags0</c> bit 3 (<c>0x08</c>) executes single-enemy kamikaze self-destruct dealing actor.Hp (<c>SCUS_972.03 0x0021216C</c>, #443).</summary>
+    public bool IsSelfDestruct => (Flags0 & 0x08) != 0;
+    public bool DrainsExp => IsSelfDestruct;
     /// <summary>True when retail <c>Flags0</c> bit 4 (<c>0x10</c>) causes the acting enemy to escape from battle.</summary>
     public bool EscapesBattle => (Flags0 & 0x10) != 0;
     /// <summary>True when retail <c>Flags0</c> bit 7 (<c>0x80</c>) drains dealt HP back to the caster.</summary>
@@ -103,8 +105,9 @@ public readonly record struct Wild3ActionRecord(
     public bool IsMessageOnly => (Flags0 & 0x40) != 0;
     /// <summary>True when retail <c>Flags1</c> bit 1 (<c>0x02</c>) marks a multi-enemy combination attack (#248/#610/#720).</summary>
     public bool IsMultiEnemyCombo => (Flags1 & 0x02) != 0;
-    /// <summary>True when retail <c>Flags1</c> bit 4 (<c>0x10</c>) marks an enrage or party-wide drain action (#444/#662).</summary>
-    public bool IsEnrageOrPartyDrain => (Flags1 & 0x10) != 0;
+    /// <summary>True when retail <c>Flags1</c> bit 4 (<c>0x10</c>) executes same-species group kamikaze self-destruct (<c>SCUS_972.03 0x002121E4..0x00212424</c>, #444/#662).</summary>
+    public bool IsGroupSelfDestruct => (Flags1 & 0x10) != 0;
+    public bool IsEnrageOrPartyDrain => IsGroupSelfDestruct;
     /// <summary>True when retail <c>Flags1</c> bit 5 (<c>0x20</c>) activates a battle-wide elemental or stat field zone.</summary>
     public bool IsBattleFieldZone => (Flags1 & 0x20) != 0;
     /// <summary>True when retail <c>Flags1</c> bit 6 (<c>0x40</c>) shifts enemy elemental weakness or combat mode.</summary>

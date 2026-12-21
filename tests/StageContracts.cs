@@ -3220,8 +3220,10 @@ public partial class StageContracts : Node
                 discWorld.Gella = 500;
                 for (int si = 0; si <= 20; si++) if (si is not (13 or 16)) discWorld.SetItemCount(si, 2);
                 var discEnemy = new Wild3Enemy("Gob", 200, 25, 10, 40, 20, magic: 30, magicDefense: 10, reflex: 15, weakElement: Wild3Element.Fire);
+                var discBomber = new Wild3Enemy("Balloon", 200, 25, 10, 40, 20, magic: 30, magicDefense: 10, reflex: 15);
                 discEnemy.Hp = 100;
-                var discBattle = new Wild3Battle(1, discWorld, [discEnemy], randomSeed: 3, actions: executable.Actions);
+                discBomber.Hp = 90;
+                var discBattle = new Wild3Battle(1, discWorld, [discEnemy, discBomber], randomSeed: 3, actions: executable.Actions);
                 discBattle.ExecuteEnemyAction(0, 0, 762);
                 if (discBattle.LastEnemyHealedHp <= 0)
                     throw new InvalidOperationException("Disc Action #762 Heal did not heal enemy.");
@@ -3231,9 +3233,11 @@ public partial class StageContracts : Node
                 discBattle.ExecuteEnemyAction(0, 0, 496);
                 if (discBattle.LastEnemyStolenGella <= 0)
                     throw new InvalidOperationException("Disc Action #496 Gella Eater did not steal Gella.");
-                discBattle.ExecuteEnemyAction(0, 0, 443);
-                if (discBattle.LastEnemyDrainedExp <= 0)
-                    throw new InvalidOperationException("Disc Action #443 did not drain EXP.");
+                // SCUS_972.03 0x0021216C: Disc Action #443 (Flags0&0x08) is single-enemy kamikaze self-destruct (deals actor.Hp, sets actor.Hp=0).
+                discBomber.Hp = 90;
+                int sd443Disc = discBattle.ExecuteEnemyAction(1, 0, 443);
+                if (sd443Disc != 90 || discBomber.Alive || discWorld.Party[0].Hp != 210)
+                    throw new InvalidOperationException($"Disc Action #443 self-destruct failed: dmg={sd443Disc} alive={discBomber.Alive} hp={discWorld.Party[0].Hp}.");
                 discBattle.ExecuteEnemyAction(0, 0, 346);
                 if (discBattle.LastEnemyStolenItemId is < 0 or > 20 or 13 or 16 || !discBattle.LastEnemyFled)
                     throw new InvalidOperationException($"Disc Action #346 Steals and escapes did not steal valid consumable (0..20 \\ {{13,16}}) and flee: item={discBattle.LastEnemyStolenItemId} fled={discBattle.LastEnemyFled}.");
