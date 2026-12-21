@@ -13054,6 +13054,155 @@ public partial class BoundaryContracts : Node
                 if (bInc.LastEnemyActionId != 210)
                     throw new InvalidOperationException($"Wave 58 Cond 32 must fire when 1 living Drifter is incapacitated (Glass): got {bInc.LastEnemyActionId}.");
             }
+            // Wave 59 SCUS_972.03 parity:
+            // (1) Cond 40 (0x0021B810) + 0x576EA4 Combo-Mark (#248 Gob Army sets mark, ally Cond 40 locks single-target onto marked Drifter, EOR clears at 0x00155E3C).
+            // (2) Cond 41 (0x0021B830) checks stolen item/gella (+0x2A34/+0x2A30), NOT LastAttackerMemberIndex; #698 does not steal Gella.
+            // (3) M#423 Raftina (0x0021BDF0) auto-extends Kind==1 single-target Arcana to all living party members.
+            // (4) M#42 Rock Baboon & M#59 Hodac (0x0021BCEC) slot 1 attack each other instead of the party.
+            // (5) M#294 Sadas Jr. (0x0021BE3C) slot 1 (#442 SF=29) revives dead Sadas (Enemies[1]).
+            // (6) Evaded party #23 Counterattack (0x0021C3C0) does not trigger F#71 enemy counter or increment Turn.
+            {
+                var w59Acts = new Wild3ActionRecord[800];
+                w59Acts[33] = new Wild3ActionRecord(0x0008, 0, 0, Power: 3, Flags0: 0x00, Flags1: 0x00, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1);  // Cremate (Kind=1, single-target)
+                w59Acts[248] = new Wild3ActionRecord(0, 0, 0, Power: 3, Flags0: 0x00, Flags1: 0x02, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);      // Gob Army (Flags1&0x02)
+                w59Acts[442] = new Wild3ActionRecord(0, 0, 0, Power: 0, Flags0: 0x01, Flags1: 0x00, Kind: 2, NameId: 0, SpecialFormula: 29, ActionSubKind: 0, TargetScope: 7);     // Life is beautiful.
+                w59Acts[496] = new Wild3ActionRecord(0, 0, 0, Power: 0, Flags0: 0x00, Flags1: 0x08, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);      // Gella Eater (Flags1&0x08)
+                w59Acts[529] = new Wild3ActionRecord(0, 0, 0, Power: 2, Flags0: 0x00, Flags1: 0x00, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);      // Reckless
+                w59Acts[604] = new Wild3ActionRecord(0, 0, 0, Power: 2, Flags0: 0x00, Flags1: 0x00, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);      // Drill Arm
+                w59Acts[650] = new Wild3ActionRecord(0, 0, 0, Power: 2, Flags0: 0x00, Flags1: 0x00, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);      // Bite
+                w59Acts[698] = new Wild3ActionRecord(0, 0, 0, Power: 0, Flags0: 0x10, Flags1: 0x00, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);      // Ran off with the money...
+                w59Acts[209] = new Wild3ActionRecord(0, 0, 0, Power: 2, Flags0: 0x00, Flags1: 0x00, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);      // Generic Hit
+
+                // (1) Cond 40 Combo-Mark (#248 Gob Army -> #529 Reckless locked onto marked Jet(1), cleared at EOR)
+                var w59c = new Wild3World(16);
+                w59c.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8));
+                w59c.Party.Add(new Wild3PartyMember("Jet", 20, 5000, 40, 20, 50, maxBullets: 6));
+                var gobLeader = new Wild3Enemy("Gob", 5000, 120, 10, 10, 10, monsterId: 98, aim: 200)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 248, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var gobAlly = new Wild3Enemy("Gob", 5000, 120, 10, 10, 10, monsterId: 98, aim: 200)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 529, 100, Wild3MonsterAiCondition.HasLastTarget, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 209, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bCombo = new Wild3Battle(0, w59c, [gobLeader, gobAlly], actions: w59Acts, randomSeed: 7);
+                bCombo.EnemyTakeTurn(1, 0); // Before Gob Army: Cond 40 must NOT fire even though gobAlly now has LastTargetMemberIndex=0!
+                if (bCombo.LastEnemyActionId != 209 || bCombo.ComboMarkTargetMemberIndex != -1)
+                    throw new InvalidOperationException($"Wave 59 Cond 40 must not fire before #248 Gob Army: act={bCombo.LastEnemyActionId} mark={bCombo.ComboMarkTargetMemberIndex}.");
+                bCombo.EnemyTakeTurn(1, 0); // Second time: gobAlly already has LastTargetMemberIndex=0, still must NOT fire Cond 40!
+                if (bCombo.LastEnemyActionId != 209)
+                    throw new InvalidOperationException($"Wave 59 Cond 40 must depend on 0x576EA4 mark, not LastTargetMemberIndex: got act={bCombo.LastEnemyActionId}.");
+                int vHpBefore = w59c.Party[0].Hp;
+                int jHpBefore = w59c.Party[1].Hp;
+                bCombo.EnemyTakeTurn(0, 1); // Gob Leader uses #248 Gob Army on Jet(1) -> sets ComboMarkTargetMemberIndex = 1
+                if (bCombo.ComboMarkTargetMemberIndex != 1)
+                    throw new InvalidOperationException($"Wave 59 #248 Gob Army must set ComboMarkTargetMemberIndex=1, got {bCombo.ComboMarkTargetMemberIndex}.");
+                int jHpAfterLeader = w59c.Party[1].Hp;
+                bCombo.EnemyTakeTurn(1, 0); // Pass Virginia(0), but 0x0021BC28 MUST lock #529 Reckless onto marked Jet(1)!
+                if (bCombo.LastEnemyActionId != 529 || w59c.Party[0].Hp != vHpBefore || w59c.Party[1].Hp >= jHpAfterLeader)
+                    throw new InvalidOperationException($"Wave 59 Cond 40 must fire #529 locked onto Jet(1): act={bCombo.LastEnemyActionId} vHp={w59c.Party[0].Hp}/{vHpBefore} jHp={w59c.Party[1].Hp}/{jHpAfterLeader}.");
+                bCombo.ExecuteEndOfRoundMonsterMechanics(); // 0x00155E3C resets 0x576EA4 = -1
+                if (bCombo.ComboMarkTargetMemberIndex != -1)
+                    throw new InvalidOperationException($"Wave 59 EOR must clear ComboMarkTargetMemberIndex to -1, got {bCombo.ComboMarkTargetMemberIndex}.");
+                bCombo.EnemyTakeTurn(1, 0);
+                if (bCombo.LastEnemyActionId != 209)
+                    throw new InvalidOperationException($"Wave 59 Cond 40 must not fire after EOR mark reset: got act={bCombo.LastEnemyActionId}.");
+
+                // (2) Cond 41 Stolen Hold check (+0x2A30/+0x2A34) & #698 non-stealing escape
+                var w59t = new Wild3World(16) { Gella = 1000 };
+                w59t.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8));
+                var calupdis = new Wild3Enemy("Calupdis", 5000, 60, 10, 10, 10, monsterId: 129, aim: 200)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 698, 100, Wild3MonsterAiCondition.HasLastAttacker, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 496, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bThief = new Wild3Battle(0, w59t, [calupdis], actions: w59Acts, randomSeed: 7);
+                bThief.PartyAttack(0, 0); // Sets LastAttackerMemberIndex = 0, but Calupdis hasn't stolen anything yet!
+                bThief.EnemyTakeTurn(0, 0); // Must NOT flee via Cond 41; must run #496 Gella Eater and steal 100 Gella!
+                if (bThief.LastEnemyActionId != 496 || w59t.Gella != 900 || bThief.LastEnemyFled)
+                    throw new InvalidOperationException($"Wave 59 Cond 41 must not fire on LastAttacker alone; expected #496 steal 100 Gella: act={bThief.LastEnemyActionId} gella={w59t.Gella} fled={bThief.LastEnemyFled}.");
+                bThief.EnemyTakeTurn(0, 0); // Now holds stolen Gella -> Cond 41 MUST fire #698 and escape without stealing more Gella!
+                if (bThief.LastEnemyActionId != 698 || !bThief.LastEnemyFled || w59t.Gella != 900)
+                    throw new InvalidOperationException($"Wave 59 Cond 41 must fire #698 escape once Gella is stolen (without double-stealing): act={bThief.LastEnemyActionId} fled={bThief.LastEnemyFled} gella={w59t.Gella}.");
+
+                // (3) M#423 Raftina (0x0021BDF0): single-target Kind==1 Arcana auto-extends to all living party members
+                var w59raf = new Wild3World(16);
+                w59raf.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8));
+                w59raf.Party.Add(new Wild3PartyMember("Jet", 20, 5000, 40, 20, 50, maxBullets: 6));
+                var raftina = new Wild3Enemy("Raftina", 50000, 100, 10, 10, 10, magic: 150, monsterId: 423)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 33, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var bRaf = new Wild3Battle(0, w59raf, [raftina], actions: w59Acts, randomSeed: 7);
+                bRaf.EnemyTakeTurn(0, 0); // Passes only Virginia(0), but Raftina Kind==1 MUST hit both Virginia and Jet!
+                if (w59raf.Party[0].Hp >= 5000 || w59raf.Party[1].Hp >= 5000)
+                    throw new InvalidOperationException($"Wave 59 M#423 Raftina Kind==1 Arcana must hit ALL living Drifters: vHp={w59raf.Party[0].Hp} jHp={w59raf.Party[1].Hp}.");
+
+                // (4) M#42 Rock Baboon & M#59 Hodac (0x0021BCEC) slot 1 attack each other instead of the party
+                var w59feud = new Wild3World(16);
+                w59feud.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8));
+                var baboon = new Wild3Enemy("Rock Baboon", 5000, 150, 10, 10, 10, monsterId: 42)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 604, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 604, 100, Wild3MonsterAiCondition.AllyMonsterIdAlive, 59, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var hodac = new Wild3Enemy("Hodac", 5000, 150, 10, 10, 10, monsterId: 59)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 650, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 650, 100, Wild3MonsterAiCondition.AllyMonsterIdAlive, 42, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bFeud = new Wild3Battle(0, w59feud, [baboon, hodac], actions: w59Acts, randomSeed: 7);
+                bFeud.EnemyTakeTurn(0, 0); // Baboon slot 1 must strike Hodac(1), leaving Virginia untouched!
+                if (w59feud.Party[0].Hp != 5000 || hodac.Hp >= 5000 || bFeud.LastEnemyAllyTargetIndex != 1)
+                    throw new InvalidOperationException($"Wave 59 M#42 Rock Baboon slot 1 must hit M#59 Hodac, not Virginia: vHp={w59feud.Party[0].Hp} hodacHp={hodac.Hp} allyTgt={bFeud.LastEnemyAllyTargetIndex}.");
+                bFeud.EnemyTakeTurn(1, 0); // Hodac slot 1 must strike Rock Baboon(0), leaving Virginia untouched!
+                if (w59feud.Party[0].Hp != 5000 || baboon.Hp >= 5000 || bFeud.LastEnemyAllyTargetIndex != 0)
+                    throw new InvalidOperationException($"Wave 59 M#59 Hodac slot 1 must hit M#42 Rock Baboon, not Virginia: vHp={w59feud.Party[0].Hp} baboonHp={baboon.Hp} allyTgt={bFeud.LastEnemyAllyTargetIndex}.");
+
+                // (5) M#294 Sadas Jr. (0x0021BE3C) slot 1 (#442 Life is beautiful., SF=29) revives dead Sadas (Enemies[1])
+                var w59sad = new Wild3World(16);
+                w59sad.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8));
+                var sadasJr = new Wild3Enemy("Sadas Jr.", 3000, 50, 10, 10, 10, monsterId: 294)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 442, 100, Wild3MonsterAiCondition.AliveAlliesMax, 1, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var sadas = new Wild3Enemy("Sadas", 8000, 120, 10, 10, 10, monsterId: 293) { Hp = 0, Status = Wild3Status.Fallen };
+                var bSadas = new Wild3Battle(89, w59sad, [sadasJr, sadas], actions: w59Acts, randomSeed: 7);
+                bSadas.EnemyTakeTurn(0, 0);
+                if (!sadas.Alive || sadas.Hp != 8000 || bSadas.LastEnemyActionId != 442)
+                    throw new InvalidOperationException($"Wave 59 M#294 Sadas Jr. #442 must revive dead Sadas(1) to 8000 HP: alive={sadas.Alive} hp={sadas.Hp} act={bSadas.LastEnemyActionId}.");
+
+                // (6) Evaded party #23 Counterattack on F#71 Asgard (0x0021C3C0) must NOT trigger enemy counter or bump Turn
+                var w59ctr = new Wild3World(16);
+                var vCtr = new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8) { CounterRank = 4, Aim = 1 };
+                w59ctr.Party.Add(vCtr);
+                var asg71 = new Wild3Enemy("Asgard", 50000, 80, 10, 10, 10, aim: 200, eva: 999)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0)],
+                };
+                var bF71 = new Wild3Battle(71, w59ctr, [asg71], actions: w59Acts, randomSeed: 7);
+                int turnBefore = bF71.Turn;
+                bF71.EnemyAttack(0, 0); // Virginia counters with #23, Asgard (EVA 999) evades counter -> NO enemy counter & Turn advances only once (for EnemyAttack)!
+                if (bF71.LastEnemyCounterActionId != -1 || bF71.Turn != turnBefore + 1)
+                    throw new InvalidOperationException($"Wave 59 evaded #23 Counterattack on F#71 must not trigger enemy counter or extra Turn: ctrAct={bF71.LastEnemyCounterActionId} turn={bF71.Turn} (expected {turnBefore + 1}).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
