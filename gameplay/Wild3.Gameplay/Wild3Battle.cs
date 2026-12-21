@@ -3000,6 +3000,24 @@ public sealed class Wild3Battle
     /// Retail Gatling FP cost per bullet (<c>SCUS_972.03 0x00222980..0x002229E4</c>, base table at <c>0x002EF6B0</c>):
     /// Virginia=20, Jet=25, Clive=25, Gallows=30 minus the ARM's <c>WGT</c> upgrade value (<c>0..15</c>).
     /// </summary>
+    /// <summary>
+    /// Retail ARM Critical Hit bonus (<c>SCUS_972.03 0x00149684 -&gt; 0x0018DF80</c>, table <c>0x004DD690</c>):
+    /// returns <c>(baseCrt + critLevel) - 1</c> where base CRT is Virginia=2, Jet=3, Clive=4, Gallows=1
+    /// (giving <c>1/2/3/0 + critLevel</c>).
+    /// </summary>
+    public static int RetailArmCritBonus(int drifterIndex, int critLevel)
+    {
+        int baseMinusOne = drifterIndex switch
+        {
+            0 => 1, // Virginia (base CRT 2)
+            1 => 2, // Jet (base CRT 3)
+            2 => 3, // Clive (base CRT 4)
+            3 => 0, // Gallows (base CRT 1)
+            _ => 0,
+        };
+        return baseMinusOne + Math.Max(0, critLevel);
+    }
+
     public static int RetailGatlingFpPerBullet(int drifterIndex, int weightLevel)
     {
         int baseFp = drifterIndex switch
@@ -4611,18 +4629,19 @@ public sealed class Wild3Battle
         int effDef = target.EffectiveDefense;
         Wild3MediumBonus med = MediumBonus(actor);
         // SCUS_972.03 0x001495E0..0x00149768: Critical Hit (0x28E0) is rolled before the ARM pellet loop;
-        // suppressed during System Chronos (0x58E340 & 0x2000 at 0x149658), in Sandcraft/Lombardia battles (0x58E340 & 0x18),
-        // and against Glass/Full-Bronze/PhysicalImmune targets.
+        // suppressed when attacker is Confused (+0x2717 at 0x149644), during System Chronos (0x58E340 & 0x2000 at 0x149658),
+        // in Sandcraft/Lombardia battles (0x58E340 & 0x18), and against Glass/Full-Bronze/PhysicalImmune targets.
+        int drifter = ResolveDrifterIndex(actor, memberIndex);
         int luckTier = LuckTierOf(actor);
-        int critThreshold = (luckTier - 2) * 2 + 5 + actor.CritLevel;
+        int critThreshold = (luckTier - 2) * 2 + 5 + RetailArmCritBonus(drifter, actor.CritLevel);
         bool critSuppressed = SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle
+            || actor.Status.HasFlag(Wild3Status.Confusion)
             || target.Status.HasFlag(Wild3Status.Glass)
             || target.IsFullyBronzed
             || target.IsPhysicalImmune;
         bool rolledCrit = !critSuppressed && _random.Next(48) < critThreshold;
         // SCUS_972.03 0x00204418..0x00204628: per-pellet ARM hit/evade test (2/6/1/8 pellets for Virginia/Jet/Clive/Gallows);
         // Critical Hit (0x28E0 at 0x002045C0) guarantees all pellets land regardless of target EVA.
-        int drifter = ResolveDrifterIndex(actor, memberIndex);
         int pellets = RetailPelletCount(drifter);
         int hitsLanded;
         bool targetIncapacitated = target.Asleep
@@ -4776,15 +4795,17 @@ public sealed class Wild3Battle
         return hitsLanded;
     }
 
-    private bool RollPartyGatlingShotCrit(Wild3PartyMember actor, Wild3Enemy target)
+    private bool RollPartyGatlingShotCrit(Wild3PartyMember actor, Wild3Enemy target, int drifter)
     {
-        // SCUS_972.03 0x001495E0..0x00149768: each Gatling shot independently rolls Critical Hit (suppressed by Chronos/Vehicle/Glass/Bronze5/PhysicalImmune).
+        // SCUS_972.03 0x001495E0..0x00149768: each Gatling shot independently rolls Critical Hit
+        // (suppressed by Confusion 0x149644, Chronos, Vehicle, Glass, Bronze5, PhysicalImmune) using 0x18DF80 base CRT offset.
         if (SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle
+            || actor.Status.HasFlag(Wild3Status.Confusion)
             || target.Status.HasFlag(Wild3Status.Glass)
             || target.IsFullyBronzed
             || target.IsPhysicalImmune)
             return false;
-        int critThreshold = (LuckTierOf(actor) - 2) * 2 + 5 + actor.CritLevel;
+        int critThreshold = (LuckTierOf(actor) - 2) * 2 + 5 + RetailArmCritBonus(drifter, actor.CritLevel);
         return _random.Next(48) < critThreshold;
     }
 
@@ -4793,7 +4814,7 @@ public sealed class Wild3Battle
         int drifter, int pellets, int effAtk, int shotPower,
         bool hyper, int sosRank, int valiantBonus, Wild3Element attached, ref int anyBulletLanded)
     {
-        bool shotCrit = RollPartyGatlingShotCrit(actor, target);
+        bool shotCrit = RollPartyGatlingShotCrit(actor, target, drifter);
         int landed = shotCrit ? pellets : RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
         if (landed <= 0) return 0;
         anyBulletLanded++;
@@ -13046,7 +13067,7 @@ public sealed class Wild3Battle
                 if (memberExp > 0)
                     member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + memberExp);
                 while (member.Level < Wild3PartyMember.MaxLevel && member.Level - 1 < levels.Count && member.Experience >= levels[member.Level - 1])
-                    member.ApplyLevelUp(World.StatsFor(member), hasCorpseRingVictory, _random);
+                    member.ApplyLevelUp(World.StatsFor(member), hasCorpseRingVictory, _random, EffectiveBattleMaxHp);
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);
                 // SCUS_972.03 0x00234968 -> 0x0018E2E0: post-battle MTC level-up check
                 if (World.CheckAndApplyMtcLevelUp(member) > 0) _mtcLeveledUpMembers.Add(member.Name);

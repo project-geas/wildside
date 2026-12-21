@@ -571,10 +571,12 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
     /// adds <c>newMaxHp - oldMaxHp</c> to current HP (suppressed when holding <c>#146 Corpse Ring</c> <c>0x92</c> at <c>0x0018E1B4</c>),
     /// and grants +1 PS Point.
     /// </summary>
-    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null, bool hasCorpseRing = false, Random? rng = null)
+    public bool ApplyLevelUp(IReadOnlyList<Wild3DrifterStats>? statsByLevel = null, bool hasCorpseRing = false, Random? rng = null, Func<Wild3PartyMember, int>? effectiveMaxHpResolver = null)
     {
         if (Level >= MaxLevel) return false;
-        int oldMaxHp = MaxHp;
+        // SCUS_972.03 0x0018E090 & 0x0018E1A4..0x0018E1DC: HP gain on level-up is (newEffectiveMaxHp - oldEffectiveMaxHp)
+        // honoring Medium HP% bonuses & KoCount, without clamping down to unbonused base MaxHp.
+        int oldEffMax = effectiveMaxHpResolver is not null ? effectiveMaxHpResolver(this) : MaxHp;
         Level++;
         // a Drifter takes the disc's statistics for the new level (0x18E080); others keep the old steps
         if (statsByLevel is not null && Level - 1 < statsByLevel.Count)
@@ -586,9 +588,10 @@ public sealed class Wild3PartyMember(string name, int level, int maxHp, int maxM
             Defense += 3;
             Rfx += 2;
         }
-        int deltaHp = Math.Max(0, MaxHp - oldMaxHp);
+        int newEffMax = effectiveMaxHpResolver is not null ? effectiveMaxHpResolver(this) : MaxHp;
+        int deltaHp = Math.Max(0, newEffMax - oldEffMax);
         if (!hasCorpseRing && Hp > 0)
-            Hp = Math.Min(MaxHp, Hp + deltaHp);
+            Hp = Math.Min(newEffMax, Hp + deltaHp);
         Mp = MaxMp;
         PsPoints++;
         // SCUS_972.03 0x0018E1E0 -> 0x0018C600(member, 1): Level-up rolls Luck transition Mode 1.
@@ -2884,10 +2887,11 @@ public sealed class Wild3World(int valueCount)
     /// </summary>
     public int RetailPostBattleEcnRecharge()
     {
-        int holders = 0;
-        foreach (Wild3PartyMember m in _party)
-            if (GetEffectivePersonalSkillRank(m, Wild3PersonalSkill.EcnGaugeCharge) > 0) holders++;
-        return 1 + holders;
+        // SCUS_972.03 0x00117084 -> 0x0018EE10(43): sums #43 ECN Gauge Charge ranks across all 4 party slots (+1 base).
+        int rankSum = 0;
+        for (int i = 0; i < Math.Min(4, _party.Count); i++)
+            rankSum += Math.Max(0, GetEffectivePersonalSkillRank(_party[i], Wild3PersonalSkill.EcnGaugeCharge));
+        return 1 + rankSum;
     }
 
     /// <summary>
@@ -4138,7 +4142,7 @@ public sealed class Wild3World(int valueCount)
         int beforeLevel = m.Level;
         bool hasCorpseRing = GetItemCount(Wild3ItemIds.CorpseRing) > 0;
         while (m.Level < Wild3PartyMember.MaxLevel && m.Level - 1 < ExperienceTable.Count && m.Experience >= ExperienceTable[m.Level - 1])
-            m.ApplyLevelUp(StatsFor(m), hasCorpseRing);
+            m.ApplyLevelUp(StatsFor(m), hasCorpseRing, effectiveMaxHpResolver: p => EffectiveMaxHp(p));
         LastGrabBagLevelsGained = m.Level - beforeLevel;
         return true;
     }
@@ -4208,7 +4212,7 @@ public sealed class Wild3World(int valueCount)
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp <= 0 || m.Level >= Wild3PartyMember.MaxLevel || !TryConsumeItem(Wild3ItemIds.LvlApple)) return false;
         bool hasCorpseRing = GetItemCount(Wild3ItemIds.CorpseRing) > 0;
-        m.ApplyLevelUp(StatsFor(m), hasCorpseRing);
+        m.ApplyLevelUp(StatsFor(m), hasCorpseRing, effectiveMaxHpResolver: p => EffectiveMaxHp(p));
         if (m.Level >= 2 && m.Level - 2 < ExperienceTable.Count)
             m.Experience = ExperienceTable[m.Level - 2];
         return true;
