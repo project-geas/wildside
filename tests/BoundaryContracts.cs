@@ -9936,12 +9936,13 @@ public partial class BoundaryContracts : Node
                 if (!e21.DefenseHalved || e21.DefenseBoosted)
                     throw new InvalidOperationException("Wave 21: PartyFragileArcana must clear enemy DefenseBoosted.");
 
-                // (4) SF=3 caps at caster.MAG*20 (10*20=200 < 500) AND applies target FP reduction (100/(100+100)=50% -> 100 dmg)
+                // (4) SF=3 (#773 Grav, Flags1 & 0x01 -> 0x00213210 sets s5 = 4): caps at caster.MAG*20 (10*20=200 < 500)
+                //     and SKIPS target FP damage reduction (0x213274) and MagicBoosted (0x213BC0)!
                 w21.Party[0].Hp = 1000;
                 w21.Party[0].Fp = 100;
                 int sf3Dmg = b21.ExecuteEnemyAction(0, 0, 773);
-                if (sf3Dmg != 100)
-                    throw new InvalidOperationException($"Wave 21: SF=3 must cap at MAG*20 (200) and apply FP 100/(100+100) -> 100 dmg, got {sf3Dmg}.");
+                if (sf3Dmg != 200)
+                    throw new InvalidOperationException($"Wave 21/60: SF=3 with Flags1&0x01 must cap at MAG*20 (200) and bypass target FP reduction (0x213210 s5=4), got {sf3Dmg}.");
 
                 // (5) SF=19 routes through Elemental Ward (4/4 Fire Ward blocks Fire SF=19 completely)
                 w21.Party[0].Hp = 800;
@@ -13202,6 +13203,97 @@ public partial class BoundaryContracts : Node
                 bF71.EnemyAttack(0, 0); // Virginia counters with #23, Asgard (EVA 999) evades counter -> NO enemy counter & Turn advances only once (for EnemyAttack)!
                 if (bF71.LastEnemyCounterActionId != -1 || bF71.Turn != turnBefore + 1)
                     throw new InvalidOperationException($"Wave 59 evaded #23 Counterattack on F#71 must not trigger enemy counter or extra Turn: ctrAct={bF71.LastEnemyCounterActionId} turn={bF71.Turn} (expected {turnBefore + 1}).");
+            }
+            // Wave 60 SCUS_972.03 parity:
+            // (1) Flags1 & 0x01 (0x00213210 -> s5 = 4): bypasses target FP reduction (0x213274), Elemental Zones (0x213704), and MagicBoosted (0x213BC0)
+            //     on SF=3/7/19 (#401/#417/#423/#451/#569/#576/#773), while Flags1==0 still scales and Elemental Ward (#13..#21) still blocks.
+            // (2) Special offensive party Arcana (#34 Devastate, #44 Grav, #52 Familiar, #65 Arc Impulse, #71 Dark Luceid) trigger Enemy Counterattack
+            //     (0x002145F4 -> 0x0021C190, incomingCategory=1 & exact ActionId), honor Boss Cover Intercept (0x00249170) on single-target (and skip on Extension AoE),
+            //     and set LastAttackerMemberIndex on #34 Devastate.
+            {
+                var w60Acts = new Wild3ActionRecord[800];
+                w60Acts[209] = new Wild3ActionRecord(0, 0, 0, Power: 2, Flags0: 0x00, Flags1: 0x00, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                w60Acts[451] = new Wild3ActionRecord(0x0008, 0, 0, Power: 0, Flags0: 0x01, Flags1: 0x01, Kind: 2, NameId: 0, SpecialFormula: 3, ActionSubKind: 0, TargetScope: 1);  // Fixed (Flags1=0x01, Fire)
+                w60Acts[452] = new Wild3ActionRecord(0x0000, 0, 0, Power: 0, Flags0: 0x01, Flags1: 0x00, Kind: 2, NameId: 0, SpecialFormula: 3, ActionSubKind: 0, TargetScope: 1);  // Non-fixed (Flags1=0x00, non-elem)
+                w60Acts[569] = new Wild3ActionRecord(0, 0, 0, Power: 0, Flags0: 0x01, Flags1: 0x01, Kind: 3, NameId: 0, SpecialFormula: 7, ActionSubKind: 0, TargetScope: 1);       // Merciless Queen (Flags1=0x01)
+                w60Acts[497] = new Wild3ActionRecord(0, 0, 0, Power: 0, Flags0: 0x00, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 2); // FlamingZone
+
+                // (1) Flags1 & 0x01 bypasses FP reduction, Elemental Zone, and MagicBoosted
+                var w60f = new Wild3World(16);
+                w60f.Party.Add(new Wild3PartyMember("Virginia", 20, 4000, 40, 20, 50, maxBullets: 8) { Hp = 2000, Fp = 100 });
+                var e60 = new Wild3Enemy("GravCaster", 50000, 50, 10, 10, 10, magic: 100) { MagicBoosted = true };
+                var b60f = new Wild3Battle(0, w60f, [e60], actions: w60Acts, randomSeed: 7);
+                b60f.ExecuteEnemyAction(0, 0, 497); // activates FlamingZone
+                int fixedGrav = b60f.ExecuteEnemyAction(0, 0, 451); // min(2000/2=1000, 100*20=2000) = 1000; Flags1=0x01 skips FP/2, FireZone*1.5, & MagicBoosted*2 -> exact 1000!
+                if (fixedGrav != 1000)
+                    throw new InvalidOperationException($"Wave 60 Flags1&0x01 SF=3 must deal exact 1000 (skipping FP reduction, FireZone, MagicBoosted), got {fixedGrav}.");
+                w60f.Party[0].Hp = 2000;
+                w60f.Party[0].Fp = 100;
+                int fixedMq = b60f.ExecuteEnemyAction(0, 0, 569); // min(4000*25/100=1000, 100*50=5000) = 1000; Flags1=0x01 skips FP/2 & MagicBoosted -> exact 1000!
+                if (fixedMq != 1000)
+                    throw new InvalidOperationException($"Wave 60 Flags1&0x01 SF=7 must deal exact 1000 (skipping FP reduction & MagicBoosted), got {fixedMq}.");
+                w60f.Party[0].Hp = 2000;
+                w60f.Party[0].Fp = 100;
+                e60.MagicBoosted = false;
+                int nonFixedGrav = b60f.ExecuteEnemyAction(0, 0, 452); // Flags1=0x00 applies FP reduction 1000 * 100 / 200 = 500!
+                if (nonFixedGrav != 500)
+                    throw new InvalidOperationException($"Wave 60 Flags1==0 SF=3 must apply FP reduction (500), got {nonFixedGrav}.");
+
+                // (2) #34 Devastate, #44 Grav, #52 Familiar, #65 Arc Impulse, #71 Dark Luceid all trigger OnMagic (Kind==1) counter & Boss Cover Intercept
+                var w60c = new Wild3World(16);
+                w60c.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 40, 20, 50, maxBullets: 8) { Magic = 200, Fp = 100 });
+                var ctrRules = new[]
+                {
+                    new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnMagic, 100, 0),
+                };
+                var eCtr = new Wild3Enemy("MagicCounterBoss", 50000, 60, 10, 10, 10, magicDefense: 5)
+                {
+                    GravRate = 100,
+                    AiRules = ctrRules,
+                };
+                eCtr.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Absorb);
+                eCtr.SetElementAffinity(Wild3Element.Ice, Wild3Affinity.Null);
+                var b60c = new Wild3Battle(0, w60c, [eCtr], actions: w60Acts, randomSeed: 7);
+
+                w60c.Party[0].Fp = 100;
+                int dDev = b60c.PartyDevastateArcana(0, 0);
+                if (dDev <= 0 || eCtr.LastAttackerMemberIndex != 0 || b60c.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 60 #34 Devastate must set LastAttacker and trigger OnMagic counter: dmg={dDev} atk={eCtr.LastAttackerMemberIndex} ctr={b60c.LastEnemyCounterActionId}.");
+
+                w60c.Party[0].Fp = 100;
+                int dGrav = b60c.PartyGravity(0, 0);
+                if (dGrav <= 0 || b60c.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 60 #44 Grav must trigger OnMagic counter: dmg={dGrav} ctr={b60c.LastEnemyCounterActionId}.");
+
+                w60c.Party[0].Fp = 100;
+                int dFam = b60c.PartyFamiliarArcana(0, 0);
+                if (dFam <= 0 || b60c.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 60 #52 Familiar must trigger OnMagic counter: dmg={dFam} ctr={b60c.LastEnemyCounterActionId}.");
+
+                w60c.Party[0].Fp = 100;
+                int dAi = b60c.PartyArcImpulse(0, 0);
+                if (dAi <= 0 || b60c.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 60 #65 Arc Impulse must trigger OnMagic counter: dmg={dAi} ctr={b60c.LastEnemyCounterActionId}.");
+
+                w60c.Party[0].Fp = 100;
+                int dDl = b60c.PartyDarkLuceid(0, 0);
+                if (dDl <= 0 || b60c.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 60 #71 Dark Luceid must trigger OnMagic counter: dmg={dDl} ctr={b60c.LastEnemyCounterActionId}.");
+
+                // Single-target Boss Cover Intercept (F#47 Janus covered by Romero/Dario) works on #34 Devastate, while Extension AoE skips cover
+                var w60cov = new Wild3World(16);
+                w60cov.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 40, 20, 50, maxBullets: 8) { Magic = 200, Fp = 100 });
+                var rom = new Wild3Enemy("Romero", 20000, 40, 10, 10, 10, magicDefense: 5);
+                var jan = new Wild3Enemy("Janus", 20000, 60, 10, 10, 10, magicDefense: 5);
+                var dar = new Wild3Enemy("Dario", 20000, 40, 10, 10, 10, magicDefense: 5);
+                var b60cov = new Wild3Battle(47, w60cov, [rom, jan, dar], actions: w60Acts, randomSeed: 7);
+                b60cov.PartyDevastateArcana(0, 1); // Target Janus(1) -> must redirect onto Romero(0) or Dario(2)!
+                if (jan.Hp != 20000 || (rom.Hp == 20000 && dar.Hp == 20000))
+                    throw new InvalidOperationException($"Wave 60 single-target #34 Devastate on F#47 Janus must be intercepted by Romero/Dario: rom={rom.Hp} jan={jan.Hp} dar={dar.Hp}.");
+                w60cov.Party[0].Fp = 100;
+                b60cov.PartyDevastateArcana(0, 1, allowBossIntercept: false); // Extension AoE bypasses single-target Boss Cover -> hits Janus directly!
+                if (jan.Hp >= 20000)
+                    throw new InvalidOperationException($"Wave 60 Extension AoE #34 Devastate (allowBossIntercept=false) must hit Janus directly: jan={jan.Hp}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
