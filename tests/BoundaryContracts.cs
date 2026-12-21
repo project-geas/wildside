@@ -3677,9 +3677,8 @@ public partial class BoundaryContracts : Node
                 if (aiDmg <= 0 || w22.Party[0].Fp != 68)
                     throw new InvalidOperationException($"PartyArcImpulse expected >0 dmg and 68 FP remaining, got dmg={aiDmg} fp={w22.Party[0].Fp}.");
                 w22.Party[1].Fp = 100;
-                int expDmg = b22.PartyExploder(1, 0);
-                if (expDmg != 400 || w22.Party[1].Hp != 0 || !w22.Party[1].Status.HasFlag(Wild3Status.Fallen))
-                    throw new InvalidOperationException($"PartyExploder (Action #68) expected 400 dmg and caster KO, got dmg={expDmg} hp={w22.Party[1].Hp}.");
+                if (!b22.PartyExploder(1, 0) || !b22.Enemies[0].ExploderArmed || w22.Party[1].Hp != 400 || w22.Party[1].Fp != 36)
+                    throw new InvalidOperationException($"PartyExploder (Action #68, 0x20E3A0) expected target armed and caster alive at 36 FP, got armed={b22.Enemies[0].ExploderArmed} hp={w22.Party[1].Hp} fp={w22.Party[1].Fp}.");
 
                 // ExecuteQueuedRound retail FP defaults: Protect 8 FP, Shield 8 FP, Fragile 6 FP, Quick 8 FP
                 var wQ = new Wild3World(64);
@@ -4679,7 +4678,7 @@ public partial class BoundaryContracts : Node
                 wv.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 30, 10) { Aim = 100, Fp = 100 });
                 var immuneFoe = new Wild3Enemy("Iron Guard", 400, 20, 5, 10, 10, eva: 50, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100)
                 {
-                    PickpocketRate = 0,
+                    LifedrainRate = 0,
                     FallenRate = 0,
                     AimDownRate = 0,
                     EvaDownRate = 0,
@@ -4690,7 +4689,7 @@ public partial class BoundaryContracts : Node
                 };
                 var vulnFoe = new Wild3Enemy("Soft Slime", 320, 20, 5, 10, 10, eva: 80, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100)
                 {
-                    PickpocketRate = 100,
+                    LifedrainRate = 100,
                     FallenRate = 50,
                     AimDownRate = 100,
                     EvaDownRate = 100,
@@ -4702,10 +4701,16 @@ public partial class BoundaryContracts : Node
                     AmnesiaRate = 100,
                 };
                 var bv = new Wild3Battle(1, wv, [immuneFoe, vulnFoe]);
-                if (bv.PartySteal(0, 0) != -1 || immuneFoe.Stolen)
-                    throw new InvalidOperationException("PickpocketRate == 0 must block stealing (SCUS_972.03 0x0020E4AC).");
+                // SCUS_972.03 0x00208DF0: Pickpocket rolls StealRate directly and is NOT gated by BTLMON +0x76 (which is Action #70 LifedrainRate at 0x0020E4AC).
+                if (bv.PartySteal(0, 0) != Wild3ItemIds.HealBerry || !immuneFoe.Stolen)
+                    throw new InvalidOperationException("Pickpocket (0x208DF0) must ignore BTLMON +0x76 LifedrainRate.");
                 if (bv.PartySteal(0, 1) != Wild3ItemIds.HealBerry || !vulnFoe.Stolen)
-                    throw new InvalidOperationException("PickpocketRate == 100 failed to steal from vulnerable enemy.");
+                    throw new InvalidOperationException("Pickpocket failed to steal from enemy with StealRate == 100.");
+                wv.Party[0].Magic = 60; wv.Party[0].Fp = 100;
+                if (bv.PartyLifeDrain(0, 0, 16) != 0)
+                    throw new InvalidOperationException("LifedrainRate == 0 (+0x76, 0x0020E4AC) must block Action #70 Lifedrain.");
+                if (bv.PartyLifeDrain(0, 1, 16) <= 0)
+                    throw new InvalidOperationException("LifedrainRate == 100 (+0x76, 0x0020E4AC) failed to land Action #70 Lifedrain.");
                 if (Wild3Battle.RetailVanishChance(100, immuneFoe, isBoss: false) != 0)
                     throw new InvalidOperationException("FallenRate == 0 must yield 0% Vanish chance (SCUS_972.03 0x002099DC).");
                 if (Wild3Battle.RetailVanishChance(100, vulnFoe, isBoss: false) != 50)
@@ -5103,7 +5108,7 @@ public partial class BoundaryContracts : Node
                 wHorse.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 100, 40, 20, 8));
                 wHorse.UnlockTransport(Wild3Transport.Horse);
                 wHorse.SetTransport(Wild3Transport.Horse);
-                var hFoe = new Wild3Enemy("Bandit", 500, 20, 10, 50, 50, level: 10, stealItemId: Wild3ItemIds.HealBerry) { PickpocketRate = 100 };
+                var hFoe = new Wild3Enemy("Bandit", 500, 20, 10, 50, 50, level: 10, stealItemId: Wild3ItemIds.HealBerry) { LifedrainRate = 100 };
                 var bHorse = new Wild3Battle(0, wHorse, [hFoe], randomSeed: 5);
                 if (bHorse.PartySteal(0, 0) != -1 || hFoe.Stolen)
                     throw new InvalidOperationException("Horseback PartySteal should be blocked (melee attacks not possible from horseback).");
@@ -7476,13 +7481,13 @@ public partial class BoundaryContracts : Node
                 zein.ClearAllBuffs();
                 if (!zein.Reflecting) throw new InvalidOperationException("ClearAllBuffs must preserve InnateReflect.");
 
-                // UndeadBody (0x20): PartyLifeDrain backfires onto caster (0x00213E5C).
-                var spartoi = new Wild3Enemy("Spartoi", 800, 20, 10, 10, 10, monsterId: 172) { TraitFlags = Wild3MonsterTraits.UndeadBody };
+                // UndeadBody (0x20): PartyLifeDrain reverses drain — damages caster and heals Undead target (0x00213EB4..0x00213EE8, 0x0015CE18).
+                var spartoi = new Wild3Enemy("Spartoi", 800, 20, 10, 10, 10, monsterId: 172) { Hp = 500, TraitFlags = Wild3MonsterTraits.UndeadBody };
                 var bUnd = new Wild3Battle(18, tw, [spartoi], randomSeed: 3);
                 tw.Party[0].Fp = 100; tw.Party[0].Hp = 800;
                 int ldDmg = bUnd.PartyLifeDrain(0, 0, 16);
-                if (ldDmg <= 0 || bUnd.LastDrainBackfireDamage <= 0 || tw.Party[0].Hp >= 800)
-                    throw new InvalidOperationException($"PartyLifeDrain on UndeadBody (+0xA8 & 0x20) must backfire: dmg={ldDmg} backfire={bUnd.LastDrainBackfireDamage} hp={tw.Party[0].Hp}");
+                if (ldDmg != 0 || bUnd.LastDrainBackfireDamage <= 0 || tw.Party[0].Hp != 800 - bUnd.LastDrainBackfireDamage || spartoi.Hp != Math.Min(spartoi.MaxHp, 500 + bUnd.LastDrainBackfireDamage))
+                    throw new InvalidOperationException($"PartyLifeDrain on UndeadBody (+0xA8 & 0x20) must reverse drain onto caster and heal Undead: dmg={ldDmg} backfire={bUnd.LastDrainBackfireDamage} casterHp={tw.Party[0].Hp} foeHp={spartoi.Hp}");
 
                 // 3/32 Accelerator (0x3E) ARM Shoot Instant-KO (0x00213FB8): triggers on non-boss normal enemy, blocked on UndeadBody & bosses.
                 bool sawAccelKo = false;
@@ -9161,7 +9166,7 @@ public partial class BoundaryContracts : Node
             {
                 // 1. Finest Arts Element Attachment (3.0x Weak, 0 Null) + PartyRetailGatling Finest Arts 2x Force FP scaling.
                 var wFaEl = new Wild3World(64);
-                wFaEl.Party.Add(new Wild3PartyMember("Jet", 10, 500, 40, 50, 20) { Bullets = 0, FinestArtsRank = 4 });
+                wFaEl.Party.Add(new Wild3PartyMember("Jet", 40, 500, 40, 50, 20) { Bullets = 0, FinestArtsRank = 4 });
                 var fireWeak = new Wild3Enemy("IceBoss", 40000, 10, 999, 10, 10, affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Weak));
                 var bFaEl = new Wild3Battle(0, wFaEl, [fireWeak], randomSeed: 7);
                 wFaEl.Party[0].Fp = 100;
@@ -9319,7 +9324,7 @@ public partial class BoundaryContracts : Node
                 wGate.Party.Add(new Wild3PartyMember("Jet", 20, 500, 40, 20, 60) { Fp = 100, Status = Wild3Status.Sleep, Mtc = 5 });
                 wGate.Party[1].SetMediumSlot(0, 0);
                 var bGate = new Wild3Battle(0, wGate, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10) { ExploderRate = 100 }], randomSeed: 9);
-                if (bGate.PartyArcImpulse(0, 0) != 0 || bGate.PartyDarkLuceid(0, 0) != 0 || bGate.PartyExploder(0, 0) != 0)
+                if (bGate.PartyArcImpulse(0, 0) != 0 || bGate.PartyDarkLuceid(0, 0) != 0 || bGate.PartyExploder(0, 0))
                     throw new InvalidOperationException("Wave 13: Amnesia must block PartyArcImpulse, PartyDarkLuceid, and PartyExploder.");
                 if (bGate.PartySummonGuardian(1, 0) != 0 || bGate.PartyValiant(1, 0) != 0)
                     throw new InvalidOperationException("Wave 13: Sleep incapacitation must block PartySummonGuardian and PartyValiant.");
@@ -9604,8 +9609,8 @@ public partial class BoundaryContracts : Node
                 var eLow = new Wild3Enemy("LowHp", 500, 10, 10, 10, 10, magicDefense: 0) { Hp = 12 };
                 var bDr = new Wild3Battle(0, wDr, [eLow, new Wild3Enemy("Bystander", 5000, 10, 10, 10, 10)], randomSeed: 1706);
                 int drDmg = bDr.PartyLifeDrain(0, 0, fpCost: 16);
-                if (drDmg <= 50 || wDr.Party[0].Hp != 112)
-                    throw new InvalidOperationException($"Wave 17: PartyLifeDrain must clamp healed HP to target's pre-hit HP 12 (0x00213E70): dmg={drDmg}, hp={wDr.Party[0].Hp}.");
+                if (drDmg != 12 || wDr.Party[0].Hp != 112)
+                    throw new InvalidOperationException($"Wave 17/27: PartyLifeDrain must clamp drained & healed HP to target's pre-hit HP 12 (0x00213E70/0x0015CE18): dmg={drDmg}, hp={wDr.Party[0].Hp}.");
             }
 
             // Wave 18: SCUS_972.03 Manual Action Order RFX clamping (0x00150A5C), Accelerator 10000 RFX (0x00150C58),
@@ -10349,7 +10354,107 @@ public partial class BoundaryContracts : Node
                 if (!w26I.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative) || w26I.Party[0].Rfx != 45)
                     throw new InvalidOperationException($"Wave 26: #55 Initiative must NOT modify RFX (expected 45, got {w26I.Party[0].Rfx}).");
             }
-GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
+            // Wave 27: SCUS_972.03 BTLMON +0x76 LifedrainRate vs Pickpocket (0x208DF0 / 0x20E4AC), Lifedrain non-elemental 100% transfer & Disease/CorpseRing zeroing (0x213E3C / 0x15CC34 / 0x15CE18),
+            // Arc Impulse guarding-ally scaling (0x209C20), Exploder target-bomb detonation (0x20E3A0 / 0x157250 / 0x1E26A0), Weaken already-Weak & Reflect (0x20DC34), Attachment non-overwrite (0x20EDA8),
+            // and foot/horseback party Level*1000 damage cap (0x15C9B4..0x15CA84).
+            {
+                // 1. Lifedrain (#70): non-elemental (not Dark — Dark Absorb enemy is still drained), 100% transfer, Disease & #146 Corpse Ring zero it.
+                var w27L = new Wild3World(32);
+                w27L.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 100, 20, 20) { Hp = 200, Magic = 100, EquippedMediumId = 0 });
+                var darkAbsorbFoe = new Wild3Enemy("Shadow", 2000, 10, 10, 10, 10, magicDefense: 0, affinities: new Wild3ElementAffinities(Dark: Wild3Affinity.Absorb)) { LifedrainRate = 100 };
+                var b27L = new Wild3Battle(0, w27L, [darkAbsorbFoe], randomSeed: 2701);
+                int ld100 = b27L.PartyLifeDrain(0, 0, 16);
+                if (ld100 <= 0 || w27L.Party[0].Hp != 200 + ld100)
+                    throw new InvalidOperationException($"Wave 27: Lifedrain must be non-elemental and transfer 100% HP (0x0015CE18): dmg={ld100}, hp={w27L.Party[0].Hp}.");
+                w27L.Party[0].Status = Wild3Status.Disease;
+                w27L.Party[0].Fp = 100;
+                int hpBeforeDis = w27L.Party[0].Hp;
+                int foeBeforeDis = darkAbsorbFoe.Hp;
+                if (b27L.PartyLifeDrain(0, 0, 16) != 0 || w27L.Party[0].Hp != hpBeforeDis || darkAbsorbFoe.Hp != foeBeforeDis)
+                    throw new InvalidOperationException("Wave 27: Caster Disease must zero Lifedrain damage and heal (0x00213E9C).");
+                w27L.Party[0].Status = Wild3Status.None;
+                w27L.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                w27L.Party[0].Fp = 100;
+                if (b27L.PartyLifeDrain(0, 0, 16) != 0 || darkAbsorbFoe.Hp != foeBeforeDis)
+                    throw new InvalidOperationException("Wave 27: #146 Corpse Ring must zero HP drain (0x0015CC34).");
+
+                // 2. Arc Impulse (#65, 0x209C20): scales by 1 + guarding allies (+0x2798 == 1), NOT total living party count.
+                var w27A = new Wild3World(32);
+                for (int i = 0; i < 4; i++)
+                    w27A.Party.Add(new Wild3PartyMember($"P{i}", 50, 1000, 100, 20, 20) { Magic = 100 });
+                var b27A0 = new Wild3Battle(0, w27A, [new Wild3Enemy("Dummy", 50000, 10, 10, 10, 10, magicDefense: 0)], randomSeed: 2702);
+                w27A.Party[0].Fp = 100;
+                int arcSolo = b27A0.PartyArcImpulse(0, 0); // 4 living, 0 guarding => power = 3
+                var b27A3 = new Wild3Battle(0, w27A, [new Wild3Enemy("Dummy", 50000, 10, 10, 10, 10, magicDefense: 0)], randomSeed: 2702);
+                w27A.Party[0].Fp = 100;
+                b27A3.PartyGuard(1);
+                b27A3.PartyGuard(2);
+                b27A3.PartyGuard(3);
+                int arcGuard3 = b27A3.PartyArcImpulse(0, 0); // 3 allies guarding => power = 12 (4x solo!)
+                if (arcSolo <= 0 || Math.Abs(arcGuard3 - arcSolo * 4) > 8)
+                    throw new InvalidOperationException($"Wave 27: Arc Impulse must scale by 1+guarding allies (0x209C20): solo={arcSolo}, guard3={arcGuard3}.");
+
+                // 3. Exploder (#68, 0x20E3A0 / 0x157250 / 0x1E26A0): arms enemy bomb, detonates on enemy's next turn for Hp/livingEnemies to allies & self-KOs.
+                var w27E = new Wild3World(32);
+                w27E.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 100, 20, 20) { Magic = 50 });
+                w27E.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 100, 20, 20));
+                var bombFoe = new Wild3Enemy("Bomb", 900, 10, 10, 10, 10) { ExploderRate = 100 };
+                var buddy1 = new Wild3Enemy("Buddy1", 1000, 10, 10, 10, 10);
+                var buddy2 = new Wild3Enemy("Buddy2", 1000, 10, 10, 10, 10);
+                var b27E = new Wild3Battle(0, w27E, [bombFoe, buddy1, buddy2], randomSeed: 2703);
+                w27E.Party[0].Fp = 100;
+                if (!b27E.PartyExploder(0, 0) || !bombFoe.ExploderArmed || w27E.Party[0].Hp != 1000)
+                    throw new InvalidOperationException("Wave 27: PartyExploder must arm target without harming caster.");
+                b27E.EnemyTakeTurn(0, 0); // 900 / 3 = 300 to buddy1 & buddy2, bombFoe self-KOs
+                if (!b27E.LastExploderDetonated || b27E.LastExploderBlastDamage != 300 || bombFoe.Alive || buddy1.Hp != 700 || buddy2.Hp != 700)
+                    throw new InvalidOperationException($"Wave 27: Exploder detonation mismatch (0x1E26A0): det={b27E.LastExploderDetonated}, blast={b27E.LastExploderBlastDamage}, bombAlive={bombFoe.Alive}, b1={buddy1.Hp}, b2={buddy2.Hp}.");
+                // Reflected Exploder arms caster and detonates on caster's next queued turn (900/2 or 1000/2 = 500 to Jet, Virginia KOs).
+                var refFoe = new Wild3Enemy("Mirror", 5000, 10, 10, 10, 10) { Reflecting = true };
+                var b27ER = new Wild3Battle(0, w27E, [refFoe], randomSeed: 2704);
+                w27E.Party[0].Fp = 100;
+                if (b27ER.PartyExploder(0, 0) || !b27ER.IsPartyExploderArmed(0))
+                    throw new InvalidOperationException("Wave 27: Reflected Exploder must arm caster.");
+                b27ER.ExecuteQueuedRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.Attack, 0),
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard, -1),
+                ]);
+                if (w27E.Party[0].Hp != 0 || w27E.Party[1].Hp > 500)
+                    throw new InvalidOperationException($"Wave 27: Reflected Exploder party detonation mismatch: p0Hp={w27E.Party[0].Hp}, p1Hp={w27E.Party[1].Hp}.");
+
+                // 4. Weaken (#57, 0x20DC34): fails if already Weak, reflects onto caster (3x incoming element damage).
+                var w27W = new Wild3World(32);
+                w27W.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 100, 20, 20) { Magic = 50, MagicDefense = 0 });
+                var weakFoe = new Wild3Enemy("IceCube", 5000, 10, 10, 10, 10, weakElement: Wild3Element.Fire) { WeakenRate = 100 };
+                var refWeakenFoe = new Wild3Enemy("Mirror", 5000, 10, 10, 10, 10, magic: 40) { Reflecting = true };
+                var b27W = new Wild3Battle(0, w27W, [weakFoe, refWeakenFoe], randomSeed: 2705);
+                w27W.Party[0].Fp = 100;
+                if (b27W.PartyWeakenArcana(0, 0, Wild3Element.Fire))
+                    throw new InvalidOperationException("Wave 27: Weaken must fail when target is already Weak to that element (0x20DC4C).");
+                w27W.Party[0].Fp = 100;
+                if (b27W.PartyWeakenArcana(0, 1, Wild3Element.Fire) || !b27W.IsPartyWeakenedTo(0, Wild3Element.Fire))
+                    throw new InvalidOperationException("Wave 27: Reflected Weaken must weaken caster to Fire.");
+
+                // 5. Attachment (#66, 0x20EDA8): does NOT overwrite an existing Attachment.
+                var w27At = new Wild3World(32);
+                w27At.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 100, 20, 20));
+                var b27At = new Wild3Battle(0, w27At, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10)], randomSeed: 2706);
+                w27At.Party[0].Fp = 100;
+                if (!b27At.PartyAttachmentArcana(0, 0, Wild3Element.Fire) || b27At.GetAttachedElement(0) != Wild3Element.Fire)
+                    throw new InvalidOperationException("Wave 27: Initial Attachment Fire failed.");
+                w27At.Party[0].Fp = 100;
+                if (b27At.PartyAttachmentArcana(0, 0, Wild3Element.Ice) || b27At.GetAttachedElement(0) != Wild3Element.Fire)
+                    throw new InvalidOperationException($"Wave 27: Attachment must not overwrite an existing Attachment (0x20EDA8): got {b27At.GetAttachedElement(0)}.");
+
+                // 6. Retail foot/horseback Level*1000 damage cap (SCUS_972.03 0x0015C9B4..0x0015CA84).
+                var w27C = new Wild3World(32);
+                w27C.Party.Add(new Wild3PartyMember("Virginia", 3, 1000, 100, 999, 20, 6) { Magic = 999, Bullets = 6 });
+                var b27C = new Wild3Battle(0, w27C, [new Wild3Enemy("Sponge", 99999, 10, 0, 10, 10, magicDefense: 0)], randomSeed: 2707);
+                w27C.Party[0].Fp = 100;
+                int cappedMagic = b27C.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 12);
+                if (cappedMagic != 3000)
+                    throw new InvalidOperationException($"Wave 27: Level 3 party hit must cap at Level*1000 = 3000 (0x0015C9EC): got {cappedMagic}.");
+            }
+            GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
         catch (Exception error)

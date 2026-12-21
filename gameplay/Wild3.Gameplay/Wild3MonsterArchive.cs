@@ -443,7 +443,7 @@ public readonly record struct Wild3MonsterStats(
     int CopyAbilityRate = 100,
     int SynchronizerRate = 100,
     int ExploderRate = 100,
-    int PickpocketRate = 100,
+    int LifedrainRate = 100,
     int FallenRate = 100,
     int AttDownRate = 100,
     int DefDownRate = 100,
@@ -717,7 +717,7 @@ public sealed class Wild3MonsterArchive
         int copyAbilityRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x70, 2)) : 100;
         int syncRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x72, 2)) : 100;
         int exploderRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x74, 2)) : 100;
-        int pickpocketRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x76, 2)) : 100;
+        int lifedrainRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x76, 2)) : 100;
         int fallenRate = s.Length >= 0x88 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x86, 2)) : 100;
         // SCUS_972.03 0x0020AAE8..0x0020B788: BTLMON.BIN sub-block 7 debuff (+0x58..+0x64) & status (+0x78..+0x8C) vulnerabilities
         int attDownRate = s.Length >= 0x66 ? BinaryPrimitives.ReadUInt16LittleEndian(s.Slice(0x58, 2)) : 100;
@@ -816,7 +816,7 @@ public sealed class Wild3MonsterArchive
             weak, resist, aff, actions.ToArray(),
             stealRate2 > 0 ? stealItem2 : -1, stealRate2,
             rareDropRate > 0 ? rareDropItem : -1, rareDropRate,
-            undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, pickpocketRate, fallenRate,
+            undeadRate, eraserRate, gravRate, weakenRate, copyAbilityRate, syncRate, exploderRate, lifedrainRate, fallenRate,
             attDownRate, defDownRate, magDownRate, mgrDownRate, aimDownRate, evaDownRate, rfxDownRate,
             diseaseRate, poisonRate, sleepRate, paralysisRate, confusionRate, glassRate, bronzeRate, amnesiaRate, miseryRate,
             aiRules.ToArray(), formIndex, traitFlags, startBuffs, modelScale, overheadAnchorY, behaviorFlags, spectralAlpha, bodyRadius, shadowRadius,

@@ -394,7 +394,7 @@ public sealed class Wild3Catalog
                 CopyAbilityRate = s.CopyAbilityRate,
                 SynchronizerRate = s.SynchronizerRate,
                 ExploderRate = s.ExploderRate,
-                PickpocketRate = s.PickpocketRate,
+                LifedrainRate = s.LifedrainRate,
                 FallenRate = s.FallenRate,
                 AttDownRate = s.AttDownRate,
                 DefDownRate = s.DefDownRate,
