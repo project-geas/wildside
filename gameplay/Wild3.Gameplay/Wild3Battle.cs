@@ -6013,7 +6013,7 @@ public sealed class Wild3Battle
             }
             case 111:
                 PartyGuard(memberIndex);
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia defends (+20 FP)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, "Lombardia defends!");
             // SCUS_972.03 0x002170C8..0x002173D0: dedicated non-refreshing Lombardia timers (#112 0x5BE70A, #113 0x5BE70C, #115 0x5BE70E) & #116 MAG*(80..119) heal.
             case 112:
                 actor.Fp -= fpCost;
@@ -9115,11 +9115,11 @@ public sealed class Wild3Battle
         return bounced;
     }
 
-    /// <summary>Sets party member <paramref name="memberIndex"/> to guard, halving incoming damage and granting +20 FP.</summary>
+    /// <summary>Sets party member <paramref name="memberIndex"/> to Defend (<c>SCUS_972.03 0x0014FF80</c>/<c>0x00151714</c>): enters Guard stance, reloads ARM bullets, and grants +25 FP only with <c>#51 Force Charge</c> (0 base FP).</summary>
     public void PartyGuard(int memberIndex)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return;
-        // SCUS_972.03 0x0014FF74 & 0x00151714..0x00151888: Confusion (+0x2717) blocks Guard (+0x2798) and #51/#52 Guard triggers.
+        // SCUS_972.03 0x0014FF74 & 0x00151714..0x00151888: Confusion (+0x2717) blocks Guard (+0x2798), ARM reload (0x191930), and #51/#52 triggers.
         bool guardChargeAllowed = !actor.Status.HasFlag(Wild3Status.Confusion);
         if (guardChargeAllowed)
         {
@@ -9127,9 +9127,9 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x002157A8..0x002157F8 & 0x00217B84: Sandcraft (0x5BE696, 0..4) & Lombardia (0x5BE6FE, 0..5) crew Guard counters.
             if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
             else if (IsLombardiaBattle) LombardiaGuardCount = Math.Min(5, LombardiaGuardCount + 1);
+            actor.Bullets = actor.MaxBullets;
         }
-        actor.Bullets = actor.MaxBullets;
-        GainForcePoints(actor, 20);
+        // SCUS_972.03 0x00151764..0x0015178C / 0x001FD920: Defend has NO base FP gain; only #51 Force Charge grants +25 FP.
         if (guardChargeAllowed && SkillRank(actor, Wild3PersonalSkill.ForceCharge) > 0)
         {
             GainForcePoints(actor, 25);
@@ -9922,6 +9922,14 @@ public sealed class Wild3Battle
         {
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0 || IsPartyFullyBronzed(i)) continue;
+            // SCUS_972.03 0x002048B4..0x00204A34 & 0x00214A5C: #24 ATT Blocker blocks physical hit & grants +1 FP.
+            if (!IsPartyIncapacitatedForReflexSkill(i, target) && SkillRank(target, Wild3PersonalSkill.AttBlocker) > 0
+                && _random.Next(32) < RetailLuck32Threshold(SkillRank(target, Wild3PersonalSkill.AttBlocker), LuckTierOf(target)))
+            {
+                RecordPersonalSkillActivation(i, 24);
+                GainForcePoints(target, 1);
+                continue;
+            }
             // SCUS_972.03 0x002100C8..0x002101A8: physical AoE shatters Glass immediately -> KO.
             if (target.Status.HasFlag(Wild3Status.Glass))
             {
@@ -9934,12 +9942,14 @@ public sealed class Wild3Battle
             bool fullGuard = _fullGuarding.Contains(i);
             bool guarding = !fullGuard && _guarding.Contains(i);
             int mPhys = (!isVehicle && _shielded.ContainsKey(i) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
-            int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * 3 / 4 * (80 + _random.Next(40)) / 100;
+            // SCUS_972.03 0x0021242C..0x00212D20: physical attacks have no 3/4 AoE split penalty.
+            int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
             dmg = ApplyEnemyPhysicalAdditiveBonuses(actor, dmg, wasCharged);
             dmg = RetailFpDamageReduction(dmg, target.Fp);
             dmg = ApplyVehicleIncomingDamageReduction(i, dmg);
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (fullGuard) dmg = dmg / 2;
+            if (dmg > 0 && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) dmg /= 5;
             dmg = AbsorbWithBarrier(i, dmg);
             bool wasInSos = IsInBattleSos(target);
             target.Hp = Math.Max(0, target.Hp - dmg);
@@ -9949,6 +9959,7 @@ public sealed class Wild3Battle
             else
             {
                 target.Status &= ~Wild3Status.Sleep;
+                _partyStatusTurns.Remove((i, Wild3Status.Sleep));
                 GainForcePoints(target, RetailDamageTakenFpGain(dmg, EffectiveBattleMaxHp(target)));
                 CheckSosEntryTriggers(i, target, wasInSos);
             }
@@ -12483,7 +12494,11 @@ public sealed class Wild3Battle
     public bool PartyTransferFp(int fromMember, int toMember, int amount = 25)
     {
         if (amount <= 0 || fromMember == toMember || !TryResolvePartyPair(fromMember, toMember, out Wild3PartyMember src, out Wild3PartyMember dst, amount) || IsPartyIncapacitatedToAct(fromMember, src) || dst.Fp >= 100) return false;
-        src.Fp -= amount; GainForcePoints(dst, amount); Turn++; return true;
+        if (dst.Status.HasFlag(Wild3Status.Fallen) || dst.Status.HasFlag(Wild3Status.Glass) || IsPartyFullyBronzed(toMember)) return false;
+        src.Fp -= amount;
+        GainForcePoints(dst, amount);
+        Turn++;
+        return true;
     }
 
     public bool PartyEscapeWithTeleportOrb()
@@ -12588,7 +12603,7 @@ public sealed class Wild3Battle
             if (wasCharged) a.Charged = true;
             total += EnemyMagicAttack(enemyIndex, i);
         }
-        a.Charged = false;
+        if (wasCharged && a.ChargedTurns <= 0) a.Charged = false;
         Turn = startTurn + 1;
         return total;
     }

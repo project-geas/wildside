@@ -230,6 +230,7 @@ public partial class BoundaryContracts : Node
             if (guardedDmg >= unguardedDmg)
                 throw new InvalidOperationException($"Guard did not reduce damage: guarded={guardedDmg}, unguarded={unguardedDmg}.");
             // Wild Arms 3 Force Points (FP) and ARM Bullets / Reload.
+            worldB.Party[0].Fp = Math.Max(worldB.Party[0].Fp, 25);
             int fpBefore = worldB.Party[0].Fp;
             int arcDmg = battle2.PartyArcana(0, 0, 25);
             if (arcDmg <= 0 || worldB.Party[0].Fp != fpBefore - 25) throw new InvalidOperationException("PartyArcana did not spend FP and deal damage.");
@@ -1565,11 +1566,12 @@ public partial class BoundaryContracts : Node
                 wMis.Party.Add(new Wild3PartyMember("Virginia", 5, 500, 30, 30, 20, maxBullets: 6));
                 var bMis = new Wild3Battle(0, wMis, [new Wild3Enemy("Shade", 1000, 20, 10, 10, 10)], randomSeed: 67);
                 wMis.Party[0].Fp = 0;
+                wMis.Party[0].ForceChargeRank = 1;
                 wMis.Party[0].Status = Wild3Status.Misery;
                 // SCUS_972.03 0x001FDBF0..0x001FDC00: Misery clamps any positive FP gain to 1.
-                bMis.PartyGuard(0); // +20 -> +1 under Misery
+                bMis.PartyGuard(0); // +25 Force Charge -> +1 under Misery
                 if (wMis.Party[0].Fp != 1)
-                    throw new InvalidOperationException($"Misery did not clamp PartyGuard FP gain to 1 (got {wMis.Party[0].Fp}).");
+                    throw new InvalidOperationException($"Misery did not clamp Force Charge Guard FP gain to 1 (got {wMis.Party[0].Fp}).");
                 bMis.PartyFocus(0); // +35 -> +1 under Misery -> 2
                 if (wMis.Party[0].Fp != 2)
                     throw new InvalidOperationException($"Misery did not clamp PartyFocus FP gain to 1 (got {wMis.Party[0].Fp}).");
@@ -3126,10 +3128,10 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Status Guard (#56, 0x20B7A4) must block status while Guarding.");
                 // Live 100-FP Restoration (#42) + Regeneration (#41) on crossing to 100 FP (clears Disease first, then heals 20%).
                 var wReg = new Wild3World(16);
-                wReg.Party.Add(new Wild3PartyMember("Clive", 10, 500, 40, 20, 20) { Hp = 200, RestorationRank = 1, RegenerationRank = 2, Status = Wild3Status.Disease | Wild3Status.Poison });
+                wReg.Party.Add(new Wild3PartyMember("Clive", 10, 500, 40, 20, 20) { Hp = 200, ForceChargeRank = 1, RestorationRank = 1, RegenerationRank = 2, Status = Wild3Status.Disease | Wild3Status.Poison });
                 var bReg = new Wild3Battle(0, wReg, [new Wild3Enemy("Gob", 500, 10, 10, 10, 10)], randomSeed: 5);
                 wReg.Party[0].Fp = 90;
-                bReg.PartyGuard(0); // +20 FP -> crosses 90 -> 100
+                bReg.PartyGuard(0); // +25 Force Charge -> crosses 90 -> 100
                 if (wReg.Party[0].Status != Wild3Status.None || wReg.Party[0].Hp != 300)
                     throw new InvalidOperationException($"100-FP Restoration+Regeneration (0x1FDDB4/0x1FE000) expected status=None hp=300, got status={wReg.Party[0].Status} hp={wReg.Party[0].Hp}.");
                 // Live Defender (#25, 0x14CFC0) and ATT Blocker (#24, 0x204A1C) and Resurrection (#29, 0x1FEEE0) trigger across seeds.
@@ -3191,9 +3193,10 @@ public partial class BoundaryContracts : Node
                 wChg.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20) { Hp = 200, ForceChargeRank = 1, LifeChargeRank = 4 });
                 var bChg = new Wild3Battle(0, wChg, [new Wild3Enemy("Gob", 500, 10, 10, 10, 10)], randomSeed: 3);
                 wChg.Party[0].Fp = 10;
-                bChg.PartyGuard(0); // +20 base + 25 Force Charge = 55 FP; +100 HP Life Charge -> 300 HP
-                if (wChg.Party[0].Fp != 55 || wChg.Party[0].Hp != 300)
-                    throw new InvalidOperationException($"Force/Life Charge (0x151764/0x1517A0) expected fp=55 hp=300, got fp={wChg.Party[0].Fp} hp={wChg.Party[0].Hp}.");
+                // SCUS_972.03 0x00151764/0x001517A0: Guard gives 0 base FP + 25 Force Charge = 35 FP; +100 HP Life Charge -> 300 HP.
+                bChg.PartyGuard(0);
+                if (wChg.Party[0].Fp != 35 || wChg.Party[0].Hp != 300)
+                    throw new InvalidOperationException($"Force/Life Charge (0x151764/0x1517A0) expected fp=35 hp=300, got fp={wChg.Party[0].Fp} hp={wChg.Party[0].Hp}.");
                 // Live SOS entry triggers: #35 SOS FP Boost (+50 FP at rank 2) + #31 SOS Guard + #34 SOS RFX Boost (2x RFX).
                 var wSos = new Wild3World(16);
                 wSos.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { Hp = 200, Rfx = 30, SosFpBoostRank = 2, SosGuardRank = 1, SosRfxBoostRank = 2 });
@@ -4054,16 +4057,16 @@ public partial class BoundaryContracts : Node
                 w29.Party.Add(new Wild3PartyMember("Jet", 10, 500, 50, 80, 20) { Hp = 0, Vit = 0, Status = Wild3Status.Bronze | Wild3Status.Amnesia });
                 var b29 = new Wild3Battle(0, w29, [new Wild3Enemy("Gob", 10, 5, 0, 100, 100, eva: 0)], randomSeed: 11);
                 w29.Party[0].Fp = 0;
-                b29.PartyGuard(0); // Glass blocks FP gain
+                b29.PartyWait(0); // Glass blocks FP gain
                 if (w29.Party[0].Fp != 0 || b29.GetBonusTenths(0) != 0)
                     throw new InvalidOperationException($"Wave 29: Glass must block FP gain (fp={w29.Party[0].Fp}, bonus={b29.GetBonusTenths(0)}).");
                 w29.Party[0].Status = Wild3Status.Bronze | Wild3Status.Poison;
-                b29.PartyGuard(0); // Bronze blocks FP gain
+                b29.PartyWait(0); // Bronze blocks FP gain
                 if (w29.Party[0].Fp != 0)
                     throw new InvalidOperationException($"Wave 29: Bronze must block FP gain (fp={w29.Party[0].Fp}).");
                 w29.Party[0].Status = Wild3Status.Poison;
-                b29.PartyGuard(0); // +20 + 2 (FP Plus #38 -> +1 bonus tenth!)
-                if (w29.Party[0].Fp != 22 || b29.GetBonusTenths(0) != 1)
+                b29.PartyWait(0); // +12 + 2 (FP Plus #38 -> +1 bonus tenth!)
+                if (w29.Party[0].Fp != 14 || b29.GetBonusTenths(0) != 1)
                     throw new InvalidOperationException($"Wave 29: FP Plus (#38) must add +2 FP and +1 Bonus EXP tenth (fp={w29.Party[0].Fp}, bonus={b29.GetBonusTenths(0)}).");
                 w29.SetItemCount(Wild3ItemIds.LuckyCard, 1);
                 b29.PartyUseLuckyCard(0);
@@ -8385,12 +8388,13 @@ public partial class BoundaryContracts : Node
                 var eFp = new Wild3Enemy("DummyFp", 5000, 10, 5, 0, 0);
                 var bFp = new Wild3Battle(1, wFp, [eFp], randomSeed: 77);
                 mFp.Fp = 20;
-                bFp.PartyGuard(0); // +20 FP blocked while asleep
+                mFp.ForceChargeRank = 1;
+                bFp.PartyGuard(0); // blocked while asleep (incapacitated to act)
                 if (mFp.Fp != 20)
-                    throw new InvalidOperationException($"Sleep must block FP gain (0x001FDB4C): fp={mFp.Fp}.");
+                    throw new InvalidOperationException($"Sleep must block Guard action: fp={mFp.Fp}.");
                 mFp.Status = Wild3Status.Poison | Wild3Status.Disease;
-                bFp.PartyGuard(0); // 20 -> 40 FP crosses 25 FP Force Level Up -> Restoration cures Poison+Disease, Regeneration heals +200 HP!
-                if (mFp.Fp != 40 || mFp.Status != Wild3Status.None || mFp.Hp != 700
+                bFp.PartyGuard(0); // 20 -> 45 FP (+25 Force Charge) crosses 25 FP Force Level Up -> Restoration cures Poison+Disease, Regeneration heals +200 HP!
+                if (mFp.Fp != 45 || mFp.Status != Wild3Status.None || mFp.Hp != 700
                     || !bFp.GetTriggeredPersonalSkills(0).Contains(42) || !bFp.GetTriggeredPersonalSkills(0).Contains(41))
                     throw new InvalidOperationException($"Crossing 25 FP must trigger #42 Restoration & #41 Regeneration: fp={mFp.Fp} st={mFp.Status} hp={mFp.Hp}.");
 
@@ -9489,10 +9493,11 @@ public partial class BoundaryContracts : Node
                 if (dmgSosIn <= dmgSosOut)
                     throw new InvalidOperationException($"Wave 15B: Zephyr 1500 EffectiveMaxHp SOS threshold (300) must trigger at 299 HP: in={dmgSosIn} out={dmgSosOut}.");
 
-                // #52 Life Charge (5% of 1500 = +75) + #41 Regeneration (10% of 1500 = +150) on Guard reaching 100 FP.
+                // #52 Life Charge (5% of 1500 = +75) + #41 Regeneration (10% of 1500 = +150) on Guard with Force Charge reaching 100 FP.
+                vZeph.ForceChargeRank = 1;
                 vZeph.Hp = 1000;
                 vZeph.Fp = 95;
-                bSosOut.PartyGuard(0); // +20 FP hits 100 -> Regen (+150 -> 1150), then Life Charge (+75 -> 1225)!
+                bSosOut.PartyGuard(0); // +25 Force Charge hits 100 -> Regen (+150 -> 1150), then Life Charge (+75 -> 1225)!
                 if (vZeph.Hp != 1225)
                     throw new InvalidOperationException($"Wave 15B: Zephyr Regen (+150) + Life Charge (+75) must heal 1000 -> 1225, got {vZeph.Hp}.");
 
@@ -9718,12 +9723,12 @@ public partial class BoundaryContracts : Node
                 // Reaching 100 FP from <100 with EquippedMediumId=0 cleanses Poison+Sleep even with RestorationRank=0.
                 mSlp.Status = Wild3Status.Poison | Wild3Status.Amnesia;
                 mSlp.Fp = 95;
-                bSlp.PartyGuard(0); // +20 FP -> 100 FP with Medium equipped -> clears all statuses!
+                bSlp.PartyWait(0); // +12 FP -> 100 FP with Medium equipped -> clears all statuses!
                 if (mSlp.Fp != 100 || mSlp.Status != Wild3Status.None)
                     throw new InvalidOperationException($"Wave 19: reaching 100 FP with Medium equipped must cleanse statuses (0x001FE0FC/0x0018D100): fp={mSlp.Fp} st={mSlp.Status}.");
                 // Without any equipped Medium and without #42 Restoration, reaching 100 FP does NOT clear statuses.
                 mNoMed.Fp = 95;
-                bSlp.PartyGuard(1);
+                bSlp.PartyWait(1);
                 if (mNoMed.Fp != 100 || !mNoMed.Status.HasFlag(Wild3Status.Poison))
                     throw new InvalidOperationException($"Wave 19: reaching 100 FP without Medium or #42 Restoration must preserve Poison: fp={mNoMed.Fp} st={mNoMed.Status}.");
 
@@ -9838,9 +9843,10 @@ public partial class BoundaryContracts : Node
                     { Hp = 500, Status = Wild3Status.Confusion, ForceChargeRank = 1, LifeChargeRank = 4 });
                 var bGc = new Wild3Battle(0, wGc, [new Wild3Enemy("Dummy", 5000, 10, 0, 0, 0)], randomSeed: 2002);
                 wGc.Party[0].Fp = 10;
+                wGc.Party[0].Bullets = 1;
                 bGc.PartyGuard(0);
-                if (wGc.Party[0].Fp != 30 || wGc.Party[0].Hp != 500)
-                    throw new InvalidOperationException($"Wave 20: Confusion must block #51 Force Charge & #52 Life Charge on Guard (0x151714): fp={wGc.Party[0].Fp} hp={wGc.Party[0].Hp}.");
+                if (wGc.Party[0].Fp != 10 || wGc.Party[0].Hp != 500 || wGc.Party[0].Bullets != 1)
+                    throw new InvalidOperationException($"Wave 20: Confusion must block ARM reload, #51 Force Charge & #52 Life Charge on Guard (0x151714): fp={wGc.Party[0].Fp} hp={wGc.Party[0].Hp} bullets={wGc.Party[0].Bullets}.");
 
                 var wGv = new Wild3World(64);
                 wGv.UnlockTransport(Wild3Transport.Sandcraft);
@@ -9851,8 +9857,8 @@ public partial class BoundaryContracts : Node
                 wGv.Party[0].Fp = 10; wGv.Party[1].Fp = 10;
                 bGv.PartyGuard(0);
                 bGv.PartyGuard(1);
-                if (wGv.Party[0].Fp != 30 || wGv.Party[0].Hp != 500 || wGv.Party[1].Fp != 30 || wGv.Party[1].Hp != 500)
-                    throw new InvalidOperationException($"Wave 20: Sandcraft Guard suppresses #51/#52 via 0x18ED30 on all crew: p0=({wGv.Party[0].Fp},{wGv.Party[0].Hp}) p1=({wGv.Party[1].Fp},{wGv.Party[1].Hp}).");
+                if (wGv.Party[0].Fp != 10 || wGv.Party[0].Hp != 500 || wGv.Party[1].Fp != 10 || wGv.Party[1].Hp != 500)
+                    throw new InvalidOperationException($"Wave 20: Sandcraft Guard gives 0 FP and suppresses #51/#52 via 0x18ED30 on all crew: p0=({wGv.Party[0].Fp},{wGv.Party[0].Hp}) p1=({wGv.Party[1].Fp},{wGv.Party[1].Hp}).");
 
                 // 3. PartyDraconicGunblaze (#117) triggers OnMagic (category 1) counter, NOT OnPhysical (category 0) (0x2173D8).
                 var acts20 = new Wild3ActionRecord[500];
@@ -11599,6 +11605,51 @@ public partial class BoundaryContracts : Node
                 b40Sl.PartyUseCopiedEnemyPower(0, 310, 0);
                 if (glassFoe.Asleep)
                     throw new InvalidOperationException("Wave 40: Glass must block Sleep via copied Enemy Power (0x20FA38).");
+            }
+
+            // Wave 41: SCUS_972.03 parity for Defend/PartyGuard (0 base FP; +25 only via #51 Force Charge; Confusion skips ARM reload),
+            // EnemyAttackAll (no non-retail 3/4 split, #24 ATT Blocker, DefenseField /5), EnemyMagicAll timed ChargedTurns, & PartyTransferFp.
+            {
+                // 1) PartyGuard: 0 base FP without #51 Force Charge, +25 FP with #51 Force Charge (0x00151714..0x0015178C)
+                var w41G = new Wild3World(64);
+                w41G.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20, maxBullets: 6) { Bullets = 2 });
+                w41G.Party.Add(new Wild3PartyMember("Clive", 20, 2000, 50, 20, 20, maxBullets: 2) { Bullets = 0, ForceChargeRank = 1 });
+                var b41G = new Wild3Battle(0, w41G, [new Wild3Enemy("Dummy41", 5000, 10, 10, 10, 10)], randomSeed: 4101);
+                w41G.Party[0].Fp = 10; w41G.Party[1].Fp = 10;
+                b41G.PartyGuard(0);
+                b41G.PartyGuard(1);
+                if (w41G.Party[0].Fp != 10 || w41G.Party[0].Bullets != 6 || w41G.Party[1].Fp != 35 || w41G.Party[1].Bullets != 2)
+                    throw new InvalidOperationException($"Wave 41: Defend must grant 0 base FP (reloading ARM) and +25 FP only with #51 Force Charge: p0=({w41G.Party[0].Fp},{w41G.Party[0].Bullets}) p1=({w41G.Party[1].Fp},{w41G.Party[1].Bullets}).");
+
+                // 2) EnemyAttackAll: no 3/4 split penalty, honors DefenseField /5 & #24 ATT Blocker (+1 FP)
+                var acts41 = new Wild3ActionRecord[500];
+                acts41[497] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 8);
+                var w41A = new Wild3World(64);
+                w41A.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 50, 20, 20));
+                var e41A = new Wild3Enemy("Sweeper41", 5000, 100, 10, 10, 10, magic: 80) { Charged = true, ChargedTurns = 3 };
+                var b41A = new Wild3Battle(0, w41A, [e41A], randomSeed: 4102, actions: acts41);
+                w41A.Party[0].Fp = 0;
+                // EnemyMagicAll must preserve timed ChargedTurns > 0 (Mighty Might)
+                b41A.EnemyMagicAll(0);
+                if (!e41A.Charged || e41A.ChargedTurns != 3)
+                    throw new InvalidOperationException($"Wave 41: EnemyMagicAll must preserve timed ChargedTurns > 0: charged={e41A.Charged}, turns={e41A.ChargedTurns}.");
+                e41A.Charged = false; e41A.ChargedTurns = 0;
+                w41A.Party[0].Hp = 5000; w41A.Party[0].Fp = 0;
+                int aoeNorm = b41A.EnemyAttackAll(0); // (100*2 - 20) = 180 * (0.80..1.19) => 144..214 (would have been 108..160 with old *3/4 bug)
+                b41A.ExecuteEnemyAction(0, 0, 497); // DefenseField
+                w41A.Party[0].Hp = 5000; w41A.Party[0].Fp = 0;
+                int aoeDefField = b41A.EnemyAttackAll(0);
+                if (aoeNorm < 144 || aoeDefField > aoeNorm / 3)
+                    throw new InvalidOperationException($"Wave 41: EnemyAttackAll must drop non-retail 3/4 split & honor DefenseField /5: norm={aoeNorm}, defField={aoeDefField}.");
+
+                // 3) PartyTransferFp: rejects Glass/Full Bronze recipients without wasting source FP
+                var w41T = new Wild3World(64);
+                w41T.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20));
+                w41T.Party.Add(new Wild3PartyMember("Jet", 20, 2000, 50, 20, 20) { Status = Wild3Status.Glass });
+                var b41T = new Wild3Battle(0, w41T, [new Wild3Enemy("DummyT", 5000, 10, 10, 10, 10)], randomSeed: 4103);
+                w41T.Party[0].Fp = 50; w41T.Party[1].Fp = 10;
+                if (b41T.PartyTransferFp(0, 1, 25) || w41T.Party[0].Fp != 50)
+                    throw new InvalidOperationException($"Wave 41: PartyTransferFp must reject Glass recipient without spending FP: src={w41T.Party[0].Fp}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
