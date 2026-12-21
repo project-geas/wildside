@@ -18,6 +18,7 @@ public enum Wild3BattleFieldZone
     DefenseField = 7,
     ResistanceField = 8,
     HasteField = 9,
+    Darkness = 10,
 }
 
 public enum Wild3BattleOutcome
@@ -1954,6 +1955,7 @@ public sealed class Wild3Battle
                 10 => Wild3BattleFieldZone.HasteField,
                 11 => Wild3BattleFieldZone.ContaminatedCrust,
                 12 => Wild3BattleFieldZone.AntiArcanaZone,
+                13 => Wild3BattleFieldZone.Darkness,
                 _ => Wild3BattleFieldZone.None,
             };
         }
@@ -2247,9 +2249,12 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0024A770..0x0024A79C: F#1101 Siegfried begins with scripted invulnerability (bit 0x04) until end of round 4.
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
-        // SCUS_972.03 0x0024206C..0x002420A8: F#313 Gespenst opens shrouded in Zone 13 darkness (BattleFlagBit0Set = true) until Light clears it.
+        // SCUS_972.03 0x0024206C..0x002420A8: F#313 Gespenst opens shrouded in Zone 13 darkness (-0x1750 |= 1, -0x174E = 13, -0x174C = 10000).
         if (FormationId == 313 && Enemies.Count > 0)
+        {
             BattleFlagBit0Set = true;
+            ActiveFieldZone = Wild3BattleFieldZone.Darkness;
+        }
         EvaluateOutcome();
     }
 
@@ -4076,9 +4081,9 @@ public sealed class Wild3Battle
                 RecordBossGimmick(enemyIdx, $"{target.Name}'s darkness dissipated!");
             }
         }
-        // SCUS_972.03 0x0015CCD4..0x0015CD64: while F#313 Gespenst is shrouded in Zone 13 darkness (BattleFlagBit0Set),
-        // non-Light party damage skips HP subtraction (0 damage) until Light clears the shroud.
-        if (FormationId == 313 && enemyIdx == 0 && BattleFlagBit0Set && damage > 0)
+        // SCUS_972.03 0x0015CCD4..0x0015CD64: while F#313 Gespenst is shrouded in Zone 13 darkness (BattleFlagBit0Set && Zone == 13),
+        // non-Light party damage skips HP subtraction (0 damage) until Light or a Zone change clears the darkness.
+        if (FormationId == 313 && enemyIdx == 0 && BattleFlagBit0Set && ActiveFieldZone == Wild3BattleFieldZone.Darkness && damage > 0)
             return 0;
         // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
         if (target.IsFullyBronzed) return 0;
@@ -5174,6 +5179,7 @@ public sealed class Wild3Battle
         if (gemElem != Wild3Element.None)
         {
             if (LivingEnemyCount <= 0) return 0;
+            _invisible.Remove(memberIndex);
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
             int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
@@ -5307,10 +5313,11 @@ public sealed class Wild3Battle
             Turn = turnBefore + 1;
             return applied;
         }
-        // SCUS_972.03 Actions #180 Kizim Fire (elem=Fire, pow=2, scope=3) & #183 Andro Seal (elem=Dark, pow=2, scope=3): reusable all-foe elemental magic.
+        // SCUS_972.03 0x00468950 Actions #180 Kizim Fire (Kind=4, elem=Fire, pow=2) & #183 Andro Seal (Kind=4, elem=Dark, pow=2): reusable all-foe Kind==4 items.
         if (itemId is Wild3ItemIds.KizimFire or Wild3ItemIds.AndroSeal)
         {
             if (LivingEnemyCount <= 0) return 0;
+            _invisible.Remove(memberIndex);
             Wild3Element keyElem = itemId == Wild3ItemIds.KizimFire ? Wild3Element.Fire : Wild3Element.Dark;
             actor.Fp -= fpCost;
             int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
@@ -5319,8 +5326,9 @@ public sealed class Wild3Battle
             {
                 Wild3Enemy enemy = Enemies[i];
                 if (!enemy.Alive) continue;
+                enemy.LastAttackerMemberIndex = memberIndex;
                 int baseDmg = RetailElementalGemDamage(effMag, enemy.EffectiveMagicDefense);
-                int dmg = ApplyElementalHit(baseDmg, keyElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true);
+                int dmg = ApplyElementalHit(baseDmg, keyElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true, bypassMagicImmune: true, bypassFieldZonePenalty: true);
                 if (!enemy.Alive)
                 {
                     ushort killBits = ElementBitsOf(keyElem);
@@ -6351,7 +6359,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's magic attack using its retail <c>MAG</c> stat against <paramref name="memberIndex"/>.</summary>
-    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true, bool isArcanaKind = true)
+    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true, bool isArcanaKind = true, bool? useThreeQuarterScale = null)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -6409,7 +6417,10 @@ public sealed class Wild3Battle
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
         int mMag = (!isVehicle && _protected.ContainsKey(memberIndex) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
-        int damage = Math.Max(0, (power * magPower * mMag / 16 - effMgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        // SCUS_972.03 0x00212A54..0x00212BD4 (Kind==1 Arcana & 0x209E58 SF=9: * 3 / 4) vs 0x00212C38..0x00212E54 (Kind==2 monster magic: no * 3 / 4).
+        int magCore = Math.Max(0, power * magPower * mMag / 16 - effMgr);
+        if (useThreeQuarterScale ?? isArcanaKind) magCore = magCore * 3 / 4;
+        int damage = magCore * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
         // SCUS_972.03 0x00213704..0x002137EC: Elemental Field Zones (2.0x / 0.25x)
@@ -6930,6 +6941,8 @@ public sealed class Wild3Battle
                     };
                 }
                 if (rawDmg <= 0) continue;
+                // SCUS_972.03 0x0015CC34..0x0015CC44: #146 Corpse Ring zeroes any HP-draining hit (result_kind == 2).
+                if (rec.DrainsHp && World.GetItemCount(Wild3ItemIds.CorpseRing) > 0) continue;
                 int dealt = rawDmg;
                 if (rec.SpecialFormula == 20 && dealt >= pm.Hp) dealt = Math.Max(0, pm.Hp - 1);
                 bool wasInSos = IsInBattleSos(pm);
@@ -7028,6 +7041,9 @@ public sealed class Wild3Battle
                     raw = ApplyVehicleIncomingDamageReduction(t, raw);
                 else if (raw > 0 && _fullGuarding.Contains(t))
                     raw /= 2;
+                // SCUS_972.03 0x00213E9C (caster Disease) & 0x0015CC34 (#146 Corpse Ring) zero HP-draining damage and heal.
+                if (rec.DrainsHp && (actor.Status.HasFlag(Wild3Status.Disease) || World.GetItemCount(Wild3ItemIds.CorpseRing) > 0))
+                    raw = 0;
                 int preHp = pm.Hp;
                 int dealt = raw > 0 ? AbsorbWithBarrier(t, raw) : 0;
                 bool wasInSos = IsInBattleSos(pm);
@@ -7154,20 +7170,26 @@ public sealed class Wild3Battle
             if (effectivePower > 0)
             {
                 bool wasCharged = actor.Charged;
+                // SCUS_972.03 0x00213E9C (caster Disease) & 0x0015CC34 (#146 Corpse Ring) zero HP-draining damage and heal.
+                bool drainBlocked = rec.DrainsHp && (actor.Status.HasFlag(Wild3Status.Disease) || World.GetItemCount(Wild3ItemIds.CorpseRing) > 0);
+                int totalDrainCap = 0;
                 foreach (int t in targets)
                 {
                     if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                     if (wasCharged) actor.Charged = true;
+                    if (drainBlocked) continue;
+                    int preHp = World.Party[t].Hp;
                     int dealt = isMagic
-                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1)
+                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9)
                         : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem);
                     totalDamage += dealt;
+                    if (rec.DrainsHp) totalDrainCap += Math.Min(dealt, preHp);
                 }
                 if (wasCharged && actor.ChargedTurns <= 0) actor.Charged = false;
-                if (rec.DrainsHp && totalDamage > 0 && actor.Alive && !actor.Status.HasFlag(Wild3Status.Disease))
+                if (rec.DrainsHp && totalDrainCap > 0 && actor.Alive && !drainBlocked)
                 {
                     int before = actor.Hp;
-                    actor.Hp = Math.Min(actor.MaxHp, actor.Hp + totalDamage);
+                    actor.Hp = Math.Min(actor.MaxHp, actor.Hp + totalDrainCap);
                     LastEnemyHealedHp = actor.Hp - before;
                 }
                 // Retail TargetScope == 0xF battlefield-wide attacks (e.g. #420 Earthquake, Earth AoE):
@@ -11030,7 +11052,9 @@ public sealed class Wild3Battle
         int basePower = Math.Max(1, (int)(rec?.Power ?? 3));
         Wild3Element elem = rec is { } r ? PrimaryElementOf(r.ElementBits) : Wild3Element.None;
         bool isMagicEp = rec?.IsMagicAttack ?? true;
-        int epNecroRank = isMagicEp ? Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon)) : 0;
+        bool isArcanaEp = rec is null || rec.Value.Kind == 1;
+        // SCUS_972.03 0x0020D7EC..0x0020D888: #45 Necronomicon applies strictly to Kind == 1 Arcana, NOT Kind == 2 Enemy Powers.
+        int epNecroRank = isMagicEp && isArcanaEp ? Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon)) : 0;
         if (epNecroRank > 0) RecordPersonalSkillActivation(memberIndex, 45);
         int power = basePower + epNecroRank;
         bool drainsHp = rec?.DrainsHp ?? false;
@@ -11038,7 +11062,8 @@ public sealed class Wild3Battle
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor);
         int dmgSorceryRank = SkillRank(actor, Wild3PersonalSkill.Sorcery);
-        bool defNull = !isSf32 && TryRollDefNull(actor);
+        // SCUS_972.03 0x00212AB8/0x00212B9C vs 0x00212D00/0x00212DE4: #28 DEF Null (-0x703C) applies to Kind==0/1, NOT Kind==2 magic.
+        bool defNull = !isSf32 && (!isMagicEp || isArcanaEp) && TryRollDefNull(actor);
         int totalDmg = 0;
         foreach (int ei in enemyIndices)
         {
@@ -11057,8 +11082,8 @@ public sealed class Wild3Battle
                 int effDefStat = defNull ? 0 : (isMagicEp ? e.EffectiveMagicDefense : e.EffectiveDefense);
                 int mDefBuff = isMagicEp ? EnemyProtectMult(e) : EnemyShieldMult(e);
                 int statVal = isMagicEp ? effMag : effAtk;
-                // SCUS_972.03 0x00212458 / 0x00212B48: magic scales (MAG*pow*mMag/16 - MGR)*3/4, physical scales (ATT*pow*mPhys/16 - DEF), both * (80..119)%.
-                int rawCore = isMagicEp
+                // SCUS_972.03 0x00212A54..0x00212BD4 (Kind==1 Arcana: *3/4) vs 0x00212C38..0x00212E58 (Kind==2 Enemy Power: no *3/4).
+                int rawCore = isMagicEp && isArcanaEp
                     ? Math.Max(0, (statVal * power * mDefBuff / 16 - effDefStat) * 3 / 4)
                     : Math.Max(0, statVal * power * mDefBuff / 16 - effDefStat);
                 int baseDmg = rawCore * (80 + _random.Next(40)) / 100;

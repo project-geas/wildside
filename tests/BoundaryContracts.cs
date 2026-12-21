@@ -11168,6 +11168,132 @@ public partial class BoundaryContracts : Node
                 if (!pkSieg.Succeeded || !pkFoe.Stolen || b36Pk.GetBattleCounter(0) != 1)
                     throw new InvalidOperationException($"Wave 36: #50 Pickpocket Arcana on F#102 Siegfried must steal and seal Teardrop (c0=1): ok={pkSieg.Succeeded}, stolen={pkFoe.Stolen}, c0={b36Pk.GetBattleCounter(0)}.");
             }
+            // Wave 37: SCUS_972.03 Kind==2 magic/Enemy Power formula (0x212C38..0x212E58, no *3/4, no #45 Necronomicon, no #28 DEF Null),
+            // enemy DrainsHp under #146 Corpse Ring (0x15CC34) & caster Disease (0x213E9C), F#313 Gespenst Zone 13 Darkness (0x24206C/0x15CD28),
+            // Mystic Kind==4 KizimFire/AndroSeal/Gems Invisible clear & MagicImmune/Zone9 bypass, Inn Rest EffectiveMaxHp (0x1B5338), & Camp CorpseRing gating (0x18CA0C).
+            {
+                // 1) Kind==2 EnemyMagicAttack omits *3/4 compared to Kind==1 Arcana (0x00212C38 vs 0x00212A54)
+                var w37Mag = new Wild3World(32);
+                w37Mag.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 30, 10, 10) { Hp = 5000, Fp = 0 });
+                var foeK1 = new Wild3Enemy("Mage1", 5000, 10, 10, 0, 0, magic: 100);
+                var foeK2 = new Wild3Enemy("Mage2", 5000, 10, 10, 0, 0, magic: 100);
+                var b37K1 = new Wild3Battle(1, w37Mag, [foeK1], randomSeed: 37);
+                int k1Dmg = b37K1.EnemyMagicAttack(0, 0, actionPower: 4, isArcanaKind: true);
+                w37Mag.Party[0].Hp = 5000; w37Mag.Party[0].Fp = 0;
+                var b37K2 = new Wild3Battle(1, w37Mag, [foeK2], randomSeed: 37);
+                int k2Dmg = b37K2.EnemyMagicAttack(0, 0, actionPower: 4, isArcanaKind: false);
+                if (k1Dmg <= 0 || k2Dmg <= k1Dmg || Math.Abs(k1Dmg * 4 - k2Dmg * 3) > 8)
+                    throw new InvalidOperationException($"Wave 37: Kind==2 EnemyMagicAttack must omit *3/4 (0x212C38): k1={k1Dmg}, k2={k2Dmg}.");
+
+                // 2) PartyUseCopiedEnemyPower: Kind==2 omits *3/4 and ignores #45 Necronomicon (0x20D7EC) & #28 DEF Null (0x212D00)
+                var w37Ep = new Wild3World(32);
+                w37Ep.Party.Add(new Wild3PartyMember("Gallows", 40, 1500, 30, 10, 10) { Magic = 80, Fp = 100, NecronomiconRank = 4, DefNullRank = 4, Luck = Wild3Luck.Best });
+                var epActs = new Wild3ActionRecord[500];
+                epActs[33] = new Wild3ActionRecord(0x01, 16, 16, 4, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1);
+                epActs[228] = new Wild3ActionRecord(0x01, 16, 16, 4, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1);
+                w37Ep.Party[0].SetCopiedEnemyPowers([33, 228]);
+                var epTarget1 = new Wild3Enemy("Dummy1", 9000, 10, 10, 0, 0, magicDefense: 60);
+                var epTarget2 = new Wild3Enemy("Dummy2", 9000, 10, 10, 0, 0, magicDefense: 60);
+                var b37EpK2 = new Wild3Battle(1, w37Ep, [epTarget2], randomSeed: 37, actions: epActs);
+                int epK2 = b37EpK2.PartyUseCopiedEnemyPower(0, 228, 0);
+                if (epK2 <= 0 || b37EpK2.GetTriggeredPersonalSkills(0).Contains(45) || b37EpK2.LastAttackDefNull)
+                    throw new InvalidOperationException($"Wave 37: Kind==2 Enemy Power must NOT trigger #45 Necronomicon or #28 DEF Null: dmg={epK2}, necro={b37EpK2.GetTriggeredPersonalSkills(0).Contains(45)}, defNull={b37EpK2.LastAttackDefNull}.");
+                w37Ep.Party[0].Fp = 100; w37Ep.Party[0].NecronomiconRank = 0; w37Ep.Party[0].DefNullRank = 0;
+                var b37EpK1 = new Wild3Battle(1, w37Ep, [epTarget1], randomSeed: 37, actions: epActs);
+                int epK1 = b37EpK1.PartyUseCopiedEnemyPower(0, 33, 0);
+                if (epK1 <= 0 || epK2 <= epK1)
+                    throw new InvalidOperationException($"Wave 37: Kind==2 Enemy Power must omit *3/4 vs Kind==1 Arcana: k1={epK1}, k2={epK2}.");
+
+                // 3) Enemy DrainsHp attacks zeroed by #146 Corpse Ring (0x15CC34) & caster Disease (0x213E9C), across standard & SF=25
+                var drainActs = new Wild3ActionRecord[500];
+                drainActs[202] = new Wild3ActionRecord(0x00, 0, 0, 3, 0x80, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1);
+                drainActs[495] = new Wild3ActionRecord(0x00, 0, 0, 3, 0x80, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 25, ActionSubKind: 1, TargetScope: 1);
+                var w37Dr = new Wild3World(32);
+                w37Dr.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 30, 10, 10) { Hp = 2000, Defense = 10, Fp = 0 });
+                var drFoe202 = new Wild3Enemy("Vamp", 2000, 120, 10, 0, 0, magic: 120)
+                {
+                    Hp = 1000, Status = Wild3Status.Disease,
+                    AiRules = [new Wild3MonsterAiRule(0, 202, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var drFoe495 = new Wild3Enemy("Devourer", 2000, 120, 10, 0, 0, magic: 120)
+                {
+                    Hp = 1000, Status = Wild3Status.Disease,
+                    AiRules = [new Wild3MonsterAiRule(0, 495, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var b37Dr = new Wild3Battle(1, w37Dr, [drFoe202, drFoe495], randomSeed: 37, actions: drainActs);
+                int disDr1 = b37Dr.EnemyTakeTurn(0, 0);
+                int disDr2 = b37Dr.EnemyTakeTurn(1, 0);
+                if (disDr1 != 0 || disDr2 != 0 || w37Dr.Party[0].Hp != 2000 || drFoe202.Hp != 1000 || drFoe495.Hp != 1000)
+                    throw new InvalidOperationException($"Wave 37: Enemy caster Disease must zero DrainsHp damage & heal (0x213E9C): d1={disDr1}, d2={disDr2}, pHp={w37Dr.Party[0].Hp}, e1={drFoe202.Hp}, e2={drFoe495.Hp}.");
+                drFoe202.Status = Wild3Status.None;
+                drFoe495.Status = Wild3Status.None;
+                w37Dr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                w37Dr.Party[0].Hp = 1;
+                int crDr1 = b37Dr.EnemyTakeTurn(0, 0);
+                int crDr2 = b37Dr.EnemyTakeTurn(1, 0);
+                if (crDr1 != 0 || crDr2 != 0 || w37Dr.Party[0].Hp != 1 || drFoe202.Hp != 1000 || drFoe495.Hp != 1000)
+                    throw new InvalidOperationException($"Wave 37: #146 Corpse Ring must zero enemy DrainsHp damage & heal (0x15CC34): d1={crDr1}, d2={crDr2}, pHp={w37Dr.Party[0].Hp}, e1={drFoe202.Hp}, e2={drFoe495.Hp}.");
+
+                // 4) F#313 Gespenst opens in Zone 13 Darkness (0x24206C); overwriting Zone 13 lifts shroud (0x15CD28)
+                var w37G = new Wild3World(32);
+                w37G.Party.Add(new Wild3PartyMember("Virginia", 30, 1500, 120, 20, 20, 6) { Magic = 120, Fp = 100, Aim = 200 });
+                var zoneActs = new Wild3ActionRecord[500];
+                zoneActs[365] = new Wild3ActionRecord(0x10, 0, 0, 0, 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 4);
+                var gesp37 = new Wild3Enemy("Gespenst", 4000, 60, 10, 0, 0, eva: 0, monsterId: 187)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 365, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var b37G = new Wild3Battle(313, w37G, [gesp37], randomSeed: 37, actions: zoneActs);
+                if (b37G.ActiveFieldZone != Wild3BattleFieldZone.Darkness || !b37G.BattleFlagBit0Set)
+                    throw new InvalidOperationException($"Wave 37: F#313 Gespenst must open with Darkness (Zone 13) + BattleFlagBit0Set: zone={b37G.ActiveFieldZone}, flag={b37G.BattleFlagBit0Set}.");
+                if (b37G.PartyAttack(0, 0) != 0)
+                    throw new InvalidOperationException("Wave 37: Gespenst shroud must block physical damage while Darkness Zone 13 is active.");
+                b37G.EnemyTakeTurn(0, 0); // switches to WaterZone
+                if (b37G.ActiveFieldZone != Wild3BattleFieldZone.WaterZone || b37G.PartyAttack(0, 0) <= 0)
+                    throw new InvalidOperationException($"Wave 37: Replacing Zone 13 Darkness must lift Gespenst shroud (0x15CD34): zone={b37G.ActiveFieldZone}, hp={gesp37.Hp}.");
+
+                // 5) PartyMystic KizimFire (#180) & AndroSeal (#183) (Kind==4): bypass IsMagicImmune & Zone 9 ResistanceField, set LastAttackerMemberIndex, & clear Invisible
+                var w37My = new Wild3World(32);
+                w37My.Party.Add(new Wild3PartyMember("Virginia", 30, 1500, 60, 20, 20) { Hp = 100, Magic = 120, Fp = 100, SosInvisibleRank = 1 });
+                w37My.SetItemCount(Wild3ItemIds.KizimFire, 1);
+                w37My.SetItemCount(Wild3ItemIds.AndroSeal, 1);
+                var rfActs = new Wild3ActionRecord[500];
+                rfActs[498] = new Wild3ActionRecord(0x00, 0, 0, 0, 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 9);
+                var immZoneFoe = new Wild3Enemy("NullZone", 8000, 20, 10, 0, 0, magicDefense: 10)
+                {
+                    TraitFlags = Wild3MonsterTraits.MagicImmune,
+                    AiRules = [new Wild3MonsterAiRule(0, 498, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var b37My = new Wild3Battle(1, w37My, [immZoneFoe], randomSeed: 37, actions: rfActs);
+                b37My.EnemyTakeTurn(0, 0); // activate ResistanceField (Zone 9)
+                int kfPlain = b37My.PartyMystic(0, Wild3ItemIds.KizimFire);
+                w37My.Party[0].Fp = 100;
+                int asPlain = b37My.PartyMystic(0, Wild3ItemIds.AndroSeal);
+                if (kfPlain <= 0 || asPlain <= 0 || immZoneFoe.LastAttackerMemberIndex != 0 || b37My.IsInvisible(0))
+                    throw new InvalidOperationException($"Wave 37: Mystic KizimFire/AndroSeal (Kind==4) must bypass MagicImmune, set LastAttacker, & clear Invisible: kf={kfPlain}, as={asPlain}, lastAtk={immZoneFoe.LastAttackerMemberIndex}, inv={b37My.IsInvisible(0)}.");
+
+                // 6) Inn Rest / FullRestoreAtScriptRest uses EffectiveMaxHp (0x001B5338) & Camp CorpseRing blocks healing items 0,1,2,13,15 (0x0018CA0C)
+                var w37Rest = new Wild3World(32);
+                w37Rest.Gella = 500;
+                var m37 = new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 20) { Hp = 200, KoCount = 2 };
+                m37.SetMediumSlot(0, 10); // Zephyr (+50% HP)
+                var med37 = new Wild3MediumStatPercent[12];
+                med37[Wild3World.MediumStatTableIndex(10)] = new Wild3MediumStatPercent(0, 0, 0, 0, 0, 0, 0, 50);
+                w37Rest.Party.Add(m37);
+                w37Rest.RestAtInn(50, med37);
+                if (m37.Hp != 1500)
+                    throw new InvalidOperationException($"Wave 37: RestAtInn must restore HP to EffectiveMaxHp (1500 with +50% Medium), got {m37.Hp}.");
+                w37Rest.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                w37Rest.SetItemCount(Wild3ItemIds.Nectar, 2);
+                w37Rest.SetItemCount(Wild3ItemIds.Ambrosia, 2);
+                m37.KoCount = 1;
+                m37.Status = Wild3Status.Poison;
+                if (w37Rest.UseItemOutOfBattle(Wild3ItemIds.Nectar, 0, out _) || w37Rest.UseItemOutOfBattle(Wild3ItemIds.Ambrosia, 0, out _))
+                    throw new InvalidOperationException("Wave 37: #146 Corpse Ring must disable Camp Nectar (#13) and Ambrosia (#15) (0x0018CA0C).");
+                w37Rest.FullRestoreAtScriptRest(new Random(37), med37);
+                if (m37.Hp != 1)
+                    throw new InvalidOperationException($"Wave 37: FullRestoreAtScriptRest with #146 Corpse Ring must clamp HP to EffectiveMaxHp (1), got {m37.Hp}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

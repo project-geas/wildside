@@ -10651,6 +10651,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Wild3BattleFieldZone.DefenseField => new Color(0.68f, 0.72f, 0.82f),
                 Wild3BattleFieldZone.ResistanceField => new Color(0.62f, 0.82f, 0.76f),
                 Wild3BattleFieldZone.HasteField => new Color(0.92f, 0.84f, 0.50f),
+                Wild3BattleFieldZone.Darkness => new Color(0.28f, 0.24f, 0.36f),
                 _ => targetAmbient,
             };
             targetAmbient = targetAmbient.Lerp(zoneTint, 0.28f);
