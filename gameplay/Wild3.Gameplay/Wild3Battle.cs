@@ -727,6 +727,7 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, int> _partyEvaHalved = [];
     private readonly Dictionary<int, int> _partySlowed = [];
     private readonly Dictionary<int, int> _partyAimHalved = [];
+    private readonly Dictionary<int, int> _partyCursed = [];
     private readonly HashSet<int> _fledEnemies = [];
     // SCUS_972.03 0x001FF834..0x001FF968: per-enemy stolen item (-0x5B9C) & stolen Gella (-0x5BA0) returned on defeat if enemy did not flee.
     private readonly Dictionary<int, List<int>> _enemyStolenItems = [];
@@ -741,6 +742,7 @@ public sealed class Wild3Battle
     public bool IsPartyEvaHalved(int memberIndex) => _partyEvaHalved.ContainsKey(memberIndex);
     public bool IsPartySlowed(int memberIndex) => _partySlowed.ContainsKey(memberIndex);
     public bool IsPartyAimHalved(int memberIndex) => _partyAimHalved.ContainsKey(memberIndex);
+    public bool IsPartyCursed(int memberIndex) => _partyCursed.ContainsKey(memberIndex);
     private readonly HashSet<int> _luckyShotKills = [];
     /// <summary>Elemental affinity loaded into the Sandcraft Main Cannon via Action #101 (<c>Prepare elemental ammo.</c>).</summary>
     public Wild3Element SandcraftLoadedElement { get; private set; }
@@ -1196,6 +1198,7 @@ public sealed class Wild3Battle
         _partyEvaHalved.Remove(memberIndex);
         _partySlowed.Remove(memberIndex);
         _partyAimHalved.Remove(memberIndex);
+        _partyCursed.Remove(memberIndex);
         _elementNullBoostTurns.Remove(memberIndex);
         _elementAbsorbBoostTurns.Remove(memberIndex);
         TryResurrectOnKo(memberIndex, target);
@@ -3565,6 +3568,7 @@ public sealed class Wild3Battle
         DecrementTimedBuff(_partySlowed, memberIndex);
         DecrementTimedBuff(_partyAimHalved, memberIndex);
         DecrementTimedBuff(_partyLuckDownTurns, memberIndex);
+        DecrementTimedBuff(_partyCursed, memberIndex);
     }
 
     private int LuckTierOf(Wild3PartyMember member)
@@ -3842,9 +3846,12 @@ public sealed class Wild3Battle
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return false;
         Wild3PartyMember actor = World.Party[memberIndex];
+        if (actor.Hp <= 0 || IsPartyIncapacitatedToAct(memberIndex, actor)) return false;
         int pcRank = SkillRank(actor, Wild3PersonalSkill.PowerCancel);
+        // SCUS_972.03 0x0015584C..0x00155914: Misery (+0x2714) blocks Cancel and Cancel costs 25 FP UNLESS #30 Power Cancel (0x1E) is learned.
+        if (pcRank <= 0 && IsHeartbroken(actor)) return false;
         int cost = RetailCancelFpCost(pcRank);
-        if (actor.Hp <= 0 || actor.Fp < cost) return false;
+        if (actor.Fp < cost) return false;
         actor.Fp -= cost;
         if (pcRank > 0) RecordPersonalSkillActivation(memberIndex, 30);
         return true;
@@ -4709,6 +4716,50 @@ public sealed class Wild3Battle
         return hitsLanded;
     }
 
+    private bool RollPartyGatlingShotCrit(Wild3PartyMember actor, Wild3Enemy target)
+    {
+        // SCUS_972.03 0x001495E0..0x00149768: each Gatling shot independently rolls Critical Hit (suppressed by Chronos/Vehicle/Glass/Bronze5/PhysicalImmune).
+        if (SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle
+            || target.Status.HasFlag(Wild3Status.Glass)
+            || target.IsFullyBronzed
+            || target.IsPhysicalImmune)
+            return false;
+        int critThreshold = (LuckTierOf(actor) - 2) * 2 + 5 + actor.CritLevel;
+        return _random.Next(48) < critThreshold;
+    }
+
+    private int ResolvePartyGatlingShot(
+        int memberIndex, Wild3PartyMember actor, int enemyIndex, Wild3Enemy target,
+        int drifter, int pellets, int effAtk, int shotPower,
+        bool hyper, int sosRank, int valiantBonus, Wild3Element attached, ref int anyBulletLanded)
+    {
+        bool shotCrit = RollPartyGatlingShotCrit(actor, target);
+        int landed = shotCrit ? pellets : RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
+        if (landed <= 0) return 0;
+        anyBulletLanded++;
+        int effDef = TryRollDefNull(actor) ? 0 : target.EffectiveDefense;
+        int shotDmg = Math.Max(0, effAtk * shotPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
+        if (landed < pellets) shotDmg = RetailScalePelletDamage(drifter, shotDmg, landed);
+        if (shotCrit)
+        {
+            shotDmg = RetailCriticalDamage(shotDmg, SkillRank(actor, Wild3PersonalSkill.CriticalHit), IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosCritical) : 0);
+            RecordCriticalPsActivations(memberIndex, actor);
+            LastAttackCritical = true;
+        }
+        shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, IsInBattleSos(actor), valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
+        if (attached != Wild3Element.None)
+        {
+            shotDmg = ApplyElementalHit(shotDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
+            if (!target.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else shotDmg = ApplyEnemyDamage(target, shotDmg, wakeSleep: true);
+        return shotDmg;
+    }
+
     public int PartyGatling(int memberIndex, int enemyIndex, int fpCost = 25)
     {
         ClearLastBossIntercept();
@@ -4717,6 +4768,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets <= 0) return 0;
         _invisible.Remove(memberIndex);
         LastAttackEvaded = false;
+        LastAttackCritical = false;
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
         int drifter = ResolveDrifterIndex(actor, memberIndex);
@@ -4725,41 +4777,21 @@ public sealed class Wild3Battle
         actor.Bullets = 0;
         actor.Fp -= fpCost;
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
-        int effDef = target.EffectiveDefense;
-        if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
         int sosRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
         int valiantBonus = valiant ? Math.Max(0, EffectiveBattleMaxHp(actor) - actor.Hp) : 0;
-        // SCUS_972.03 0x00204240..0x00204628 & 0x00209190..0x002092B0: per-bullet pellet hit/evade (EVA >= 999 misses) + independent 80..119% variance
+        // SCUS_972.03 0x001495E0, 0x00204240..0x00204628, 0x002101F0: per-bullet Crit, DEF Null, pellet hit/evade, & per-shot damage application.
         int totalDamage = 0;
         int anyBulletLanded = 0;
         int attPlusRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Attacker));
         if (attPlusRank > 0) RecordPersonalSkillActivation(memberIndex, 46);
         if (sosRank > 0) RecordPersonalSkillActivation(memberIndex, 37);
         int shotPower = AttackPower + attPlusRank;
-        for (int s = 0; s < shots; s++)
-        {
-            int landed = RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
-            if (landed <= 0) continue;
-            anyBulletLanded++;
-            int shotDmg = Math.Max(0, effAtk * shotPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
-            if (landed < pellets) shotDmg = RetailScalePelletDamage(drifter, shotDmg, landed);
-            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, IsInBattleSos(actor), valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
-            totalDamage += shotDmg;
-        }
-        if (anyBulletLanded == 0) LastAttackEvaded = true;
         Wild3Element attached = GetAttachedElement(memberIndex);
-        if (attached != Wild3Element.None)
-        {
-            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
-            if (!target.Alive)
-            {
-                ushort killBits = ElementBitsOf(attached);
-                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
-            }
-        }
-        else totalDamage = ApplyEnemyDamage(target, totalDamage, wakeSleep: true);
+        for (int s = 0; s < shots && target.Alive; s++)
+            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, enemyIndex, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded);
+        if (anyBulletLanded == 0) LastAttackEvaded = true;
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
         target.LastAttackerMemberIndex = memberIndex;
@@ -4788,6 +4820,7 @@ public sealed class Wild3Battle
         if (shots <= 0) return 0;
         _invisible.Remove(memberIndex);
         LastAttackEvaded = false;
+        LastAttackCritical = false;
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
         LastFinestArtsTriggered = false;
@@ -4796,8 +4829,6 @@ public sealed class Wild3Battle
         actor.Bullets -= shots;
         actor.Fp -= shots * fpPerBullet;
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
-        int effDef = target.EffectiveDefense;
-        if (TryRollDefNull(actor)) effDef = 0;
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
         int sosRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
@@ -4808,28 +4839,10 @@ public sealed class Wild3Battle
         if (attPlusRank > 0) RecordPersonalSkillActivation(memberIndex, 46);
         if (sosRank > 0) RecordPersonalSkillActivation(memberIndex, 37);
         int shotPower = AttackPower + attPlusRank;
-        for (int s = 0; s < shots; s++)
-        {
-            int landed = RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
-            if (landed <= 0) continue;
-            anyBulletLanded++;
-            int shotDmg = Math.Max(0, effAtk * shotPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
-            if (landed < pellets) shotDmg = RetailScalePelletDamage(drifter, shotDmg, landed);
-            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, IsInBattleSos(actor), valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
-            totalDamage += shotDmg;
-        }
-        if (anyBulletLanded == 0) LastAttackEvaded = true;
         Wild3Element attached = GetAttachedElement(memberIndex);
-        if (attached != Wild3Element.None)
-        {
-            totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
-            if (!target.Alive)
-            {
-                ushort killBits = ElementBitsOf(attached);
-                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
-            }
-        }
-        else totalDamage = ApplyEnemyDamage(target, totalDamage, wakeSleep: true);
+        for (int s = 0; s < shots && target.Alive; s++)
+            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, enemyIndex, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded);
+        if (anyBulletLanded == 0) LastAttackEvaded = true;
         // SCUS_972.03 0x002127B0..0x002128B4 & 0x00213AEC: 100 FP Gatling that empties the clip with #26 Finest Arts chains into Finest Arts!
         // Force Ability uses 100% FP scaling (0x00213AEC) and flows through Element Attachment (0x00213360..0x00213554).
         if (startedAtFullFp && actor.Bullets == 0 && SkillRank(actor, Wild3PersonalSkill.FinestArts) > 0 && target.Alive)
@@ -4883,6 +4896,7 @@ public sealed class Wild3Battle
 
         _invisible.Remove(memberIndex);
         LastAttackEvaded = false;
+        LastAttackCritical = false;
         LastAttackDefNull = false;
         LastAutoReloadTriggered = false;
         LastFinestArtsTriggered = false;
@@ -4892,7 +4906,6 @@ public sealed class Wild3Battle
         actor.Fp -= shots * fpPerBullet;
 
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
-        bool defNull = TryRollDefNull(actor);
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
         int sosRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
@@ -4913,24 +4926,7 @@ public sealed class Wild3Battle
             TryResolveBossCoverIntercept(ref tIdx, isPhysical: true);
             lastTargetIdx = tIdx;
             Wild3Enemy target = Enemies[tIdx];
-            int landed = RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
-            if (landed <= 0) continue;
-            anyBulletLanded++;
-            int effDef = defNull ? 0 : (target.EffectiveDefense);
-            int shotDmg = Math.Max(0, effAtk * shotPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
-            if (landed < pellets) shotDmg = RetailScalePelletDamage(drifter, shotDmg, landed);
-            shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, IsInBattleSos(actor), valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
-            if (attached != Wild3Element.None)
-            {
-                shotDmg = ApplyElementalHit(shotDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
-                if (!target.Alive)
-                {
-                    ushort killBits = ElementBitsOf(attached);
-                    if (killBits != 0) _elementalKillBits[tIdx] = killBits;
-                }
-            }
-            else shotDmg = ApplyEnemyDamage(target, shotDmg, wakeSleep: true);
-            totalDamage += shotDmg;
+            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, tIdx, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded);
             target.LastAttackerMemberIndex = memberIndex;
         }
         if (anyBulletLanded == 0) LastAttackEvaded = true;
@@ -7506,7 +7502,7 @@ public sealed class Wild3Battle
         _partyAtkHalved.ContainsKey(idx) || _partyFragile.ContainsKey(idx)
         || _partyMagHalved.ContainsKey(idx) || _partyFeebleMind.ContainsKey(idx)
         || _partyEvaHalved.ContainsKey(idx) || _partySlowed.ContainsKey(idx)
-        || _partyAimHalved.ContainsKey(idx) || _partyLuckDownTurns.ContainsKey(idx);
+        || _partyAimHalved.ContainsKey(idx) || _partyLuckDownTurns.ContainsKey(idx) || _partyCursed.ContainsKey(idx);
 
     // SCUS_972.03 0x0020A5BC..0x0020AA34 & 0x0021A0E0..0x0021A478: exact per-combatant buff array (4016..4030, slots 0..14).
     private static bool EnemyHasSpecificBuffId(Wild3Enemy e, int buffId) => buffId switch
@@ -7567,6 +7563,7 @@ public sealed class Wild3Battle
         5 => _partySlowed.ContainsKey(idx),
         6 => _partyAimHalved.ContainsKey(idx),
         7 => _partyLuckDownTurns.ContainsKey(idx),
+        8 => _partyCursed.ContainsKey(idx),
         _ => false,
     };
 
@@ -9053,6 +9050,7 @@ public sealed class Wild3Battle
         _partyEvaHalved.Clear();
         _partySlowed.Clear();
         _partyAimHalved.Clear();
+        _partyCursed.Clear();
         _fledEnemies.Clear();
         _enemyStolenItems.Clear();
         _enemyStolenGella.Clear();
@@ -9283,12 +9281,75 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Casts Fragile Arcana (retail Action #35, 6 FP), halving <paramref name="enemyIndex"/>'s physical Defense for the battle.</summary>
+    /// <summary>
+    /// Bounces a reflectable enemy-target debuff Arcana (<c>SCUS_972.03 0x0014D8AC..0x0014DBA8</c>) off
+    /// <paramref name="reflectingEnemy"/> onto the caster (or a random living combatant for <c>M#186 Scarecrow</c>).
+    /// </summary>
+    private void ReflectPartyDebuffArcana(int casterMemberIndex, Wild3Enemy reflectingEnemy, int debuffKind)
+    {
+        int partyTarget = casterMemberIndex;
+        if (reflectingEnemy.MonsterId == 186)
+        {
+            var candidates = new List<(bool IsEnemy, int Index)>(World.Party.Count + Enemies.Count);
+            for (int pi = 0; pi < World.Party.Count; pi++) if (World.Party[pi].Hp > 0) candidates.Add((false, pi));
+            for (int ei = 0; ei < Enemies.Count; ei++) if (Enemies[ei].Alive) candidates.Add((true, ei));
+            if (candidates.Count > 0)
+            {
+                (bool isEnemy, int idx) = candidates[_random.Next(candidates.Count)];
+                LastReflectedTargetWasEnemy = isEnemy;
+                LastReflectedTargetIndex = idx;
+                if (isEnemy)
+                {
+                    Wild3Enemy foe = Enemies[idx];
+                    int dur = RetailDebuffDuration(2, _buffDurationRandom);
+                    switch (debuffKind)
+                    {
+                        case 0: foe.AttackHalved = true; foe.AttackHalvedTurns = dur; foe.Charged = false; foe.ChargedTurns = 0; break;
+                        case 1: foe.DefenseHalved = true; foe.DefenseHalvedTurns = dur; foe.DefenseBoosted = false; foe.DefenseBoostedTurns = 0; break;
+                        case 2: foe.MagicHalved = true; foe.MagicHalvedTurns = dur; foe.MagicBoosted = false; foe.MagicBoostedTurns = 0; break;
+                        case 3: foe.MagicDefenseHalved = true; foe.MagicDefenseHalvedTurns = dur; foe.MagicDefenseBoosted = false; foe.MagicDefenseBoostedTurns = 0; break;
+                        case 4: foe.EvaHalved = true; foe.EvaHalvedTurns = dur; foe.EvaBoosted = false; foe.EvaBoostedTurns = 0; break;
+                        case 5: foe.SpeedHalved = true; foe.SpeedHalvedTurns = dur; foe.SpeedBoosted = false; foe.SpeedBoostedTurns = 0; break;
+                        case 6: foe.AimHalved = true; foe.AimHalvedTurns = dur; foe.AimBoosted = false; foe.AimBoostedTurns = 0; break;
+                        case 7: foe.Cursed = true; foe.CursedTurns = dur; break;
+                        case 8: if (!foe.StatusLocked) { foe.Asleep = true; foe.SleepTurns = RetailTemporaryStatusDuration(2); } break;
+                    }
+                    return;
+                }
+                partyTarget = idx;
+            }
+        }
+        LastReflectedTargetWasEnemy = false;
+        LastReflectedTargetIndex = partyTarget;
+        if (partyTarget < 0 || partyTarget >= World.Party.Count || World.Party[partyTarget].Hp <= 0) return;
+        Wild3PartyMember victim = World.Party[partyTarget];
+        if (RetailArcanaBlockerTriggers(victim.Fp, SkillRank(victim, Wild3PersonalSkill.ArcanaBlocker)))
+        {
+            RecordPersonalSkillActivation(partyTarget, 44);
+            GainForcePoints(victim, 1);
+            return;
+        }
+        switch (debuffKind)
+        {
+            case 0: SetTimedDebuff(_partyAtkHalved, partyTarget); _hyper.Remove(partyTarget); break;
+            case 1: SetTimedDebuff(_partyFragile, partyTarget); _shielded.Remove(partyTarget); break;
+            case 2: SetTimedDebuff(_partyMagHalved, partyTarget); _inspired.Remove(partyTarget); break;
+            case 3: SetTimedDebuff(_partyFeebleMind, partyTarget); _protected.Remove(partyTarget); break;
+            case 4: SetTimedDebuff(_partyEvaHalved, partyTarget); _turbulence.Remove(partyTarget); break;
+            case 5: SetTimedDebuff(_partySlowed, partyTarget); _hasted.Remove(partyTarget); break;
+            case 6: SetTimedDebuff(_partyAimHalved, partyTarget); break;
+            case 7: SetTimedDebuff(_partyCursed, partyTarget); break;
+            case 8: TryApplyContactStatusToParty(partyTarget, Wild3Status.Sleep); break;
+        }
+    }
+
     public bool PartyFragileArcana(int memberIndex, int enemyIndex, int fpCost = 6)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor) || target.DefenseHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor) || (!target.Reflecting && target.DefenseHalved)) return false;
         _invisible.Remove(memberIndex);
         actor.Fp -= effCost;
+        if (target.Reflecting) { ReflectPartyDebuffArcana(memberIndex, target, 1); Turn++; return false; }
         int rate = target.EffectiveVulnerability(target.DefDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         target.DefenseHalved = true;
@@ -9542,9 +9603,10 @@ public sealed class Wild3Battle
     public bool PartyFeebleMindArcana(int memberIndex, int enemyIndex, int fpCost = 16)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.MagicDefenseHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || (!e.Reflecting && e.MagicDefenseHalved)) return false;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
+        if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 3); Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.MgrDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.MagicDefenseHalved = true; e.MagicDefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicDefenseBoosted = false; e.MagicDefenseBoostedTurns = 0; Turn++; return true;
@@ -9553,9 +9615,10 @@ public sealed class Wild3Battle
     public bool PartySlowArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.SpeedHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || (!e.Reflecting && e.SpeedHalved)) return false;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
+        if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 5); Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.RfxDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.SpeedHalved = true; e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.SpeedBoosted = false; e.SpeedBoostedTurns = 0; Turn++; return true;
@@ -9565,9 +9628,10 @@ public sealed class Wild3Battle
     public bool PartyAttDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.AttackHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || (!e.Reflecting && e.AttackHalved)) return false;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
+        if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 0); Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.AttDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.AttackHalved = true; e.AttackHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.Charged = false; e.ChargedTurns = 0; Turn++; return true;
@@ -9577,9 +9641,10 @@ public sealed class Wild3Battle
     public bool PartyMagDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.MagicHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || (!e.Reflecting && e.MagicHalved)) return false;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
+        if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 2); Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.MagDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.MagicHalved = true; e.MagicHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicBoosted = false; e.MagicBoostedTurns = 0; Turn++; return true;
@@ -9589,9 +9654,10 @@ public sealed class Wild3Battle
     public bool PartyAimDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.AimHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || (!e.Reflecting && e.AimHalved)) return false;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
+        if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 6); Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.AimDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.AimHalved = true; e.AimHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.AimBoosted = false; e.AimBoostedTurns = 0; Turn++; return true;
@@ -9601,9 +9667,10 @@ public sealed class Wild3Battle
     public bool PartyEvaDownArcana(int memberIndex, int enemyIndex, int fpCost = 8)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.EvaHalved) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || (!e.Reflecting && e.EvaHalved)) return false;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
+        if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 4); Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.EvaDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.EvaHalved = true; e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.EvaBoosted = false; e.EvaBoostedTurns = 0; Turn++; return true;
@@ -9716,10 +9783,11 @@ public sealed class Wild3Battle
     public bool PartySleepArcana(int memberIndex, int enemyIndex, int fpCost = 32)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.Asleep) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || (!e.Reflecting && e.Asleep)) return false;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
         LastEnemyStatusBlockedByLock = false;
+        if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 8); Turn++; return false; }
         if (e.StatusLocked)
         {
             LastEnemyStatusBlockedByLock = true;
@@ -9750,13 +9818,28 @@ public sealed class Wild3Battle
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
+        LastAttackNullifiedByTrait = false;
+        LastPartyArcanaReflectedDamage = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
         if (TryRollDefNull(actor)) effMDef = 0;
-        int power = 4 + Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
+        int necroRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
+        if (necroRank > 0) RecordPersonalSkillActivation(memberIndex, 45);
+        int power = 4 + necroRank;
         int damage = Math.Max(0, (effMag * power * EnemyProtectMult(target) / 16 - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
         damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
+        if (target.Reflecting)
+        {
+            LastPartyArcanaReflectedDamage = ApplyReflectedPartyArcana(memberIndex, actor, target, damage, Wild3Element.None, 0);
+            Turn++; EvaluateOutcome(); return 0;
+        }
+        if (target.IsMagicImmune)
+        {
+            LastAttackNullifiedByTrait = true;
+            ApplyRetailBossPerHitOnEnemy(enemyIndex, target, 0, isMagic: true, Wild3Element.None);
+            Turn++; EvaluateOutcome(); return 0;
+        }
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
         Turn++;
@@ -9777,6 +9860,8 @@ public sealed class Wild3Battle
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
+        LastAttackNullifiedByTrait = false;
+        LastPartyArcanaReflectedDamage = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
         if (TryRollDefNull(actor)) effMDef = 0;
@@ -9788,6 +9873,17 @@ public sealed class Wild3Battle
             totalDamage += perHitBase * (80 + _random.Next(40)) / 100;
         totalDamage = ApplyRetailMagicDamageModifiers(memberIndex, actor, totalDamage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) totalDamage = totalDamage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
+        if (target.Reflecting)
+        {
+            LastPartyArcanaReflectedDamage = ApplyReflectedPartyArcana(memberIndex, actor, target, totalDamage, Wild3Element.None, 0);
+            Turn++; EvaluateOutcome(); return 0;
+        }
+        if (target.IsMagicImmune)
+        {
+            LastAttackNullifiedByTrait = true;
+            ApplyRetailBossPerHitOnEnemy(enemyIndex, target, 0, isMagic: true, Wild3Element.None);
+            Turn++; EvaluateOutcome(); return 0;
+        }
         totalDamage = ApplyEnemyDamage(target, totalDamage, isMagic: true);
         TotalDamageDealt += totalDamage;
         Turn++;
@@ -9836,6 +9932,8 @@ public sealed class Wild3Battle
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
+        LastAttackNullifiedByTrait = false;
+        LastPartyArcanaReflectedDamage = 0;
         int living = 0;
         foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) living++;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
@@ -9844,6 +9942,17 @@ public sealed class Wild3Battle
         int damage = RetailArcImpulseDamage(effMag, effMDef, living, 80 + _random.Next(40), defNull, EnemyProtectMult(target));
         damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
+        if (target.Reflecting)
+        {
+            LastPartyArcanaReflectedDamage = ApplyReflectedPartyArcana(memberIndex, actor, target, damage, Wild3Element.None, 0);
+            Turn++; EvaluateOutcome(); return 0;
+        }
+        if (target.IsMagicImmune)
+        {
+            LastAttackNullifiedByTrait = true;
+            ApplyRetailBossPerHitOnEnemy(enemyIndex, target, 0, isMagic: true, Wild3Element.None);
+            Turn++; EvaluateOutcome(); return 0;
+        }
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
         Turn++;
@@ -9863,6 +9972,8 @@ public sealed class Wild3Battle
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
+        LastAttackNullifiedByTrait = false;
+        LastPartyArcanaReflectedDamage = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
         bool defNull = TryRollDefNull(actor);
@@ -9870,6 +9981,17 @@ public sealed class Wild3Battle
         int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), defNull, EnemyProtectMult(target));
         damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
+        if (target.Reflecting)
+        {
+            LastPartyArcanaReflectedDamage = ApplyReflectedPartyArcana(memberIndex, actor, target, damage, Wild3Element.None, 0);
+            Turn++; EvaluateOutcome(); return 0;
+        }
+        if (target.IsMagicImmune)
+        {
+            LastAttackNullifiedByTrait = true;
+            ApplyRetailBossPerHitOnEnemy(enemyIndex, target, 0, isMagic: true, Wild3Element.None);
+            Turn++; EvaluateOutcome(); return 0;
+        }
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
         Turn++;
@@ -10039,9 +10161,10 @@ public sealed class Wild3Battle
     public bool PartyCurseArcana(int memberIndex, int enemyIndex, int fpCost = 48)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || e.Cursed) return false;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a) || (!e.Reflecting && e.Cursed)) return false;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
+        if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 7); Turn++; return false; }
         e.Cursed = true;
         e.CursedTurns = RetailDebuffDuration(2, _buffDurationRandom);
         Turn++;
@@ -10121,6 +10244,7 @@ public sealed class Wild3Battle
         _partyEvaHalved.Remove(targetMember);
         _partySlowed.Remove(targetMember);
         _partyAimHalved.Remove(targetMember);
+        _partyCursed.Remove(targetMember);
         _elementNullBoostTurns.Remove(targetMember);
         _elementAbsorbBoostTurns.Remove(targetMember);
         Turn++;
@@ -10601,6 +10725,7 @@ public sealed class Wild3Battle
         _partyEvaHalved.Clear();
         _partySlowed.Clear();
         _partyAimHalved.Clear();
+        _partyCursed.Clear();
         _burningAfroEnemies.Clear();
         ActiveFieldZone = Wild3BattleFieldZone.None;
         BattleFlagBit0Set = false;
@@ -11422,15 +11547,29 @@ public sealed class Wild3Battle
         if (IsBossBattle || !TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return 0;
         _invisible.Remove(memberIndex);
         a.Fp -= effCost;
+        LastAttackNullifiedByTrait = false;
+        LastPartyArcanaReflectedDamage = 0;
+        int effMag = EffectivePartyMagicWithMedium(memberIndex, a);
+        if (e.Reflecting)
+        {
+            int refDmg = RetailGravDamage(a.Hp, effMag);
+            LastPartyArcanaReflectedDamage = ApplyReflectedPartyArcana(memberIndex, a, e, refDmg, Wild3Element.None, 0);
+            Turn++; EvaluateOutcome(); return 0;
+        }
+        if (e.IsMagicImmune)
+        {
+            LastAttackNullifiedByTrait = true;
+            ApplyRetailBossPerHitOnEnemy(enemyIndex, e, 0, isMagic: true, Wild3Element.None);
+            Turn++; EvaluateOutcome(); return 0;
+        }
         int effRate = e.EffectiveVulnerability(e.GravRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
         {
             Turn++;
             return 0;
         }
-        int effMag = EffectivePartyMagicWithMedium(memberIndex, a);
         int dmg = RetailGravDamage(e.Hp, effMag);
-        e.Hp = Math.Max(0, e.Hp - dmg);
+        dmg = ApplyEnemyDamage(e, dmg, isMagic: true);
         TotalDamageDealt += dmg; Turn++; EvaluateOutcome(); return dmg;
     }
 
@@ -11610,6 +11749,7 @@ public sealed class Wild3Battle
         if (_partySlowed.ContainsKey(memberIndex)) sb.Append(" [SLOW]");
         if (_partyAimHalved.ContainsKey(memberIndex)) sb.Append(" [AIM-]");
         if (_partyLuckDownTurns.ContainsKey(memberIndex)) sb.Append(" [LCK-]");
+        if (_partyCursed.ContainsKey(memberIndex)) sb.Append(" [CURSE]");
         return sb.ToString();
     }
 

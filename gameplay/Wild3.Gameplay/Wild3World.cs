@@ -3537,7 +3537,8 @@ public sealed class Wild3World(int valueCount)
             case Wild3PersonalSkill.Defender: m.DefenderRank++; break;
             case Wild3PersonalSkill.Sorcery: m.SorceryRank++; break;
             case Wild3PersonalSkill.Resister: m.ResisterRank++; break;
-            case Wild3PersonalSkill.Initiative: m.InitiativeRank++; m.Rfx += 10; break;
+            // SCUS_972.03 0x001F7244: #55 Initiative boosts Preemptive Strike rate only (does not modify RFX).
+            case Wild3PersonalSkill.Initiative: m.InitiativeRank++; break;
             case Wild3PersonalSkill.StatusLock: m.StatusLockRank++; break;
             case Wild3PersonalSkill.GreenThumb: m.GreenThumbRank++; break;
             case Wild3PersonalSkill.GellaBoost: m.GellaBoostRank++; break;
@@ -4381,7 +4382,7 @@ public sealed class Wild3World(int valueCount)
         if (refunded <= 0) return 0;
         m.MaxHp = Math.Max(50, m.MaxHp - m.HpUpRank * 15);
         m.Hp = Math.Min(m.Hp, m.MaxHp);
-        m.Rfx = Math.Max(10, m.Rfx - m.InitiativeRank * 10);
+        // #55 Initiative does not modify RFX (SCUS_972.03 0x001F7244).
         m.HpUpRank = m.FpAdvanceRank = m.CounterRank = m.AttackerRank = m.DefenderRank = m.SorceryRank = 0;
         m.ResisterRank = m.InitiativeRank = m.StatusLockRank = m.GreenThumbRank = m.GellaBoostRank = m.ExpBoostRank = m.ClearMindRank = 0;
         m.EagleEyeRank = m.LifebringerRank = m.AttBlockerRank = m.ResurrectionRank = 0;
