@@ -415,6 +415,7 @@ public partial class BoundaryContracts : Node
                 throw new InvalidOperationException("Wild3World v7 save/load did not preserve Gear, Transport, and Bestiary.");
 
             // Armordrake's DEF 187 asks the strength of the party that meets it: the retail attack is ATT x 2 - DEF
+            worldE.SetTransport(Wild3Transport.Foot);
             int openingAttack = worldE.Party[0].Attack;
             worldE.Party[0].Attack = 200;
             var bossBattle = new Wild3Battle(8, worldE, [new Wild3Enemy("Armordrake", 7000, 149, 187, 0, 0, level: 29, reflex: 84)], randomSeed: 5);
@@ -10969,6 +10970,65 @@ public partial class BoundaryContracts : Node
                     }
                 }
                 if (!checkedTrapWards) throw new InvalidOperationException("Wave 33: Failed to trigger Trap 3 within 30 seeds.");
+            }
+            {
+                // Wave 34 (SCUS_972.03 0x0020B430, 0x0020B524..0x0020B7DC, 0x0020E26C, 0x001FF398, 0x0018EE60):
+                // 1) Horseback (0x8000) blocks Confusion/Sleep/Paralysis/Glass/Bronze on both party & enemies, allows Poison/Disease/Amnesia/Misery,
+                //    blocks #62 Synchronizer, and skips Stage 1 Rare Drop (0x58E340 & 0x8018)
+                var w34H = new Wild3World(64);
+                w34H.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 100, 300, 30) { Fp = 100 });
+                w34H.UnlockTransport(Wild3Transport.Horse); w34H.SetTransport(Wild3Transport.Horse);
+                var foe34 = new Wild3Enemy("HorseFoe", 5000, 20, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100, rareDropItemId: Wild3ItemIds.Ambrosia, rareDropRate: 100);
+                var b34H = new Wild3Battle(0, w34H, [foe34], randomSeed: 3401);
+                foreach (Wild3Status blocked in new[] { Wild3Status.Confusion, Wild3Status.Sleep, Wild3Status.Paralysis, Wild3Status.Glass, Wild3Status.Bronze })
+                {
+                    if (b34H.EnemyInflictStatus(0, 0, blocked))
+                        throw new InvalidOperationException($"Wave 34: Horseback must block {blocked} on party (0x0020B430/0x0020B524).");
+                    if (b34H.TryInflictEnemyStatus(0, blocked))
+                        throw new InvalidOperationException($"Wave 34: Horseback must block {blocked} on enemy (0x0020B430/0x0020B524).");
+                }
+                if (!b34H.EnemyInflictStatus(0, 0, Wild3Status.Poison) || !b34H.TryInflictEnemyStatus(0, Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 34: Horseback must still allow Poison (0x0020B428).");
+                w34H.Party[0].Fp = 100;
+                if (b34H.PartySleepArcana(0, 0) || foe34.Asleep)
+                    throw new InvalidOperationException("Wave 34: Horseback must block #42 Sleep Arcana on enemies (0x0020B524).");
+                w34H.Party[0].Fp = 100;
+                if (b34H.PartySynchronizerArcana(0, 0))
+                    throw new InvalidOperationException("Wave 34: Horseback must block #62 Synchronizer (0x0020E26C).");
+                // Horseback skips Stage 1 Rare Drop (Ambrosia) and rolls Stage 2 normal drop (HealBerry)
+                foe34.Hp = 1;
+                b34H.PartyAttack(0, 0);
+                if (b34H.DroppedItems.Contains(Wild3ItemIds.Ambrosia) || !b34H.DroppedItems.Contains(Wild3ItemIds.HealBerry))
+                    throw new InvalidOperationException($"Wave 34: Horseback (0x8000) must skip Stage 1 Rare Drop (0x001FF398): drops=[{string.Join(',', b34H.DroppedItems)}].");
+
+                // 2) Enemy Fallen (0x0020B7A4..0x0020B7DC): blocked by #59 Status Lock, Guard + #56 Status Guard, and Glass; enemy StatusLocked blocks Fallen
+                var acts34 = new Wild3ActionRecord[300];
+                acts34[250] = new Wild3ActionRecord(0, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, SpecialStatusBits: 0x0002, TargetScope: 1); // Fallen
+                var w34F = new Wild3World(64);
+                w34F.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 100, 50, 30) { StatusLockRank = 1 });
+                w34F.Party.Add(new Wild3PartyMember("Jet", 25, 1000, 100, 50, 30));
+                var reaper34 = new Wild3Enemy("Reaper34", 5000, 20, 0, 10, 10, magic: 100) { StatusLocked = true };
+                var b34F = new Wild3Battle(0, w34F, [reaper34], randomSeed: 3402, actions: acts34);
+                b34F.PartyGuard(0); // Virginia guards with #56 Status Guard -> blocks Fallen
+                b34F.ExecuteEnemyAction(0, 0, 250);
+                if (w34F.Party[0].Hp <= 0 || !b34F.GetTriggeredPersonalSkills(0).Contains(56))
+                    throw new InvalidOperationException($"Wave 34: Guard + #56 Status Guard must block Fallen (0x0020B7A8): hp={w34F.Party[0].Hp}.");
+                w34F.Party[1].Fp = 100;
+                b34F.PartyStatusLockArcana(1, 1); // Jet casts #59 Status Lock -> blocks Fallen
+                b34F.ExecuteEnemyAction(0, 1, 250);
+                if (w34F.Party[1].Hp <= 0)
+                    throw new InvalidOperationException($"Wave 34: #59 Status Lock Arcana must block Fallen (0x0020B7D8): hp={w34F.Party[1].Hp}.");
+                if (b34F.TryInflictEnemyStatus(0, Wild3Status.Fallen) || !b34F.LastEnemyStatusBlockedByLock)
+                    throw new InvalidOperationException("Wave 34: Enemy StatusLocked (+0x26F9) must block Fallen (0x0020B7D8).");
+
+                // 3) RollEncounterInitiative (0x0018EE10): KO'd party member's #55 Initiative & #53 Eagle Eye still count
+                var w34Init = new Wild3World(64);
+                w34Init.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 100, 50, 30));
+                w34Init.Party.Add(new Wild3PartyMember("Jet", 25, 1000, 100, 50, 30) { Hp = 0, Status = Wild3Status.Fallen, InitiativeRank = 4, EagleEyeRank = 4 });
+                if (Wild3Battle.RollEncounterInitiative(100, 0, 0, 0, w34Init.Party, new Random(1), w34Init) != Wild3EncounterInitiative.Preemptive)
+                    throw new InvalidOperationException("Wave 34: KO'd party member's #55 Initiative rank must count in 0x0018EE10.");
+                if (Wild3Battle.RollEncounterInitiative(0, 0, 0, 100, w34Init.Party, new Random(1), w34Init) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("Wave 34: KO'd party member's #53 Eagle Eye rank must count in 0x0018EE10.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

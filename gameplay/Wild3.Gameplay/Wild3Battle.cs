@@ -811,6 +811,8 @@ public sealed class Wild3Battle
     public IReadOnlyList<Wild3Enemy> Enemies => _enemies;
     public IReadOnlyList<string> Log => _log;
     public bool IsHorsebackBattle { get; }
+    // SCUS_972.03 0x0020B430 & 0x0020B524..0x0020B78C: Horseback (0x58E340 & 0x8000) blocks Confusion, Sleep, Paralysis, Glass, and Bronze.
+    private const Wild3Status HorsebackBlockedStatuses = Wild3Status.Confusion | Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Bronze;
     public bool IsSandcraftBattle { get; }
 
     /// <summary>Whether the formation sets retail <c>BattleModeFlags |= 0x1</c> (<c>SCUS_972.03 0x0016561C</c>), suppressing post-battle treasure chest spawns (<c>0x00233624</c>).</summary>
@@ -2942,8 +2944,9 @@ public sealed class Wild3Battle
             int initCount = 0;
             for (int i = 0; i < Math.Min(4, party.Count); i++)
             {
+                // SCUS_972.03 0x0018EE10(55) -> 0x0018EE60: party PS sum includes all 4 active party slots (even KO'd members).
                 int ir = world is not null ? world.GetEffectivePersonalSkillRank(party[i], Wild3PersonalSkill.Initiative) : party[i].InitiativeRank;
-                if (party[i].Hp > 0 && ir > 0) initCount += ir;
+                if (ir > 0) initCount += ir;
             }
             if (initCount > 0 && rng.Next(100) <= 25 * initCount)
                 return Wild3EncounterInitiative.Preemptive;
@@ -2978,8 +2981,9 @@ public sealed class Wild3Battle
         int eagleEyeCount = 0;
         for (int i = 0; i < Math.Min(4, party.Count); i++)
         {
+            // SCUS_972.03 0x0018EE10(53) -> 0x0018EE60: party PS sum includes all 4 active party slots (even KO'd members).
             int er = world is not null ? world.GetEffectivePersonalSkillRank(party[i], Wild3PersonalSkill.EagleEye) : party[i].EagleEyeRank;
-            if (party[i].Hp > 0 && er > 0) eagleEyeCount += er;
+            if (er > 0) eagleEyeCount += er;
         }
         if (eagleEyeCount > 0 && rng.Next(100) <= 25 * eagleEyeCount)
             return Wild3EncounterInitiative.Normal;
@@ -4316,6 +4320,7 @@ public sealed class Wild3Battle
     private bool TryApplyContactStatusToParty(int memberIndex, Wild3Status status)
     {
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        if (IsHorsebackBattle && (status & HorsebackBlockedStatuses) != Wild3Status.None) return false;
         Wild3PartyMember attacker = World.Party[memberIndex];
         if (attacker.Hp <= 0 || attacker.Status.HasFlag(status)) return false;
         if (Wild3World.ResolveGear(attacker.EquippedGearId).Immunity.HasFlag(status)
@@ -7289,12 +7294,31 @@ public sealed class Wild3Battle
                 Wild3Status.Poison, Wild3Status.Disease, Wild3Status.Amnesia, Wild3Status.Misery,
                 Wild3Status.Sleep, Wild3Status.Paralysis, Wild3Status.Confusion, Wild3Status.Glass, Wild3Status.Bronze,
             ];
+            // SCUS_972.03 0x0020B260..0x0020B2FC: BTLMON ActionSlot +0x3C gates enemy status infliction (0..100%).
+            int slotStatusChance = resolvedRule is { } sr ? Math.Clamp((int)sr.StatusChancePercent, 0, 100) : 100;
             foreach (int t in targets)
             {
                 if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
+                if (slotStatusChance <= 0) continue;
                 if (inflictMask.HasFlag(Wild3Status.Fallen))
                 {
                     Wild3PartyMember pm = World.Party[t];
+                    // SCUS_972.03 0x0020B7A4..0x0020B7DC: Fallen is blocked by Glass/Full-Bronze, FullGuard, Gear Fallen immunity, #59 Status Lock (+0x26F9), and Guard + #56 Status Guard.
+                    if (IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass) || _fullGuarding.Contains(t)
+                        || _statusLockBuff.ContainsKey(t) || Wild3World.ResolveGear(pm.EquippedGearId).Immunity.HasFlag(Wild3Status.Fallen))
+                        continue;
+                    if (SkillRank(pm, Wild3PersonalSkill.StatusLock) > 0 && _guarding.Contains(t))
+                    {
+                        RecordPersonalSkillActivation(t, 56);
+                        continue;
+                    }
+                    if (slotStatusChance < 100 && _random.Next(100) >= slotStatusChance) continue;
+                    int fallenSusc = EffectiveStatusSusceptibility(pm, Wild3Status.Fallen);
+                    if (fallenSusc <= 0 || (fallenSusc < 100 && _random.Next(100) >= fallenSusc))
+                    {
+                        RecordStatusWardActivation(t, Wild3Status.Fallen);
+                        continue;
+                    }
                     int chance = EffectivePartyFallenChance(Math.Max(25, actor.Magic), pm);
                     if (chance > 0 && _random.Next(100) < chance)
                     {
@@ -7304,9 +7328,6 @@ public sealed class Wild3Battle
                     }
                     continue;
                 }
-                // SCUS_972.03 0x0020B260..0x0020B2FC: BTLMON ActionSlot +0x3C gates enemy status infliction (0..100%).
-                int slotStatusChance = resolvedRule is { } sr ? Math.Clamp((int)sr.StatusChancePercent, 0, 100) : 100;
-                if (slotStatusChance <= 0) continue;
                 foreach (Wild3Status st in allStatuses)
                 {
                     if (!inflictMask.HasFlag(st)) continue;
@@ -9549,6 +9570,7 @@ public sealed class Wild3Battle
     public bool EnemyInflictStatus(int enemyIndex, int memberIndex, Wild3Status status)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || status == Wild3Status.None || status.HasFlag(Wild3Status.Fallen)) return false;
+        if (IsHorsebackBattle && (status & HorsebackBlockedStatuses) != Wild3Status.None) return false;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return false;
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
         if (!Enemies[enemyIndex].Alive) return false;
@@ -9872,7 +9894,9 @@ public sealed class Wild3Battle
     {
         LastEnemyStatusBlockedByLock = false;
         if (status == Wild3Status.None || !TryResolveEnemy(enemyIndex, out Wild3Enemy e)) return false;
-        if (status != Wild3Status.Fallen && e.StatusLocked)
+        if (IsHorsebackBattle && (status & HorsebackBlockedStatuses) != Wild3Status.None) return false;
+        // SCUS_972.03 0x0020B7D8 (+0x26F9): Status Lock blocks Fallen as well as non-KO statuses.
+        if (e.StatusLocked)
         {
             LastEnemyStatusBlockedByLock = true;
             return false;
@@ -9975,6 +9999,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 8); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
+        if (IsHorsebackBattle) { Turn++; return false; }
         if (e.StatusLocked)
         {
             LastEnemyStatusBlockedByLock = true;
@@ -10528,7 +10553,8 @@ public sealed class Wild3Battle
     /// </summary>
     public bool PartySynchronizerArcana(int memberIndex, int enemyIndex, int fpCost = 48)
     {
-        if (IsLombardiaBattle || IsSandcraftBattle) return false;
+        // SCUS_972.03 0x0020E26C: Horseback (0x58E340 & 0x8000) and vehicle battles block #62 Synchronizer.
+        if (IsLombardiaBattle || IsSandcraftBattle || IsHorsebackBattle) return false;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return false;
         if (!e.Reflecting && _synchronizedEnemyToAlly.ContainsKey(enemyIndex)) return false;
@@ -11064,6 +11090,7 @@ public sealed class Wild3Battle
             if (!mask.HasFlag(bit) || !e.Alive) continue;
             if (bit == Wild3Status.Sleep)
             {
+                if (IsHorsebackBattle) continue;
                 if (e.StatusLocked) { LastEnemyStatusBlockedByLock = true; continue; }
                 int rate = e.EffectiveVulnerability(e.SleepRate);
                 if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
@@ -12897,8 +12924,8 @@ public sealed class Wild3Battle
                 // did not award an item.
                 bool luckyKill = _luckyShotKills.Contains(ei);
                 bool droppedRareStage = false;
-                // SCUS_972.03 0x001FF398 (0x58E340 & 0x8018) & 0x001FF3DC: boss, Sandcraft, and Lombardia battles skip Stage 1 rare drop and roll Stage 2 directly
-                if (!IsBossBattle && !IsSandcraftBattle && !IsLombardiaBattle && enemy.RareDropItemId >= 0 && enemy.RareDropRate > 0 && _droppedItems.Count < SpoilsLimit
+                // SCUS_972.03 0x001FF398 (0x58E340 & 0x8018) & 0x001FF3DC: boss, Horseback (0x8000), Sandcraft (0x10), and Lombardia (0x08) skip Stage 1 rare drop and roll Stage 2 directly
+                if (!IsBossBattle && !IsHorsebackBattle && !IsSandcraftBattle && !IsLombardiaBattle && enemy.RareDropItemId >= 0 && enemy.RareDropRate > 0 && _droppedItems.Count < SpoilsLimit
                     && (luckyKill || _random.Next(100) < enemy.RareDropRate))
                 {
                     int awarded = enemy.RareDropItemId;
