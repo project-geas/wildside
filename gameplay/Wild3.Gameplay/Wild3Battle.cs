@@ -3179,13 +3179,17 @@ public sealed class Wild3Battle
         int enemyLastWeight,
         IList<Wild3PartyMember> party,
         Random rng,
-        Wild3World? world = null)
+        Wild3World? world = null,
+        bool isOverworld = false)
     {
         int total = normalWeight + enemyFirstWeight + partyFirstWeight + enemyLastWeight;
         if (total <= 0) return Wild3EncounterInitiative.Normal;
         int roll = rng.Next(total);
         if (roll < normalWeight)
         {
+            // SCUS_972.03 0x001F75A0..0x001F75B0 vs 0x001F7228..0x001F726C: Dungeon encounters roll #55 Initiative
+            // to upgrade Normal -> Preemptive, whereas World Map encounters (0x1F7520) stay Normal.
+            if (isOverworld) return Wild3EncounterInitiative.Normal;
             int initCount = 0;
             for (int i = 0; i < Math.Min(4, party.Count); i++)
             {

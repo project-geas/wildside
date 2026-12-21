@@ -1051,7 +1051,7 @@ public partial class StageScene
                 string ctLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[4] : "Number of continues: ";
                 string goLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[5] : "Number of game overs: ";
                 lines.Add($"=== {exTitle.ToUpperInvariant()} ===   EX File Keys: {_content.World.ExFileKeys}   Unlocked: {_content.World.UnlockedExCount}/8");
-                lines.Add($"Gella: {_content.World.Gella}G   Migrant Level: {_content.World.MigrantLevel}/{Wild3World.MaxMigrantLevel}   Chests: {_content.World.OpenedChestCount}/318   Puzzles: {_content.World.SolvedPuzzleCount}/20");
+                lines.Add($"Gella: {_content.World.Gella}G   Migrant Level: {_content.World.EffectiveMigrantLevel}/{Wild3World.MaxMigrantLevel}   Chests: {_content.World.OpenedChestCount}/318   Puzzles: {_content.World.SolvedPuzzleCount}/20");
                 lines.Add($"{svLbl}{_content.World.SaveCount}   {ctLbl}{_content.World.ContinueCount}   {goLbl}{_content.World.GameOverCount}");
                 lines.Add($"Bestiary: {_content.World.DefeatedMonsterCount}/{Wild3MonsterArchive.EntryCount}   Abyss Floor: {_content.World.AbyssFloorsCleared}/100");
                 lines.Add("");

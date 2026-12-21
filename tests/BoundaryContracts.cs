@@ -12591,6 +12591,33 @@ public partial class BoundaryContracts : Node
                 if (w53I.Party[0].Hp >= vHpBefore)
                     throw new InvalidOperationException("Wave 53: AoE ExecuteEnemyAction must still hit Invisible Drifters (0x14F148).");
             }
+
+            // Wave 54: Retail SCUS_972.03 parity for Ambush/Surrounded unskippable Red "!" (0x001F8038..0x001F80FC)
+            // and World Map #55 Initiative exclusion (0x001F7580..0x001F75B4 vs Dungeon 0x001F7228..0x001F726C).
+            {
+                // (1) Ambush & Surrounded force RedForced (unskippable) even at MaxMigrantLevel and full EncounterGauge
+                var w54M = new Wild3World(64) { MigrantLevel = Wild3World.MaxMigrantLevel, EncounterGauge = 50 };
+                if (w54M.EvaluateEncounterTier(1, Wild3EncounterInitiative.Normal) != Wild3EncounterTier.GreenFree
+                    || w54M.EvaluateEncounterTier(1, Wild3EncounterInitiative.Preemptive) != Wild3EncounterTier.GreenFree)
+                    throw new InvalidOperationException("Wave 54: Normal & Preemptive low-level encounters must remain GreenFree.");
+                if (w54M.EvaluateEncounterTier(1, Wild3EncounterInitiative.Ambush) != Wild3EncounterTier.RedForced
+                    || w54M.TryCancelEncounter(1, Wild3EncounterInitiative.Ambush)
+                    || w54M.EvaluateEncounterTier(1, Wild3EncounterInitiative.Surrounded) != Wild3EncounterTier.RedForced
+                    || w54M.TryCancelEncounter(1, Wild3EncounterInitiative.Surrounded))
+                    throw new InvalidOperationException("Wave 54: Ambush & Surrounded encounters must force unskippable RedForced (0x001F8038..0x001F8058).");
+                if (w54M.EncounterGauge != 50)
+                    throw new InvalidOperationException("Wave 54: Rejected Ambush/Surrounded cancel must not spend ECN Gauge.");
+
+                // (2) Overworld encounters (0x1F7520) skip #55 Initiative Normal->Preemptive upgrade while still running #53 Eagle Eye on Ambush
+                var w54I = new Wild3World(64);
+                w54I.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { InitiativeRank = 4, EagleEyeRank = 4 });
+                if (Wild3Battle.RollEncounterInitiative(100, 0, 0, 0, w54I.Party, new Random(1), w54I, isOverworld: false) != Wild3EncounterInitiative.Preemptive)
+                    throw new InvalidOperationException("Wave 54: Dungeon encounter with InitiativeRank=4 must upgrade Normal -> Preemptive (0x001F7244).");
+                if (Wild3Battle.RollEncounterInitiative(100, 0, 0, 0, w54I.Party, new Random(1), w54I, isOverworld: true) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("Wave 54: Overworld encounter must NOT upgrade Normal -> Preemptive via #55 Initiative (0x001F75A4).");
+                if (Wild3Battle.RollEncounterInitiative(0, 0, 0, 100, w54I.Party, new Random(1), w54I, isOverworld: true) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("Wave 54: Overworld encounter must still cancel Ambush via #53 Eagle Eye (0x001F7628).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
