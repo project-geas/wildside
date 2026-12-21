@@ -5545,8 +5545,10 @@ public sealed class Wild3Battle
     {
         bool anyKo = false, anyDamagedNonDisease = false, anyNeedNectar = false;
         Wild3Status partyStatuses = Wild3Status.None;
-        foreach (Wild3PartyMember m in World.Party)
+        for (int pi = 0; pi < World.Party.Count; pi++)
         {
+            if (!IsPartyMemberOnField(pi)) continue;
+            Wild3PartyMember m = World.Party[pi];
             if (m.Hp <= 0) { anyKo = true; continue; }
             partyStatuses |= m.Status;
             int effMax = EffectiveBattleMaxHp(m);
@@ -5622,7 +5624,7 @@ public sealed class Wild3Battle
         if (itemId == Wild3ItemIds.ReviveFruit)
         {
             bool anyFallen = false;
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp <= 0) { anyFallen = true; break; }
+            for (int pi = 0; pi < World.Party.Count; pi++) if (IsPartyMemberOnField(pi) && World.Party[pi].Hp <= 0) { anyFallen = true; break; }
             if (!anyFallen) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
@@ -5681,25 +5683,30 @@ public sealed class Wild3Battle
         if (itemId == Wild3ItemIds.TinyFlower)
         {
             int boosted = 0;
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0 && m.Luck < Wild3Luck.Best) boosted++;
+            for (int pi = 0; pi < World.Party.Count; pi++)
+                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0 && World.Party[pi].Luck < Wild3Luck.Best) boosted++;
             if (boosted == 0) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
-            foreach (Wild3PartyMember m in World.Party)
-                if (m.Hp > 0 && m.Luck < Wild3Luck.Best) m.Luck = (Wild3Luck)((int)m.Luck + 1);
+            for (int pi = 0; pi < World.Party.Count; pi++)
+                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0 && World.Party[pi].Luck < Wild3Luck.Best)
+                    World.Party[pi].Luck = (Wild3Luck)((int)World.Party[pi].Luck + 1);
             Turn++; return boosted;
         }
         if (itemId is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
         {
             int boost = itemId == Wild3ItemIds.FullCarrot ? 100 : 25;
             bool anyNeedFp = false;
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0 && m.Fp < 100) { anyNeedFp = true; break; }
+            for (int pi = 0; pi < World.Party.Count; pi++)
+                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0 && World.Party[pi].Fp < 100) { anyNeedFp = true; break; }
             if (!anyNeedFp) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
             int gained = 0;
-            foreach (Wild3PartyMember m in World.Party)
+            for (int pi = 0; pi < World.Party.Count; pi++)
             {
+                if (!IsPartyMemberOnField(pi)) continue;
+                Wild3PartyMember m = World.Party[pi];
                 if (m.Hp <= 0) continue;
                 int before = m.Fp;
                 GainForcePoints(m, boost, allowDuringChronos: true);
@@ -5737,8 +5744,12 @@ public sealed class Wild3Battle
         if (itemId == Wild3ItemIds.Ambrosia)
         {
             bool anyNeedAmb = false;
-            foreach (Wild3PartyMember m in World.Party)
+            for (int pi = 0; pi < World.Party.Count; pi++)
+            {
+                if (!IsPartyMemberOnField(pi)) continue;
+                Wild3PartyMember m = World.Party[pi];
                 if (m.Hp <= 0 || m.Status != Wild3Status.None || (hasCorpseRing ? m.Hp > 1 : m.Hp < EffectiveBattleMaxHp(m))) { anyNeedAmb = true; break; }
+            }
             if (!anyNeedAmb) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
@@ -5768,14 +5779,14 @@ public sealed class Wild3Battle
         {
             // SCUS_972.03 0x0020EF60..0x0020F03C: Mystic + Nectar clears KoCount across all living allies (restoring MaxHP only).
             bool anyKoPenalty = false;
-            foreach (Wild3PartyMember m in World.Party)
-                if (m.Hp > 0 && m.KoCount > 0) { anyKoPenalty = true; break; }
+            for (int pi = 0; pi < World.Party.Count; pi++)
+                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0 && World.Party[pi].KoCount > 0) { anyKoPenalty = true; break; }
             if (!anyKoPenalty) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
             int cleared = 0;
-            foreach (Wild3PartyMember m in World.Party)
-                if (m.Hp > 0 && m.KoCount > 0) { m.KoCount = 0; cleared++; }
+            for (int pi = 0; pi < World.Party.Count; pi++)
+                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0 && World.Party[pi].KoCount > 0) { World.Party[pi].KoCount = 0; cleared++; }
             Turn++; return cleared;
         }
         // SCUS_972.03 0x002E7A88[48..55] -> 0x0020EC34 (Actions #192..#199): reusable Elemental Rings attach element to all living allies' ARMs.
@@ -5835,8 +5846,12 @@ public sealed class Wild3Battle
         if (itemId == Wild3ItemIds.Teardrop)
         {
             bool anyNeed = false;
-            foreach (Wild3PartyMember m in World.Party)
+            for (int pi = 0; pi < World.Party.Count; pi++)
+            {
+                if (!IsPartyMemberOnField(pi)) continue;
+                Wild3PartyMember m = World.Party[pi];
                 if (m.Hp > 0 && ((hasCorpseRing && m.Hp > 1) || (!hasCorpseRing && !m.Status.HasFlag(Wild3Status.Disease) && m.Hp < EffectiveBattleMaxHp(m)))) { anyNeed = true; break; }
+            }
             if (!anyNeed) return 0;
             actor.Fp -= fpCost;
             int healed = 0;
@@ -5929,8 +5944,10 @@ public sealed class Wild3Battle
             RecordPersonalSkillActivation(memberIndex, 48);
         if (heal <= 0) return 0;
         bool anyTarget = false;
-        foreach (Wild3PartyMember m in World.Party)
+        for (int pi = 0; pi < World.Party.Count; pi++)
         {
+            if (!IsPartyMemberOnField(pi)) continue;
+            Wild3PartyMember m = World.Party[pi];
             if (m.Hp <= 0) continue;
             if (hasCorpseRing) { if (m.Hp > 1) { anyTarget = true; break; } continue; }
             if (m.Status.HasFlag(Wild3Status.Disease)) continue;
@@ -12346,8 +12363,10 @@ public sealed class Wild3Battle
         var seenKinds = new HashSet<Wild3ArcanaKind>();
         if (partyWidePool)
         {
-            foreach (Wild3PartyMember m in World.Party)
+            for (int pi = 0; pi < World.Party.Count; pi++)
             {
+                if (!IsPartyMemberOnField(pi)) continue;
+                Wild3PartyMember m = World.Party[pi];
                 if (m.Hp <= 0) continue;
                 foreach (Wild3ArcanaSpell sp in Wild3Catalog.ResolveMemberArcana(m, World))
                 {
@@ -14035,8 +14054,10 @@ public sealed class Wild3Battle
                     else if (dr.ActionId == 444)
                     {
                         int totalDrained = 0;
-                        foreach (Wild3PartyMember pm in World.Party)
+                        for (int pi = 0; pi < World.Party.Count; pi++)
                         {
+                            if (!IsPartyMemberOnField(pi)) continue;
+                            Wild3PartyMember pm = World.Party[pi];
                             if (pm.Hp <= 0) continue;
                             int drained = Math.Min(pm.Experience, Math.Max(10, pm.Experience / 20));
                             pm.Experience -= drained;

@@ -14590,6 +14590,50 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 81: #30 Map Scope + #31 World Screen must unlock modes 2 & 3.");
             }
 
+            // Wave 82 SCUS_972.03 parity:
+            // 1) Remaining foreach Surrounded on-field party isolation (SelectBestMysticItem, PartyMystic ReviveFruit/Nectar/TinyFlower/FullCarrot/Teardrop/HealBerry, Ark Scepter partyWidePool).
+            // 2) Retail #36 Sonar Kit Chebyshev range |dx|<=3200 && |dz|<=3200 PS2 units (0x0025F0DC..0x0025F0F8).
+            {
+                var w82 = new Wild3World(256);
+                w82.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 50, 6) { Hp = 1000, Fp = 100, Luck = Wild3Luck.Best, EquippedMediumId = -1 });
+                w82.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 20, 50, 6) { Hp = 1000, Fp = 100, Luck = Wild3Luck.Worst, EquippedMediumId = 0 });
+                var b82 = new Wild3Battle(0, w82, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10)], randomSeed: 82, initiative: Wild3EncounterInitiative.Surrounded);
+                int vic = b82.SurroundedVictimIndex;
+                int off = vic == 0 ? 1 : 0;
+                // Victim healthy & full FP/Luck/0 KoCount; off-field ally KO'd / KoCount=1 / Worst Luck / 0 FP / injured
+                w82.Party[vic].Hp = 1000; w82.Party[vic].Fp = 100; w82.Party[vic].Luck = Wild3Luck.Best; w82.Party[vic].KoCount = 0; w82.Party[vic].EquippedMediumId = -1;
+                w82.Party[off].Hp = 0; w82.Party[off].Fp = 0; w82.Party[off].Luck = Wild3Luck.Worst; w82.Party[off].KoCount = 1; w82.Party[off].EquippedMediumId = 0;
+                w82.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+                w82.SetItemCount(Wild3ItemIds.Nectar, 2);
+                w82.SetItemCount(Wild3ItemIds.TinyFlower, 2);
+                w82.SetItemCount(Wild3ItemIds.FullCarrot, 2);
+                w82.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                w82.SetItemCount(Wild3ItemIds.Teardrop, 1);
+                if (b82.SelectBestMysticItem() != -1)
+                    throw new InvalidOperationException($"Wave 82: SelectBestMysticItem must ignore KO off-field ally, got {b82.SelectBestMysticItem()}.");
+                if (b82.PartyMystic(vic, Wild3ItemIds.ReviveFruit, 25) != 0 || w82.Party[off].Hp != 0)
+                    throw new InvalidOperationException("Wave 82: Surrounded PartyMystic(ReviveFruit) must not consume item for off-field KO ally.");
+                w82.Party[off].Hp = 500;
+                if (b82.PartyMystic(vic, Wild3ItemIds.Nectar, 25) != 0 || w82.Party[off].KoCount != 1)
+                    throw new InvalidOperationException("Wave 82: Surrounded PartyMystic(Nectar) must not clear off-field ally KoCount.");
+                if (b82.PartyMystic(vic, Wild3ItemIds.TinyFlower, 25) != 0 || w82.Party[off].Luck != Wild3Luck.Worst)
+                    throw new InvalidOperationException("Wave 82: Surrounded PartyMystic(TinyFlower) must not boost off-field ally Luck.");
+                if (b82.PartyMystic(vic, Wild3ItemIds.FullCarrot, 25) != 0 || w82.Party[off].Fp != 0)
+                    throw new InvalidOperationException("Wave 82: Surrounded PartyMystic(FullCarrot) must not grant FP to off-field ally.");
+                if (b82.PartyMystic(vic, Wild3ItemIds.Teardrop, 25) != 0 || b82.PartyMystic(vic, Wild3ItemIds.HealBerry, 25) != 0 || w82.Party[off].Hp != 500)
+                    throw new InvalidOperationException("Wave 82: Surrounded PartyMystic(Teardrop/HealBerry) must not trigger for off-field injured ally.");
+                // Ark Scepter partyWidePool must NOT pull Arcana from off-field ally's Medium (victim has no Medium equipped -> empty pool fallback)
+                b82.PartyRandomizerArcana(vic, 0, fpCost: 6, partyWidePool: true);
+                if (b82.LastRandomizerArcanaKind != Wild3ArcanaKind.Randomizer)
+                    throw new InvalidOperationException($"Wave 82: Surrounded Ark Scepter partyWidePool must not draw Arcana from off-field ally's Medium, got {b82.LastRandomizerArcanaKind}.");
+
+                // #36 Sonar Kit Chebyshev range 3200 PS2 units (0x0025F0DC..0x0025F0F8)
+                if (!Wild3World.IsWithinRetailSonarKitRange(10000f, 10000f, 13200f, 6800f)
+                    || Wild3World.IsWithinRetailSonarKitRange(10000f, 10000f, 13201f, 10000f)
+                    || Wild3World.IsWithinRetailSonarKitRange(10000f, 10000f, 10000f, 13201f))
+                    throw new InvalidOperationException("Wave 82: IsWithinRetailSonarKitRange mismatch against 3200 PS2-unit Chebyshev bound (0x0025F0DC).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -3258,6 +3258,12 @@ public partial class StageScene : Node3D
                 PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId));
                 RefreshEcnHud();
             }
+            else if (InOverworld && _content.World.ActiveTransport == Wild3Transport.Lombardia)
+            {
+                // SCUS_972.03 0x001F7FA0..0x001F7FDC: empty Lombardia aerial pool (sentinel 17) resets encounter gauge & passes to 0.
+                _encounterGauge = 0;
+                _encounterPasses = 0;
+            }
         }
         return _encounterWarningActive;
     }
@@ -9340,11 +9346,14 @@ public partial class StageScene : Node3D
             {
                 float bestHiddenDist = float.MaxValue;
                 string hiddenBearing = "";
+                (float pWx, float pWz) = SceneToOverworldPs2Position(pPos);
                 for (int li = 0; li < FilgaiaLandmarks.Length; li++)
                 {
                     if (_content.World.IsLocationDiscovered(li)) continue;
                     if (_overworldLandmarksRoot?.GetNodeOrNull<Node3D>($"Landmark_{li}") is { } hlm)
                     {
+                        (float lWx, float lWz) = SceneToOverworldPs2Position(hlm.Position);
+                        if (!Wild3World.IsWithinRetailSonarKitRange(pWx, pWz, lWx, lWz)) continue;
                         float d = pPos.DistanceTo(hlm.Position);
                         if (d < bestHiddenDist)
                         {
