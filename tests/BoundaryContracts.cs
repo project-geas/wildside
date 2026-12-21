@@ -3656,10 +3656,10 @@ public partial class BoundaryContracts : Node
                     || Wild3Battle.RetailArcImpulseDamage(50, 100, 4, 100, true) != 450)
                     throw new InvalidOperationException("RetailArcImpulseDamage (0x209C20) mismatch.");
 
-                // Dark Luceid (Action #71, 32 FP): Absorb(+3) + Resist(+2) + Weak(-1) = score 4
+                // Dark Luceid (Action #71, 32 FP, SCUS_972.03 0x002094AC..0x002095E4): Active100(+3)/Active50(+3)/Null(+2)/Absorb(+1)/Resist(+1)/Weak(-1)
                 var dlAff = new Wild3ElementAffinities(
-                    Fire: Wild3Affinity.Absorb,
-                    Water: Wild3Affinity.Resist,
+                    Fire: Wild3Affinity.Active50,
+                    Water: Wild3Affinity.Null,
                     Wind: Wild3Affinity.Weak);
                 var dlEnemy = new Wild3Enemy("Wraith", 2000, 20, 10, 10, 10, magicDefense: 40, affinities: dlAff);
                 if (Wild3Battle.RetailDarkLuceidScore(dlEnemy) != 4
@@ -3727,7 +3727,7 @@ public partial class BoundaryContracts : Node
                 if (!b23.PartyWeakenArcana(0, 0, Wild3Element.Fire) || foe23.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Weak)
                     throw new InvalidOperationException("PartyWeakenArcana (Action #57) did not override Fire Absorb to Weak.");
 
-                // Vanish (Action #53, 48 FP): 0% on bosses, FP + 10*weak - 5*(res/nul/abs) on non-boss
+                // Vanish (Action #53, 48 FP, SCUS_972.03 0x002092D0..0x00209458): 0% on bosses/Glass/Bronze/Sync, else target FallenRate
                 if (Wild3Battle.RetailVanishChance(80, foe23, isBoss: true) != 0)
                     throw new InvalidOperationException("Vanish must be 0% against boss formations (0x209814).");
                 if (Wild3Battle.RetailVanishChance(80, foe23, isBoss: false) != 100)
@@ -11650,6 +11650,121 @@ public partial class BoundaryContracts : Node
                 w41T.Party[0].Fp = 50; w41T.Party[1].Fp = 10;
                 if (b41T.PartyTransferFp(0, 1, 25) || w41T.Party[0].Fp != 50)
                     throw new InvalidOperationException($"Wave 41: PartyTransferFp must reject Glass recipient without spending FP: src={w41T.Party[0].Fp}.");
+            }
+
+            // Wave 42: SCUS_972.03 parity for #71 Dark Luceid exact bit weights & Protect bypass (0x209460),
+            // #53 Vanish FallenRate & Glass/Bronze/Sync/Boss gates (0x2092D0), #60 Requiem Glass/Bronze gates (0x20B738),
+            // #65 Arc Impulse (0x209E10), #52 Familiar (0x209190), #61 Magnarize (0x210824), and PartyMystic status tracking cleanup.
+            {
+                // 1) Dark Luceid exact bit weights: Active100(+3), Active50(+3), Null(+2), Absorb(+1), Resist(+1), Weak(-1)
+                var w42Aff = new Wild3ElementAffinities(
+                    Fire: Wild3Affinity.Active100,   // +3
+                    Water: Wild3Affinity.Active50,   // +3
+                    Earth: Wild3Affinity.Null,       // +2
+                    Wind: Wild3Affinity.Absorb,      // +1
+                    Ice: Wild3Affinity.Resist,       // +1
+                    Thunder: Wild3Affinity.Weak);    // -1 => sum = 9
+                var e42Dl = new Wild3Enemy("AffCheck", 5000, 10, 10, 10, 10, magicDefense: 20, affinities: w42Aff);
+                int dlScore = Wild3Battle.RetailDarkLuceidScore(e42Dl);
+                if (dlScore != 9)
+                    throw new InvalidOperationException($"Wave 42: Dark Luceid score expected 9 (+3+3+2+1+1-1), got {dlScore}.");
+
+                // 2) Vanish (0x2092D0): pure FallenRate (independent of FP & elemental affinities), blocked by Boss/Glass/FullBronze/Synchronized
+                var e42Van = new Wild3Enemy("VanFoe", 2000, 10, 10, 10, 10,
+                    affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Absorb, Water: Wild3Affinity.Null, Earth: Wild3Affinity.Resist)) { FallenRate = 75 };
+                if (Wild3Battle.RetailVanishChance(48, e42Van, isBoss: false) != 75)
+                    throw new InvalidOperationException($"Wave 42: Vanish must use raw FallenRate=75 regardless of 48 FP or resistances, got {Wild3Battle.RetailVanishChance(48, e42Van, false)}.");
+                if (Wild3Battle.RetailVanishChance(100, e42Van, isBoss: false, isSynchronized: true) != 0)
+                    throw new InvalidOperationException("Wave 42: Vanish must return 0% on Synchronized targets (+10140 != -1).");
+                e42Van.Status = Wild3Status.Glass;
+                if (Wild3Battle.RetailVanishChance(100, e42Van, isBoss: false) != 0)
+                    throw new InvalidOperationException("Wave 42: Vanish must return 0% on Glass targets (+10006 != 0).");
+                e42Van.Status = Wild3Status.Bronze; e42Van.BronzeStage = 5;
+                if (Wild3Battle.RetailVanishChance(100, e42Van, isBoss: false) != 0)
+                    throw new InvalidOperationException("Wave 42: Vanish must return 0% on Full Bronze targets (+10009 == 5).");
+
+                // Synchronized enemy & Glass/Full-Bronze Requiem live battle checks + reflected Vanish in Boss battle
+                var w42V = new Wild3World(64);
+                w42V.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20));
+                var e42Sync = new Wild3Enemy("SyncTarget", 2000, 10, 10, 10, 10) { FallenRate = 100, SynchronizerRate = 100, UndeadRate = 100 };
+                var b42V = new Wild3Battle(0, w42V, [e42Sync], randomSeed: 4201);
+                w42V.Party[0].Fp = 100;
+                if (!b42V.PartySynchronizerArcana(0, 0, 48))
+                    throw new InvalidOperationException("Wave 42: Synchronizer setup failed.");
+                w42V.Party[0].Fp = 100;
+                if (b42V.PartyVanishArcana(0, 0, 48) || !e42Sync.Alive)
+                    throw new InvalidOperationException("Wave 42: PartyVanishArcana must fail on Synchronized target.");
+                e42Sync.Status = Wild3Status.Glass;
+                w42V.Party[0].Fp = 100;
+                if (b42V.PartyRequiemArcana(0, 0, 24) || !e42Sync.Alive)
+                    throw new InvalidOperationException("Wave 42: PartyRequiemArcana must be blocked by Glass.");
+                e42Sync.Status = Wild3Status.Bronze; e42Sync.BronzeStage = 5;
+                w42V.Party[0].Fp = 100;
+                if (b42V.PartyRequiemArcana(0, 0, 24) || !e42Sync.Alive)
+                    throw new InvalidOperationException("Wave 42: PartyRequiemArcana must be blocked by Full Bronze.");
+
+                // Reflected Vanish onto party member in Boss battle must fail (0x20939C)
+                var w42BossV = new Wild3World(64);
+                w42BossV.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20));
+                var e42BossRef = new Wild3Enemy("RefBoss", 5000, 10, 10, 10, 10) { Reflecting = true };
+                var b42BossV = new Wild3Battle(35, w42BossV, [e42BossRef], randomSeed: 4202, isBossBattle: true);
+                w42BossV.Party[0].Fp = 100;
+                b42BossV.PartyVanishArcana(0, 0, 48);
+                if (w42BossV.Party[0].Hp <= 0)
+                    throw new InvalidOperationException("Wave 42: Reflected Vanish in a boss battle must not KO caster (0x20939C).");
+
+                // 3) Protect bypass on #65 Arc Impulse (0x209E10), #71 Dark Luceid (0x20960C), #52 Familiar (0x209190), #61 Magnarize (0x210824)
+                //    + #52 Familiar bypasses #28 DEF Null + #61 Magnarize ignores #45 Necronomicon
+                static int RunSpecialArcana(int kind, bool targetProtected, int necroRank = 0, int defNullRank = 0)
+                {
+                    var w = new Wild3World(64);
+                    var m = new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20)
+                    {
+                        Magic = 100,
+                        NecronomiconRank = necroRank,
+                        DefNullRank = defNullRank,
+                    };
+                    w.Party.Add(m);
+                    var e = new Wild3Enemy("ProtDummy", 50000, 10, 10, 10, 10, magicDefense: 60,
+                        affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Active50, Water: Wild3Affinity.Null))
+                    {
+                        MagicDefenseBoosted = targetProtected,
+                        MagicDefenseBoostedTurns = targetProtected ? 5 : 0,
+                    };
+                    var b = new Wild3Battle(0, w, [e], randomSeed: 4242);
+                    m.Fp = 100;
+                    return kind switch
+                    {
+                        0 => b.PartyArcImpulse(0, 0, 32),
+                        1 => b.PartyDarkLuceid(0, 0, 32),
+                        2 => b.PartyFamiliarArcana(0, 0, 64),
+                        3 => b.PartyMagnarizeArcana(0, 0, 32),
+                        _ => 0,
+                    };
+                }
+                int aiNoP = RunSpecialArcana(0, false), aiP = RunSpecialArcana(0, true);
+                int dlNoP = RunSpecialArcana(1, false), dlP = RunSpecialArcana(1, true);
+                int fmNoP = RunSpecialArcana(2, false), fmP = RunSpecialArcana(2, true), fmDefNull = RunSpecialArcana(2, false, defNullRank: 4);
+                int mgNoP = RunSpecialArcana(3, false), mgP = RunSpecialArcana(3, true), mgNecro = RunSpecialArcana(3, false, necroRank: 4);
+                if (aiNoP <= 0 || aiNoP != aiP)
+                    throw new InvalidOperationException($"Wave 42: #65 Arc Impulse must bypass Protect: noProt={aiNoP}, prot={aiP}.");
+                if (dlNoP <= 0 || dlNoP != dlP)
+                    throw new InvalidOperationException($"Wave 42: #71 Dark Luceid must bypass Protect: noProt={dlNoP}, prot={dlP}.");
+                if (fmNoP <= 0 || fmNoP != fmP || fmNoP != fmDefNull)
+                    throw new InvalidOperationException($"Wave 42: #52 Familiar must bypass Protect & #28 DEF Null: noProt={fmNoP}, prot={fmP}, defNull={fmDefNull}.");
+                if (mgNoP <= 0 || mgNoP != mgP || mgNoP != mgNecro)
+                    throw new InvalidOperationException($"Wave 42: #61 Magnarize must bypass Protect & #45 Necronomicon: noProt={mgNoP}, prot={mgP}, necro={mgNecro}.");
+
+                // 4) PartyMystic status cure clears Bronze stage tracking (not just status bit)
+                var w42M = new Wild3World(64);
+                w42M.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20));
+                w42M.SetItemCount(Wild3ItemIds.HolyAnkh, 1); // Reusable Bronze Ward Gear (#45 -> Act#191)
+                var b42M = new Wild3Battle(0, w42M, [new Wild3Enemy("BronzeFoe", 5000, 10, 10, 10, 10)], randomSeed: 4205);
+                b42M.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                b42M.TickEndOfRoundStatusDurations(); // Bronze advances stage 1 -> 2
+                w42M.Party[0].Fp = 50;
+                if (b42M.GetPartyBronzeStage(0) < 2 || b42M.PartyMystic(0, Wild3ItemIds.HolyAnkh, 25) <= 0 || b42M.GetPartyBronzeStage(0) != 0)
+                    throw new InvalidOperationException($"Wave 42: PartyMystic Bronze cure must reset BronzeStage to 0, got {b42M.GetPartyBronzeStage(0)}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
