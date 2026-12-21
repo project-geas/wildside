@@ -8935,8 +8935,10 @@ public partial class BoundaryContracts : Node
                 if (Wild3Battle.RetailAdditiveDamageBonus(100, isHyper: false, attackerFp: 100, isLockOn: true) != 300
                     || Wild3Battle.RetailAdditiveDamageBonus(100, isHyper: true, attackerFp: 100, isLockOn: true) != 400)
                     throw new InvalidOperationException("Wave 10: RetailAdditiveDamageBonus Lock On must be 3x base / 4x Hyper.");
-                if (lockHyper != lockOnly * 4 / 3)
-                    throw new InvalidOperationException($"Wave 10: Hyper + Lock On must scale 4:3 additively (not 2x multiplicative): lockOnly={lockOnly}, lockHyper={lockHyper}, shoot0={shoot0}.");
+                // SCUS_972.03 0x194570 + 0x213B34 + 0x213DA4: Lock On spends 25 FP before damage calc (50->25 remaining),
+                // so lockOnly = 100%+25%+100% = 225% and lockHyper = 100%+25%+100%+100% = 325% (exact 13:9 additive ratio).
+                if (Math.Abs(lockHyper * 9 - lockOnly * 13) > 9)
+                    throw new InvalidOperationException($"Wave 10: Hyper + Lock On must scale 13:9 additively at 25 rem FP (not 2x multiplicative): lockOnly={lockOnly}, lockHyper={lockHyper}, shoot0={shoot0}.");
 
                 // 2. Accelerator (0x3E) ignores target DEF (0x212578..0x212734) and skips +6 FP on hit (0x214AFC); non-accel Crit never triggers 3/32 KO
                 var wAcc = new Wild3World(16);
@@ -12518,6 +12520,76 @@ public partial class BoundaryContracts : Node
                 w52V.Party[0].Fp = 100;
                 if (b52V.PartyVanishArcana(0, 0, 48) || !foe52V.Alive)
                     throw new InvalidOperationException("Wave 52: PartyVanishArcana must fail while SystemChronosActive (0x20939C).");
+            }
+
+            // Wave 53: Retail SCUS_972.03 parity for System Chronos evasion & PhysicalGuard (+0xA8 & 0x04) bypass (0x2041F8, 0x14972C..0x14974C),
+            // Lock On remaining-FP scaling (0x194570 + 0x213B34), and #36 SOS Invisible single-target redirect on EnemyMagicAttack & ExecuteEnemyAction (0x14F110..0x14F180).
+            {
+                // (1) System Chronos bypasses EVA >= 999 (0x2041F8) and PhysicalGuard (+0xA8 & 0x04, 0x14972C..0x14974C), while PhysicalImmune (+0xA8 & 0x08, 0x204B64) remains immune
+                var w53C = new Wild3World(64);
+                var m53C = new Wild3PartyMember("Clive", 20, 2000, 50, 80, 40, maxBullets: 6) { Drifter = 2, Aim = 60, Fp = 100 };
+                m53C.SetMediumSlot(0, 9); // Dan Dairam -> System Chronos
+                w53C.Party.Add(m53C);
+                var guardFoe = new Wild3Enemy("Guard999", 5000, 10, 10, 10, 10, eva: 999) { TraitFlags = Wild3MonsterTraits.PhysicalGuard };
+                var hardImmFoe = new Wild3Enemy("HardPhysImm", 5000, 10, 10, 10, 10) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var b53C = new Wild3Battle(1, w53C, [guardFoe, hardImmFoe], randomSeed: 5301);
+                if (b53C.PartyAttack(0, 0) != 0)
+                    throw new InvalidOperationException("Wave 53: EVA 999 / PhysicalGuard foe must evade/nullify PartyAttack outside System Chronos.");
+                m53C.Fp = 100;
+                b53C.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Summon, 0, 0)]);
+                if (!b53C.SystemChronosActive)
+                    throw new InvalidOperationException("Wave 53: System Chronos failed to activate.");
+                m53C.Bullets = 6;
+                int chronosHit = b53C.PartyAttack(0, 0);
+                if (chronosHit <= 0 || b53C.LastAttackEvaded || b53C.LastAttackNullifiedByTrait)
+                    throw new InvalidOperationException($"Wave 53: System Chronos must bypass both EVA>=999 (0x2041F8) and PhysicalGuard 0x04 (0x149740): dmg={chronosHit}, evaded={b53C.LastAttackEvaded}, trait={b53C.LastAttackNullifiedByTrait}.");
+                int hardImmHit = b53C.PartyAttack(0, 1);
+                if (hardImmHit != 0 || !b53C.LastAttackNullifiedByTrait)
+                    throw new InvalidOperationException($"Wave 53: Hard PhysicalImmune (+0xA8 & 0x08 at 0x204B64) must stay immune even during System Chronos: dmg={hardImmHit}.");
+                m53C.Bullets = 0; m53C.Fp = 100;
+                int faChronos = b53C.PartyFinestArts(0, 0);
+                if (faChronos <= 0 || b53C.LastAttackEvaded)
+                    throw new InvalidOperationException($"Wave 53: Finest Arts must bypass EVA>=999 and PhysicalGuard during System Chronos: dmg={faChronos}.");
+
+                // (2) Lock On scales with remaining actor.Fp (0x194570 + 0x213B34): 25 FP -> 200% (0 rem FP), 100 FP -> 275% (75 rem FP)
+                var w53L1 = new Wild3World(64);
+                w53L1.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 0, 100, 20, maxBullets: 6) { Drifter = 2 });
+                var b53L1 = new Wild3Battle(0, w53L1, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 5302);
+                w53L1.Party[0].Fp = 25;
+                int loAt25 = b53L1.PartyLockOn(0, 0, 25);
+                var w53L2 = new Wild3World(64);
+                w53L2.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 0, 100, 20, maxBullets: 6) { Drifter = 2 });
+                var b53L2 = new Wild3Battle(0, w53L2, [new Wild3Enemy("Dummy", 20000, 1, 20, 1, 1)], randomSeed: 5302);
+                w53L2.Party[0].Fp = 100;
+                int loAt100 = b53L2.PartyLockOn(0, 0, 25);
+                if (loAt100 <= loAt25 || Math.Abs(loAt100 * 200 - loAt25 * 275) > 275)
+                    throw new InvalidOperationException($"Wave 53: Lock On must scale by remaining actor.Fp (200% at 25 FP vs 275% at 100 FP): lo25={loAt25}, lo100={loAt100}.");
+
+                // (3) #36 SOS Invisible redirects single-target EnemyMagicAttack and single-target ExecuteEnemyAction away from Invisible Drifter (0x14F110..0x14F180), while AoE still hits
+                var w53I = new Wild3World(64);
+                w53I.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { Hp = 210 });
+                w53I.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 20, 20) { Hp = 1000 });
+                w53I.Party[0].SosInvisibleRank = 1;
+                var acts53I = new Wild3ActionRecord[800];
+                acts53I[750] = new Wild3ActionRecord(0, 0, 0, 4, Flags0: 0, Flags1: 0, Kind: 1, NameId: 750, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                acts53I[751] = new Wild3ActionRecord(0, 0, 0, 4, Flags0: 0, Flags1: 0, Kind: 1, NameId: 751, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 5);
+                var caster53I = new Wild3Enemy("Mage53", 4000, 50, 10, 10, 10, magic: 80);
+                var b53I = new Wild3Battle(1, w53I, [caster53I], randomSeed: 5303, actions: acts53I);
+                b53I.EnemyAttack(0, 0);
+                if (!b53I.IsInvisible(0))
+                    throw new InvalidOperationException("Wave 53: Virginia did not enter #36 SOS Invisible.");
+                int vHpBefore = w53I.Party[0].Hp;
+                int jHpBefore = w53I.Party[1].Hp;
+                b53I.EnemyMagicAttack(0, 0, actionPower: 4);
+                if (w53I.Party[0].Hp != vHpBefore || w53I.Party[1].Hp >= jHpBefore)
+                    throw new InvalidOperationException($"Wave 53: Single-target EnemyMagicAttack must redirect away from Invisible Virginia to visible Jet (vHp={w53I.Party[0].Hp}/{vHpBefore}, jHp={w53I.Party[1].Hp}/{jHpBefore}).");
+                int jHpMid = w53I.Party[1].Hp;
+                b53I.ExecuteEnemyAction(0, 0, 750);
+                if (w53I.Party[0].Hp != vHpBefore || w53I.Party[1].Hp >= jHpMid)
+                    throw new InvalidOperationException("Wave 53: Single-target ExecuteEnemyAction must redirect away from Invisible Virginia to visible Jet.");
+                b53I.ExecuteEnemyAction(0, 0, 751);
+                if (w53I.Party[0].Hp >= vHpBefore)
+                    throw new InvalidOperationException("Wave 53: AoE ExecuteEnemyAction must still hit Invisible Drifters (0x14F148).");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

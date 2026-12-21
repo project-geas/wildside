@@ -472,7 +472,11 @@ public sealed class Wild3Enemy(
     public bool HasInnateReflect => TraitFlags.HasFlag(Wild3MonsterTraits.InnateReflect);
     /// <summary>True when <c>+0xA8 &amp; 0x02</c> nullifies all magic/Arcana attacks (<c>0x00204BC4 / 0x0020CE50</c>).</summary>
     public bool IsMagicImmune => TraitFlags.HasFlag(Wild3MonsterTraits.MagicImmune);
-    /// <summary>True when <c>+0xA8 &amp; (0x04 | 0x08)</c> nullifies all physical/ARM attacks (<c>0x0014972C / 0x00204B64 / 0x0020CDD4</c>).</summary>
+    /// <summary>True when <c>+0xA8 &amp; 0x08</c> unconditionally nullifies all physical/ARM attacks even during System Chronos (<c>0x00204B64</c>).</summary>
+    public bool HasHardPhysicalImmunity => TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune);
+    /// <summary>True when <c>+0xA8 &amp; 0x04</c> guards physical/ARM attacks outside System Chronos (<c>0x0014972C..0x0014974C</c>).</summary>
+    public bool HasPhysicalGuard => TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalGuard);
+    /// <summary>True when <c>+0xA8 &amp; (0x04 | 0x08)</c> nullifies physical/ARM attacks outside System Chronos (<c>0x0014972C / 0x00204B64 / 0x0020CDD4</c>).</summary>
     public bool IsPhysicalImmune => (TraitFlags & (Wild3MonsterTraits.PhysicalGuard | Wild3MonsterTraits.PhysicalImmune)) != Wild3MonsterTraits.None;
     /// <summary>True when <c>+0xA8 &amp; 0x20</c> marks an Undead body (<c>0x00213E5C / 0x002140F8</c>: HP-drain reversal &amp; Critical Instant-KO immunity).</summary>
     public bool IsUndeadBody => TraitFlags.HasFlag(Wild3MonsterTraits.UndeadBody);
@@ -1152,11 +1156,36 @@ public sealed class Wild3Battle
         return atk;
     }
 
-    private static bool CanEnemyEvadeAt999(Wild3Enemy target) =>
-        target.EffectiveEva >= 999
+    /// <summary>
+    /// Retail physical immunity check (<c>SCUS_972.03 0x00204B64</c> + <c>0x0014972C..0x0014974C</c>):
+    /// <c>+0xA8 &amp; 0x08</c> (<see cref="Wild3MonsterTraits.PhysicalImmune"/>) always nullifies physical attacks,
+    /// whereas <c>+0xA8 &amp; 0x04</c> (<see cref="Wild3MonsterTraits.PhysicalGuard"/>) is bypassed while <see cref="SystemChronosActive"/>.
+    /// </summary>
+    private bool IsEnemyPhysicallyImmune(Wild3Enemy target) =>
+        target.HasHardPhysicalImmunity || (target.HasPhysicalGuard && !SystemChronosActive);
+
+    /// <summary>
+    /// Retail <c>EVA &gt;= 999</c> auto-evade check (<c>SCUS_972.03 0x002041BC..0x00204210</c> + <c>0x00204418</c>):
+    /// bypassed by <c>Sleep</c>, <c>Paralysis</c>, <c>Glass</c>, full <c>Bronze</c>, and <see cref="SystemChronosActive"/> (<c>0x58E340 &amp; 0x2000</c>).
+    /// </summary>
+    private bool CanEnemyEvadeAt999(Wild3Enemy target) =>
+        !SystemChronosActive
+        && target.EffectiveEva >= 999
         && !target.Asleep
         && (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None
         && !target.IsFullyBronzed;
+
+    /// <summary>
+    /// Retail <c>#36 SOS Invisible</c> single-target redirect (<c>SCUS_972.03 0x0014F110..0x0014F180</c>):
+    /// redirects single-target enemy physical, magic, and action attacks away from an Invisible Drifter whenever a visible living ally exists.
+    /// </summary>
+    private int RedirectInvisibleSingleTarget(int memberIndex)
+    {
+        if (!_invisible.Contains(memberIndex)) return memberIndex;
+        for (int vi = 0; vi < World.Party.Count; vi++)
+            if (vi != memberIndex && World.Party[vi].Hp > 0 && !_invisible.Contains(vi)) return vi;
+        return memberIndex;
+    }
 
     /// <summary>
     /// Retail party effective MAG (<c>SCUS_972.03 0x00207EEC</c>): halves MAG when MAG Down (<c>+0x2702</c>) is active.
@@ -4270,7 +4299,7 @@ public sealed class Wild3Battle
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
         // SCUS_972.03 0x0020CDD4 (Kind==0 PhysicalImmune) & 0x0020D5A0..0x0020D5EC (Kind==1 MagicImmune; Kind==2/3/4 bypass MagicImmune).
-        if ((!isMagic && target.IsPhysicalImmune) || (isMagic && !bypassMagicImmune && target.IsMagicImmune))
+        if ((!isMagic && IsEnemyPhysicallyImmune(target)) || (isMagic && !bypassMagicImmune && target.IsMagicImmune))
         {
             LastAttackNullifiedByTrait = true;
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
@@ -4784,7 +4813,7 @@ public sealed class Wild3Battle
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
-        if ((!isMagic && target.IsPhysicalImmune) || (isMagic && !bypassMagicImmune && target.IsMagicImmune))
+        if ((!isMagic && IsEnemyPhysicallyImmune(target)) || (isMagic && !bypassMagicImmune && target.IsMagicImmune))
         {
             LastAttackNullifiedByTrait = true;
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
@@ -4932,7 +4961,7 @@ public sealed class Wild3Battle
             || actor.Status.HasFlag(Wild3Status.Confusion)
             || target.Status.HasFlag(Wild3Status.Glass)
             || target.IsFullyBronzed
-            || target.IsPhysicalImmune;
+            || IsEnemyPhysicallyImmune(target);
         bool rolledCrit = !critSuppressed && _random.Next(48) < critThreshold;
         // SCUS_972.03 0x00204418..0x00204628: per-pellet ARM hit/evade test (2/6/1/8 pellets for Virginia/Jet/Clive/Gallows);
         // Critical Hit (0x28E0 at 0x002045C0) guarantees all pellets land regardless of target EVA.
@@ -4941,7 +4970,7 @@ public sealed class Wild3Battle
         bool targetIncapacitated = target.Asleep
             || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
             || target.IsFullyBronzed;
-        if (rolledCrit || IsSandcraftBattle || IsLombardiaBattle || targetIncapacitated)
+        if (rolledCrit || SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle || targetIncapacitated)
         {
             hitsLanded = pellets;
         }
@@ -5042,7 +5071,7 @@ public sealed class Wild3Battle
         }
         // SCUS_972.03 0x00213FB8..0x0021414C: Accelerator (0x3E) basic ARM Shoot (#1) has a 3/32 (9.375%) chance to instantly KO
         // living Fallen/Undead-vulnerable non-boss, non-Undead (+0xA8 & 0x20) enemies.
-        if (isAccelerated && damage > 0 && target.Alive && !IsBossBattle && !target.IsPhysicalImmune && !target.IsUndeadBody
+        if (isAccelerated && damage > 0 && target.Alive && !IsBossBattle && !IsEnemyPhysicallyImmune(target) && !target.IsUndeadBody
             && !_synchronizedEnemyToAlly.ContainsKey(enemyIndex)
             && (target.FallenRate > 0 || target.UndeadRate > 0) && _random.Next(32) < 3)
         {
@@ -5077,7 +5106,7 @@ public sealed class Wild3Battle
         bool targetIncapacitated = target.Asleep
             || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
             || target.IsFullyBronzed;
-        if (IsSandcraftBattle || IsLombardiaBattle || targetIncapacitated)
+        if (SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle || targetIncapacitated)
             return pellets;
         int effTargetEva = target.EffectiveEva;
         int effActorAim = EffectivePartyAimWithMedium(memberIndex, actor);
@@ -5098,7 +5127,7 @@ public sealed class Wild3Battle
             || actor.Status.HasFlag(Wild3Status.Confusion)
             || target.Status.HasFlag(Wild3Status.Glass)
             || target.IsFullyBronzed
-            || target.IsPhysicalImmune)
+            || IsEnemyPhysicallyImmune(target))
             return false;
         int critThreshold = (LuckTierOf(actor) - 2) * 2 + 5 + RetailArmCritBonus(drifter, actor.CritLevel);
         return _random.Next(48) < critThreshold;
@@ -6575,7 +6604,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's physical attack against <paramref name="memberIndex"/>, with optional retail element (<c>SCUS_972.03 0x00213704..0x002138E4</c>).</summary>
-    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None)
+    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None, bool allowInvisibleRedirect = true)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -6589,12 +6618,8 @@ public sealed class Wild3Battle
         LastDefenderCoverIndex = -1;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
-        // SCUS_972.03 0x00219134..0x00219160: #36 SOS Invisible redirects single-target hits to a visible living ally when one exists
-        if (_invisible.Contains(memberIndex))
-        {
-            for (int vi = 0; vi < World.Party.Count; vi++)
-                if (vi != memberIndex && World.Party[vi].Hp > 0 && !_invisible.Contains(vi)) { memberIndex = vi; break; }
-        }
+        // SCUS_972.03 0x0014F110..0x0014F180 & 0x00219134..0x00219160: #36 SOS Invisible redirects single-target hits (NOT AoE) to a visible living ally when one exists
+        if (allowInvisibleRedirect) memberIndex = RedirectInvisibleSingleTarget(memberIndex);
         bool manuallyCovered = memberIndex < _coveredBy.Length && _coveredBy[memberIndex] >= 0 && _coveredBy[memberIndex] < World.Party.Count && World.Party[_coveredBy[memberIndex]].Hp > 0;
         if (manuallyCovered)
             memberIndex = _coveredBy[memberIndex];
@@ -6764,14 +6789,16 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's magic attack using its retail <c>MAG</c> stat against <paramref name="memberIndex"/>.</summary>
-    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true, bool isArcanaKind = true, bool? useThreeQuarterScale = null)
+    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true, bool isArcanaKind = true, bool? useThreeQuarterScale = null, bool allowInvisibleRedirect = true)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
         Wild3Enemy actor = Enemies[enemyIndex];
+        if (!actor.Alive || World.Party[memberIndex].Hp <= 0) return 0;
+        // SCUS_972.03 0x0014F110..0x0014F180: #36 SOS Invisible redirects single-target enemy magic (NOT AoE) to a visible living ally when one exists.
+        if (allowInvisibleRedirect) memberIndex = RedirectInvisibleSingleTarget(memberIndex);
         Wild3PartyMember target = World.Party[memberIndex];
-        if (!actor.Alive || target.Hp <= 0) return 0;
         LastAttackEvaded = false;
         LastAttackBlocked = false;
         LastAttackBlockedByArcana = false;
@@ -7188,6 +7215,8 @@ public sealed class Wild3Battle
         }
         else if (memberIndex >= 0 && memberIndex < World.Party.Count && World.Party[memberIndex].Hp > 0)
         {
+            // SCUS_972.03 0x0014F110..0x0014F180: single-target enemy actions redirect away from Invisible Drifters when a visible ally exists.
+            memberIndex = RedirectInvisibleSingleTarget(memberIndex);
             targets.Add(memberIndex);
         }
 
@@ -7652,8 +7681,8 @@ public sealed class Wild3Battle
                     if (drainBlocked) continue;
                     int preHp = World.Party[t].Hp;
                     int dealt = isMagic
-                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9)
-                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem);
+                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9, allowInvisibleRedirect: !rec.TargetsAll)
+                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !rec.TargetsAll);
                     totalDamage += dealt;
                     if (rec.DrainsHp) totalDrainCap += Math.Min(dealt, preHp);
                 }
@@ -9597,8 +9626,9 @@ public sealed class Wild3Battle
         int baseDmg = Math.Max(0, effAtk * lockPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x001496C4..0x001496E0: Lock On (0x40) suppresses random Critical Hit (0x28E0 = 0), so #22/#32 do not apply.
         LastAttackCritical = false;
-        // SCUS_972.03 0x00213AD0..0x00213DC4: Force Ability (+100% FP), Lock On (0x40, +100%), Hyper (+100%),
-        // ElementNull/Absorb (+50%/+100%), #37 SOS Power (+rank*25%), and Valiant (+(MaxHP - HP)) all stack additively.
+        // SCUS_972.03 0x00194570 + 0x00213AD4..0x00213DC4: Lv1 Force modifier Lock On (CommandType=1, 64(s1)=1)
+        // deducts 25 FP before damage calc, scales FP% by remaining actor.Fp (0x213B34, NOT forced 100%), and adds
+        // +100% Lock On (0x213DA4), Hyper (+100%), ElementNull/Absorb (+50%/+100%), #37 SOS Power, and Valiant additively.
         int sosPowRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
         if (sosPowRank > 0) RecordPersonalSkillActivation(memberIndex, 37);
         int valiantMissing = _valiantBuff.ContainsKey(memberIndex) ? Math.Max(0, EffectiveBattleMaxHp(actor) - actor.Hp) : 0;
@@ -9610,7 +9640,7 @@ public sealed class Wild3Battle
             valiantMissingHp: valiantMissing,
             isElementNullBoost: GetElementNullBoostTurns(memberIndex) > 0,
             isElementAbsorbBoost: GetElementAbsorbBoostTurns(memberIndex) > 0,
-            attackerFp: 100,
+            attackerFp: actor.Fp,
             isLockOn: true);
         Wild3Element attached = GetAttachedElement(memberIndex);
         if (attached != Wild3Element.None)
@@ -9857,6 +9887,7 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         LastFinestArtsTriggered = true;
         LastAttackEvaded = false;
+        LastAttackNullifiedByTrait = false;
         actor.Fp = 0;
         // SCUS_972.03 0x0020440C..0x00204464: Finest Arts (#2) misses EVA >= 999 targets unless incapacitated.
         if (CanEnemyEvadeAt999(target))
@@ -9927,9 +9958,9 @@ public sealed class Wild3Battle
         ClearLastEnemyCounter();
         target.LastAttackerMemberIndex = memberIndex;
         Wild3Element attached = GetAttachedElement(memberIndex);
-        if (target.IsFullyBronzed || target.IsPhysicalImmune)
+        if (target.IsFullyBronzed || IsEnemyPhysicallyImmune(target))
         {
-            if (target.IsPhysicalImmune) LastAttackNullifiedByTrait = true;
+            if (IsEnemyPhysicallyImmune(target)) LastAttackNullifiedByTrait = true;
             TryAutoReload(actor);
             if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: false);
             Turn++;
