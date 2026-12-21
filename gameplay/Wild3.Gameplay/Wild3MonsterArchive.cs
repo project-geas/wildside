@@ -403,7 +403,10 @@ public readonly record struct Wild3MonsterAiContext(
     Func<int>? FindPartyWithDebuff = null,
     Func<int, int>? FindPartyWithDebuffId = null,
     Func<int>? FindPartyWithSpecialStatus = null,
-    Func<int, int>? FindPartyWithStatusId = null);
+    Func<int, int>? FindPartyWithStatusId = null,
+    Func<int, int>? FindAllyLackingBuffId = null,
+    Func<int, bool>? SelfLacksBuffId = null,
+    Func<int>? FindPartyWithoutStatus = null);
 
 /// <summary>
 /// Decoded retail monster stats from sub-block 7 (8,896 bytes) of a <c>BTL/BTLMON.BIN</c> monster entry:
@@ -941,14 +944,17 @@ public sealed class Wild3MonsterArchive
                     }
                     return ctx.PartyHasDebuffId?.Invoke(p1) ?? ctx.PartyHasDebuff;
                 case Wild3MonsterAiCondition.PartyHasSpecificStatus:
-                case Wild3MonsterAiCondition.PartyHasStatusId:
                     if (ctx.FindPartyWithStatusId is not null)
                     {
                         int idx = ctx.FindPartyWithStatusId(p1);
                         if (idx >= 0) { partyMatch = idx; return true; }
                         return false;
                     }
-                    return ctx.PartyHasStatusId?.Invoke(p1) ?? (cond == Wild3MonsterAiCondition.PartyHasSpecificStatus ? ctx.PartyHasSpecialStatus : ctx.PartyHasDebuff);
+                    return ctx.PartyHasStatusId?.Invoke(p1) ?? ctx.PartyHasSpecialStatus;
+                case Wild3MonsterAiCondition.PartyHasStatusId:
+                    // SCUS_972.03 0x0021B8E0 -> 0x00219A60(0, self, p1): Cond 46 checks if SELF LACKS specific buff p1 (0..14).
+                    if (ctx.SelfLacksBuffId is not null) return ctx.SelfLacksBuffId(p1);
+                    return ctx.SelfHasBuffId is not null ? !ctx.SelfHasBuffId(p1) : !ctx.SelfHasBuff;
                 case Wild3MonsterAiCondition.AlivePartyInRange: return InRange(ctx.AliveParty, p1, p2);
                 case Wild3MonsterAiCondition.AllAliveEnemiesSameMonsterId: return ctx.AliveAllyMonsterIds is { Count: > 0 } allIds && AllEqual(allIds, ctx.SelfMonsterId);
                 case Wild3MonsterAiCondition.SelfHasBuff: return ctx.SelfHasBuff;
@@ -987,16 +993,26 @@ public sealed class Wild3MonsterArchive
                     return ctx.PartyHasSpecialStatus;
                 case Wild3MonsterAiCondition.HasLastTarget: return ctx.HasLastTarget;
                 case Wild3MonsterAiCondition.HasLastAttacker: return ctx.HasLastAttacker;
-                case Wild3MonsterAiCondition.PartyLacksSpecialStatus: return !ctx.PartyHasSpecialStatus;
+                case Wild3MonsterAiCondition.PartyLacksSpecialStatus:
+                    // SCUS_972.03 0x0021B878 -> 0x00219F80(2, self): matches first living Drifter with NO status ailment;
+                    // on failure (0x21B884), falls through into Cond 43 (!BattleFlagBit0Set at 0x21B89C).
+                    if (ctx.FindPartyWithoutStatus is not null)
+                    {
+                        int idx = ctx.FindPartyWithoutStatus();
+                        if (idx >= 0) { partyMatch = idx; return true; }
+                        return !ctx.BattleFlagBit0Set;
+                    }
+                    return !ctx.PartyHasSpecialStatus || !ctx.BattleFlagBit0Set;
                 case Wild3MonsterAiCondition.BattleFlagBit0Clear: return !ctx.BattleFlagBit0Set;
                 case Wild3MonsterAiCondition.AllyHasStatusId:
-                    if (ctx.FindAllyWithStatusId is not null)
+                    // SCUS_972.03 0x0021B8BC -> 0x00219A60(1, self, p1): Cond 45 matches first living ally LACKING specific buff p1 (0..14).
+                    if (ctx.FindAllyLackingBuffId is not null)
                     {
-                        int idx = ctx.FindAllyWithStatusId(p1);
+                        int idx = ctx.FindAllyLackingBuffId(p1);
                         if (idx >= 0) { allyMatch = idx; return true; }
                         return false;
                     }
-                    return ctx.AllyHasStatusId?.Invoke(p1) ?? ctx.AllyHasDebuff;
+                    return ctx.SelfHasBuffId is not null ? !ctx.SelfHasBuffId(p1) : !ctx.AllyHasBuff;
                 default: return false;
             }
         }

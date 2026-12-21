@@ -7960,7 +7960,8 @@ public sealed class Wild3Battle
             SelfHasSpecialStatus: selfHasStatus,
             AllyHasSpecialStatus: allyHasSpecial,
             PartyHasSpecialStatus: partyHasSpecial,
-            SelfHasStatusCondition: selfHasStatus,
+            // SCUS_972.03 0x0021B620..0x0021B680: Cond 27 checks enemy[+0x26FC] (ActiveBoostTurns50) || enemy[+0x26FD] (ActiveBoostTurns100).
+            SelfHasStatusCondition: actor.ActiveBoostTurns50 > 0 || actor.ActiveBoostTurns100 > 0,
             HasLastTarget: actor.LastTargetMemberIndex >= 0,
             HasLastAttacker: actor.LastAttackerMemberIndex >= 0,
             BattleFlagBit0Set: BattleFlagBit0Set,
@@ -8090,6 +8091,20 @@ public sealed class Wild3Battle
                 for (int i = 0; i < World.Party.Count; i++)
                     if (World.Party[i].Hp > 0 && World.Party[i].Status.HasFlag(flag)) return i;
                 return -1;
+            },
+            FindAllyLackingBuffId: id =>
+            {
+                if (id is < 0 or > 14) return -1;
+                for (int i = 0; i < Enemies.Count; i++)
+                    if (Enemies[i].Alive && !EnemyHasSpecificBuffId(Enemies[i], id)) return i;
+                return -1;
+            },
+            SelfLacksBuffId: id => id is >= 0 and <= 14 && !EnemyHasSpecificBuffId(actor, id),
+            FindPartyWithoutStatus: () =>
+            {
+                for (int i = 0; i < World.Party.Count; i++)
+                    if (World.Party[i].Hp > 0 && World.Party[i].Status == Wild3Status.None) return i;
+                return -1;
             });
     }
 
@@ -8099,7 +8114,7 @@ public sealed class Wild3Battle
         || _partyEvaHalved.ContainsKey(idx) || _partySlowed.ContainsKey(idx)
         || _partyAimHalved.ContainsKey(idx) || _partyLuckDownTurns.ContainsKey(idx) || _partyCursed.ContainsKey(idx);
 
-    // SCUS_972.03 0x0020A5BC..0x0020AA34 & 0x0021A0E0..0x0021A478: exact per-combatant buff array (4016..4030, slots 0..14).
+    // SCUS_972.03 0x00205718..0x002058D8, 0x00219BB4..0x00219DC0, & 0x0021A0E0..0x0021A478: exact per-combatant buff array (+0x26F0..+0x26FE, slots 0..14).
     private static bool EnemyHasSpecificBuffId(Wild3Enemy e, int buffId) => buffId switch
     {
         0 => e.Charged,
@@ -8111,6 +8126,8 @@ public sealed class Wild3Battle
         6 => e.AimBoosted,
         8 => e.Reflecting,
         9 => e.StatusLocked,
+        12 => e.ActiveBoostTurns50 > 0,
+        13 => e.ActiveBoostTurns100 > 0,
         _ => false,
     };
 
@@ -8128,10 +8145,10 @@ public sealed class Wild3Battle
         _ => false,
     };
 
-    // SCUS_972.03 0x0020A5BC..0x0020AA34 & 0x0021A0E0..0x0021A478: exact per-combatant buff array (4016..4030, slots 0..14).
+    // SCUS_972.03 0x00205718..0x002058D8, 0x00219BB4..0x00219DC0, & 0x0021A0E0..0x0021A478: exact per-combatant buff array (+0x26F0..+0x26FE, slots 0..14).
     private bool PartyMemberHasSpecificBuffId(int idx, int buffId) => buffId switch
     {
-        0 => _hyper.ContainsKey(idx) || _valiantBuff.ContainsKey(idx),
+        0 => _hyper.ContainsKey(idx),
         1 => _shielded.ContainsKey(idx),
         2 => _inspired.ContainsKey(idx),
         3 => _protected.ContainsKey(idx),
@@ -8140,10 +8157,10 @@ public sealed class Wild3Battle
         7 => _partyLuckUpTurns.ContainsKey(idx),
         8 => _reflecting.ContainsKey(idx),
         9 => _statusLockBuff.ContainsKey(idx),
-        10 => _invisible.Contains(idx),
-        11 => _permanence.Contains(idx),
-        12 => _replaying.Contains(idx),
-        13 => _barrierHp.TryGetValue(idx, out int bp) && bp > 0,
+        10 => _permanence.Contains(idx),
+        11 => _replaying.Contains(idx),
+        12 => _elementNullBoostTurns.ContainsKey(idx),
+        13 => _elementAbsorbBoostTurns.ContainsKey(idx),
         14 => _valiantBuff.ContainsKey(idx),
         _ => false,
     };
@@ -8678,7 +8695,8 @@ public sealed class Wild3Battle
                 (byte)ElementBitsOf(element),
                 incomingActionId,
                 effHitLanded,
-                EnemyHasSpecialStatus(enemy) || EnemyHasDebuff(enemy),
+                // SCUS_972.03 0x0021C7FC..0x0021C858: CounterKind 70 checks enemy[+0x26FC] (ActiveBoostTurns50) || enemy[+0x26FD] (ActiveBoostTurns100).
+                enemy.ActiveBoostTurns50 > 0 || enemy.ActiveBoostTurns100 > 0,
                 _random.Next);
             if (ruleIdx < 0 || ruleIdx >= evalRules.Count) return 0;
             Wild3MonsterAiRule rule = evalRules[ruleIdx];
@@ -13680,8 +13698,9 @@ public sealed class Wild3Battle
                     continue;
                 }
                 int beforeLevel = member.Level;
-                // SCUS_972.03 0x00233EDC..0x00234014 + 0x002341B4..0x002341EC: min(99, bonus + 10 + psRank(i, 49) + (memberHasLuckyCard ? 10 : 0))
-                int multTenths = RetailExpMultiplierTenths(GetBonusTenths(mi), SkillRank(member, Wild3PersonalSkill.ExpBoost), _luckyCardMembers.Contains(mi));
+                // SCUS_972.03 0x00233EDC..0x00234014 + 0x0023410C..0x002341EC: min(99, bonus + 10 + psRank(i, 49) + (luckyCard && !vehicle ? 10 : 0))
+                bool applyLuckyCard = !IsSandcraftBattle && !IsLombardiaBattle && _luckyCardMembers.Contains(mi);
+                int multTenths = RetailExpMultiplierTenths(GetBonusTenths(mi), SkillRank(member, Wild3PersonalSkill.ExpBoost), applyLuckyCard);
                 bool amnesiac = member.Status.HasFlag(Wild3Status.Amnesia);
                 int memberExp = amnesiac ? 0 : baseExp * multTenths / 10;
                 _lastGainedExpPerMember.Add(memberExp);
