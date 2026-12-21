@@ -2021,15 +2021,13 @@ public sealed class Wild3Battle
             Wild3BattleFieldZone.ThunderZone => Wild3Element.Thunder,
             _ => Wild3Element.None,
         };
-        foreach (Wild3Enemy ally in Enemies)
+        // SCUS_972.03 0x001FD540..0x001FD660: ActivateFieldZone only triggers enemy Active50/Active100 boosts
+        // for elemental zones (zoneId < 8); DefenseField/ResistanceField/HasteField do NOT grant Shield/Protect/Quicken.
+        if (zoneElem != Wild3Element.None)
         {
-            if (!ally.Alive) continue;
-            if (zone == Wild3BattleFieldZone.DefenseField) { if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.DefenseBoosted = true; ally.DefenseHalved = false; ally.DefenseHalvedTurns = 0; LastEnemyAppliedBuffBits |= 0x0002; }
-            else if (zone == Wild3BattleFieldZone.ResistanceField) { if (!ally.MagicDefenseBoosted) ally.MagicDefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; ally.MagicDefenseHalvedTurns = 0; LastEnemyAppliedBuffBits |= 0x0008; }
-            else if (zone == Wild3BattleFieldZone.HasteField) { if (!ally.SpeedBoosted) ally.SpeedBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.SpeedBoosted = true; ally.SpeedHalved = false; ally.SpeedHalvedTurns = 0; LastEnemyAppliedBuffBits |= 0x0020; }
-            // SCUS_972.03 0x001FD5B0..0x001FD630: elemental zone activation immediately triggers enemy Active50/Active100 boosts for that element.
-            if (zoneElem != Wild3Element.None)
+            foreach (Wild3Enemy ally in Enemies)
             {
+                if (!ally.Alive) continue;
                 Wild3Affinity aff = ally.AffinityOf(zoneElem);
                 if (aff == Wild3Affinity.Active100) ally.ActiveBoostTurns100 = RollRetailActiveBoostTurns();
                 else if (aff == Wild3Affinity.Active50) ally.ActiveBoostTurns50 = RollRetailActiveBoostTurns();
@@ -4390,7 +4388,11 @@ public sealed class Wild3Battle
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
         if (IsHorsebackBattle && (status & HorsebackBlockedStatuses) != Wild3Status.None) return false;
         Wild3PartyMember attacker = World.Party[memberIndex];
-        if (attacker.Hp <= 0 || attacker.Status.HasFlag(status)) return false;
+        // SCUS_972.03 0x0020F9C0..0x0020FA9C: Glass (+0x2716) and Full Bronze (stage 5, +0x2719==5) block all status infliction;
+        // 0x0020B738: already-Bronzed combatants do not stack Bronze stage on re-infliction.
+        if (attacker.Hp <= 0 || attacker.Status.HasFlag(status)
+            || attacker.Status.HasFlag(Wild3Status.Glass) || IsPartyFullyBronzed(memberIndex))
+            return false;
         if (Wild3World.ResolveGear(attacker.EquippedGearId).Immunity.HasFlag(status)
             || _fullGuarding.Contains(memberIndex)
             || _statusLockBuff.ContainsKey(memberIndex))
@@ -5576,7 +5578,10 @@ public sealed class Wild3Battle
                 for (int ei = 0; ei < Enemies.Count; ei++)
                 {
                     Wild3Enemy enemy = Enemies[ei];
-                    if (!enemy.Alive || enemy.ScriptedInvulnerable || enemy.Airborne) continue;
+                    // SCUS_972.03 0x0020B7D8 (+0x26F9 StatusLock) & 0x0020F9C0..0x0020FA9C (Bronze==5 / Glass) block #19 Justine Attack.
+                    if (!enemy.Alive || enemy.ScriptedInvulnerable || enemy.Airborne
+                        || enemy.StatusLocked || enemy.Status.HasFlag(Wild3Status.Glass) || enemy.IsFullyBronzed)
+                        continue;
                     int chance = RetailJustineInstantKoChance(spent, enemy);
                     if (chance > 0 && _random.Next(100) < chance)
                     {
@@ -7297,32 +7302,49 @@ public sealed class Wild3Battle
             }
         }
 
-        // Enemy Steal Item (Flags1 & 0x04: #345 Steal, #346 Steals and escapes.).
-        if (rec.StealsItem && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        // Retail Enemy Steal Item (SCUS_972.03 0x0020C8B0..0x0020CADC, Flags1 & 0x04: #345 Steal, #346 Steals and escapes.):
+        // 1 item cap per enemy (-0x5B9C == -1), hit check rand() % 500 < 450 + enemyAIM - targetEVA,
+        // picks uniformly from consumable IDs 0..20 excluding #13 (Nectar) and #16 (Tiny Flower), failing if unowned.
+        if (rec.StealsItem && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing
+            && (!_enemyStolenItems.TryGetValue(enemyIndex, out List<int>? existingStolen) || existingStolen.Count == 0))
         {
-            for (int itemId = 0; itemId < 32; itemId++)
+            int stealTgt = targets.Count > 0 ? targets[0] : (memberIndex >= 0 && memberIndex < World.Party.Count ? memberIndex : -1);
+            int targetEva = 0;
+            if (stealTgt >= 0 && stealTgt < World.Party.Count)
             {
+                Wild3PartyMember pmSteal = World.Party[stealTgt];
+                if ((pmSteal.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None && GetPartyBronzeStage(stealTgt) < 2)
+                {
+                    targetEva = pmSteal.Eva + MediumBonus(pmSteal).Eva + (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + LombardiaEvaBonus();
+                    if (IsLombardiaBattle && LombardiaSpeedTurns > 0) targetEva = targetEva * 5 / 4;
+                    else if (_turbulence.ContainsKey(stealTgt)) targetEva *= 2;
+                    if (_partyEvaHalved.ContainsKey(stealTgt)) targetEva /= 2;
+                }
+            }
+            if (_random.Next(500) < 450 + actor.EffectiveAim - targetEva)
+            {
+                int itemId;
+                do { itemId = _random.Next(21); } while (itemId is 13 or 16);
                 if (World.GetItemCount(itemId) > 0 && World.TryConsumeItem(itemId))
                 {
                     LastEnemyStolenItemId = itemId;
-                    if (!_enemyStolenItems.TryGetValue(enemyIndex, out List<int>? stolenList))
-                    {
-                        stolenList = [];
-                        _enemyStolenItems[enemyIndex] = stolenList;
-                    }
-                    stolenList.Add(itemId);
-                    break;
+                    _enemyStolenItems[enemyIndex] = [itemId];
                 }
             }
         }
 
-        // Enemy Steal Gella (Flags1 & 0x08: #496 Gella Eater, or #698 Ran off with the money...).
-        if ((rec.StealsGella || LastEnemyActionId == 698) && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing && World.Gella > 0)
+        // Retail Enemy Steal Gella (SCUS_972.03 0x0020CAF0..0x0020CC9C, Flags1 & 0x08: #496 Gella Eater, #698):
+        // 1 steal cap per enemy (-0x5BA0 == -1), steals exact World.Gella / 10 (fails when World.Gella < 10).
+        if ((rec.StealsGella || LastEnemyActionId == 698) && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing
+            && !_enemyStolenGella.ContainsKey(enemyIndex))
         {
-            int stolen = Math.Min(World.Gella, Math.Max(10, World.Gella / 10));
-            World.Gella -= stolen;
-            LastEnemyStolenGella = stolen;
-            _enemyStolenGella[enemyIndex] = _enemyStolenGella.GetValueOrDefault(enemyIndex, 0) + stolen;
+            int stolen = World.Gella / 10;
+            if (stolen > 0)
+            {
+                World.Gella -= stolen;
+                LastEnemyStolenGella = stolen;
+                _enemyStolenGella[enemyIndex] = stolen;
+            }
         }
 
         // Enemy FP Drain (Flags0 & 0x04: #204 Laughing Gas, #372 Weasel Size, #378 Black Rage, #408 Power Smash).
@@ -9727,8 +9749,10 @@ public sealed class Wild3Battle
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
         if (!Enemies[enemyIndex].Alive) return false;
         Wild3PartyMember target = World.Party[memberIndex];
-        bool allowBronzeAdvance = status == Wild3Status.Bronze && target.Status.HasFlag(Wild3Status.Bronze) && GetPartyBronzeStage(memberIndex) < 5;
-        if (target.Hp <= 0 || (target.Status.HasFlag(status) && !allowBronzeAdvance)) return false;
+        // SCUS_972.03 0x0020F9C0..0x0020FA9C (Glass / Bronze==5 block all infliction) & 0x0020B738 (Bronze does not stack on re-infliction).
+        if (target.Hp <= 0 || target.Status.HasFlag(status)
+            || target.Status.HasFlag(Wild3Status.Glass) || IsPartyFullyBronzed(memberIndex))
+            return false;
         if (Wild3World.ResolveGear(target.EquippedGearId).Immunity.HasFlag(status) || _fullGuarding.Contains(memberIndex)) return false;
         // SCUS_972.03 0x0020A880..0x0020A8B8: Action #59 Status Lock Arcana nullifies all non-KO status ailments
         if (_statusLockBuff.ContainsKey(memberIndex)) return false;
@@ -10053,6 +10077,10 @@ public sealed class Wild3Battle
             LastEnemyStatusBlockedByLock = true;
             return false;
         }
+        // SCUS_972.03 0x0020F9C0..0x0020FA9C (Glass / Bronze==5 block all infliction) & 0x0020B738 (Bronze does not stack on re-infliction).
+        if (e.Status.HasFlag(Wild3Status.Glass) || e.IsFullyBronzed
+            || (status == Wild3Status.Bronze && e.BronzeStage > 0))
+            return false;
         int rate = e.EffectiveStatusVulnerability(status);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) return false;
         if (status == Wild3Status.Fallen)
@@ -11070,7 +11098,7 @@ public sealed class Wild3Battle
                     if (other != Wild3Status.None && !IsPartyFullyBronzed(memberIndex) && !actor.Status.HasFlag(Wild3Status.Glass)
                         && !RetailArcanaBlockerTriggers(actor.Fp, SkillRank(actor, Wild3PersonalSkill.ArcanaBlocker)))
                     {
-                        foreach (Wild3Status bit in new[] { Wild3Status.Amnesia, Wild3Status.Disease, Wild3Status.Poison, Wild3Status.Misery, Wild3Status.Paralysis, Wild3Status.Glass, Wild3Status.Confusion })
+                        foreach (Wild3Status bit in new[] { Wild3Status.Amnesia, Wild3Status.Disease, Wild3Status.Poison, Wild3Status.Misery, Wild3Status.Paralysis, Wild3Status.Glass, Wild3Status.Confusion, Wild3Status.Bronze })
                             if (other.HasFlag(bit)) TryApplyContactStatusToParty(memberIndex, bit);
                     }
                     continue;
@@ -11176,6 +11204,25 @@ public sealed class Wild3Battle
                         continue;
                     }
                 }
+                else
+                {
+                    // SCUS_972.03 0x00213A7C..0x00213DA0: physical copied Enemy Powers apply retail additive physical modifiers
+                    // (+FP%, Hyper +100%, ElementNull +50%, ElementAbsorb +100%, #37 SOS Power Boost, Valiant +(MaxHP-HP)).
+                    int epSosPow = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
+                    if (epSosPow > 0) RecordPersonalSkillActivation(memberIndex, 37);
+                    int epValiant = _valiantBuff.ContainsKey(memberIndex) ? Math.Max(0, EffectiveBattleMaxHp(actor) - actor.Hp) : 0;
+                    baseDmg = RetailAdditiveDamageBonus(
+                        baseDmg,
+                        isHyper: _hyper.ContainsKey(memberIndex),
+                        sosPowerRank: epSosPow,
+                        isInSos: IsInBattleSos(actor),
+                        valiantMissingHp: epValiant,
+                        isElementNullBoost: GetElementNullBoostTurns(memberIndex) > 0,
+                        isElementAbsorbBoost: GetElementAbsorbBoostTurns(memberIndex) > 0,
+                        attackerFp: castFp);
+                }
+                // SCUS_972.03 0x0015C970: Zone 9 ResistanceField (/5) applies strictly to Kind==1 Arcana & Kind==3 Summons, NOT Kind==2 Enemy Powers.
+                bool bypassZone9 = isMagicEp && !isArcanaEp;
                 if (drainsHp)
                 {
                     // SCUS_972.03 0x0015CC34 (#146 Corpse Ring), 0x00213E5C..0x00213EE8 (Undead reversal & caster Disease).
@@ -11183,7 +11230,7 @@ public sealed class Wild3Battle
                     else if (e.IsUndeadBody)
                     {
                         int backfire = Math.Min(actor.Hp, Math.Min(Math.Max(1, actor.Level) * 1000, Math.Min(100_000, baseDmg)));
-                        if (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && isMagicEp && backfire > 0) backfire /= 5;
+                        if (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && isArcanaEp && backfire > 0) backfire /= 5;
                         if (e.Status.HasFlag(Wild3Status.Disease)) backfire = 0;
                         if (backfire > 0)
                         {
@@ -11200,14 +11247,14 @@ public sealed class Wild3Battle
                     else
                     {
                         bool bypassMagImm = rec is { Kind: not 1 };
-                        hit = ApplyElementalHit(Math.Min(e.Hp, baseDmg), elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp, casterMemberIndex: memberIndex, bypassMagicImmune: bypassMagImm);
+                        hit = ApplyElementalHit(Math.Min(e.Hp, baseDmg), elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp, casterMemberIndex: memberIndex, bypassMagicImmune: bypassMagImm, bypassFieldZonePenalty: bypassZone9);
                         if (hit > 0) ApplyPartyHpDrain(memberIndex, e, hit, Math.Min(hit, targetHpBefore));
                     }
                 }
                 else
                 {
                     bool bypassMagImm = rec is { Kind: not 1 };
-                    hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp, casterMemberIndex: memberIndex, bypassMagicImmune: bypassMagImm);
+                    hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp, casterMemberIndex: memberIndex, bypassMagicImmune: bypassMagImm, bypassFieldZonePenalty: bypassZone9);
                 }
             }
             if (rec is { } rCure && rCure.CureStatusMask != Wild3Status.None && e.Alive)

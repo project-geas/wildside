@@ -3218,7 +3218,7 @@ public partial class StageContracts : Node
                 var discWorld = new Wild3World(256);
                 discWorld.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20, 6) { Experience = 400 });
                 discWorld.Gella = 500;
-                discWorld.SetItemCount(0, 2);
+                for (int si = 0; si <= 20; si++) if (si is not (13 or 16)) discWorld.SetItemCount(si, 2);
                 var discEnemy = new Wild3Enemy("Gob", 200, 25, 10, 40, 20, magic: 30, magicDefense: 10, reflex: 15, weakElement: Wild3Element.Fire);
                 discEnemy.Hp = 100;
                 var discBattle = new Wild3Battle(1, discWorld, [discEnemy], randomSeed: 3, actions: executable.Actions);
@@ -3235,8 +3235,8 @@ public partial class StageContracts : Node
                 if (discBattle.LastEnemyDrainedExp <= 0)
                     throw new InvalidOperationException("Disc Action #443 did not drain EXP.");
                 discBattle.ExecuteEnemyAction(0, 0, 346);
-                if (discBattle.LastEnemyStolenItemId != 0 || !discBattle.LastEnemyFled)
-                    throw new InvalidOperationException("Disc Action #346 Steals and escapes did not steal item and flee.");
+                if (discBattle.LastEnemyStolenItemId is < 0 or > 20 or 13 or 16 || !discBattle.LastEnemyFled)
+                    throw new InvalidOperationException($"Disc Action #346 Steals and escapes did not steal valid consumable (0..20 \\ {{13,16}}) and flee: item={discBattle.LastEnemyStolenItemId} fled={discBattle.LastEnemyFled}.");
             }
             if (!executable.Actions[365].IsBattleFieldZone || !executable.Actions[404].IsBattleFieldZone || !executable.Actions[497].IsBattleFieldZone
                 || !executable.Actions[621].IsBattleFieldZone || !executable.Actions[248].IsMultiEnemyCombo || !executable.Actions[337].IsEnemyGuardStance

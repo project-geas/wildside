@@ -5473,7 +5473,8 @@ public partial class BoundaryContracts : Node
                 var wMat = new Wild3World(256);
                 wMat.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 30, 20, 20, 6) { Experience = 500, Fp = 80 });
                 wMat.Gella = 1000;
-                wMat.SetItemCount(0, 3);
+                // SCUS_972.03 0x0020C9BC: Enemy Steal Item picks uniformly from consumable IDs 0..20 excluding #13 (Nectar) and #16 (Tiny Flower).
+                for (int si = 0; si <= 20; si++) if (si is not (13 or 16)) wMat.SetItemCount(si, 3);
                 wMat.Party[0].Hp = 200;
                 var e1 = new Wild3Enemy("Caster", 300, 30, 10, 50, 25, magic: 40, magicDefense: 20, reflex: 20, weakElement: Wild3Element.Fire);
                 var e2 = new Wild3Enemy("Thief", 200, 25, 10, 50, 25, magic: 20, magicDefense: 10, reflex: 20);
@@ -5535,8 +5536,9 @@ public partial class BoundaryContracts : Node
                 if (bMat.LastEnemyStolenGella <= 0 || wMat.Gella >= 1000)
                     throw new InvalidOperationException("Enemy Gella Eater (#496) did not steal Gella.");
                 bMat.ExecuteEnemyAction(1, 0, 346);
-                if (bMat.LastEnemyStolenItemId != 0 || !bMat.LastEnemyFled || e2.Alive || wMat.GetItemCount(0) != 2)
-                    throw new InvalidOperationException($"Enemy Steals and Escapes (#346) failed: item={bMat.LastEnemyStolenItemId} fled={bMat.LastEnemyFled} alive={e2.Alive}");
+                int stolenMat = bMat.LastEnemyStolenItemId;
+                if (stolenMat is < 0 or > 20 or 13 or 16 || !bMat.LastEnemyFled || e2.Alive || wMat.GetItemCount(stolenMat) != 2)
+                    throw new InvalidOperationException($"Enemy Steals and Escapes (#346) failed: item={stolenMat} fled={bMat.LastEnemyFled} alive={e2.Alive}");
 
                 // Battle Field Zones (#366 Flaming Zone, #404 Anti-Arcana Zone, #497 Defense Field), #337 Scale Guard, #418 Fortress of the Gods, #504 Nega Filgaia, #662 Angry
                 acts[337] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x21, Flags1: 0x00, Kind: 2, NameId: 0, SpecialFormula: 27, ActionSubKind: 2, TargetScope: 6);
@@ -5568,10 +5570,10 @@ public partial class BoundaryContracts : Node
                 if (bZone.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone)
                     throw new InvalidOperationException("Action #366 did not activate FlamingZone.");
                 bZone.ExecuteEnemyAction(0, 0, 497);
-                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.DefenseField || !eZone.DefenseBoosted
-                    || !bZone.FormatFieldZoneTag().Contains("DEFENSE FIELD", StringComparison.Ordinal)
-                    || !bZone.FormatEnemyStateTags(0).Contains("[DEF+]", StringComparison.Ordinal))
-                    throw new InvalidOperationException("Action #497 did not activate DefenseField & [DEF+] HUD badges.");
+                // SCUS_972.03 0x001FD540..0x001FD660: DefenseField activates Zone 8 without granting Shield (DefenseBoosted).
+                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.DefenseField || eZone.DefenseBoosted
+                    || !bZone.FormatFieldZoneTag().Contains("DEFENSE FIELD", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Action #497 did not activate DefenseField without spurious DefenseBoosted.");
                 bZone.ExecuteEnemyAction(0, 0, 504);
                 if (bZone.LastNegaFilgaiaElementGroup != 0 || eZone.WeakElement != Wild3Element.Ice)
                     throw new InvalidOperationException($"Action #504 Nega Filgaia cycle 0 failed: grp={bZone.LastNegaFilgaiaElementGroup} weak={eZone.WeakElement}");
@@ -7394,7 +7396,9 @@ public partial class BoundaryContracts : Node
                 wb2.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
                 wb2.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 80, 10, 40, 6) { Bullets = 6 });
                 var bb2 = new Wild3Battle(1, wb2, [new Wild3Enemy("Basilisk", 5000, 150, 10, 0, 0)], randomSeed: 5);
-                for (int k = 0; k < 5; k++) bb2.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                // SCUS_972.03 0x0020B738: Bronze does not stack on re-infliction; stage 5 is reached via 4 EOR ticks.
+                bb2.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                for (int k = 0; k < 4; k++) bb2.TickEndOfRoundStatusDurations();
                 if (!bb2.IsPartyFullyBronzed(0) || bb2.Outcome != Wild3BattleOutcome.Ongoing)
                     throw new InvalidOperationException("Bronze stage 5 on 1 of 2 living members must keep battle Ongoing.");
                 int dmgOnBronze5 = bb2.EnemyAttack(0, 0);
@@ -8380,20 +8384,21 @@ public partial class BoundaryContracts : Node
                 // 2. Stolen item & stolen Gella are recovered when defeating the thief enemy (0x001FF834..0x001FF968).
                 var wThief = new Wild3World(64) { Gella = 1000 };
                 wThief.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 300, 20, 6));
-                wThief.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                for (int si = 0; si <= 20; si++) if (si is not (13 or 16)) wThief.SetItemCount(si, 2);
                 var tActs = new Wild3ActionRecord[700];
                 tActs[345] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x04, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Steal Item (no flee)
                 tActs[496] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x08, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Steal Gella (no flee)
-                var eThief = new Wild3Enemy("Bandit", 100, 10, 0, 50, 20);
+                var eThief = new Wild3Enemy("Bandit", 100, 10, 0, 50, 20, aim: 200);
                 var bThief = new Wild3Battle(1, wThief, [eThief], randomSeed: 88, actions: tActs);
-                bThief.ExecuteEnemyAction(0, 0, 345); // steals 1 HealBerry -> 1 left
+                bThief.ExecuteEnemyAction(0, 0, 345); // steals 1 consumable (0..20 \ {13, 16}) -> 1 left
+                int thiefItem = bThief.LastEnemyStolenItemId;
                 bThief.ExecuteEnemyAction(0, 0, 496); // steals 100 Gella -> 900 left
-                if (wThief.GetItemCount(Wild3ItemIds.HealBerry) != 1 || wThief.Gella != 900)
-                    throw new InvalidOperationException($"Bandit steal setup mismatch: berries={wThief.GetItemCount(Wild3ItemIds.HealBerry)} gella={wThief.Gella}.");
-                bThief.PartyAttack(0, 0); // defeats Bandit -> returns 1 HealBerry & +100 Gella (+50 reward = 1050)
-                if (bThief.Outcome != Wild3BattleOutcome.Victory || wThief.GetItemCount(Wild3ItemIds.HealBerry) != 2
-                    || !bThief.DroppedItems.Contains(Wild3ItemIds.HealBerry) || wThief.Gella != 1050)
-                    throw new InvalidOperationException($"Defeating thief must return stolen item & Gella (0x001FF834..0x001FF968): berries={wThief.GetItemCount(Wild3ItemIds.HealBerry)}, gella={wThief.Gella}.");
+                if (thiefItem is < 0 or > 20 or 13 or 16 || wThief.GetItemCount(thiefItem) != 1 || wThief.Gella != 900)
+                    throw new InvalidOperationException($"Bandit steal setup mismatch: item={thiefItem} count={wThief.GetItemCount(Math.Max(0, thiefItem))} gella={wThief.Gella}.");
+                bThief.PartyAttack(0, 0); // defeats Bandit -> returns stolen item & +100 Gella (+50 reward = 1050)
+                if (bThief.Outcome != Wild3BattleOutcome.Victory || wThief.GetItemCount(thiefItem) != 2
+                    || !bThief.DroppedItems.Contains(thiefItem) || wThief.Gella != 1050)
+                    throw new InvalidOperationException($"Defeating thief must return stolen item & Gella (0x001FF834..0x001FF968): item={thiefItem} count={wThief.GetItemCount(thiefItem)}, gella={wThief.Gella}.");
 
                 // 3. Lombardia #115 Mighty Might (_inspired = 0x26F2) doubles MAG damage (2.0x) on Elemental Gems & Arcana (0x00213BC4).
                 var wMag2 = new Wild3World(64);
@@ -9266,7 +9271,7 @@ public partial class BoundaryContracts : Node
                     || bInc.PartyLockOn(0, 0) != 0 || bInc.PartyReplay(0, 0) != 0 || bInc.PartyArcana(0, 0) != 0 || bInc.PartyHealArcana(0, 0) != 0)
                     throw new InvalidOperationException("Wave 12: Glass status must block direct ARM shots, Force Abilities, and Arcana.");
                 wInc.Party[0].Status = Wild3Status.None;
-                for (int bs = 0; bs < 5; bs++) bInc.EnemyInflictStatus(0, 0, Wild3Status.Bronze);
+                bInc.EnemyInflictStatus(0, 0, Wild3Status.Bronze); for (int bs = 0; bs < 4; bs++) bInc.TickEndOfRoundStatusDurations();
                 wInc.Party[0].Fp = 100;
                 if (!bInc.IsPartyFullyBronzed(0) || bInc.PartyAttack(0, 0) != 0 || bInc.PartyLockOn(0, 0) != 0 || bInc.PartyArcana(0, 0) != 0)
                     throw new InvalidOperationException("Wave 12: Full Bronze (stage 5) must block direct ARM shots, Force Abilities, and Arcana.");
@@ -11397,6 +11402,111 @@ public partial class BoundaryContracts : Node
                 b38Sc.ExecuteVehicleAction(0, 100, 0);
                 if (b38Sc.GetSandcraftSpeedTurns(0) != scSpd0 - 1)
                     throw new InvalidOperationException($"Wave 38: Sandcraft #104 timer must decrement on crew action (0x204EB0): {scSpd0} -> {b38Sc.GetSandcraftSpeedTurns(0)}.");
+            }
+            {
+                // Wave 39 (SCUS_972.03 0x0020B738, 0x0020B7D8, 0x0020C8B0..0x0020CC9C, 0x0020F9C0..0x0020FA9C, 0x00213A7C..0x00213DA0, 0x0015C970):
+                // 1) #19 Justine Attack blocked by enemy StatusLocked (0x20B7D8), Glass (0x20FA38), & Full Bronze (0x20F9C0).
+                var w39J = new Wild3World(64);
+                var m39J = new Wild3PartyMember("Virginia", 30, 2000, 80, 60, 30, 6) { Fp = 100, Mtc = 5 };
+                m39J.SetMediumSlot(0, 4); // Justine (Action #19)
+                w39J.Party.Add(m39J);
+                var eLocked = new Wild3Enemy("LockedFoe", 5000, 10, 10, 10, 10) { StatusLocked = true };
+                var eGlass = new Wild3Enemy("GlassFoe", 5000, 10, 10, 10, 10) { Status = Wild3Status.Glass, GlassTurns = 2 };
+                var eBronze = new Wild3Enemy("BronzeFoe", 5000, 10, 10, 10, 10) { Status = Wild3Status.Bronze, BronzeStage = 5 };
+                var eOpen = new Wild3Enemy("OpenFoe", 5000, 10, 10, 10, 10);
+                var b39J = new Wild3Battle(0, w39J, [eLocked, eGlass, eBronze, eOpen], randomSeed: 3901);
+                m39J.Fp = 100;
+                int koJustine = b39J.PartySummonGuardian(0, 0);
+                if (koJustine != 1 || !eLocked.Alive || !eGlass.Alive || !eBronze.Alive || eOpen.Alive)
+                    throw new InvalidOperationException($"Wave 39: #19 Justine Attack must be blocked by StatusLocked/Glass/Bronze5 (0x20B7D8/0x20F9C0): ko={koJustine}, locked={eLocked.Alive}, glass={eGlass.Alive}, bronze={eBronze.Alive}, open={eOpen.Alive}.");
+
+                // 2) Bronze re-infliction does NOT stack (0x20B738), & Glass/Bronze5 block all status infliction on enemies and party (0x20F9C0..0x20FA9C).
+                var w39B = new Wild3World(64);
+                w39B.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 80, 60, 30, 6));
+                var e39B = new Wild3Enemy("StatueFoe", 5000, 10, 10, 10, 10);
+                var b39B = new Wild3Battle(0, w39B, [e39B], randomSeed: 3902);
+                if (!b39B.EnemyInflictStatus(0, 0, Wild3Status.Bronze) || b39B.GetPartyBronzeStage(0) != 1)
+                    throw new InvalidOperationException("Wave 39: Initial party Bronze infliction failed.");
+                if (b39B.EnemyInflictStatus(0, 0, Wild3Status.Bronze) || b39B.GetPartyBronzeStage(0) != 1)
+                    throw new InvalidOperationException($"Wave 39: Re-inflicting Bronze on party must not advance stage (0x20B738), got stage {b39B.GetPartyBronzeStage(0)}.");
+                if (!b39B.TryInflictEnemyStatus(0, Wild3Status.Bronze) || e39B.BronzeStage != 1)
+                    throw new InvalidOperationException("Wave 39: Initial enemy Bronze infliction failed.");
+                if (b39B.TryInflictEnemyStatus(0, Wild3Status.Bronze) || e39B.BronzeStage != 1)
+                    throw new InvalidOperationException($"Wave 39: Re-inflicting Bronze on enemy must not advance stage (0x20B738), got stage {e39B.BronzeStage}.");
+                e39B.Status = Wild3Status.Glass; e39B.GlassTurns = 2; e39B.BronzeStage = 0;
+                if (b39B.TryInflictEnemyStatus(0, Wild3Status.Poison) || e39B.Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 39: Glass enemy must block all status infliction (0x20FA38).");
+
+                // 3) Enemy Steal Gella (0x20CAF0): exact Gella/10 (0 when Gella < 10) and 1-steal cap per enemy (-0x5BA0 == -1).
+                var acts39 = new Wild3ActionRecord[500];
+                acts39[345] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x04, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1);
+                acts39[496] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x08, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1);
+                var w39S = new Wild3World(64) { Gella = 9 };
+                w39S.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 20, 6) { Eva = 0 });
+                w39S.SetItemCount(Wild3ItemIds.Nectar, 5);     // #13 excluded from Enemy Steal Item
+                w39S.SetItemCount(Wild3ItemIds.TinyFlower, 5); // #16 excluded from Enemy Steal Item
+                w39S.SetItemCount(25, 5);                      // >20 excluded from Enemy Steal Item
+                var b39S = new Wild3Battle(0, w39S, [new Wild3Enemy("Thief39", 5000, 10, 10, 10, 10, aim: 200)], randomSeed: 3903, actions: acts39);
+                b39S.ExecuteEnemyAction(0, 0, 496);
+                if (b39S.LastEnemyStolenGella != 0 || w39S.Gella != 9)
+                    throw new InvalidOperationException($"Wave 39: Enemy Steal Gella must steal 0 when Gella < 10 (0x20CB70): stolen={b39S.LastEnemyStolenGella}, gella={w39S.Gella}.");
+                w39S.Gella = 55;
+                b39S.ExecuteEnemyAction(0, 0, 496); // 55 / 10 = 5 (not 10!)
+                if (b39S.LastEnemyStolenGella != 5 || w39S.Gella != 50)
+                    throw new InvalidOperationException($"Wave 39: Enemy Steal Gella must steal exact Gella/10 (5 of 55, 0x20CB48): stolen={b39S.LastEnemyStolenGella}, gella={w39S.Gella}.");
+                b39S.ExecuteEnemyAction(0, 0, 496); // second steal by same enemy blocked (-0x5BA0 != -1)
+                if (b39S.LastEnemyStolenGella != 0 || w39S.Gella != 50)
+                    throw new InvalidOperationException($"Wave 39: Same enemy must not steal Gella twice (0x20CB28): stolen={b39S.LastEnemyStolenGella}, gella={w39S.Gella}.");
+                // Enemy Steal Item must never steal #13 Nectar, #16 Tiny Flower, or itemId > 20 (0x20C9BC..0x20CA24)
+                for (int r = 0; r < 10; r++) b39S.ExecuteEnemyAction(0, 0, 345);
+                if (w39S.GetItemCount(Wild3ItemIds.Nectar) != 5 || w39S.GetItemCount(Wild3ItemIds.TinyFlower) != 5 || w39S.GetItemCount(25) != 5)
+                    throw new InvalidOperationException("Wave 39: Enemy Steal Item must exclude #13 Nectar, #16 Tiny Flower, and items > 20 (0x20C9BC).");
+                // Stock all 19 stealable slots -> first steal succeeds, second steal by same enemy is blocked (-0x5B9C != -1)
+                for (int si = 0; si <= 20; si++) if (si is not (13 or 16)) w39S.SetItemCount(si, 2);
+                b39S.ExecuteEnemyAction(0, 0, 345);
+                int firstItem39 = b39S.LastEnemyStolenItemId;
+                b39S.ExecuteEnemyAction(0, 0, 345);
+                if (firstItem39 < 0 || b39S.LastEnemyStolenItemId != -1)
+                    throw new InvalidOperationException($"Wave 39: Same enemy must hold at most 1 stolen item (0x20C8EC): first={firstItem39}, second={b39S.LastEnemyStolenItemId}.");
+
+                // 4) PartyUseCopiedEnemyPower: physical Kind==2 gets +FP%/Hyper additive bonuses (0x213A7C), & magic Kind==2 bypasses Zone 9 ResistanceField (0x15C970).
+                acts39[300] = new Wild3ActionRecord(0, 0, 0, 4, Flags0: 0, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1); // physical Kind==2
+                acts39[301] = new Wild3ActionRecord(0, 0, 0, 4, Flags0: 0, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1); // magic Kind==2
+                acts39[498] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 9); // ResistanceField
+                var w39P0 = new Wild3World(64);
+                var m39P0 = new Wild3PartyMember("Virginia", 30, 2000, 80, 100, 30, 6) { Magic = 100 };
+                m39P0.SetCopiedEnemyPowers([300, 301]);
+                w39P0.Party.Add(m39P0);
+                var b39P0 = new Wild3Battle(0, w39P0, [new Wild3Enemy("Dummy39", 99999, 10, 20, 10, 10, magicDefense: 20)], randomSeed: 3904, actions: acts39);
+                m39P0.Fp = 0;
+                int physEp0 = b39P0.PartyUseCopiedEnemyPower(0, 300, 0);
+                var w39P1 = new Wild3World(64);
+                var m39P1 = new Wild3PartyMember("Virginia", 30, 2000, 80, 100, 30, 6) { Magic = 100 };
+                m39P1.SetCopiedEnemyPowers([300, 301]);
+                w39P1.Party.Add(m39P1);
+                var b39P1 = new Wild3Battle(0, w39P1, [new Wild3Enemy("Dummy39", 99999, 10, 20, 10, 10, magicDefense: 20)], randomSeed: 3904, actions: acts39);
+                m39P1.Fp = 100;
+                int physEp100 = b39P1.PartyUseCopiedEnemyPower(0, 300, 0);
+                if (physEp0 <= 0 || physEp100 != physEp0 * 2)
+                    throw new InvalidOperationException($"Wave 39: Physical copied Enemy Power must scale with +FP% (0x213A7C): 0FP={physEp0}, 100FP={physEp100}.");
+                m39P0.Fp = 0;
+                int magEpBase = b39P0.PartyUseCopiedEnemyPower(0, 301, 0);
+                b39P1.ExecuteEnemyAction(0, 0, 498); // ResistanceField
+                m39P1.Fp = 0;
+                int magEpZone9 = b39P1.PartyUseCopiedEnemyPower(0, 301, 0);
+                if (magEpBase <= 0 || magEpZone9 != magEpBase)
+                    throw new InvalidOperationException($"Wave 39: Kind==2 magic copied Enemy Power must bypass Zone 9 ResistanceField (0x15C970): base={magEpBase}, zone9={magEpZone9}.");
+                // 5) ActivateFieldZone (0x001FD540..0x001FD660): Zones 8/9/10 must not grant Shield/Protect/Quicken to enemies.
+                acts39[497] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 8);
+                acts39[499] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 10);
+                if (b39P1.Enemies[0].MagicDefenseBoosted)
+                    throw new InvalidOperationException("Wave 39: ResistanceField must not grant MagicDefenseBoosted (0x001FD540).");
+                b39P1.ExecuteEnemyAction(0, 0, 497);
+                if (b39P1.ActiveFieldZone != Wild3BattleFieldZone.DefenseField || b39P1.Enemies[0].DefenseBoosted)
+                    throw new InvalidOperationException("Wave 39: DefenseField must not grant DefenseBoosted (0x001FD540).");
+                b39P1.ExecuteEnemyAction(0, 0, 499);
+                if (b39P1.ActiveFieldZone != Wild3BattleFieldZone.HasteField || b39P1.Enemies[0].SpeedBoosted)
+                    throw new InvalidOperationException("Wave 39: HasteField must not grant SpeedBoosted (0x001FD540).");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
