@@ -6643,7 +6643,8 @@ public partial class StageScene : Node3D
                 var harpoon = scExe.SandcraftParts[Math.Clamp(_content.World.EquippedSandcraftHarpoon, 8, 15)];
                 var frame = scExe.SandcraftParts[Math.Clamp(_content.World.EquippedSandcraftFrame, 16, 23)];
                 var engine = scExe.SandcraftParts[Math.Clamp(_content.World.EquippedSandcraftEngine, 24, 31)];
-                lines.Add($"SANDCRAFT  Weapon:{_content.World.SandcraftWeapon}  Cannon Lv{_content.World.SandcraftCannonLevel}  Hull Lv{_content.World.SandcraftHullLevel}");
+                _content.World.SyncVehicleMaxHp(scExe);
+                lines.Add($"SANDCRAFT  HP:{_content.World.SandcraftHp}/{_content.World.SandcraftMaxHp}  Weapon:{_content.World.SandcraftWeapon}  Cannon Lv{_content.World.SandcraftCannonLevel}  Hull Lv{_content.World.SandcraftHullLevel}");
                 lines.Add($"  Cannon:  {cannon.Name,-18} SHT:{cannon.Sht,3}  HIT:{cannon.Hit,3}  WGT:{cannon.Weight}");
                 lines.Add($"  Harpoon: {harpoon.Name,-18} SHT:{harpoon.Sht,3}  HIT:{harpoon.Hit,3}  WGT:{harpoon.Weight}");
                 lines.Add($"  Frame:   {frame.Name,-18} DEF:{frame.Defense,3}  MGR:{frame.MagicDefense,3}  WGT:{frame.Weight}");
@@ -6674,7 +6675,8 @@ public partial class StageScene : Node3D
                 int lLv = _content.World.LombardiaLevel;
                 Wild3LevelScalingRow? lRow = _content.World.ResolveLombardiaStats();
                 int avgLv = _content.World.Party.Count > 0 ? Math.Clamp((int)Math.Round(_content.World.Party.Average(p => p.Level)), 1, Wild3PartyMember.MaxLevel) : 1;
-                lines.Add($"LOMBARDIA  Dragon ARM Lv{lLv}  (Avg Party Lv{avgLv})");
+                _content.World.SyncVehicleMaxHp(_content.Executable);
+                lines.Add($"LOMBARDIA  HP:{_content.World.LombardiaHp}/{_content.World.LombardiaMaxHp}  Dragon ARM Lv{lLv}  (Avg Party Lv{avgLv})");
                 var lTop = _content.Executable?.LombardiaAndTopMenuLabels;
                 string LTop(int idx, string fb) => lTop is not null && idx < lTop.Count && lTop[idx].Length > 0 ? lTop[idx] : fb;
                 if (lRow is { } lr)

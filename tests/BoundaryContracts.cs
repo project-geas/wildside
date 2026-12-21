@@ -13786,6 +13786,99 @@ public partial class BoundaryContracts : Node
                 if (!w69.UseItemOutOfBattle(Wild3ItemIds.MigrantSeal, 0, out string msMsg) || !msMsg.Contains($"Lv{w69.EffectiveMigrantLevel}", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Wave 69: UseItemOutOfBattle(MigrantSeal) must report EffectiveMigrantLevel (Lv{w69.EffectiveMigrantLevel}), got '{msMsg}'.");
             }
+            // Wave 70 (SCUS_972.03 0x0012EEF0..0x0012F160, 0x00295070..0x00295A30, 0x001F7030, 0x0016DB2C..0x0016DBC0):
+            // (1) Retail Sandcraft & Lombardia Max HP formulas, HP delta preservation on Level Up / Migrant Seal, and 999,999 cap.
+            {
+                var w70 = new Wild3World(16);
+                w70.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 10, 10, 10));
+                w70.Party.Add(new Wild3PartyMember("Jet", 1, 300, 10, 10, 10));
+                w70.Party.Add(new Wild3PartyMember("Clive", 1, 400, 10, 10, 10));
+                w70.Party.Add(new Wild3PartyMember("Gallows", 1, 350, 10, 10, 10));
+                // Base sum = 1250; Migrant Lv1 -> Sandcraft = 1250*(1+35)+20000 = 65000; Lombardia = 1250*(1+46) = 58750
+                if (w70.RetailPartyBaseHpSum() != 1250 || w70.SandcraftMaxHp != 65_000 || w70.SandcraftHp != 65_000
+                    || w70.LombardiaMaxHp != 58_750 || w70.LombardiaHp != 58_750)
+                    throw new InvalidOperationException($"Wave 70: Vehicle Max HP mismatch: sum={w70.RetailPartyBaseHpSum()} sc={w70.SandcraftHp}/{w70.SandcraftMaxHp} lomb={w70.LombardiaHp}/{w70.LombardiaMaxHp}.");
+
+                // Damage Sandcraft by 1000, then acquire #95 Migrant Seal -> Migrant Lv2: Sandcraft MaxHP grows +1250 (to 66250) and HP preserves -1000 delta (65250)
+                w70.SetSandcraftHp(64_000);
+                w70.SetLombardiaHp(50_000);
+                w70.SetItemCount(Wild3ItemIds.MigrantSeal, 1); // RetailMigrantLevel = 2 -> EffectiveMigrantLevel = 2
+                if (w70.SandcraftMaxHp != 66_250 || w70.SandcraftHp != 65_250 || w70.LombardiaMaxHp != 60_000 || w70.LombardiaHp != 51_250)
+                    throw new InvalidOperationException($"Wave 70: Migrant Seal vehicle HP delta mismatch: sc={w70.SandcraftHp}/{w70.SandcraftMaxHp} lomb={w70.LombardiaHp}/{w70.LombardiaMaxHp}.");
+
+                // Retail Sandcraft Dock Repair Ship Gella pricing across all 6 HP% tiers (0x00295070..0x002951AC) at Migrant Lv2
+                int[] testPcts = [10, 25, 50, 70, 90, 100];
+                int[] expectedCosts = [600, 500, 400, 300, 200, 0];
+                for (int ti = 0; ti < testPcts.Length; ti++)
+                {
+                    int hpVal = testPcts[ti] == 100 ? w70.SandcraftMaxHp : (w70.SandcraftMaxHp * testPcts[ti]) / 100;
+                    w70.SetSandcraftHp(hpVal);
+                    int gotCost = w70.SandcraftRepairCost();
+                    if (gotCost != expectedCosts[ti])
+                        throw new InvalidOperationException($"Wave 70: Repair cost at {testPcts[ti]}% (Mig Lv2) expected {expectedCosts[ti]}G, got {gotCost}G.");
+                }
+                // Insufficient Gella rejects repair; sufficient Gella deducts exact cost and restores 100%
+                w70.SetSandcraftHp(w70.SandcraftMaxHp * 50 / 100); // 400G
+                w70.Gella = 399;
+                if (w70.TryRepairSandcraftShip(out _, out _))
+                    throw new InvalidOperationException("Wave 70: Repair Ship must reject when Gella < retail repair cost.");
+                w70.Gella = 500;
+                if (!w70.TryRepairSandcraftShip(out int spent70, out int healed70) || spent70 != 400 || healed70 <= 0 || w70.Gella != 100 || w70.SandcraftHp != w70.SandcraftMaxHp)
+                    throw new InvalidOperationException($"Wave 70: Repair Ship failed: spent={spent70} healed={healed70} gella={w70.Gella} hp={w70.SandcraftHp}/{w70.SandcraftMaxHp}.");
+
+                // 999,999 clamp check on huge base HP sum
+                var w70Cap = new Wild3World(16);
+                w70Cap.Party.Add(new Wild3PartyMember("Virginia", 99, 9999, 10, 10, 10));
+                w70Cap.Party.Add(new Wild3PartyMember("Jet", 99, 9999, 10, 10, 10));
+                w70Cap.Party.Add(new Wild3PartyMember("Clive", 99, 9999, 10, 10, 10));
+                w70Cap.Party.Add(new Wild3PartyMember("Gallows", 99, 9999, 10, 10, 10));
+                w70Cap.SetItemCount(Wild3ItemIds.MigrantSeal, 19); // Mig Lv20
+                if (w70Cap.SandcraftMaxHp != 999_999 || w70Cap.LombardiaMaxHp != 999_999)
+                    throw new InvalidOperationException($"Wave 70: Vehicle Max HP must clamp to 999,999: sc={w70Cap.SandcraftMaxHp} lomb={w70Cap.LombardiaMaxHp}.");
+            }
+            // (2) Retail Surrounded solo-Drifter isolation (SCUS_972.03 0x001F7030, 0x0016DB2C..0x0016DBC0, 0x00234F10..0x00234F74).
+            {
+                var wSur = new Wild3World(16);
+                wSur.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 60, 10, 20) { EagleEyeRank = 1 });
+                wSur.Party.Add(new Wild3PartyMember("Jet", 10, 500, 60, 10, 20) { EagleEyeRank = 1 });
+                wSur.Party.Add(new Wild3PartyMember("Clive", 10, 500, 60, 10, 20)); // Only Drifter without #53 Eagle Eye!
+                wSur.Party.Add(new Wild3PartyMember("Gallows", 10, 500, 60, 10, 20) { EagleEyeRank = 1 });
+                var foeSur = new Wild3Enemy("Bandit", 80, 30, 5, 200, 100);
+                var bSur = new Wild3Battle(0, wSur, [foeSur], randomSeed: 7, initiative: Wild3EncounterInitiative.Surrounded);
+                if (!bSur.IsSurroundedSoloBattle || bSur.SurroundedVictimIndex != 2)
+                    throw new InvalidOperationException($"Wave 70: Surrounded must isolate Drifter lacking #53 Eagle Eye (expected 2, got {bSur.SurroundedVictimIndex}).");
+                if (bSur.CanPartyMemberAct(0) || bSur.CanPartyMemberAct(1) || !bSur.CanPartyMemberAct(2) || bSur.CanPartyMemberAct(3))
+                    throw new InvalidOperationException("Wave 70: Only the Surrounded solo victim may act on field.");
+                var surOrder = bSur.GetTurnOrder();
+                int partyInOrder = 0;
+                foreach (Wild3TurnActor ta in surOrder)
+                    if (ta.IsParty) { partyInOrder++; if (ta.Index != 2) throw new InvalidOperationException($"Wave 70: Off-field Drifter {ta.Index} leaked into Surrounded turn order."); }
+                if (partyInOrder != 1)
+                    throw new InvalidOperationException($"Wave 70: Surrounded turn order must contain exactly 1 Drifter, got {partyInOrder}.");
+                // Enemy AoE hits ONLY the isolated victim (index 2); off-field Drifters stay at 500 HP.
+                bSur.EnemyAttackAll(0);
+                if (wSur.Party[0].Hp != 500 || wSur.Party[1].Hp != 500 || wSur.Party[3].Hp != 500)
+                    throw new InvalidOperationException("Wave 70: Off-field Drifters must not take damage in a Surrounded solo battle.");
+                // Victory awards EXP ONLY to the isolated victim (index 2).
+                foeSur.Hp = 1;
+                bSur.PartyAttack(2, 0);
+                if (bSur.Outcome != Wild3BattleOutcome.Victory || wSur.Party[2].Experience <= 0
+                    || wSur.Party[0].Experience != 0 || wSur.Party[1].Experience != 0 || wSur.Party[3].Experience != 0)
+                    throw new InvalidOperationException($"Wave 70: Surrounded victory must award EXP only to solo victim: exp=[{wSur.Party[0].Experience},{wSur.Party[1].Experience},{wSur.Party[2].Experience},{wSur.Party[3].Experience}].");
+
+                // KO of the lone Surrounded victim triggers immediate Defeat even while the other 3 off-field Drifters have full HP.
+                var wSurKo = new Wild3World(16);
+                wSurKo.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 10, 10, 20) { EagleEyeRank = 1 });
+                wSurKo.Party.Add(new Wild3PartyMember("Jet", 10, 500, 10, 10, 20) { EagleEyeRank = 1 });
+                wSurKo.Party.Add(new Wild3PartyMember("Clive", 10, 1, 10, 0, 20));
+                wSurKo.Party.Add(new Wild3PartyMember("Gallows", 10, 500, 10, 10, 20) { EagleEyeRank = 1 });
+                var foeKo = new Wild3Enemy("Executioner", 500, 500, 5, 10, 10, aim: 999);
+                var bSurKo = new Wild3Battle(0, wSurKo, [foeKo], randomSeed: 3, initiative: Wild3EncounterInitiative.Surrounded);
+                bSurKo.EnemyAttack(0, 2);
+                if (bSurKo.Outcome != Wild3BattleOutcome.Defeat || wSurKo.Party[0].Hp != 500)
+                    throw new InvalidOperationException($"Wave 70: KO of solo Surrounded victim must cause Defeat immediately (outcome={bSurKo.Outcome}).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
