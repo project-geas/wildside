@@ -4288,12 +4288,12 @@ public sealed class Wild3Battle
         return -1;
     }
 
-    private int ApplyEnemyDamage(Wild3Enemy target, int damage, bool wakeSleep = false, bool isMagic = false, Wild3Element element = Wild3Element.None, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false)
+    private int ApplyEnemyDamage(Wild3Enemy target, int damage, bool wakeSleep = false, bool isMagic = false, Wild3Element element = Wild3Element.None, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false, bool bypassPhysicalImmune = false)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
-        // SCUS_972.03 0x0020CDD4 (Kind==0 PhysicalImmune) & 0x0020D5A0..0x0020D5EC (Kind==1 MagicImmune; Kind==2/3/4 bypass MagicImmune).
-        if ((!isMagic && IsEnemyPhysicallyImmune(target)) || (isMagic && !bypassMagicImmune && target.IsMagicImmune))
+        // SCUS_972.03 0x00204B28/0x0020CDD4 (Kind==0 PhysicalImmune; Kind!=0 bypasses) & 0x00204B84/0x0020D5A0 (Kind==1 MagicImmune; Kind==2/3/4 bypass).
+        if ((!isMagic && !bypassPhysicalImmune && IsEnemyPhysicallyImmune(target)) || (isMagic && !bypassMagicImmune && target.IsMagicImmune))
         {
             LastAttackNullifiedByTrait = true;
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
@@ -5073,7 +5073,6 @@ public sealed class Wild3Battle
             LastAttackCriticalInstantKo = true;
             _log.Add($"Accelerator instant KO on {target.Name}!");
         }
-        target.Asleep = false;
         TotalDamageDealt += damage;
         _log.Add($"{actor.Name} shoots {target.Name} for {damage}");
         // SCUS_972.03 0x00214AE0..0x00214B34 & 0x00214684: physical ARM attack (including #23 Counterattack 0x14==0x0A)
@@ -6121,32 +6120,55 @@ public sealed class Wild3Battle
                         ? $"{actor.Name} maneuvers behind the target (+100% Sandcraft damage this round)!"
                         : $"{actor.Name} flanks beside the target (+50% Sandcraft damage this round)!");
             case 95:
-                // SCUS_972.03 0x0021583C..0x00215884: Flash Bomb inflicts EVA Down (+0x2704) on enemies.
+            {
+                // SCUS_972.03 0x00215260..0x002152B0 & 0x0021583C..0x00215884: Flash Bomb rolls rand()%100 < EvaDownRate (+0x274A)
+                // only when enemy does not already have EvaHalved (+0x2704 == 0) and is not StatusLocked.
                 actor.Fp -= fpCost;
+                bool anyLowered = false;
                 foreach (Wild3Enemy e in _enemies)
                 {
-                    if (!e.Alive) continue;
-                    if (!e.EvaHalved) e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
-                    e.EvaHalved = true;
-                    e.EvaBoosted = false;
-                    e.EvaBoostedTurns = 0;
+                    if (!e.Alive || e.EvaHalved || e.StatusLocked) continue;
+                    int rate = e.EffectiveVulnerability(e.EvaDownRate);
+                    if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
+                    {
+                        e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
+                        e.EvaHalved = true;
+                        e.EvaBoosted = false;
+                        e.EvaBoostedTurns = 0;
+                        anyLowered = true;
+                    }
                 }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} fires Flash Bomb — enemy EVA lowered!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
+                    anyLowered ? $"{actor.Name} fires Flash Bomb — enemy EVA lowered!" : $"{actor.Name} fires Flash Bomb — no effect!");
+            }
             case 96:
-                // SCUS_972.03 0x001FA610 -> 0x0021583C & 0x001FBFD4: Feint & Pursue moves behind target (0x5BE6A2=2, +100% dmg) and inflicts EVA Down (+0x2704), dealing 0 direct damage.
+            {
+                // SCUS_972.03 0x001FA610 -> 0x00215260..0x002152B0 & 0x0021583C & 0x001FBFD4:
+                // Feint & Pursue moves behind target (0x5BE6A2=2, +100% dmg) and rolls EvaDownRate (+0x274A) if not already EvaHalved/StatusLocked.
                 actor.Fp -= fpCost;
                 SandcraftPositionState = 2;
+                bool lowered = false;
                 if (targetIdx >= 0 && _enemies[targetIdx].Alive)
                 {
                     Wild3Enemy te = _enemies[targetIdx];
-                    if (!te.EvaHalved) te.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
-                    te.EvaHalved = true;
-                    te.EvaBoosted = false;
-                    te.EvaBoostedTurns = 0;
+                    if (!te.EvaHalved && !te.StatusLocked)
+                    {
+                        int rate = te.EffectiveVulnerability(te.EvaDownRate);
+                        if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
+                        {
+                            te.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
+                            te.EvaHalved = true;
+                            te.EvaBoosted = false;
+                            te.EvaBoostedTurns = 0;
+                            lowered = true;
+                        }
+                    }
                 }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} moves behind target with Flash Bomb (+100% damage & enemy EVA down)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
+                    lowered ? $"{actor.Name} moves behind target with Flash Bomb (+100% damage & enemy EVA down)!" : $"{actor.Name} moves behind target (+100% damage)!");
+            }
             // Sandcraft Harpoon (97..99): SCUS_972.03 0x00215004..0x002150A8, 0x0021588C, 0x001FCF64..0x001FD500 (0x5BE6A4 / 0x5BE6AA)
             case 97:
             {
@@ -6420,10 +6442,10 @@ public sealed class Wild3Battle
             if (!allEnemies && ei != targetIdx) continue;
             Wild3Enemy enemy = _enemies[ei];
             bool sandcraftCrit = false;
-            // SCUS_972.03 0x00214D80..0x00215258: Sandcraft #97 (Harpoon) & #100 (Main Gun) hit/evade & Critical Hit checks.
-            if (IsSandcraftBattle && actionId is 97 or 100)
+            // SCUS_972.03 0x00214D80..0x00215258: Sandcraft #97 (Harpoon), #100 (Main Gun), & #102 (Full Barrage) hit/evade & Critical Hit checks.
+            if (IsSandcraftBattle && actionId is 97 or 100 or 102)
             {
-                bool skipHitCheck = (actionId == 100 && SandcraftHarpoonState >= 1)
+                bool skipHitCheck = (actionId is 100 or 102 && SandcraftHarpoonState >= 1)
                     || enemy.Asleep
                     || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
                     || enemy.IsFullyBronzed;
@@ -6438,7 +6460,7 @@ public sealed class Wild3Battle
                         continue;
                     }
                 }
-                bool canSandcraftCrit = actionId == 97 || (actionId == 100 && SandcraftHarpoonState >= 1);
+                bool canSandcraftCrit = actionId == 97 || (actionId is 100 or 102 && SandcraftHarpoonState >= 1);
                 if (canSandcraftCrit && !enemy.Status.HasFlag(Wild3Status.Glass) && !enemy.IsFullyBronzed && !enemy.IsPhysicalImmune)
                 {
                     int partCrt = actionId == 97 ? World.SandcraftHarpoonCrt : World.SandcraftCannonCrt;
@@ -6452,6 +6474,8 @@ public sealed class Wild3Battle
                 }
             }
             anyHitLanded = true;
+            // SCUS_972.03 0x00468950: #97/#100/#102/#110/#118 are Kind==0; #114 Missile Might is Kind==2 (bypasses Shield 75/100 at 0x00217C28, PhysicalImmune at 0x00204B28, & Zone 8 DefenseField at 0x0015C92C).
+            bool isKindZeroVehicle = actionId is 97 or 100 or 102 or 110 or 118;
             // SCUS_972.03 0x002158A8/0x00215960/0x00215AAC/0x0021701C/0x002171CC/0x002174F4: vehicle physical attacks subtract full enemy DEF (0x26DA).
             int effDef = enemy.EffectiveDefense;
             int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
@@ -6459,8 +6483,8 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x0021624C..0x002162D4: Sandcraft Critical multiplies damage by (2.0 + 0.25 * PS#22 Critical Hit).
             if (sandcraftCrit)
                 dmg = RetailCriticalDamage(dmg, SkillRank(actor, Wild3PersonalSkill.CriticalHit), sosCriticalRank: 0);
-            // SCUS_972.03 0x002163C0..0x00216400 (Sandcraft) & 0x00217C38..0x00217C74 (Lombardia): Enemy Shield (+0x26F1) scales post-DEF physical damage by 75/100.
-            if (enemy.DefenseBoosted) dmg = dmg * 75 / 100;
+            // SCUS_972.03 0x002163B0..0x00216400 (Sandcraft) & 0x00217C28..0x00217C74 (Lombardia): Enemy Shield (+0x26F1) scales Kind==0 post-DEF damage by 75/100.
+            if (isKindZeroVehicle && enemy.DefenseBoosted) dmg = dmg * 75 / 100;
             // SCUS_972.03 0x00216734..0x00216898 (Sandcraft) & 0x00217DE8..0x00217EAC (Lombardia): additive +FP% and +100% Sandcraft / +200% Lombardia #115 buffs.
             int addDmg = dmg * Math.Max(0, actor.Fp) / 100;
             if (IsLombardiaBattle && (LombardiaOverdriveTurns > 0 || _hyper.ContainsKey(memberIndex))) addDmg += dmg * 2;
@@ -6473,9 +6497,10 @@ public sealed class Wild3Battle
             }
             dmg += addDmg;
             enemy.LastAttackerMemberIndex = memberIndex;
+            // SCUS_972.03 0x00216438..0x00216648: Sandcraft elemental shells apply 7-way elemental affinity without Elemental Field Zone multipliers.
             int dealt = element != Wild3Element.None
-                ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex)
-                : ApplyEnemyDamage(enemy, dmg, wakeSleep: true);
+                ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex, skipElementalZone: IsSandcraftBattle, bypassFieldZonePenalty: !isKindZeroVehicle)
+                : ApplyEnemyDamage(enemy, dmg, wakeSleep: true, bypassFieldZonePenalty: !isKindZeroVehicle, bypassPhysicalImmune: !isKindZeroVehicle);
             total += dealt;
             if (!enemy.Alive && element != Wild3Element.None)
             {

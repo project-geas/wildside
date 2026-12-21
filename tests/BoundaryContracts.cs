@@ -12748,6 +12748,114 @@ public partial class BoundaryContracts : Node
                 if (allyArcanaHits == 0 || allyPhysHits == 0)
                     throw new InvalidOperationException($"Wave 55 Confused friendly-fire did not exercise both Arcana and Shoot: arc={allyArcanaHits}, phys={allyPhysHits}.");
             }
+            // Wave 56 SCUS_972.03 parity:
+            // (1) Sandcraft #102 Full Barrage shares #100's hit/evade (when unanchored) & Critical Hit (when anchored) checks (0x00214FD8..0x00215258).
+            // (2) Sandcraft #95 Flash Bomb & #96 Feint & Pursue respect EvaDownRate (+0x274A) and StatusLocked (0x00215260..0x002152B0).
+            // (3) Sandcraft #100/#102 Elemental Shells skip Elemental Field Zone multipliers (0x00216438..0x00216648).
+            // (4) Lombardia #114 Missile Might (Kind==2) bypasses Enemy Shield 75/100 (0x00217C28), PhysicalImmune (0x00204B28), & Zone 8 DefenseField (0x0015C92C).
+            // (5) Nullified/PhysicalImmune ARM Shoot in PartyAttackCore does not wake a sleeping enemy.
+            {
+                // (1a) Sandcraft #102 unanchored can miss high-EVA foe; anchored guarantees hit and can Critical Hit
+                var wSc56 = new Wild3World(16);
+                wSc56.UnlockTransport(Wild3Transport.Sandcraft);
+                wSc56.SetTransport(Wild3Transport.Sandcraft);
+                wSc56.Party.Add(new Wild3PartyMember("Virginia", 25, 5000, 60, 30, 20, maxBullets: 8) { Luck = Wild3Luck.Best });
+                int fullBarMisses = 0, fullBarCrits = 0;
+                for (int seed = 1; seed <= 30; seed++)
+                {
+                    var eEv = new Wild3Enemy("MirageWorm", 99999, 50, 10, 10, 10, eva: 950);
+                    var bEv = new Wild3Battle(0, wSc56, [eEv], randomSeed: seed);
+                    wSc56.Party[0].Fp = 100;
+                    var res = bEv.ExecuteVehicleAction(0, 102, 0);
+                    if (bEv.LastAttackEvaded && res.Magnitude == 0) fullBarMisses++;
+                }
+                for (int seed = 1; seed <= 60; seed++)
+                {
+                    var eAnc = new Wild3Enemy("AnchoredWorm", 99999, 50, 10, 10, 10, eva: 950);
+                    var bAnc = new Wild3Battle(0, wSc56, [eAnc], randomSeed: seed);
+                    wSc56.Party[0].Fp = 100;
+                    eAnc.Asleep = true; // guarantees #97 Harpoon lands -> anchors SandcraftHarpoonState >= 1
+                    bAnc.ExecuteVehicleAction(0, 97, 0);
+                    eAnc.Asleep = false;
+                    wSc56.Party[0].Fp = 100;
+                    var res = bAnc.ExecuteVehicleAction(0, 102, 0);
+                    if (bAnc.LastAttackEvaded || res.Magnitude <= 0)
+                        throw new InvalidOperationException($"Wave 56 anchored #102 Full Barrage must bypass EVA check (seed={seed}): eva={bAnc.LastAttackEvaded}, dmg={res.Magnitude}.");
+                    if (bAnc.LastAttackCritical) fullBarCrits++;
+                }
+                if (fullBarMisses == 0 || fullBarCrits == 0)
+                    throw new InvalidOperationException($"Wave 56 Sandcraft #102 Full Barrage must miss unanchored and crit anchored: misses={fullBarMisses}, crits={fullBarCrits}.");
+
+                // (2) Sandcraft #95 & #96 respect EvaDownRate == 0 and StatusLocked
+                var eEvaImm = new Wild3Enemy("EvaImmune", 50000, 50, 10, 10, 10) { EvaDownRate = 0 };
+                var eEvaLock = new Wild3Enemy("EvaLocked", 50000, 50, 10, 10, 10) { StatusLocked = true };
+                var bFb = new Wild3Battle(0, wSc56, [eEvaImm, eEvaLock], randomSeed: 7);
+                wSc56.Party[0].Fp = 100;
+                bFb.ExecuteVehicleAction(0, 95, 0);
+                if (eEvaImm.EvaHalved || eEvaLock.EvaHalved)
+                    throw new InvalidOperationException("Wave 56 Sandcraft #95 Flash Bomb must respect EvaDownRate==0 and StatusLocked.");
+                wSc56.Party[0].Fp = 100;
+                bFb.ExecuteVehicleAction(0, 96, 0);
+                if (eEvaImm.EvaHalved || bFb.SandcraftPositionState != 2)
+                    throw new InvalidOperationException("Wave 56 Sandcraft #96 Feint & Pursue must still move behind (+100%) while respecting EvaDownRate==0.");
+
+                // (3) Sandcraft #100 Fire shell skips FlamingZone 2.0x multiplier (0x00216438..0x00216648)
+                var wScZone = new Wild3World(16);
+                wScZone.UnlockTransport(Wild3Transport.Sandcraft);
+                wScZone.SetTransport(Wild3Transport.Sandcraft);
+                wScZone.Party.Add(new Wild3PartyMember("Virginia", 25, 5000, 60, 30, 20, maxBullets: 8));
+                var scZoneActs = new Wild3ActionRecord[500];
+                scZoneActs[366] = new Wild3ActionRecord(0x0001, 0, 0, 0, 0, 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15);
+                var eScZ1 = new Wild3Enemy("ShellTarget1", 99999, 50, 10, 10, 10, eva: 0);
+                var bScZ1 = new Wild3Battle(0, wScZone, [eScZ1], actions: scZoneActs, randomSeed: 11);
+                wScZone.GrantSandcraftShell(0, 2); // Fire shell
+                wScZone.Party[0].Fp = 100;
+                bScZ1.PrepareSandcraftElementalShell(0, 0);
+                wScZone.Party[0].Fp = 50;
+                int noZoneFire = bScZ1.ExecuteVehicleAction(0, 100, 0).Magnitude;
+                var eScZ2 = new Wild3Enemy("ShellTarget2", 99999, 50, 10, 10, 10, eva: 0);
+                var bScZ2 = new Wild3Battle(0, wScZone, [eScZ2], actions: scZoneActs, randomSeed: 11);
+                bScZ2.ExecuteEnemyAction(0, 0, 366); // activate FlamingZone
+                if (bScZ2.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone)
+                    throw new InvalidOperationException("Wave 56 test setup: Action #366 did not activate FlamingZone.");
+                wScZone.Party[0].Fp = 100;
+                bScZ2.PrepareSandcraftElementalShell(0, 0);
+                wScZone.Party[0].Fp = 50;
+                int flamingZoneFire = bScZ2.ExecuteVehicleAction(0, 100, 0).Magnitude;
+                if (flamingZoneFire > noZoneFire * 135 / 100)
+                    throw new InvalidOperationException($"Wave 56 Sandcraft elemental shell must not take FlamingZone 2.0x: noZone={noZoneFire}, flamingZone={flamingZoneFire}.");
+
+                // (4) Lombardia #114 Missile Might (Kind==2) bypasses Enemy Shield 75/100, PhysicalImmune, & Zone 8 DefenseField
+                var wLom56 = new Wild3World(16);
+                wLom56.UnlockTransport(Wild3Transport.Lombardia);
+                wLom56.SetTransport(Wild3Transport.Lombardia);
+                wLom56.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 80, 30, 20, maxBullets: 8));
+                var lomActs = new Wild3ActionRecord[500];
+                lomActs[497] = new Wild3ActionRecord(0, 0, 0, 0, 0, 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 8);
+                var eLomBase = new Wild3Enemy("SkyBossBase", 99999, 50, 10, 10, 10);
+                var bLomBase = new Wild3Battle(0, wLom56, [eLomBase], actions: lomActs, randomSeed: 21);
+                wLom56.Party[0].Fp = 0;
+                int m114Base = bLomBase.ExecuteVehicleAction(0, 114, 0).Magnitude;
+
+                var eLomProt = new Wild3Enemy("SkyBossProt", 99999, 50, 10, 10, 10) { DefenseBoosted = true, DefenseBoostedTurns = 5, TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var bLomProt = new Wild3Battle(0, wLom56, [eLomProt], actions: lomActs, randomSeed: 21);
+                bLomProt.ExecuteEnemyAction(0, 0, 497); // Zone 8 DefenseField
+                wLom56.Party[0].Fp = 0;
+                int m114Prot = bLomProt.ExecuteVehicleAction(0, 114, 0).Magnitude;
+                wLom56.Party[0].Fp = 0;
+                int m110Prot = bLomProt.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                if (m114Prot <= 0 || m114Prot < m114Base * 85 / 100 || m110Prot != 0)
+                    throw new InvalidOperationException($"Wave 56 Lombardia #114 (Kind==2) must bypass Shield/PhysicalImmune/DefenseField while #110 (Kind==0) is nullified: base114={m114Base}, prot114={m114Prot}, prot110={m110Prot}.");
+
+                // (5) PhysicalImmune ARM Shoot in PartyAttackCore does not wake a sleeping enemy
+                var wSlp = new Wild3World(16);
+                wSlp.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 60, 20, 20, maxBullets: 8));
+                var eSlp = new Wild3Enemy("SleepingArmor", 1000, 30, 10, 10, 10) { Asleep = true, TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var bSlp = new Wild3Battle(0, wSlp, [eSlp], randomSeed: 9);
+                int slpDmg = bSlp.PartyAttack(0, 0);
+                if (slpDmg != 0 || !eSlp.Asleep)
+                    throw new InvalidOperationException($"Wave 56 PhysicalImmune ARM Shoot must deal 0 and NOT wake sleeping enemy: dmg={slpDmg}, asleep={eSlp.Asleep}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
