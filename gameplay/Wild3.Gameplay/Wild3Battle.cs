@@ -1530,7 +1530,7 @@ public sealed class Wild3Battle
                 int mgr = victim.SpellDefense + Wild3World.ResolveGear(victim.EquippedGearId).BonusDefense + victimMed.Mgr + SandcraftMgrBonus(ai) + LombardiaMgrBonus();
                 if (_partyFeebleMind.ContainsKey(ai)) mgr /= 2;
                 // SCUS_972.03 0x0014D8AC..0x0014DC20, 0x00203C98, 0x00210024..0x002100C0, 0x00212D14:
-                // Confused ally-target Arcana uses the retail magic pipeline (Reflect, #44 Arcana Blocker, Glass/Bronze5 null, Protect/Guard mMag/16, * 3/4, Elemental Ward, FP reduction, SOS triggers).
+                // Confused ally-target Arcana uses the retail magic pipeline (Reflect, Glass/Bronze5 null, Protect/Guard mMag/16, * 3/4, Elemental Ward, FP reduction, SOS triggers; skips #44 Arcana Blocker on non-reflected ally friendly-fire).
                 int dmg;
                 bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
                 if (ai != memberIndex && _reflecting.ContainsKey(ai))
@@ -1543,13 +1543,8 @@ public sealed class Wild3Battle
                     EvaluateOutcome();
                     return new Wild3ConfusedTurnResult(true, true, spell.Name, true, memberIndex, dmg, $"{victim.Name} reflected {actor.Name}'s {spell.Name} back for {dmg}!");
                 }
-                if (RetailArcanaBlockerTriggers(victim.Fp, SkillRank(victim, Wild3PersonalSkill.ArcanaBlocker)))
-                {
-                    // SCUS_972.03 0x00214A20 & 0x00203C98: #44 Arcana Blocker blocks Kind==1 Arcana with 0 FP gain (+1 FP is Kind==0 physical only).
-                    RecordPersonalSkillActivation(ai, 44);
-                    dmg = 0;
-                }
-                else if (IsPartyFullyBronzed(ai) || victim.Status.HasFlag(Wild3Status.Glass))
+                // SCUS_972.03 0x00203E98..0x00203EBC: #44 Arcana Blocker returns 0 when attackerSlot < 4 && !reflected (ally friendly-fire skips Arcana Blocker).
+                if (IsPartyFullyBronzed(ai) || victim.Status.HasFlag(Wild3Status.Glass))
                 {
                     dmg = 0;
                 }
@@ -1623,14 +1618,9 @@ public sealed class Wild3Battle
             if (IsHorsebackBattle) def = RetailHorsebackStat(def);
             if (_partyFragile.ContainsKey(ai)) def /= 2;
             int dmg;
+            // SCUS_972.03 0x00204764..0x00204784: #24 ATT Blocker returns 0 whenever attackerSlot < 4 (ally friendly-fire skips ATT Blocker).
             if (IsPartyFullyBronzed(ai))
             {
-                dmg = 0;
-            }
-            else if (!IsPartyIncapacitatedForReflexSkill(ai, victim) && SkillRank(victim, Wild3PersonalSkill.AttBlocker) > 0 && _random.Next(32) < RetailLuck32Threshold(SkillRank(victim, Wild3PersonalSkill.AttBlocker), LuckTierOf(victim)))
-            {
-                RecordPersonalSkillActivation(ai, 24);
-                GainForcePoints(victim, 1);
                 dmg = 0;
             }
             else if (victim.Status.HasFlag(Wild3Status.Glass))
@@ -6608,7 +6598,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's physical attack against <paramref name="memberIndex"/>, with optional retail element (<c>SCUS_972.03 0x00213704..0x002138E4</c>).</summary>
-    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None, bool allowInvisibleRedirect = true)
+    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None, bool allowInvisibleRedirect = true, bool isPhysicalKind = true, bool allowPhysicalReflex = true)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -6625,9 +6615,14 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0014F110..0x0014F180 & 0x00219134..0x00219160: #36 SOS Invisible redirects single-target hits (NOT AoE) to a visible living ally when one exists
         if (allowInvisibleRedirect) memberIndex = RedirectInvisibleSingleTarget(memberIndex);
         bool manuallyCovered = memberIndex < _coveredBy.Length && _coveredBy[memberIndex] >= 0 && _coveredBy[memberIndex] < World.Party.Count && World.Party[_coveredBy[memberIndex]].Hp > 0;
+        // SCUS_972.03 0x00158618 (Kind==0), 0x0014C9C0 ((0x58E340 & 1)==0: not corridor/Ambush/Surrounded), 0x0014C9E4 (single-target), 0x0014CA0C (NameId==0).
+        bool defenderEligible = allowPhysicalReflex
+            && allowInvisibleRedirect
+            && !IsLinearCorridorBattle
+            && Initiative is not (Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded);
         if (manuallyCovered)
             memberIndex = _coveredBy[memberIndex];
-        else if (actor.Alive && World.Party[memberIndex].Hp > 0)
+        else if (defenderEligible && actor.Alive && World.Party[memberIndex].Hp > 0)
         {
             // SCUS_972.03 0x0014CFC0..0x0014D078: #25 Defender intercepts when rand() % 32 < (luckTier - 2) + rank * 3
             for (int di = 0; di < World.Party.Count; di++)
@@ -6651,44 +6646,55 @@ public sealed class Wild3Battle
         int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + LombardiaEvaBonus();
         // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
         if (IsPartyFullyBronzed(memberIndex)) { Turn++; return 0; }
-        // SCUS_972.03 0x002041BC..0x0020420C & 0x0020865C: Sleep, Paralysis, Glass, and Bronze (stage >= 2 zeroes EVA) cannot evade.
-        if ((target.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None && GetPartyBronzeStage(memberIndex) < 2)
+        // SCUS_972.03 0x002041BC..0x00204214 & 0x0020865C: Sleep, Paralysis, Glass, Bronze==5, and System Chronos bypass all evasion;
+        // Bronze stages 2..4 zero EVA (hitPct = 100) while still rolling the 97% Kind==0 hit cap (0x0020447C -> 0x00204658).
+        if (!SystemChronosActive && (target.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None)
         {
-            int totalEva = target.Eva + targetMed.Eva + horseEva;
+            int totalEva = GetPartyBronzeStage(memberIndex) >= 2 ? 0 : (target.Eva + targetMed.Eva + horseEva);
             // SCUS_972.03 0x00207CF4..0x00207D54: Turbulence (9972) multiplies EVA by 200 / 100 (2.0x);
             // 0x0020791C..0x00207974: Lombardia #112 (0x5BE70A) multiplies EVA by 5 / 4 (1.25x).
             if (IsLombardiaBattle && LombardiaSpeedTurns > 0) totalEva = totalEva * 5 / 4;
             else if (_turbulence.ContainsKey(memberIndex)) totalEva *= 2;
             if (_partyEvaHalved.ContainsKey(memberIndex)) totalEva /= 2;
             bool evaded;
-            int effActorAim = actor.EffectiveAim;
-            // SCUS_972.03 0x00204358..0x00204408: BTLMON ActionSlot +0x38 multiplies monster AIM by (100 + AimBonusPercent) / 100.
-            if (aimBonusPercent != 0) effActorAim += effActorAim * aimBonusPercent / 100;
             if (IsSandcraftBattle || IsLombardiaBattle)
             {
-                // SCUS_972.03 0x00214DF8..0x00214EC0: Sandcraft/Lombardia hit test rand() % 1000 < 900 + AIM - EVA
-                evaded = _random.Next(1000) >= 900 + effActorAim - totalEva;
+                // SCUS_972.03 0x00214DF8..0x00214EC0: Sandcraft/Lombardia hit test rand() % 1000 < 900 + AIM - EVA (no BTLMON +0x38 aimBonusPercent).
+                evaded = isPhysicalKind && _random.Next(1000) >= 900 + actor.EffectiveAim - totalEva;
+            }
+            else if (totalEva >= 999)
+            {
+                // SCUS_972.03 0x0020440C..0x0020442C: EVA >= 999 auto-evades even Kind != 0 physical specials (checked before 0x002044C0).
+                evaded = true;
+            }
+            else if (!isPhysicalKind)
+            {
+                // SCUS_972.03 0x002044C0..0x002044CC: Kind != 0 (e.g. Kind==2 monster physical specials) bypasses AIM/EVA and 97% roll.
+                evaded = false;
             }
             else
             {
-                // SCUS_972.03 0x00204418..0x00204698: foot/horseback enemy hit test:
-                // EVA >= 999 misses; otherwise (rand() % 100 < (AIM * 100) / EVA) && (rand() % 100 < 97)
+                int effActorAim = actor.EffectiveAim;
+                // SCUS_972.03 0x00204358..0x00204408: BTLMON ActionSlot +0x38 multiplies monster AIM by (100 + AimBonusPercent) / 100.
+                if (aimBonusPercent != 0) effActorAim += effActorAim * aimBonusPercent / 100;
+                // SCUS_972.03 0x00204468..0x00204698: foot/horseback Kind==0 enemy hit test:
+                // (rand() % 100 < (AIM * 100) / EVA) && (rand() % 100 < 97)
                 int hitPct = RetailHitPercent(effActorAim, totalEva);
                 evaded = hitPct <= 0 || (hitPct < 100 && _random.Next(100) >= hitPct) || _random.Next(100) >= 97;
             }
             if (evaded)
             {
                 LastAttackEvaded = true;
-                // SCUS_972.03 0x00214A8C..0x00214AB0: evading an attack grants +12 FP via AddFP
-                GainForcePoints(target, 12);
+                // SCUS_972.03 0x00214A18..0x00214AA8: evading a Kind==0 attack grants +12 FP via AddFP (Kind != 0 skips).
+                if (isPhysicalKind) GainForcePoints(target, 12);
                 _log.Add($"{target.Name} evaded {actor.Name}'s attack!");
                 Turn++;
                 EvaluateOutcome();
                 return 0;
             }
         }
-        // SCUS_972.03 0x002048B4..0x00204AC4: #24 ATT Blocker nullifies physical hit when rand() % 32 < (luckTier - 2) + rank * 3 (blocked by incapacitation & Sandcraft/Lombardia)
-        if (!IsPartyIncapacitatedForReflexSkill(memberIndex, target) && SkillRank(target, Wild3PersonalSkill.AttBlocker) > 0 && _random.Next(32) < RetailLuck32Threshold(SkillRank(target, Wild3PersonalSkill.AttBlocker), LuckTierOf(target)))
+        // SCUS_972.03 0x00204710..0x00204AC4: #24 ATT Blocker requires Kind==0 && NameId==0 (allowPhysicalReflex), !SystemChronosActive, and not incapacitated/vehicle.
+        if (allowPhysicalReflex && !SystemChronosActive && !IsPartyIncapacitatedForReflexSkill(memberIndex, target) && SkillRank(target, Wild3PersonalSkill.AttBlocker) > 0 && _random.Next(32) < RetailLuck32Threshold(SkillRank(target, Wild3PersonalSkill.AttBlocker), LuckTierOf(target)))
         {
             LastAttackBlocked = true;
             RecordPersonalSkillActivation(memberIndex, 24);
@@ -6743,20 +6749,26 @@ public sealed class Wild3Battle
                 {
                     LastAttackBlocked = true;
                     if (beforeWard > 0) RecordElementalNullCounter(memberIndex);
-                    if (!isVehicle) GainForcePoints(target, 1);
+                    // SCUS_972.03 0x00214A18..0x00214A60: blocked +1 FP applies to Kind==0 attacks only.
+                    if (isPhysicalKind && !isVehicle) GainForcePoints(target, 1);
                     Turn++;
                     EvaluateOutcome();
                     return 0;
                 }
             }
         }
-        // SCUS_972.03 0x00213B78..0x00213C30: Hyper (0x26F0 +100%) and Active50/100 (0x26FC/0x26FD +50%/+100%) sum additively post-DEF on physical attacks.
-        damage = ApplyEnemyPhysicalAdditiveBonuses(actor, damage, wasCharged);
+        // SCUS_972.03 0x00213B78..0x00213C30: Kind==0 applies Hyper (+100%) & Active50/100 (+50%/+100%);
+        // Kind==2 physical specials apply Mighty Might (0x26F2, MagicBoosted +100%) instead (0x00213B9C..0x00213BD4).
+        if (isPhysicalKind)
+            damage = ApplyEnemyPhysicalAdditiveBonuses(actor, damage, wasCharged);
+        else if (actor.MagicBoosted)
+            damage += damage;
         // SCUS_972.03 0x00216328..0x00216394 & 0x00217B84..0x00217C04: Sandcraft crew Guard (-25%/crew) & Lombardia Guard (-20%/guard) + #113 (/2).
         damage = ApplyVehicleIncomingDamageReduction(memberIndex, damage);
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (fullGuard) damage = damage / 2;
-        if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) damage /= 5;
+        // SCUS_972.03 0x0015C92C..0x0015C964: Zone 8 Defense Field (/5) applies strictly to Kind==0 physical attacks, bypassing Kind==2 specials.
+        if (damage > 0 && isPhysicalKind && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) damage /= 5;
         damage = ApplyBossEnemyDamageModifiers(enemyIndex, target, damage);
         damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = IsInBattleSos(target);
@@ -6776,9 +6788,9 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze==5 and Sandcraft/Lombardia battles.
             bool counterIncapacitated = IsPartyIncapacitatedForReflexSkill(memberIndex, target);
             bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(SkillRank(target, Wild3PersonalSkill.Counter), targetLuckTier);
-            // SCUS_972.03 0x00214540..0x00214594 & 0x001565D4..0x001565E8: #23 Counterattack queues a standard ARM Shoot
-            // (actionId=0, category=0x0A, targetCount=1) via QueuePriorityBattleAction; rank scales proc chance only, not damage.
-            if (SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
+            // SCUS_972.03 0x00214178..0x0021419C & 0x00214540..0x00214594: #23 Counterattack requires Kind==0 && NameId==0 (allowPhysicalReflex)
+            // and queues a standard ARM Shoot (actionId=0, category=0x0A, targetCount=1); rank scales proc chance only, not damage.
+            if (allowPhysicalReflex && !SystemChronosActive && SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
             {
                 RecordPersonalSkillActivation(memberIndex, 23);
                 int counterDmg = PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: true, isCounterattack: true);
@@ -7686,7 +7698,7 @@ public sealed class Wild3Battle
                     int preHp = World.Party[t].Hp;
                     int dealt = isMagic
                         ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9, allowInvisibleRedirect: !rec.TargetsAll)
-                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !rec.TargetsAll);
+                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !rec.TargetsAll, isPhysicalKind: rec.Kind == 0, allowPhysicalReflex: rec.Kind == 0 && rec.NameId == 0);
                     totalDamage += dealt;
                     if (rec.DrainsHp) totalDrainCap += Math.Min(dealt, preHp);
                 }
