@@ -14588,6 +14588,7 @@ public sealed class Wild3Battle
         float lowestRatio = 1.0f;
         for (int p = 0; p < World.Party.Count; p++)
         {
+            if (!IsPartyMemberOnField(p)) continue;
             Wild3PartyMember pm = World.Party[p];
             if (pm.Hp <= 0) { anyKo = true; continue; }
             if (pm.Status != Wild3Status.None) anyAilment = true;
@@ -14621,7 +14622,7 @@ public sealed class Wild3Battle
             return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Attack, defaultTarget, 0);
         }
 
-        bool TryPickOffensiveArcana(Wild3PartyMember m, out int spellIndex, out int targetEnemy)
+        bool TryPickOffensiveArcana(int mIdx, Wild3PartyMember m, out int spellIndex, out int targetEnemy)
         {
             spellIndex = -1;
             targetEnemy = defaultTarget;
@@ -14631,7 +14632,7 @@ public sealed class Wild3Battle
             for (int si = 0; si < spells.Count; si++)
             {
                 Wild3ArcanaSpell sp = spells[si];
-                if (sp.TargetsAlly || !IsAutoOffensiveArcana(sp.Kind) || m.Fp < sp.FpCost) continue;
+                if (sp.TargetsAlly || !IsAutoOffensiveArcana(sp.Kind) || m.Fp < ResolveArcanaCost(mIdx, sp.FpCost)) continue;
                 for (int e = 0; e < Enemies.Count; e++)
                 {
                     if (Enemies[e].Hp <= 0) continue;
@@ -14660,7 +14661,8 @@ public sealed class Wild3Battle
         for (int i = 0; i < World.Party.Count; i++)
         {
             Wild3PartyMember actor = World.Party[i];
-            if (actor.Hp <= 0) continue;
+            if (!CanPartyMemberAct(i)) continue;
+            if (SystemChronosActive && i != SystemChronosCasterIndex) continue;
 
             Wild3AutoBattleTactic tactic = World.AutoBattleMode == Wild3AutoBattleMode.AllOutAttack
                 ? Wild3AutoBattleTactic.Shoot
@@ -14693,7 +14695,7 @@ public sealed class Wild3Battle
                             ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.EnemyPower, defaultTarget, chosenEp)
                             : BasicShoot(i, actor));
                     }
-                    else if (TryPickOffensiveArcana(actor, out int arcIdx, out int arcTarget))
+                    else if (TryPickOffensiveArcana(i, actor, out int arcIdx, out int arcTarget))
                         planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, arcTarget, arcIdx));
                     else
                         planned.Add(BasicShoot(i, actor));
@@ -14715,7 +14717,7 @@ public sealed class Wild3Battle
                             planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, mItem));
                         else if (drifterSlot == 2 && actor.Bullets >= 1)
                             planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.LockOn, defaultTarget, 25));
-                        else if (drifterSlot == 3 && TryPickOffensiveArcana(actor, out int extArc, out int extTarget))
+                        else if (drifterSlot == 3 && TryPickOffensiveArcana(i, actor, out int extArc, out int extTarget))
                             planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, extTarget, extArc));
                         else if (actor.Bullets >= 2)
                             planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Gatling, defaultTarget, 0));
@@ -14739,32 +14741,32 @@ public sealed class Wild3Battle
                     if (anyKo)
                     {
                         for (int si = 0; si < spells.Count && chosen is null; si++)
-                            if (spells[si].Kind == Wild3ArcanaKind.Revive && actor.Fp >= spells[si].FpCost)
+                            if (spells[si].Kind == Wild3ArcanaKind.Revive && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
                                 chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, 0, si);
                         if (chosen is null && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
                             chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.ReviveFruit);
-                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.Ambrosia) > 0)
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.Ambrosia) > 0 && World.IsBattleItemUsable(Wild3ItemIds.Ambrosia))
                             chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Ambrosia);
                     }
                     if (chosen is null && anyInjured)
                     {
                         int healAlly = mostInjuredAlly >= 0 ? mostInjuredAlly : i;
                         for (int si = 0; si < spells.Count && chosen is null; si++)
-                            if (spells[si].Kind == Wild3ArcanaKind.Heal && actor.Fp >= spells[si].FpCost)
+                            if (spells[si].Kind == Wild3ArcanaKind.Heal && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
                                 chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, healAlly, si);
                         if (chosen is null && i == 0 && actor.Fp >= 25 && SelectBestMysticItem() is >= 0 and var mysticHeal)
                             chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, mysticHeal);
-                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.HealBerry) > 0)
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.HealBerry) > 0 && World.IsBattleItemUsable(Wild3ItemIds.HealBerry))
                             chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.HealBerry);
-                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) > 0)
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) > 0 && World.IsBattleItemUsable(Wild3ItemIds.PotionBerry))
                             chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.PotionBerry);
-                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.MegaBerry) > 0)
+                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.MegaBerry) > 0 && World.IsBattleItemUsable(Wild3ItemIds.MegaBerry))
                             chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.MegaBerry);
                     }
                     if (chosen is null && anyAilment)
                     {
                         for (int si = 0; si < spells.Count && chosen is null; si++)
-                            if (spells[si].Kind == Wild3ArcanaKind.Clearance && actor.Fp >= spells[si].FpCost)
+                            if (spells[si].Kind == Wild3ArcanaKind.Clearance && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
                                 chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, i, si);
                     }
                     planned.Add(chosen ?? BasicShoot(i, actor));

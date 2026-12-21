@@ -14327,6 +14327,69 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 77: Victory EXP must cap at retail 9,999,999 (0x98967F, 0x00234938), got {w77.Party[0].Experience}.");
             }
 
+            // Wave 78 SCUS_972.03 parity:
+            // 1) AreDungeonEncountersSuppressed (0x001F71C4..0x001F71EC): Flag[128] != 0 && Flag[2474] == 0.
+            // 2) ResolveDungeonEncounterGroupIndex (0x001F7100..0x001F718C): Stage 45 solo=1/party=0; Stage 52 Abyss floor tiers <11/31/61/100.
+            // 3) BuildAutoBattleCommands honors CanPartyMemberAct (Surrounded off-field / Ambush R1 / Sleep), SystemChronosActive frozen allies,
+            //    #146 Corpse Ring Battle Item lockout (0x0018CB04), and #39 FP Save Arcana cost.
+            {
+                var w78 = new Wild3World(4096);
+                w78.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 50, 6) { EquippedMediumId = 9 });
+                if (w78.AreDungeonEncountersSuppressed)
+                    throw new InvalidOperationException("Wave 78: Dungeon encounters must not be suppressed by default.");
+                w78[Wild3World.OverworldLateStateBgmFlag] = 1;
+                if (!w78.AreDungeonEncountersSuppressed)
+                    throw new InvalidOperationException("Wave 78: Flag[128]=1 with Flag[2474]=0 must suppress dungeon encounters (0x001F71C4).");
+                w78[Wild3World.OverworldBgmOverrideFlag] = 1;
+                if (w78.AreDungeonEncountersSuppressed)
+                    throw new InvalidOperationException("Wave 78: Flag[2474]=1 must lift dungeon encounter suppression (0x001F71D4).");
+
+                if (w78.ResolveDungeonEncounterGroupIndex(45) != 1)
+                    throw new InvalidOperationException("Wave 78: Stage 45 solo party must select encounter group 1 (0x001F7114..0x001F7138).");
+                w78.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 50, 50, 6));
+                if (w78.ResolveDungeonEncounterGroupIndex(45) != 0)
+                    throw new InvalidOperationException("Wave 78: Stage 45 multi-member party must select encounter group 0.");
+                if (w78.ResolveDungeonEncounterGroupIndex(52, 1) != 0 || w78.ResolveDungeonEncounterGroupIndex(52, 10) != 0
+                    || w78.ResolveDungeonEncounterGroupIndex(52, 11) != 1 || w78.ResolveDungeonEncounterGroupIndex(52, 30) != 1
+                    || w78.ResolveDungeonEncounterGroupIndex(52, 31) != 2 || w78.ResolveDungeonEncounterGroupIndex(52, 60) != 2
+                    || w78.ResolveDungeonEncounterGroupIndex(52, 61) != 3 || w78.ResolveDungeonEncounterGroupIndex(52, 100) != 3)
+                    throw new InvalidOperationException("Wave 78: Stage 52 Abyss floor encounter tier brackets mismatch (0x001F713C..0x001F7178).");
+
+                // Auto-Battle: Surrounded solo isolation + Ambush R1 + SystemChronosActive + #146 Corpse Ring HealSupport gate
+                var w78Ab = new Wild3World(4096) { AutoBattleMode = Wild3AutoBattleMode.BalancedAttack };
+                w78Ab.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 50, 6) { EquippedMediumId = 9 });
+                w78Ab.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 50, 50, 6));
+                var b78Amb = new Wild3Battle(0, w78Ab, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10)], randomSeed: 78, initiative: Wild3EncounterInitiative.Ambush);
+                if (b78Amb.PlanAutoBattleRound().Count != 0)
+                    throw new InvalidOperationException("Wave 78: Auto-Battle must emit 0 commands on Round 1 Ambush (0x00150D6C).");
+
+                var b78Sur = new Wild3Battle(0, w78Ab, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10)], randomSeed: 78, initiative: Wild3EncounterInitiative.Surrounded);
+                var surCmds = b78Sur.PlanAutoBattleRound();
+                if (surCmds.Count != 1 || surCmds[0].MemberIndex != b78Sur.SurroundedVictimIndex)
+                    throw new InvalidOperationException($"Wave 78: Auto-Battle under Surrounded must only command SurroundedVictimIndex={b78Sur.SurroundedVictimIndex}, got count={surCmds.Count}.");
+
+                w78Ab.SetAutoBattleTactic(0, Wild3AutoBattleTactic.HealSupport);
+                w78Ab.SetAutoBattleTactic(1, Wild3AutoBattleTactic.Shoot);
+                w78Ab.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                w78Ab.SetItemCount(Wild3ItemIds.Ambrosia, 2);
+                w78Ab.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                var b78Cr = new Wild3Battle(0, w78Ab, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10)], randomSeed: 78);
+                w78Ab.Party[1].Hp = 0; // KO ally, only Ambrosia (blocked by Corpse Ring) held
+                var crCmds = b78Cr.PlanAutoBattleRound();
+                if (crCmds.Count != 1 || crCmds[0].Kind == Wild3BattleCommandKind.Item)
+                    throw new InvalidOperationException($"Wave 78: Auto-Battle HealSupport under #146 Corpse Ring must not queue Ambrosia/HealBerry, got kind={crCmds[0].Kind} param={crCmds[0].Param}.");
+
+                // SystemChronosActive skips frozen non-caster ally in Auto-Battle
+                w78Ab.SetItemCount(Wild3ItemIds.CorpseRing, 0);
+                w78Ab.Party[1].Hp = 1000;
+                w78Ab.Party[0].Fp = 100;
+                w78Ab.Party[0].Mtc = 2;
+                b78Cr.PartySummonGuardian(0, 0); // Dan Dairam -> SystemChronosActive (caster 0)
+                var chrCmds = b78Cr.PlanAutoBattleRound();
+                if (!b78Cr.SystemChronosActive || chrCmds.Count != 1 || chrCmds[0].MemberIndex != 0)
+                    throw new InvalidOperationException($"Wave 78: Auto-Battle during SystemChronosActive must only command Chronos caster 0, got count={chrCmds.Count}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

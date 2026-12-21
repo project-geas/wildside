@@ -2406,6 +2406,34 @@ public sealed class Wild3World(int valueCount)
         formationId is >= 158 and < 173 and not (160 or 163 or 168);
 
     /// <summary>
+    /// Retail dungeon random-encounter suppression (<c>SCUS_972.03 0x001F71C4..0x001F71EC</c>):
+    /// returns true when late-game world state <c>Flag[128] != 0</c> and <c>Flag[2474] == 0</c>.
+    /// </summary>
+    public bool AreDungeonEncountersSuppressed =>
+        OverworldLateStateBgmFlag < _values.Length && _values[OverworldLateStateBgmFlag] != 0
+        && !(OverworldBgmOverrideFlag < _values.Length && _values[OverworldBgmOverrideFlag] != 0);
+
+    /// <summary>
+    /// Retail dungeon encounter tier/group selector (<c>SCUS_972.03 0x001F7100..0x001F718C</c>):
+    /// stage module <c>45</c> uses group <c>1</c> when <c>Party.Count == 1</c> (solo) else <c>0</c>;
+    /// stage module <c>52</c> (The Abyss <c>d40.bin</c>) partitions floors into <c>1..10 -> 0</c>,
+    /// <c>11..30 -> 1</c>, <c>31..60 -> 2</c>, and <c>61..100 -> 3</c>.
+    /// </summary>
+    public int ResolveDungeonEncounterGroupIndex(int stageModule, int abyssFloor = -1)
+    {
+        if (stageModule == 45)
+            return _party.Count == 1 ? 1 : 0;
+        if (stageModule == 52)
+        {
+            int floor = abyssFloor >= 1
+                ? abyssFloor
+                : (21 < ScriptRegisters.Count && ScriptRegisters[21] > 0 ? ScriptRegisters[21] : Math.Clamp(AbyssFloorsCleared + 1, 1, 100));
+            return floor < 11 ? 0 : (floor < 31 ? 1 : (floor < 61 ? 2 : 3));
+        }
+        return 0;
+    }
+
+    /// <summary>
     /// Returns true when retail dungeon encounter selection should append Black Box (<c>F#150</c>, <c>0x96</c>) to the active dungeon pool
     /// (<c>SCUS_972.03 0x001F7370..0x001F73DC</c>): <c>Flag[659] != 0</c>, <c>V[106] &lt; 99</c>, and <c>V[107] != StageModule</c> (<c>0x00664894</c>).
     /// </summary>
