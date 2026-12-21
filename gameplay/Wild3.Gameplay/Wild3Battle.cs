@@ -7134,14 +7134,15 @@ public sealed class Wild3Battle
             LastCounterDamage = 0;
             LastReflectedDamage = 0;
 
-            // SF = 30 (SCUS_972.03 0x0020F180, #503 Combine Together): merge living allies into the acting enemy & store count in _vitalizerCount.
+            // SF = 30 (SCUS_972.03 0x0020F180..0x0020F398, #503 Combine Together): merge all other living allies into the acting enemy
+            // and store the combined count in BattleCounter[0] (0x0020F398: sw v1, -5408(at)) for F#93 Zaverga Zein 4x/9x/16x scaling.
             if (rec.SpecialFormula == 30)
             {
                 int count = 0;
                 foreach (Wild3Enemy ally in Enemies)
                 {
                     if (!ally.Alive) continue;
-                    if (count > 0 && !ReferenceEquals(ally, actor))
+                    if (!ReferenceEquals(ally, actor))
                     {
                         ally.Hp = 0;
                         ally.AbsorbedByCombine = true;
@@ -7150,6 +7151,7 @@ public sealed class Wild3Battle
                 }
                 _vitalizerCount = count;
                 LastCombinedEnemyCount = count;
+                SetBattleCounter(0, count);
             }
 
             var allyTargets = new List<Wild3Enemy>(Enemies.Count);
@@ -9271,8 +9273,8 @@ public sealed class Wild3Battle
             case 92 when GetBattleCounter(0) == 2:
                 return OverrideSlot(1);
 
-            // F#93 Zaverga Zein (0x0024861C): Turn == 4 with >= 2 living allies -> Paradigm Pollution (slot 1).
-            case 93 when Turn == 4 && CountLivingEnemies() >= 2:
+            // F#93 Zaverga Zein (0x0024861C..0x00248648): 1-based battle round (0x005BECE8 == BattleRoundCount + 1) == 4 with >= 2 living allies -> Paradigm Pollution (slot 1).
+            case 93 when BattleRoundCount + 1 == 4 && CountLivingEnemies() >= 2:
                 return OverrideSlot(1);
 
             // F#107 Nebiros (0x00248650): selects elemental spell slot 0..3 from BattleCounter[0].
@@ -13884,8 +13886,9 @@ public sealed class Wild3Battle
                 case 48 or 62 or 66 when ei == 0:
                     SetBattleCounter(0, 1);
                     break;
+                // SCUS_972.03 0x0024AC50..0x0024AD10: only F#69 records the first dead slot in BattleCounter[0]; both F#69 and F#87 set BattleCounter[1] = 4 - living.
                 case 69 or 87:
-                    if (GetBattleCounter(0) == 0) SetBattleCounter(0, ei + 4);
+                    if (FormationId == 69 && GetBattleCounter(0) == 0) SetBattleCounter(0, ei + 4);
                     SetBattleCounter(1, Math.Max(0, 4 - CountLivingEnemies()));
                     break;
                 // SCUS_972.03 0x00200398..0x00200468: F#70 (Pyrodrake/Leehalt) defeating Pyrodrake (slot 4 = ei 0) ends the battle immediately.
@@ -13913,10 +13916,12 @@ public sealed class Wild3Battle
                     ApplyResetFieldAndStatus();
                     _log.Add($"{dead.Name}: Reset!");
                     break;
-                // SCUS_972.03 0x0024B11C..0x0024B170: F#91 Ephrem Zein guarantees #134 Dragon Idol spoil on defeat.
-                case EphremZeinFormationId when ei == 0:
+                // SCUS_972.03 0x0024B11C..0x0024B170: F#91 Ephrem Zein guarantees #134 Dragon Idol spoil on defeat only if not already Pickpocketed (+0x0E != 0).
+                case EphremZeinFormationId when ei == 0 && !dead.Stolen:
                     _guaranteedBossDropItemId = DragonIdolItemId;
+                    dead.Stolen = true;
                     break;
+                // SCUS_972.03 0x0024AD94..0x0024AE20 + 0x001FF2C4..0x001FF37C: OnEnemyDeath runs before dying slot's active bit clears (t0 = living + 1), so 4 - t0 == 3 - living.
                 case LuranaireZeinFormationId:
                     SetBattleCounter(0, Math.Max(0, 3 - CountLivingEnemies()));
                     break;
