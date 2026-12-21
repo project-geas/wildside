@@ -4740,7 +4740,7 @@ public partial class BoundaryContracts : Node
                 if (!bv.TryInflictEnemyStatus(1, Wild3Status.Poison) || !bv.TryInflictEnemyStatus(1, Wild3Status.Disease))
                     throw new InvalidOperationException("TryInflictEnemyStatus(Poison/Disease) failed on 100%-vulnerable enemy.");
                 int hpBeforePoison = vulnFoe.Hp;
-                bv.EnemyTakeTurn(1, 0);
+                bv.ApplyEnemyEndOfTurnStatus(1);
                 int expectedPoisonDiseaseTick = Wild3Battle.RetailPoisonTickDamage(vulnFoe.MaxHp, hasDisease: true);
                 if (hpBeforePoison - vulnFoe.Hp != expectedPoisonDiseaseTick)
                     throw new InvalidOperationException($"Poison+Disease enemy end-of-turn tick expected {expectedPoisonDiseaseTick}, got {hpBeforePoison - vulnFoe.Hp}.");
@@ -12119,6 +12119,67 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 47: PartyReload must grant 0 base FP (0x191930): bullets={w47Sr.Party[0].Bullets}, fp={w47Sr.Party[0].Fp}.");
                 if (b47Sr.PartySteal(0, 0) != Wild3ItemIds.HealBerry || w47Sr.Party[0].Fp != 15)
                     throw new InvalidOperationException($"Wave 47: PartySteal must grant 0 FP (0x208DF0): fp={w47Sr.Party[0].Fp}.");
+            }
+            // Wave 48: SCUS_972.03 parity for Confused enemy 100% turn skip (0x157190..0x157214), EOR enemy Poison/Burning Afro timing (0x2053B0..0x205B1C),
+            // #50 Gella Boost excluding recovered stolen Gella (0x233E64..0x233ED8), and Escape Confusion/KO/ECN cleanup (0x20E908/0x20E9D8/0x117084).
+            {
+                // 1) Confused enemy skips 100% of turns (0x001571AC -> 0x001571E8) across 20 seeds.
+                for (int seed = 1; seed <= 20; seed++)
+                {
+                    var w48C = new Wild3World(16);
+                    w48C.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 10, 30));
+                    var foe48C = new Wild3Enemy("ConfFoe", 500, 100, 10, 10, 10, aim: 200) { Status = Wild3Status.Confusion };
+                    var b48C = new Wild3Battle(0, w48C, [foe48C], randomSeed: 4800 + seed);
+                    int dmg = b48C.EnemyTakeTurn(0, 0);
+                    if (dmg != 0 || w48C.Party[0].Hp != 1000)
+                        throw new InvalidOperationException($"Wave 48: Confused enemy must skip 100% of turns (0x1571AC): seed={seed}, dmg={dmg}, hp={w48C.Party[0].Hp}.");
+                }
+
+                // 2) Enemy Poison ticks at End-Of-Round in ExecuteQueuedRound (0x002053B0..0x00205B1C), NOT before the enemy acts in EnemyTakeTurn.
+                var w48P = new Wild3World(16);
+                w48P.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 10, 5));
+                var foe48P = new Wild3Enemy("PoisGob", 100, 50, 10, 10, 10, reflex: 50, aim: 200) { Hp = 15, Status = Wild3Status.Poison };
+                var b48P = new Wild3Battle(0, w48P, [foe48P], randomSeed: 4830);
+                // Direct EnemyTakeTurn must let the poisoned enemy act BEFORE EOR poison kills it.
+                int hitBeforeEor = b48P.EnemyTakeTurn(0, 0);
+                if (hitBeforeEor <= 0 || !foe48P.Alive || foe48P.Hp != 15)
+                    throw new InvalidOperationException($"Wave 48: EnemyTakeTurn must not pre-kill enemy with EOR Poison: dmg={hitBeforeEor}, hp={foe48P.Hp}.");
+                // ExecuteQueuedRound must tick EOR enemy Poison (100/5+1 = 21) after round turns, defeating the 15-HP enemy.
+                w48P.Party[0].Hp = 1000;
+                b48P.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard)]);
+                if (foe48P.Alive || b48P.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"Wave 48: ExecuteQueuedRound must tick EOR enemy Poison (0x205690): alive={foe48P.Alive}, outcome={b48P.Outcome}.");
+
+                // 3) #50 Gella Boost (0x233E64..0x233ED8) doubles base enemy Gella (0x5BED40) ONLY, NOT recoveredStolenGella.
+                var w48G = new Wild3World(16) { Gella = 1000 };
+                w48G.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 0, 500, 10, maxBullets: 6) { Aim = 100, GellaBoostRank = 4 });
+                var thiefActs = new Wild3ActionRecord[500];
+                thiefActs[496] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x08, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1);
+                var thief = new Wild3Enemy("Thief", 50, 10, 0, 100, 10, eva: 0, monsterId: 10);
+                var b48G = new Wild3Battle(0, w48G, [thief], randomSeed: 4840, actions: thiefActs);
+                b48G.ExecuteEnemyAction(0, 0, 496);
+                int stolenAmt = 1000 - w48G.Gella;
+                if (stolenAmt <= 0)
+                    throw new InvalidOperationException($"Wave 48 setup failed: enemy #318 did not steal Gella (gella={w48G.Gella}).");
+                b48G.PartyAttack(0, 0);
+                // Expected LastGainedGella = 100 (base) + 100 (#50 Gella Boost rank 4 guaranteed) + stolenAmt (NOT doubled!).
+                int expectedGella = 200 + stolenAmt;
+                if (b48G.Outcome != Wild3BattleOutcome.Victory || b48G.LastGainedGella != expectedGella)
+                    throw new InvalidOperationException($"Wave 48: #50 Gella Boost must NOT double recoveredStolenGella (0x233ECC): gained={b48G.LastGainedGella}, expected={expectedGella}, stolen={stolenAmt}.");
+
+                // 4) Escape Confusion gate (0x20E908) + KO'd Drifter 1-HP/KoCount++ revive + ECN recharge (0x117084).
+                var w48E = new Wild3World(16) { EncounterGauge = 2 };
+                w48E.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 30, 10, 30) { EcnGaugeChargeRank = 2, Status = Wild3Status.Confusion });
+                w48E.Party.Add(new Wild3PartyMember("Jet", 20, 600, 30, 10, 30) { Hp = 0, Status = Wild3Status.Fallen });
+                var b48E = new Wild3Battle(0, w48E, [new Wild3Enemy("Gob", 200, 10, 10, 10, 10)], randomSeed: 4850);
+                w48E.Party[0].Fp = 100;
+                if (b48E.PartyEscape(0))
+                    throw new InvalidOperationException("Wave 48: Confusion must block PartyEscape (0x20E908).");
+                w48E.Party[0].Status = Wild3Status.None;
+                if (!b48E.PartyEscape(0) || b48E.Outcome != Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException("Wave 48: PartyEscape failed at 100 FP once Confusion cleared.");
+                if (w48E.Party[1].Hp != 1 || w48E.Party[1].KoCount != 1 || w48E.EncounterGauge != 5)
+                    throw new InvalidOperationException($"Wave 48: Escape cleanup mismatch: jetHp={w48E.Party[1].Hp}, ko={w48E.Party[1].KoCount}, ecn={w48E.EncounterGauge}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
