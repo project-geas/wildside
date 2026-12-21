@@ -2962,6 +2962,14 @@ public partial class StageContracts : Node
                 // SCUS_972.03 0x0022C1E4..0x0022C240: removing a Medium Gear permanently discards it (does NOT return to inventory) and clears Defender.
                 if (wGear2.RemoveGearFromMedium(0, 1) != 60 || wGear2.GetItemCount(60) != 0 || wGear2.GetPersonalSkillRank(1, Wild3PersonalSkill.Defender) != 0)
                     throw new InvalidOperationException("RemoveGearFromMedium did not discard Lion Shield (0x0022C1E4) or clear Defender rank.");
+
+                // Wave 80: SCUS_972.03 0x002B4630 12-Medium x 3-innate Personal Skill table
+                if (executable.MediumInnatePersonalSkills.Count != 12
+                    || executable.MediumInnatePersonalSkills[0][0] != 16 || executable.MediumInnatePersonalSkills[0][2] != 25 // Grudiev: Earth Ward, Disease Ward, Defender
+                    || executable.MediumInnatePersonalSkills[1][0] != 18 || executable.MediumInnatePersonalSkills[1][1] != 14 // Schturdark: Water Ward, Ice Ward, ATT Blocker
+                    || executable.MediumInnatePersonalSkills[6][0] != 49 || executable.MediumInnatePersonalSkills[6][2] != 50 // Chapapanga: EXP Boost, Luck Boost, Gella Boost
+                    || executable.MediumInnatePersonalSkills[11][0] != 38 || executable.MediumInnatePersonalSkills[11][2] != 42) // Luceid: FP Plus, Weakness, Restoration
+                    throw new InvalidOperationException("SCUS_972.03 0x002B4630 MediumInnatePersonalSkills mismatch.");
             }
 
             // Retail System Window labels (0x002E36BC), BattleStatEffectMessages (0x002DE720), & BattleBarrierMessages (0x002DE8AC).

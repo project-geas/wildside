@@ -1142,6 +1142,78 @@ public sealed class Wild3World(int valueCount)
     /// from inventory onto Guardian Medium <paramref name="mediumId"/> (<c>0..11</c>), enforcing retail 5-slot capacity
     /// and rejecting duplicate Personal Skill IDs on the same Medium (<c>SCUS_972.03 0x0022B1D0..0x0022B258</c>, <c>0x0022BF80</c>).
     /// </summary>
+    // Exact retail 12-Medium x 3-innate Personal Skill IDs (SCUS_972.03 0x002B4630, indexed by MediumStatTableIndex 0..11).
+    private static readonly int[][] RetailInnateMediumPsByTableIndex =
+    [
+        [16, 1, 25],  // 0: Grudiev (Earth Ward, Disease Ward, Defender)
+        [18, 14, 24], // 1: Schturdark (Water Ward, Ice Ward, ATT Blocker)
+        [13, 0, 22],  // 2: Moor Gault (Fire Ward, Poison Ward, Critical Hit)
+        [15, 17, 23], // 3: Fengalon (Wind Ward, Thunder Ward, Counterattack)
+        [6, 20, 39],  // 4: Celesdue (Sleep Ward, Dark Ward, FP Save)
+        [19, 36, 55], // 5: Stare Roe (Light Ward, SOS Invisible, Initiative)
+        [49, 54, 50], // 6: Chapapanga (EXP Boost, Luck Boost, Gella Boost)
+        [9, 31, 53],  // 7: Dan Dairam (Fallen Ward, SOS Guard, Eagle Eye)
+        [10, 35, 52], // 8: Raftina (Inoculation, SOS FP Boost, Life Charge)
+        [11, 41, 33], // 9: Justine (Focus, Regeneration, SOS Support)
+        [32, 58, 51], // 10: Zephyr (SOS Critical, Lifebringer, Force Charge)
+        [38, 40, 42], // 11: Luceid (FP Plus, Weakness, Restoration)
+    ];
+
+    /// <summary>
+    /// Returns the 3 retail innate Personal Skill IDs (<c>0..59</c>) of catalog Guardian Medium <paramref name="mediumId"/>
+    /// (<c>0..11</c>) from <c>SCUS_972.03 0x002B4630</c> (<c>0x0012FA94..0x0012FAE4</c>).
+    /// </summary>
+    public static ReadOnlySpan<int> RetailMediumInnatePersonalSkills(int mediumId)
+    {
+        int tableIdx = MediumStatTableIndex(mediumId);
+        return tableIdx >= 0 && tableIdx < RetailInnateMediumPsByTableIndex.Length
+            ? RetailInnateMediumPsByTableIndex[tableIdx]
+            : ReadOnlySpan<int>.Empty;
+    }
+
+    /// <summary>
+    /// Returns true when <paramref name="member"/> has Personal Skill <paramref name="psId"/> (<c>0..59</c>) on any of
+    /// their 3 equipped Guardian Mediums across all 8 slots (3 innate + 5 attached Gears, <c>SCUS_972.03 0x0018EC90..0x0018ED20</c>).
+    /// </summary>
+    public bool HasPersonalSkillOnEquippedMedium(Wild3PartyMember member, int psId)
+    {
+        if (psId < 0) return false;
+        int m0 = member.GetMediumSlot(0);
+        int m1 = member.GetMediumSlot(1);
+        int m2 = member.GetMediumSlot(2);
+        for (int s = 0; s < 3; s++)
+        {
+            int med = s == 0 ? m0 : (s == 1 ? m1 : m2);
+            if (med < 0 || med >= _mediumAttachedGears.Length) continue;
+            if ((s == 1 && med == m0) || (s == 2 && (med == m0 || med == m1))) continue;
+            foreach (int innateId in RetailMediumInnatePersonalSkills(med))
+                if (innateId == psId) return true;
+            foreach (Wild3MediumGearEntry e in _mediumAttachedGears[med])
+                if (e.PersonalSkillId == psId) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Collects all distinct retail Personal Skill IDs (<c>0..59</c>) unlocked on <paramref name="memberIndex"/> by their
+    /// 3 equipped Guardian Mediums' 8 slots (3 innate + 5 attached Gears, <c>SCUS_972.03 0x0018E800..0x0018E980</c>).
+    /// </summary>
+    public HashSet<int> GetEquippedMediumPersonalSkillIds(int memberIndex)
+    {
+        var ids = new HashSet<int>();
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return ids;
+        for (int s = 0; s < 3; s++)
+        {
+            int med = m.GetMediumSlot(s);
+            if (med < 0 || med >= _mediumAttachedGears.Length) continue;
+            foreach (int innateId in RetailMediumInnatePersonalSkills(med))
+                if (innateId >= 0) ids.Add(innateId);
+            foreach (Wild3MediumGearEntry e in _mediumAttachedGears[med])
+                if (e.PersonalSkillId >= 0) ids.Add(e.PersonalSkillId);
+        }
+        return ids;
+    }
+
     public int AttachGearToMedium(int mediumId, int gearItemId, int psId, int maxCopies = 1)
     {
         if (mediumId < 0 || mediumId >= _mediumAttachedGears.Length || psId < 0) return -1;
@@ -1149,6 +1221,9 @@ public sealed class Wild3World(int valueCount)
         if (owned <= 0) return -1;
         List<Wild3MediumGearEntry> slots = _mediumAttachedGears[mediumId];
         if (slots.Count >= MaxGearSlotsPerMedium) return -1;
+        // SCUS_972.03 0x0022B1E0..0x0022B234: loop t0 = 0..7 (3 innate + 5 attached Gears) and reject duplicate Personal Skills.
+        foreach (int innateId in RetailMediumInnatePersonalSkills(mediumId))
+            if (innateId == psId) return -1;
         int samePsCount = 0;
         foreach (Wild3MediumGearEntry entry in slots)
         {
@@ -3658,9 +3733,11 @@ public sealed class Wild3World(int valueCount)
     public int GetEffectivePersonalSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
     {
         int rank = GetPersonalSkillRank(member, skill);
-        if (GetPersonalSkillRank(member, Wild3PersonalSkill.GunHero) <= 0 || rank <= 0 || skill == Wild3PersonalSkill.GunHero) return rank;
-        IReadOnlyList<Wild3PersonalSkillRecord>? records = personalSkills ?? (PersonalSkillRecords.Count > 0 ? PersonalSkillRecords : null);
+        if (skill == Wild3PersonalSkill.GunHero || GetPersonalSkillRank(member, Wild3PersonalSkill.GunHero) <= 0) return rank;
         int psIdx = PersonalSkillRecordIndex(skill);
+        // SCUS_972.03 0x0018EC90..0x0018EDD8: #59 Gun Hero boosts any skill present on an equipped Medium (3 innate + 5 attached Gears) or learned to its 0x004DDBF0 MaxRank.
+        if (rank <= 0 && !HasPersonalSkillOnEquippedMedium(member, psIdx)) return 0;
+        IReadOnlyList<Wild3PersonalSkillRecord>? records = personalSkills ?? (PersonalSkillRecords.Count > 0 ? PersonalSkillRecords : null);
         if (records is not null && psIdx >= 0 && psIdx < records.Count)
             return Math.Max(rank, records[psIdx].MaxRank);
         return rank;
@@ -4210,6 +4287,31 @@ public sealed class Wild3World(int valueCount)
         return (-1, -1);
     }
 
+    /// <summary>
+    /// Retail HP percentage scaling on Guardian Medium swap/release (<c>SCUS_972.03 0x0022A400..0x0022A448</c>):
+    /// <c>max(1, newMaxHp * oldHp / oldMaxHp)</c> for living Drifters, preserving <c>0</c> for KO'd Drifters.
+    /// </summary>
+    public static int RetailScaleHpOnMediumChange(int oldHp, int oldMaxHp, int newMaxHp)
+    {
+        if (oldHp <= 0) return 0;
+        int safeOldMax = Math.Max(1, oldMaxHp);
+        int safeNewMax = Math.Max(1, newMaxHp);
+        int scaled = (int)((long)safeNewMax * oldHp / safeOldMax);
+        return Math.Clamp(scaled, 1, safeNewMax);
+    }
+
+    private void RefundMediumPersonalSkills(int memberIndex, int mediumId, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills)
+    {
+        if (mediumId < 0 || mediumId >= _mediumAttachedGears.Length) return;
+        // SCUS_972.03 0x0022A450..0x0022A4D8: refund learnedRank * psCost across all 8 PS slots (3 innate + 5 attached Gears).
+        foreach (int innateId in RetailMediumInnatePersonalSkills(mediumId))
+            if (PersonalSkillFromRecordIndex(innateId) is { } sk)
+                ResetPersonalSkill(memberIndex, sk, personalSkills);
+        foreach (Wild3MediumGearEntry e in _mediumAttachedGears[mediumId])
+            if (PersonalSkillFromRecordIndex(e.PersonalSkillId) is { } sk)
+                ResetPersonalSkill(memberIndex, sk, personalSkills);
+    }
+
     /// <summary>Equips Guardian Medium <paramref name="mediumId"/> (0..11, or -1) into <paramref name="slot"/> (0..2) on <paramref name="memberIndex"/>, enforcing retail unique Medium ownership across the party.</summary>
     public bool EquipMediumSlot(int memberIndex, int slot, int mediumId)
     {
@@ -4223,6 +4325,60 @@ public sealed class Wild3World(int valueCount)
                         _party[i].SetMediumSlot(s, -1);
         }
         _party[memberIndex].SetMediumSlot(slot, mediumId);
+        return true;
+    }
+
+    /// <summary>
+    /// Retail Camp/Battle Guardian Medium swap/release transaction (<c>SCUS_972.03 0x0022B70C..0x0022B850</c>,
+    /// <c>0x0022A400..0x0022A4DC</c>): refunds learned PS points (<c>rank * psCost</c>) on all 8 slots of any unequipped
+    /// Medium and scales living HP proportionally (<c>max(1, newMaxHp * oldHp / oldMaxHp)</c>).
+    /// </summary>
+    public bool SwapMediumSlotRetail(
+        int memberIndex,
+        int slot,
+        int mediumId,
+        IReadOnlyList<Wild3MediumStatPercent>? statTable = null,
+        IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember target) || slot < 0 || slot >= 3) return false;
+        if (mediumId < -1 || mediumId >= Wild3Catalog.GuardianCount) return false;
+        int oldMed = target.GetMediumSlot(slot);
+        if (oldMed == mediumId) return true;
+
+        int targetOldHp = target.Hp;
+        int targetOldMax = EffectiveMaxHp(target, statTable);
+
+        int prevOwnerIdx = -1;
+        int prevOwnerOldHp = 0;
+        int prevOwnerOldMax = 1;
+        if (mediumId >= 0)
+        {
+            (int ownerIdx, int ownerSlot) = FindMediumOwner(mediumId);
+            if (ownerIdx >= 0 && (ownerIdx != memberIndex || ownerSlot != slot))
+            {
+                prevOwnerIdx = ownerIdx;
+                if (ownerIdx != memberIndex)
+                {
+                    prevOwnerOldHp = _party[ownerIdx].Hp;
+                    prevOwnerOldMax = EffectiveMaxHp(_party[ownerIdx], statTable);
+                }
+            }
+        }
+
+        if (oldMed >= 0)
+            RefundMediumPersonalSkills(memberIndex, oldMed, personalSkills);
+        if (prevOwnerIdx >= 0 && prevOwnerIdx != memberIndex)
+            RefundMediumPersonalSkills(prevOwnerIdx, mediumId, personalSkills);
+
+        EquipMediumSlot(memberIndex, slot, mediumId);
+
+        int targetNewMax = EffectiveMaxHp(target, statTable);
+        target.Hp = RetailScaleHpOnMediumChange(targetOldHp, targetOldMax, targetNewMax);
+        if (prevOwnerIdx >= 0 && prevOwnerIdx != memberIndex)
+        {
+            Wild3PartyMember prev = _party[prevOwnerIdx];
+            prev.Hp = RetailScaleHpOnMediumChange(prevOwnerOldHp, prevOwnerOldMax, EffectiveMaxHp(prev, statTable));
+        }
         return true;
     }
 
