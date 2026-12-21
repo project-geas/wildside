@@ -1607,6 +1607,13 @@ public partial class StageContracts : Node
                 int revDmg = bRev.PartyAttack(0, 0);
                 if (arkDmg <= revDmg * 2)
                     throw new InvalidOperationException($"Ark Smasher (SHT 270) should greatly outdamage Revolver Cannon (SHT 60) in Sandcraft battle: ark={arkDmg}, rev={revDmg}.");
+                // Wave 73: Sandcraft part selling (SCUS_972.03 0x00294940..0x00294A68 & 0x002956D0..0x00295730)
+                if (wSc.SellSandcraftPart(executable, 0) != 0)
+                    throw new InvalidOperationException("Wave 73: Currently equipped Sandcraft cannon (#0) must not be sellable (0x002949DC).");
+                int gellaPreSell = wSc.Gella;
+                int soldArk = wSc.SellSandcraftPart(executable, 7); // Ark Smasher cost=50 => 25 Gella
+                if (soldArk != 25 || wSc.Gella != gellaPreSell + 25 || wSc.GetSandcraftPartCount(7) != 0)
+                    throw new InvalidOperationException($"Wave 73: Selling unequipped Ark Smasher (#7) must pay 25 Gella and remove ownership: sold={soldArk}, gella={wSc.Gella}, count={wSc.GetSandcraftPartCount(7)}.");
             }
 
             // Verify retail Event VM inline text substitution (<05>D item name, <0A>D button, <1E>0170 notice chime) with real disc Wild3Catalog

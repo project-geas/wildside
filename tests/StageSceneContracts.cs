@@ -5228,15 +5228,28 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Camp Item Inventory UseSelectedCampItem did not heal active leader: {exScene.CampMenuText}");
 
                 // Retail Field Save Coins (Gimel Coin #24 consumable, Relic Coin #25 infinite), Tracker (#29), and Map Scope (#30)
+                // Clear any lingering no-save flags (2022/1962) set by earlier stage-script runs on the shared singleton World.
+                rcVeh.World[Wild3World.NoSaveEventFlag] = 0;
+                rcVeh.World[Wild3World.NoSaveZoneFlag] = 0;
+                rcVeh.World.SetItemCount(Wild3ItemIds.CorpseRing, 0);
                 rcVeh.World.SetItemCount(Wild3ItemIds.GimelCoin, 2);
                 int savesBefore = rcVeh.World.SaveCount;
                 if (!exScene.UseCampSaveCoin(relicCoin: false) || rcVeh.World.GetItemCount(Wild3ItemIds.GimelCoin) != 1
                     || rcVeh.World.SaveCount != savesBefore + 1 || exScene.LastUiSfxId != Wild3Executable.RecoverySaveSfxId)
-                    throw new InvalidOperationException($"Gimel Coin field save failed: count={rcVeh.World.GetItemCount(Wild3ItemIds.GimelCoin)} saves={rcVeh.World.SaveCount} sfx=0x{exScene.LastUiSfxId:X4}");
+                    throw new InvalidOperationException($"Gimel Coin field save failed: count={rcVeh.World.GetItemCount(Wild3ItemIds.GimelCoin)} saves={rcVeh.World.SaveCount} sfx=0x{exScene.LastUiSfxId:X4} f2022={rcVeh.World[Wild3World.NoSaveEventFlag]} f1962={rcVeh.World[Wild3World.NoSaveZoneFlag]} cr={rcVeh.World.GetItemCount(Wild3ItemIds.CorpseRing)} ride={rcVeh.World.ActiveTransport}");
                 rcVeh.World.SetItemCount(Wild3ItemIds.RelicCoin, 1);
                 if (!exScene.UseCampSaveCoin(relicCoin: true) || rcVeh.World.GetItemCount(Wild3ItemIds.RelicCoin) != 1
                     || rcVeh.World.SaveCount != savesBefore + 2)
                     throw new InvalidOperationException($"Relic Coin infinite field save failed: count={rcVeh.World.GetItemCount(Wild3ItemIds.RelicCoin)} saves={rcVeh.World.SaveCount}");
+                // Wave 73 (SCUS_972.03 0x0018C994..0x0018CA08): Flag 2022, Flag 1962, and #146 Corpse Ring disable Camp save coins.
+                rcVeh.World[Wild3World.NoSaveEventFlag] = 1;
+                if (exScene.UseCampSaveCoin(relicCoin: false) || exScene.LastUiSfxId != Wild3Executable.UiErrorSfxId)
+                    throw new InvalidOperationException("Wave 73: Flag 2022 must block StageScene.UseCampSaveCoin.");
+                rcVeh.World[Wild3World.NoSaveEventFlag] = 0;
+                rcVeh.World.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                if (exScene.UseCampSaveCoin(relicCoin: true) || exScene.LastUiSfxId != Wild3Executable.UiErrorSfxId)
+                    throw new InvalidOperationException("Wave 73: #146 Corpse Ring must block StageScene.UseCampSaveCoin.");
+                rcVeh.World.SetItemCount(Wild3ItemIds.CorpseRing, 0);
                 // UseSelectedCampItem -> Tracker (#29) and Map Scope (#30)
                 rcVeh.World.SetItemCount(Wild3ItemIds.Tracker, 1);
                 rcVeh.World.SetItemCount(Wild3ItemIds.MapScope, 1);

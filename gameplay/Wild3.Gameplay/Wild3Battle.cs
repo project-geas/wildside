@@ -2556,9 +2556,9 @@ public sealed class Wild3Battle
             en.ApplyStartBuffs(_buffDurationRandom);
             if (en.HasInnateReflect) en.Reflecting = true;
         }
-        // SCUS_972.03 0x001B6FC0..0x001B6FD4: encountering Black Box (F#150) records Party[0].Level into V[107] (0x66B41C).
+        // SCUS_972.03 0x001B6FC0..0x001B6FD4: encountering Black Box (F#150) records StageModule (0x664894) into V[107] (0x66B41C).
         if (FormationId == Wild3World.BlackBoxFormationId)
-            World.RecordBlackBoxEncounterLevel();
+            World.RecordBlackBoxEncounterStage();
         // SCUS_972.03 0x0024A770..0x0024A79C: F#1101 Siegfried begins with scripted invulnerability (bit 0x04) until end of round 4.
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
