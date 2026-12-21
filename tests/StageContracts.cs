@@ -1355,14 +1355,14 @@ public partial class StageContracts : Node
             skyWorld.SetTransport(Wild3Transport.Lombardia);
             skyWorld.Gella = 50000;
             skyWorld.UpgradeLombardia();
-            var skyE1 = new Wild3Enemy("Aerial Prophet A", 800, 14, 10, 100, 50);
-            var skyE2 = new Wild3Enemy("Aerial Prophet B", 800, 14, 10, 100, 50);
+            var skyE1 = new Wild3Enemy("Aerial Prophet A", 50000, 14, 10, 100, 50);
+            var skyE2 = new Wild3Enemy("Aerial Prophet B", 50000, 14, 10, 100, 50);
             var skyBattle = new Wild3Battle(0, skyWorld, [skyE1, skyE2]);
             if (!skyBattle.IsLombardiaBattle)
                 throw new InvalidOperationException("Wild3Battle.IsLombardiaBattle did not activate for Lombardia transport.");
             skyWorld.Party[0].Fp = 100;
             int gbDmg = skyBattle.PartyDraconicGunblaze(0, 50);
-            if (gbDmg <= 0 || skyE1.Hp >= 800 || skyE2.Hp >= 800)
+            if (gbDmg <= 0 || skyE1.Hp >= 50000 || skyE2.Hp >= 50000)
                 throw new InvalidOperationException($"PartyDraconicGunblaze failed across aerial foes: dmg={gbDmg}.");
             skyWorld.Party[1].Fp = 60;
             IReadOnlyList<string> skyLog = skyBattle.ExecuteQueuedRound([new Wild3QueuedCommand(1, Wild3BattleCommandKind.DraconicGunblaze)], arcCatalog);

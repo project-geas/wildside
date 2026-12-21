@@ -775,7 +775,10 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _luckyShotKills = [];
     /// <summary>Elemental affinity loaded into the Sandcraft Main Cannon via Action #101 (<c>Prepare elemental ammo.</c>).</summary>
     public Wild3Element SandcraftLoadedElement { get; private set; }
-    private bool _sandcraftHarpoonAnchored;
+    /// <summary>Retail Sandcraft positioning bonus (<c>SCUS_972.03 0x005BE6A2</c>, cleared at EOR <c>0x001FA3BC</c>): 0=front, 1=flanking (+50%), 2=behind (+100%).</summary>
+    public int SandcraftPositionState { get; private set; }
+    /// <summary>Retail Sandcraft harpoon anchor state (<c>SCUS_972.03 0x005BE6A4</c>): 0=none, 1=anchored (#97, halves enemy RFX at 0x1F9894), 2=reeled in (#98/#99, +100% Sandcraft damage at 0x216814).</summary>
+    public int SandcraftHarpoonState { get; private set; }
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
 
     /// <summary>
@@ -1253,6 +1256,7 @@ public sealed class Wild3Battle
         _enemyGuarding.Clear();
         _fullGuarding.Clear();
         SandcraftGuardCount = 0;
+        SandcraftPositionState = 0; // SCUS_972.03 0x001FA3BC: sh $zero, 0x5BE6A2
         LombardiaGuardCount = 0;
         if (IsLombardiaBattle)
         {
@@ -2971,7 +2975,10 @@ public sealed class Wild3Battle
         for (int i = 0; i < Enemies.Count; i++)
         {
             Wild3Enemy e = Enemies[i];
-            if (e.Alive) order.Add(new Wild3TurnActor(false, i, e.Name, hasteField ? _random.Next(100) : e.EffectiveReflex));
+            if (!e.Alive) continue;
+            // SCUS_972.03 0x001F9894..0x001F98C4: Sandcraft Harpoon state 1 or 2 (0x5BE6A4) halves enemy effective RFX.
+            int eRfx = hasteField ? _random.Next(100) : (IsSandcraftBattle && SandcraftHarpoonState >= 1 ? e.EffectiveReflex / 2 : e.EffectiveReflex);
+            order.Add(new Wild3TurnActor(false, i, e.Name, eRfx));
         }
         order.Sort((a, b) =>
         {
@@ -5864,56 +5871,66 @@ public sealed class Wild3Battle
 
         switch (actionId)
         {
-            // Sandcraft Helm (94..96)
+            // Sandcraft Helm (94..96): SCUS_972.03 0x004DB630, 0x001FBFD4..0x001FBFF4 (0x5BE6A2), 0x0021583C..0x00215884
             case 94:
                 actor.Fp -= fpCost;
-                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) { SetTimedBuff(_hasted, i); _partySlowed.Remove(i); }
+                SandcraftPositionState = Math.Min(2, SandcraftPositionState + 1);
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} maneuvers the Sandcraft — crew speed boosted!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
+                    SandcraftPositionState >= 2
+                        ? $"{actor.Name} maneuvers behind the target (+100% Sandcraft damage this round)!"
+                        : $"{actor.Name} flanks beside the target (+50% Sandcraft damage this round)!");
             case 95:
+                // SCUS_972.03 0x0021583C..0x00215884: Flash Bomb inflicts EVA Down (+0x2704) on enemies.
                 actor.Fp -= fpCost;
-                foreach (Wild3Enemy e in _enemies) if (e.Alive) { if (!e.AttackHalved) e.AttackHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.AttackHalved = true; e.Charged = false; e.ChargedTurns = 0; }
+                foreach (Wild3Enemy e in _enemies)
+                {
+                    if (!e.Alive) continue;
+                    if (!e.EvaHalved) e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
+                    e.EvaHalved = true;
+                    e.EvaBoosted = false;
+                    e.EvaBoostedTurns = 0;
+                }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} fires Flash Bomb — enemy offense weakened!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} fires Flash Bomb — enemy EVA lowered!");
             case 96:
-            {
+                // SCUS_972.03 0x001FA610 -> 0x0021583C & 0x001FBFD4: Feint & Pursue moves behind target (0x5BE6A2=2, +100% dmg) and inflicts EVA Down (+0x2704), dealing 0 direct damage.
                 actor.Fp -= fpCost;
-                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) { SetTimedBuff(_hyper, i); _partyAtkHalved.Remove(i); _valiantBuff.Remove(i); _attachedElement.Remove(i); }
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.4f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} executes Feint & Pursue for {dmg} (crew ATK up)!");
-            }
-            // Sandcraft Harpoon (97..99)
+                SandcraftPositionState = 2;
+                if (targetIdx >= 0 && _enemies[targetIdx].Alive)
+                {
+                    Wild3Enemy te = _enemies[targetIdx];
+                    if (!te.EvaHalved) te.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
+                    te.EvaHalved = true;
+                    te.EvaBoosted = false;
+                    te.EvaBoostedTurns = 0;
+                }
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} moves behind target with Flash Bomb (+100% damage & enemy EVA down)!");
+            // Sandcraft Harpoon (97..99): SCUS_972.03 0x0021588C, 0x001FCF64..0x001FD500 (0x5BE6A4)
             case 97:
             {
                 actor.Fp -= fpCost;
-                _sandcraftHarpoonAnchored = true;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.3f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                if (targetIdx >= 0 && _enemies[targetIdx].Alive) { Wild3Enemy te = _enemies[targetIdx]; if (!te.SpeedHalved) te.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); te.SpeedHalved = true; te.SpeedBoosted = false; te.SpeedBoostedTurns = 0; }
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Harpoon for {dmg} and anchors target!");
+                SandcraftHarpoonState = Math.Max(SandcraftHarpoonState, 1);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.0f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Harpoon for {dmg} and anchors target (enemy RFX halved)!");
             }
             case 98:
-            {
+                // SCUS_972.03 0x001FD20C..0x001FD24C & 0x00215D3C: Retract Harpoon deals 0 damage and drags anchored foe close (0x5BE6A4: 1 -> 2, +100% Sandcraft damage).
                 actor.Fp -= fpCost;
-                float mult = _sandcraftHarpoonAnchored ? 1.8f : 1.1f;
-                _sandcraftHarpoonAnchored = false;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                if (targetIdx >= 0 && _enemies[targetIdx].Alive)
-                {
-                    // SCUS_972.03 0x00215860: Harpoon applies EVA Down (+0x2704) on target.
-                    Wild3Enemy te = _enemies[targetIdx];
-                    if (!te.DefenseHalved) te.DefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
-                    te.DefenseHalved = true; te.DefenseBoosted = false; te.DefenseBoostedTurns = 0;
-                    if (!te.EvaHalved) te.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
-                    te.EvaHalved = true; te.EvaBoosted = false; te.EvaBoostedTurns = 0;
-                }
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} retracts Harpoon for {dmg} (enemy DEF/EVA down)!");
-            }
+                if (SandcraftHarpoonState == 1) SandcraftHarpoonState = 2;
+                Turn++;
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
+                    SandcraftHarpoonState >= 2
+                        ? $"{actor.Name} retracts Harpoon — target dragged close (+100% Sandcraft damage)!"
+                        : $"{actor.Name} attempts to retract Harpoon (no anchor attached).");
             case 99:
             {
+                // SCUS_972.03 0x001FD45C..0x001FD500: Fire & Retract executes #97 (harpoon hit + anchor) and #98 (retract -> 0x5BE6A4=2) in one turn.
                 actor.Fp -= fpCost;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.2f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                if (targetIdx >= 0 && _enemies[targetIdx].Alive) { Wild3Enemy te = _enemies[targetIdx]; if (!te.DefenseHalved) te.DefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); te.DefenseHalved = true; te.DefenseBoosted = false; te.DefenseBoostedTurns = 0; }
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} unleashes Harpoon Barrage for {dmg}!");
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.0f, SandcraftAttackBonus(memberIndex), allEnemies: false, 97);
+                SandcraftHarpoonState = 2;
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires and retracts Harpoon for {dmg} (+100% Sandcraft damage & enemy RFX halved)!");
             }
             // Sandcraft Main Cannon (100..102): SCUS_972.03 0x002D7978 requires loaded Sandcraft cannon ammo
             case 100:
@@ -5960,9 +5977,10 @@ public sealed class Wild3Battle
                 float mult = 1.6f * firedShells;
                 Wild3Element shellElem = SandcraftLoadedElement;
                 SandcraftLoadedElement = Wild3Element.None;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: true, actionId, shellElem);
+                // SCUS_972.03 0x00468950[102] (TargetScope=0x01) & 0x00215A9C: Full Barrage fires all remaining shells at one target.
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId, shellElem);
                 string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Full Salvo ({firedShells} shells){elemTag} across all foes for {dmg}!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Full Salvo ({firedShells} shells){elemTag} for {dmg}!");
             }
             // Sandcraft Engineer / Support (103..105): #103 reloads magazine, #104 buff=0x0020 (RFX Up)
             case 103:
@@ -6149,7 +6167,13 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x00216734..0x00216898 (Sandcraft) & 0x00217DE8..0x00217EAC (Lombardia): additive +FP% and +100% Sandcraft / +200% Lombardia #115 buffs.
             int addDmg = dmg * Math.Max(0, actor.Fp) / 100;
             if (IsLombardiaBattle && (LombardiaOverdriveTurns > 0 || _hyper.ContainsKey(memberIndex))) addDmg += dmg * 2;
-            else if (IsSandcraftBattle && _hyper.ContainsKey(memberIndex)) addDmg += dmg;
+            else if (IsSandcraftBattle)
+            {
+                if (SandcraftPositionState == 1) addDmg += dmg / 2;
+                else if (SandcraftPositionState >= 2) addDmg += dmg;
+                if (SandcraftHarpoonState >= 2) addDmg += dmg;
+                if (_hyper.ContainsKey(memberIndex)) addDmg += dmg;
+            }
             dmg += addDmg;
             enemy.LastAttackerMemberIndex = memberIndex;
             int dealt = element != Wild3Element.None
@@ -6187,18 +6211,17 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         int spentFp = Math.Clamp(fpCost, 1, 100);
         actor.Fp -= fpCost;
-        Wild3MediumBonus med = MediumBonus(actor);
-        // SCUS_972.03 0x002173D8..0x00217494, 0x00217C28, 0x00217E54: Draconic Gunblaze (#117, Kind==2) defends against
-        // target MGR (0x26DE), bypasses Enemy Protect (ActionKind!=0), IsMagicImmune (Kind!=1), & ResistanceField (Kind!=1/3),
-        // scales proportionally by spent FP (fp / 100) with 80..119% variance, and gains +200% under Lombardia #115.
-        int power = EffectivePartyAttackWithMedium(memberIndex, actor) + actor.Level * 2 + med.Mag + 25 + World.LombardiaLevel * 20;
+        // SCUS_972.03 0x002173D8..0x00217494, 0x00217C28, 0x00217E54: Draconic Gunblaze (#117, Kind==2) computes
+        // ((pilot.MAG * 100 - target.MGR) * 2) * spentFp / 100 * (80 + rand()%40) / 100, bypassing Enemy Protect (ActionKind!=0),
+        // IsMagicImmune (Kind!=1), & ResistanceField (Kind!=1/3), and gains +200% under Lombardia #115 Overdrive.
+        int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int total = 0;
         foreach (Wild3Enemy enemy in _enemies)
         {
             if (!enemy.Alive) continue;
             int effMgr = enemy.EffectiveMagicDefense;
-            int baseDmg = Math.Max(0, power * AttackPower - effMgr) * spentFp / 100;
-            int dmg = Math.Max(0, baseDmg * (80 + _random.Next(40)) / 100);
+            long scaled = Math.Max(0L, ((long)effMag * 100L - effMgr) * 2L) * spentFp / 100L;
+            int dmg = (int)Math.Min(999_999L, Math.Max(0L, scaled * (80 + _random.Next(40)) / 100L));
             if (LombardiaOverdriveTurns > 0 || _inspired.ContainsKey(memberIndex)) dmg += dmg * 2;
             enemy.LastAttackerMemberIndex = memberIndex;
             total += ApplyEnemyDamage(enemy, dmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true, bypassFieldZonePenalty: true);
@@ -9418,6 +9441,8 @@ public sealed class Wild3Battle
         _guarding.Clear();
         _enemyGuarding.Clear();
         SandcraftGuardCount = 0;
+        SandcraftPositionState = 0;
+        SandcraftHarpoonState = 0;
         LombardiaGuardCount = 0;
         LombardiaSpeedTurns = 0;
         LombardiaBarrierTurns = 0;
@@ -11532,6 +11557,8 @@ public sealed class Wild3Battle
         _guarding.Clear();
         _enemyGuarding.Clear();
         SandcraftGuardCount = 0;
+        SandcraftPositionState = 0;
+        SandcraftHarpoonState = 0;
         LombardiaGuardCount = 0;
         LombardiaSpeedTurns = 0;
         LombardiaBarrierTurns = 0;
