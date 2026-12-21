@@ -5814,9 +5814,10 @@ public sealed class Wild3Battle
                 actor.Fp -= fpCost;
                 int totalHeal = 0;
                 int bonus = SandcraftDefenseBonus(memberIndex);
+                bool corpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
                 foreach (Wild3PartyMember m in World.Party)
                 {
-                    if (m.Hp <= 0) continue;
+                    if (m.Hp <= 0 || corpseRing || m.Status.HasFlag(Wild3Status.Disease)) continue;
                     int heal = Math.Max(1, EffectiveBattleMaxHp(m) * 40 / 100 + bonus);
                     int before = m.Hp;
                     m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + heal);
@@ -5825,10 +5826,10 @@ public sealed class Wild3Battle
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false, $"{actor.Name} repairs the Sandcraft (+{totalHeal} HP)!");
             }
-            // Lombardia Aerial Actions (110..117)
+            // Lombardia Aerial Actions (110..119): SCUS_972.03 0x00216DE0..0x002181B0
             case 110:
             {
-                actor.Fp = Math.Min(100, actor.Fp + 12);
+                // SCUS_972.03 0x00217ECC..0x00217F40: #110 grants +6 FP AFTER damage calculation (0x217E00).
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.5f, World.LombardiaLevel * 12, allEnemies: false, actionId);
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia strikes with {name} for {dmg}!");
             }
@@ -5862,11 +5863,10 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (DEF + MGR UP)!");
             case 114:
             {
-                // SCUS_972.03 0x002171A8..0x002171B8: #114 Missile Might consumes 1 missile from 0x0059E38E.
+                // SCUS_972.03 0x002171A8..0x002171B8 & 0x00217ECC: #114 Missile Might consumes 1 missile from 0x0059E38E and grants 0 FP.
                 if (LombardiaAmmo <= 0)
                     return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"Lombardia: No missiles!");
                 LombardiaAmmo--;
-                actor.Fp = Math.Min(100, actor.Fp + 8);
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.0f, World.LombardiaLevel * 16, allEnemies: false, actionId);
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia launches {name} for {dmg} ({LombardiaAmmo}/{LombardiaMaxAmmo} missiles)!");
             }
@@ -5888,9 +5888,10 @@ public sealed class Wild3Battle
             {
                 actor.Fp -= fpCost;
                 int totalHeal = 0;
+                bool corpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
                 foreach (Wild3PartyMember m in World.Party)
                 {
-                    if (m.Hp <= 0) continue;
+                    if (m.Hp <= 0 || corpseRing || m.Status.HasFlag(Wild3Status.Disease)) continue;
                     int heal = Math.Max(1, EffectiveBattleMaxHp(m) * 35 / 100 + World.LombardiaLevel * 15);
                     int before = m.Hp;
                     m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + heal);
@@ -5964,9 +5965,16 @@ public sealed class Wild3Battle
             Wild3Enemy enemy = _enemies[ei];
             // SCUS_972.03 0x002158A8/0x00215960/0x00215AAC/0x0021701C/0x002171CC/0x002174F4: vehicle physical attacks subtract full enemy DEF (0x26DA).
             int effDef = enemy.EffectiveDefense;
-            // SCUS_972.03 0x002158C8/0x002163C0/0x00217048: vehicle variance is 80..119%, enemy Shield (0x26F1) scales by 12/16.
-            int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower * EnemyShieldMult(enemy) / 16 - effDef) * multiplier));
+            int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
             int dmg = Math.Max(1, raw * (80 + _random.Next(40)) / 100);
+            // SCUS_972.03 0x002163C0..0x00216400 (Sandcraft) & 0x00217C38..0x00217C74 (Lombardia): Enemy Shield (+0x26F1) scales post-DEF physical damage by 75/100.
+            if (enemy.DefenseBoosted) dmg = dmg * 75 / 100;
+            // SCUS_972.03 0x00216734..0x00216898 (Sandcraft) & 0x00217DE8..0x00217EAC (Lombardia): additive +FP% and +100% Sandcraft / +200% Lombardia #115 buffs.
+            int addDmg = dmg * Math.Max(0, actor.Fp) / 100;
+            if (IsLombardiaBattle && _hyper.ContainsKey(memberIndex)) addDmg += dmg * 2;
+            else if (IsSandcraftBattle && _hyper.ContainsKey(memberIndex)) addDmg += dmg;
+            dmg += addDmg;
+            enemy.LastAttackerMemberIndex = memberIndex;
             int dealt = element != Wild3Element.None
                 ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex)
                 : ApplyEnemyDamage(enemy, dmg, wakeSleep: true);
@@ -5976,9 +5984,13 @@ public sealed class Wild3Battle
                 ushort killBits = ElementBitsOf(element);
                 if (killBits != 0) _elementalKillBits[ei] = killBits;
             }
-            enemy.LastAttackerMemberIndex = memberIndex;
         }
         TotalDamageDealt += total;
+        // SCUS_972.03 0x0021689C..0x00216928 (Sandcraft: +6 FP on hit / +2 FP on 0 dmg) & 0x00217ECC..0x00217F44 (Lombardia #110/#118: +6 FP; #114: 0 FP).
+        if (IsSandcraftBattle)
+            GainForcePoints(actor, total > 0 ? 6 : 2);
+        else if (IsLombardiaBattle && actionId is 110 or 118)
+            GainForcePoints(actor, 6);
         ClearLastEnemyCounter();
         for (int ei = 0; ei < _enemies.Count; ei++)
         {
@@ -5999,17 +6011,20 @@ public sealed class Wild3Battle
         int spentFp = Math.Clamp(fpCost, 1, 100);
         actor.Fp -= fpCost;
         Wild3MediumBonus med = MediumBonus(actor);
-        // SCUS_972.03 0x002173D8..0x00217494: Draconic Gunblaze (#117) is a magic attack defending against
-        // target MGR (0x26DE) and scaled proportionally by spent FP (fp / 100) with 80..119% variance.
+        // SCUS_972.03 0x002173D8..0x00217494, 0x00217C28, 0x00217E54: Draconic Gunblaze (#117, Kind==2) defends against
+        // target MGR (0x26DE), bypasses Enemy Protect (ActionKind!=0), IsMagicImmune (Kind!=1), & ResistanceField (Kind!=1/3),
+        // scales proportionally by spent FP (fp / 100) with 80..119% variance, and gains +200% under Lombardia #115.
         int power = EffectivePartyAttackWithMedium(memberIndex, actor) + actor.Level * 2 + med.Mag + 25 + World.LombardiaLevel * 20;
         int total = 0;
         foreach (Wild3Enemy enemy in _enemies)
         {
             if (!enemy.Alive) continue;
             int effMgr = enemy.EffectiveMagicDefense;
-            int baseDmg = Math.Max(0, power * AttackPower * EnemyProtectMult(enemy) / 16 - effMgr) * spentFp / 100;
+            int baseDmg = Math.Max(0, power * AttackPower - effMgr) * spentFp / 100;
             int dmg = Math.Max(0, baseDmg * (80 + _random.Next(40)) / 100);
-            total += ApplyEnemyDamage(enemy, dmg, wakeSleep: true, isMagic: true);
+            if (_inspired.ContainsKey(memberIndex)) dmg += dmg * 2;
+            enemy.LastAttackerMemberIndex = memberIndex;
+            total += ApplyEnemyDamage(enemy, dmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true, bypassFieldZonePenalty: true);
         }
         TotalDamageDealt += total;
         _log.Add($"Lombardia unleashes Draconic Gunblaze across all foes for {total}");

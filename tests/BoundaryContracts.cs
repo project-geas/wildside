@@ -10830,6 +10830,93 @@ public partial class BoundaryContracts : Node
                 if (b31Wisp.IsEnemyGuarding(1) || b31Wisp.IsEnemyGuarding(2))
                     throw new InvalidOperationException("Wave 31: TickEndOfRoundStatusDurations must clear _enemyGuarding (0x002054C0).");
             }
+            {
+                // Wave 32 (SCUS_972.03 0x002155C0..0x00216928 Sandcraft & 0x00216DE0..0x002181B0 Lombardia):
+                // 1) Lombardia FP gains: #110 & #118 grant +6 FP after damage, #114 Missile Might grants 0 FP
+                var w32L = new Wild3World(64);
+                w32L.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 100, 50));
+                w32L.UnlockTransport(Wild3Transport.Lombardia); w32L.SetTransport(Wild3Transport.Lombardia);
+                var b32L = new Wild3Battle(0, w32L, [new Wild3Enemy("SkyFoe32", 99999, 20, 100, 10, 10)], randomSeed: 3201);
+                w32L.Party[0].Fp = 10;
+                b32L.ExecuteVehicleAction(0, 110, 0);
+                if (w32L.Party[0].Fp != 16)
+                    throw new InvalidOperationException($"Wave 32: Lombardia #110 must grant +6 FP (0x00217F20): expected 16, got {w32L.Party[0].Fp}.");
+                b32L.ExecuteVehicleAction(0, 118, 0);
+                if (w32L.Party[0].Fp != 22)
+                    throw new InvalidOperationException($"Wave 32: Lombardia #118 Critical Dive must grant +6 FP (0x00217F38): expected 22, got {w32L.Party[0].Fp}.");
+                b32L.ExecuteVehicleAction(0, 114, 0);
+                if (w32L.Party[0].Fp != 22)
+                    throw new InvalidOperationException($"Wave 32: Lombardia #114 Missile Might must grant 0 FP (0x00217ECC): expected 22, got {w32L.Party[0].Fp}.");
+
+                // 2) Vehicle +FP% additive damage (0x00217E00), post-DEF 75% Enemy Shield (0x00217C38), and #115 +200% buff (0x00217E54)
+                var w32A = new Wild3World(64); w32A.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 100, 50));
+                w32A.UnlockTransport(Wild3Transport.Lombardia); w32A.SetTransport(Wild3Transport.Lombardia);
+                var b32A = new Wild3Battle(0, w32A, [new Wild3Enemy("SkyFoeA", 99999, 20, 100, 10, 10)], randomSeed: 3202);
+                w32A.Party[0].Fp = 0;
+                int lom0Fp = b32A.ExecuteVehicleAction(0, 110, 0).Magnitude;
+
+                var w32B = new Wild3World(64); w32B.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 100, 50));
+                w32B.UnlockTransport(Wild3Transport.Lombardia); w32B.SetTransport(Wild3Transport.Lombardia);
+                var b32B = new Wild3Battle(0, w32B, [new Wild3Enemy("SkyFoeB", 99999, 20, 100, 10, 10)], randomSeed: 3202);
+                w32B.Party[0].Fp = 100;
+                int lom100Fp = b32B.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                if (lom0Fp <= 0 || lom100Fp != lom0Fp * 2)
+                    throw new InvalidOperationException($"Wave 32: Lombardia +FP% additive bonus (0x00217E00) must double damage at 100 FP: 0FP={lom0Fp}, 100FP={lom100Fp}.");
+
+                var w32S = new Wild3World(64); w32S.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 100, 50));
+                w32S.UnlockTransport(Wild3Transport.Lombardia); w32S.SetTransport(Wild3Transport.Lombardia);
+                var b32S = new Wild3Battle(0, w32S, [new Wild3Enemy("SkyShield", 99999, 20, 100, 10, 10) { DefenseBoosted = true }], randomSeed: 3202);
+                w32S.Party[0].Fp = 0;
+                int lomShielded = b32S.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                if (lomShielded != lom0Fp * 75 / 100)
+                    throw new InvalidOperationException($"Wave 32: Vehicle Enemy Shield (+0x26F1) must scale post-DEF by 75/100 (0x00217C38): base={lom0Fp}, shielded={lomShielded}.");
+
+                var w32Buff = new Wild3World(64); w32Buff.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 100, 50));
+                w32Buff.UnlockTransport(Wild3Transport.Lombardia); w32Buff.SetTransport(Wild3Transport.Lombardia);
+                var b32Buff = new Wild3Battle(0, w32Buff, [new Wild3Enemy("SkyBuff", 99999, 20, 100, 10, 10)], randomSeed: 3202);
+                w32Buff.Party[0].Fp = 50;
+                b32Buff.ExecuteVehicleAction(0, 115, 0);
+                w32Buff.Party[0].Fp = 0;
+                int lomBuffed = b32Buff.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                if (lomBuffed != lom0Fp * 3)
+                    throw new InvalidOperationException($"Wave 32: Lombardia #115 must add +200% (3x total at 0 FP, 0x00217E54): base={lom0Fp}, buffed={lomBuffed}.");
+
+                // 3) #117 Draconic Gunblaze (Kind==2) bypasses Enemy Protect, IsMagicImmune, & ResistanceField, and gains +200% from #115
+                var acts32 = new Wild3ActionRecord[500];
+                acts32[498] = new Wild3ActionRecord(0, 0, 0, 0, 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 9);
+                var w32G1 = new Wild3World(64); w32G1.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 100, 50));
+                w32G1.UnlockTransport(Wild3Transport.Lombardia); w32G1.SetTransport(Wild3Transport.Lombardia);
+                var b32G1 = new Wild3Battle(0, w32G1, [new Wild3Enemy("SkyGb1", 99999, 20, 10, 10, 10, magicDefense: 50)], randomSeed: 3203, actions: acts32);
+                w32G1.Party[0].Fp = 100;
+                int gbBase32 = b32G1.PartyDraconicGunblaze(0, 100);
+
+                var w32G2 = new Wild3World(64); w32G2.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 100, 50));
+                w32G2.UnlockTransport(Wild3Transport.Lombardia); w32G2.SetTransport(Wild3Transport.Lombardia);
+                var b32G2 = new Wild3Battle(0, w32G2, [new Wild3Enemy("SkyGb2", 99999, 20, 10, 10, 10, magicDefense: 50) { MagicDefenseBoosted = true, TraitFlags = Wild3MonsterTraits.MagicImmune }], randomSeed: 3203, actions: acts32);
+                b32G2.ExecuteEnemyAction(0, 0, 498); // ResistanceField
+                w32G2.Party[0].Fp = 100;
+                int gbBypass32 = b32G2.PartyDraconicGunblaze(0, 100);
+                if (gbBase32 <= 0 || gbBypass32 != gbBase32)
+                    throw new InvalidOperationException($"Wave 32: #117 Draconic Gunblaze (Kind==2) must bypass Protect, IsMagicImmune, & ResistanceField: base={gbBase32}, bypass={gbBypass32}.");
+
+                // 4) Sandcraft attack FP gain (+6 hit / +2 0-dmg, 0x0021689C) & #105 Repair respects Disease
+                var w32Sc = new Wild3World(64); w32Sc.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 100, 50));
+                w32Sc.UnlockTransport(Wild3Transport.Sandcraft); w32Sc.SetTransport(Wild3Transport.Sandcraft);
+                var b32Sc = new Wild3Battle(0, w32Sc, [new Wild3Enemy("SandFoe", 99999, 20, 10, 10, 10), new Wild3Enemy("PhysImm", 99999, 20, 10, 10, 10) { TraitFlags = Wild3MonsterTraits.PhysicalImmune }], randomSeed: 3204);
+                w32Sc.Party[0].Fp = 20;
+                b32Sc.ExecuteVehicleAction(0, 100, 0); // hit (+6)
+                if (w32Sc.Party[0].Fp != 26)
+                    throw new InvalidOperationException($"Wave 32: Sandcraft #100 hit must grant +6 FP (0x00216920): expected 26, got {w32Sc.Party[0].Fp}.");
+                b32Sc.ExecuteVehicleAction(0, 100, 1); // 0 dmg vs PhysicalImmune (+2)
+                if (w32Sc.Party[0].Fp != 28)
+                    throw new InvalidOperationException($"Wave 32: Sandcraft #100 0-damage must grant +2 FP (0x0021690C): expected 28, got {w32Sc.Party[0].Fp}.");
+                w32Sc.Party[0].Hp = 1000;
+                w32Sc.Party[0].Status = Wild3Status.Disease;
+                w32Sc.Party[0].Fp = 50;
+                b32Sc.ExecuteVehicleAction(0, 105, 0);
+                if (w32Sc.Party[0].Hp != 1000)
+                    throw new InvalidOperationException($"Wave 32: Sandcraft #105 Repair must respect Disease: hp={w32Sc.Party[0].Hp}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
