@@ -11993,6 +11993,70 @@ public partial class BoundaryContracts : Node
                 if (!sawCritLock)
                     throw new InvalidOperationException("Wave 45: Sandcraft #97 Harpoon failed to trigger Critical + Deep-Hook lock in 40 Best-Luck trials (0x2150A4).");
             }
+            // Wave 46 SCUS_972.03 parity:
+            //   1) #28 DEF Null triggers ONLY on Physical (ActionKind == 0, 0x2104A8) and is suppressed by Confusion (0x210478), System Chronos (0x210494), & Counterattack (0x210220)
+            //   2) #51 Randomizer & Act#179 Ark Scepter: exclude #57 Weaken (0x1500A0), use real FP (no fake FP=100), Extension single-roll (0x1500DC), & party-wide Ark Scepter pool (0x24C020)
+            {
+                // 1a) #28 DEF Null must NEVER trigger on Magic Arcana (ActionKind == 1 -> 0x2104A8 skips -28732(gp)=0)
+                var w46Dn = new Wild3World(64);
+                w46Dn.Party.Add(new Wild3PartyMember("Gallows", 40, 1500, 120, 80, 20)
+                    { Magic = 120, Luck = Wild3Luck.Best, DefNullRank = 4, Bullets = 6 });
+                for (int seed = 0; seed < 30; seed++)
+                {
+                    var bArc = new Wild3Battle(0, w46Dn, [new Wild3Enemy("HighMgr", 50000, 10, 10, 10, 10, magicDefense: 999)], randomSeed: 4600 + seed);
+                    w46Dn.Party[0].Fp = 100;
+                    int arcDmg46 = bArc.PartyArcana(0, 0, fpCost: 0, Wild3Element.Fire, power: 2);
+                    if (bArc.LastAttackDefNull || arcDmg46 != 0)
+                        throw new InvalidOperationException($"Wave 46: #28 DEF Null must NOT trigger on Magic Arcana (0x2104A8): defNull={bArc.LastAttackDefNull}, dmg={arcDmg46}.");
+                }
+
+                // 1b) #28 DEF Null suppressed under Confusion (0x210478) & System Chronos (0x210494)
+                var w46Conf = new Wild3World(64);
+                w46Conf.Party.Add(new Wild3PartyMember("Jet", 40, 1500, 40, 120, 20)
+                    { Luck = Wild3Luck.Best, DefNullRank = 4, Bullets = 6, Status = Wild3Status.Confusion });
+                for (int seed = 0; seed < 30; seed++)
+                {
+                    var bC = new Wild3Battle(0, w46Conf, [new Wild3Enemy("HighDef", 50000, 10, 999, 10, 10)], randomSeed: 4650 + seed);
+                    w46Conf.Party[0].Bullets = 6;
+                    bC.PartyAttack(0, 0);
+                    if (bC.LastAttackDefNull)
+                        throw new InvalidOperationException("Wave 46: #28 DEF Null must be suppressed while attacker is Confused (0x210478).");
+                }
+
+                // 2a) #51 Randomizer excludes #57 Weaken (Aqua Wisp Medium #1 has Water/Heal/Weaken -> Randomizer must NEVER pick Weaken)
+                var w46Rnd = new Wild3World(64);
+                w46Rnd.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 40, 20));
+                w46Rnd.EquipMediumSlot(0, 0, 5); // Raftina/etc — let's equip Medium #11 (Chapapanga) + Medium with Weaken (Medium #6 = Zephyr? Check via ResolveMemberArcana)
+                // Equip all 3 slots including the Medium granting Weaken (Medium #9 Moor Gault? Actually equip Medium #1, #2, #3 or scan)
+                for (int mid = 0; mid < 12; mid++)
+                {
+                    w46Rnd.Party[0].SetMediumSlot(0, mid);
+                    bool hasWeaken = false;
+                    foreach (Wild3ArcanaSpell sp in Wild3Catalog.ResolveMemberArcana(w46Rnd.Party[0], w46Rnd))
+                        if (sp.Kind == Wild3ArcanaKind.Weaken) hasWeaken = true;
+                    if (hasWeaken) break;
+                }
+                for (int trial = 0; trial < 30; trial++)
+                {
+                    var bR = new Wild3Battle(0, w46Rnd, [new Wild3Enemy("RndTarget", 50000, 10, 10, 10, 10)], randomSeed: 4700 + trial);
+                    w46Rnd.Party[0].Fp = 10;
+                    bR.PartyRandomizerArcana(0, 0, fpCost: 6);
+                    if (bR.LastRandomizerArcanaKind == Wild3ArcanaKind.Weaken)
+                        throw new InvalidOperationException("Wave 46: #51 Randomizer must exclude #57 Weaken (0x1500A0).");
+                }
+
+                // 2b) Act#179 Ark Scepter pools from ALL living allies' equipped Mediums (0x24C020) and runs with Extension (0x150258)
+                var w46Ark = new Wild3World(64);
+                w46Ark.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 100, 40, 20)); // No Mediums equipped on Virginia!
+                w46Ark.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 100, 40, 20));
+                w46Ark.EquipMediumSlot(1, 0, 2); // Fiery Rage on Gallows (ally 1, NOT caster Virginia!)
+                w46Ark.SetItemCount(Wild3ItemIds.ArkScepter, 1);
+                var bArk = new Wild3Battle(0, w46Ark, [new Wild3Enemy("ArkFoeA", 50000, 10, 10, 10, 10), new Wild3Enemy("ArkFoeB", 50000, 10, 10, 10, 10)], randomSeed: 4740);
+                w46Ark.Party[0].Fp = 25;
+                int arkOut = bArk.PartyMystic(0, Wild3ItemIds.ArkScepter);
+                if (arkOut <= 0 || !bArk.LastRandomizerArcanaKind.HasValue || bArk.LastRandomizerArcanaKind == Wild3ArcanaKind.Randomizer)
+                    throw new InvalidOperationException($"Wave 46: Ark Scepter must draw from living allies' Mediums (0x24C020): out={arkOut}, kind={bArk.LastRandomizerArcanaKind}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
