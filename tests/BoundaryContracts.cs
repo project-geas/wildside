@@ -13707,6 +13707,43 @@ public partial class BoundaryContracts : Node
                 if (b67f87.GetBattleCounter(0) != 0 || b67f87.GetBattleCounter(1) != 3)
                     throw new InvalidOperationException($"Wave 67: F#87 must not write c0 (0x0024AC54) and must set c1=4-1=3, got c0={b67f87.GetBattleCounter(0)}, c1={b67f87.GetBattleCounter(1)}.");
             }
+            // Wave 68 (SCUS_972.03 0x00298958..0x002989B0 / 0x00299300..0x00299414):
+            // 1. Black Market #34 Growth Egg unlocks on sum(MaxMtc) >= 50 (NOT sum(Level) >= 50).
+            // 2. Ward Gears (#37..#55) unlock in Black Market strictly upon selling to a shop (Flag[itemId + 0xF3B]), NOT merely holding them.
+            // 3. One-time unique shop items (#31 World Screen, #97 EX File Key) cap MaxBuyable/Buy at 1 and #97 sets both 0x79A & 0x7B1.
+            {
+                var w68 = new Wild3World(Wild3World.RetailFlagCount) { Gella = 9_999_999 };
+                w68.Party.Add(new Wild3PartyMember("Virginia", 30, 500, 40, 20, 20) { MaxMtc = 12 });
+                w68.Party.Add(new Wild3PartyMember("Jet", 30, 500, 40, 20, 20) { MaxMtc = 12 });
+                w68.Party.Add(new Wild3PartyMember("Clive", 30, 500, 40, 20, 20) { MaxMtc = 12 });
+                w68.Party.Add(new Wild3PartyMember("Gallows", 30, 500, 40, 20, 20) { MaxMtc = 13 }); // Level sum = 120, MaxMtc sum = 49
+                if (Wild3Shop.IsRetailBlackMarketItemUnlocked(Wild3ItemIds.GrowthEgg, w68))
+                    throw new InvalidOperationException("Wave 68: Growth Egg must NOT unlock at MaxMtc sum 49 even when Level sum is 120 (0x00298958).");
+                w68.Party[3].MaxMtc = 14; // MaxMtc sum = 50
+                if (!Wild3Shop.IsRetailBlackMarketItemUnlocked(Wild3ItemIds.GrowthEgg, w68))
+                    throw new InvalidOperationException("Wave 68: Growth Egg must unlock once party MaxMtc sum reaches 50 (0x00298958).");
+
+                // Ward Gear (#37 Moonstone): holding it without selling does NOT unlock it; selling sets Flag[37 + 0xF3B] and unlocks it.
+                w68.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                if (Wild3Shop.IsRetailBlackMarketItemUnlocked(Wild3ItemIds.Moonstone, w68))
+                    throw new InvalidOperationException("Wave 68: Holding Moonstone without selling must NOT unlock it in Black Market (0x00298998).");
+                var shop68 = new Wild3Shop([
+                    new Wild3ShopEntry(Wild3Shop.WorldScreenItemId, 100),
+                    new Wild3ShopEntry(Wild3ItemIds.ExFileKey, 1000),
+                ]);
+                if (shop68.Sell(w68, Wild3ItemIds.Moonstone, 1) <= 0
+                    || w68[Wild3ItemIds.Moonstone + Wild3Shop.BlackMarketGearFlagOffset] != 1
+                    || !Wild3Shop.IsRetailBlackMarketItemUnlocked(Wild3ItemIds.Moonstone, w68))
+                    throw new InvalidOperationException("Wave 68: Selling Moonstone must set Flag[37 + 0xF3B] and unlock it in Black Market (0x0029940C).");
+
+                // Unique 1-copy cap on #31 World Screen & #97 EX File Key + dual flags 0x79A & 0x7B1 on #97.
+                if (shop68.MaxBuyable(w68, 0) != 1 || shop68.Buy(w68, 0, 2) || !shop68.Buy(w68, 0, 1) || shop68.MaxBuyable(w68, 0) != 0 || shop68.Buy(w68, 0, 1))
+                    throw new InvalidOperationException("Wave 68: World Screen (#31) must cap buy quantity at 1 and reject re-purchase.");
+                if (shop68.MaxBuyable(w68, 1) != 1 || shop68.Buy(w68, 1, 2) || !shop68.Buy(w68, 1, 1)
+                    || shop68.MaxBuyable(w68, 1) != 0 || shop68.Buy(w68, 1, 1)
+                    || w68[Wild3Shop.ExFileKeyPurchasedFlag] != 1 || w68[Wild3Shop.ExFileKeyAcquiredFlag] != 1)
+                    throw new InvalidOperationException("Wave 68: EX File Key (#97) must cap buy at 1, reject re-purchase, and set both 0x79A & 0x7B1 (0x00299308).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

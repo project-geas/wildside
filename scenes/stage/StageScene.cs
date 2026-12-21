@@ -4109,6 +4109,12 @@ public partial class StageScene : Node3D
         bool ok = shop.Buy(_content.World, _selectedShopIndex, 1);
         bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
             && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
+        // SCUS_972.03 0x00299338..0x0029934C: rebuild Town Item Shop / Black Market after purchase so one-time items (#31/#97) disappear immediately.
+        if (ok && _shopKind is 0 or 1)
+        {
+            _activeShop = BuildShopForKind(_shopKind);
+            _selectedShopIndex = _activeShop.Stock.Count > 0 ? Math.Clamp(_selectedShopIndex, 0, _activeShop.Stock.Count - 1) : 0;
+        }
         _shopStatus = ok ? "Purchased! Thank you!" : (full ? "Inventory full (99/99)!" : "Not enough Gella!");
         PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
@@ -4123,6 +4129,11 @@ public partial class StageScene : Node3D
         bool ok = qty > 0 && shop.Buy(_content.World, _selectedShopIndex, qty);
         bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
             && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
+        if (ok && _shopKind is 0 or 1)
+        {
+            _activeShop = BuildShopForKind(_shopKind);
+            _selectedShopIndex = _activeShop.Stock.Count > 0 ? Math.Clamp(_selectedShopIndex, 0, _activeShop.Stock.Count - 1) : 0;
+        }
         _shopStatus = ok ? $"Purchased x{qty}! Thank you!" : (full ? "Inventory full (99/99)!" : "Not enough Gella!");
         PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
