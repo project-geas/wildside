@@ -3366,6 +3366,36 @@ public sealed class Wild3World(int valueCount)
     /// <see cref="Wild3PartyMember.MaxMtc"/> <c>0x664A1A</c>) and resetting the accumulator whenever a member reaches their rank threshold.
     /// Returns the total MTC points restored.
     /// </summary>
+    /// <summary>
+    /// Retail per-frame encounter gauge &amp; <c>#47 MTC Recovery</c> step increments (<c>SCUS_972.03 0x001F7E2C..0x001F7F50</c>):
+    /// Lombardia adds <c>+5</c> encounter / <c>0</c> MTC; Sandcraft adds <c>+10</c> encounter / <c>0</c> MTC;
+    /// Horse adds <c>+10</c> / <c>+10</c>; Foot adds <c>+20</c> running, <c>+10</c> walking, or <c>+4</c> slow.
+    /// </summary>
+    public static (int EncounterStepDelta, int MtcRecoveryStepDelta) RetailFieldStepDelta(
+        Wild3Transport transport,
+        bool isRunning = false,
+        bool isSlow = false) => transport switch
+    {
+        Wild3Transport.Lombardia => (5, 0),
+        Wild3Transport.Sandcraft => (10, 0),
+        Wild3Transport.Horse => (10, 10),
+        _ => isRunning ? (20, 20) : (isSlow ? (4, 4) : (10, 10)),
+    };
+
+    /// <summary>
+    /// Retail Filgaia Overworld map display mode availability (<c>SCUS_972.03 0x00260A54..0x00260ABC</c>):
+    /// Mode 0 (None) is always available; Mode 1 (Minimap) requires <c>#30 Map Scope</c>; Mode 2 (World Map) requires
+    /// <c>#31 World Screen</c>; Mode 3 (Combined) requires both <c>#30</c> and <c>#31</c>.
+    /// </summary>
+    public bool IsOverworldMapModeUnlocked(int mode) => mode switch
+    {
+        0 => true,
+        1 => HasMapScope,
+        2 => HasWorldScreen,
+        3 => HasMapScope && HasWorldScreen,
+        _ => false,
+    };
+
     public int AdvanceMtcRecoverySteps(int stepDelta)
     {
         if (stepDelta <= 0) return 0;

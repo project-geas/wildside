@@ -1406,7 +1406,7 @@ public sealed class Wild3Battle
     {
         for (int i = 0; i < World.Party.Count; i++)
         {
-            if (i != memberIndex && World.Party[i].Hp > 0) return true;
+            if (i != memberIndex && IsPartyMemberOnField(i) && World.Party[i].Hp > 0) return true;
         }
         return false;
     }
@@ -1469,6 +1469,7 @@ public sealed class Wild3Battle
         ReadOnlySpan<Wild3Status> timedStatuses = [Wild3Status.Confusion, Wild3Status.Paralysis, Wild3Status.Sleep, Wild3Status.Glass];
         for (int i = 0; i < World.Party.Count; i++)
         {
+            if (!IsPartyMemberOnField(i)) continue;
             Wild3PartyMember m = World.Party[i];
             if (m.Hp <= 0) continue;
             foreach (Wild3Status st in timedStatuses)
@@ -2951,7 +2952,7 @@ public sealed class Wild3Battle
                             if (World.Party[stAlly].Hp <= 0 || (World.Party[stAlly].Status & cureMask) == Wild3Status.None)
                             {
                                 for (int i = 0; i < World.Party.Count; i++)
-                                    if (World.Party[i].Hp > 0 && (World.Party[i].Status & cureMask) != Wild3Status.None) { stAlly = i; break; }
+                                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && (World.Party[i].Status & cureMask) != Wild3Status.None) { stAlly = i; break; }
                             }
                             if (PartyCureStatusItem(itemId, stAlly))
                                 roundLog.Add($"{actor.Name} used {iName} on {World.Party[stAlly].Name}!");
@@ -5628,6 +5629,7 @@ public sealed class Wild3Battle
             int revivedHp = 0;
             for (int pi = 0; pi < World.Party.Count; pi++)
             {
+                if (!IsPartyMemberOnField(pi)) continue;
                 Wild3PartyMember m = World.Party[pi];
                 if (m.Hp > 0) continue;
                 int rfMax = EffectiveBattleMaxHp(m);
@@ -5710,12 +5712,12 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x0020EE50..0x0020EED4: Mystic applies Lucky Card (0x0800) to every living Drifter without it.
             int applied = 0;
             for (int pi = 0; pi < World.Party.Count; pi++)
-                if (World.Party[pi].Hp > 0 && !_luckyCardMembers.Contains(pi)) applied++;
+                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0 && !_luckyCardMembers.Contains(pi)) applied++;
             if (applied == 0) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
             for (int pi = 0; pi < World.Party.Count; pi++)
-                if (World.Party[pi].Hp > 0) _luckyCardMembers.Add(pi);
+                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0) _luckyCardMembers.Add(pi);
             Turn++; return applied;
         }
         if (itemId == Wild3ItemIds.GellaCard)
@@ -5743,6 +5745,7 @@ public sealed class Wild3Battle
             int total = 0;
             for (int pi = 0; pi < World.Party.Count; pi++)
             {
+                if (!IsPartyMemberOnField(pi)) continue;
                 Wild3PartyMember m = World.Party[pi];
                 bool wasFallen = m.Hp <= 0;
                 int before = Math.Max(0, m.Hp);
@@ -5785,7 +5788,7 @@ public sealed class Wild3Battle
             try
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (PartyAttachmentArcana(memberIndex, i, ringElem, fpCost: 0)) applied++;
+                    if (IsPartyMemberOnField(i) && PartyAttachmentArcana(memberIndex, i, ringElem, fpCost: 0)) applied++;
             }
             finally { _bypassArcanaSealForMystic = false; }
             if (applied <= 0) return 0;
@@ -5839,6 +5842,7 @@ public sealed class Wild3Battle
             int healed = 0;
             for (int pi = 0; pi < World.Party.Count; pi++)
             {
+                if (!IsPartyMemberOnField(pi)) continue;
                 Wild3PartyMember m = World.Party[pi];
                 if (m.Hp <= 0) continue;
                 if (hasCorpseRing)
@@ -5877,7 +5881,7 @@ public sealed class Wild3Battle
             {
                 for (int i = 0; i < World.Party.Count; i++)
                 {
-                    if (World.Party[i].Hp <= 0) continue;
+                    if (!IsPartyMemberOnField(i) || World.Party[i].Hp <= 0) continue;
                     bool q = PartyQuickArcana(memberIndex, i, fpCost: 0);
                     bool l = PartyLuckUpArcana(memberIndex, i, fpCost: 0);
                     if (q || l) affected++;
@@ -5898,6 +5902,7 @@ public sealed class Wild3Battle
             int cured = 0;
             for (int pi = 0; pi < World.Party.Count; pi++)
             {
+                if (!IsPartyMemberOnField(pi)) continue;
                 Wild3PartyMember m = World.Party[pi];
                 if (m.Hp > 0 && (m.Status & FilterRetailStatusCureMaskForParty(pi, cureMask)) != Wild3Status.None) cured++;
             }
@@ -5906,6 +5911,7 @@ public sealed class Wild3Battle
             if (!reusableCure) World.SetItemCount(itemId, qty - 1);
             for (int pi = 0; pi < World.Party.Count; pi++)
             {
+                if (!IsPartyMemberOnField(pi)) continue;
                 Wild3PartyMember m = World.Party[pi];
                 if (m.Hp <= 0) continue;
                 Wild3Status removed = m.Status & FilterRetailStatusCureMaskForParty(pi, cureMask);
@@ -5936,6 +5942,7 @@ public sealed class Wild3Battle
         int totalHealed = 0;
         for (int pi = 0; pi < World.Party.Count; pi++)
         {
+            if (!IsPartyMemberOnField(pi)) continue;
             Wild3PartyMember member = World.Party[pi];
             if (member.Hp <= 0) continue;
             if (hasCorpseRing)
@@ -6078,6 +6085,7 @@ public sealed class Wild3Battle
             int totalHealed = 0;
             for (int mi = 0; mi < World.Party.Count; mi++)
             {
+                if (!IsPartyMemberOnField(mi)) continue;
                 Wild3PartyMember m = World.Party[mi];
                 bool fallen = m.Hp <= 0;
                 if (!fallen && cureMask != Wild3Status.None)
@@ -6862,7 +6870,7 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x0014CFC0..0x0014D078: #25 Defender intercepts when rand() % 32 < (luckTier - 2) + rank * 3
             for (int di = 0; di < World.Party.Count; di++)
             {
-                if (di == memberIndex) continue;
+                if (di == memberIndex || !IsPartyMemberOnField(di)) continue;
                 Wild3PartyMember ally = World.Party[di];
                 if (ally.Hp <= 0 || SkillRank(ally, Wild3PersonalSkill.Defender) <= 0 || IsPartyIncapacitatedForReflexSkill(di, ally)) continue;
                 if (_random.Next(32) < RetailLuck32Threshold(SkillRank(ally, Wild3PersonalSkill.Defender), LuckTierOf(ally)))
@@ -7991,7 +7999,7 @@ public sealed class Wild3Battle
                 if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                 var living = new List<int>(World.Party.Count);
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0) living.Add(i);
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0) living.Add(i);
                 if (living.Count == 0) break;
                 int picked = living[_random.Next(living.Count)];
                 totalDamage += EnemyMagicAttack(enemyIndex, picked, disasterPow, strikeElem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1);
@@ -9830,7 +9838,7 @@ public sealed class Wild3Battle
         {
             var candidates = new List<(bool IsEnemy, int Index)>(World.Party.Count + Enemies.Count);
             for (int pi = 0; pi < World.Party.Count; pi++)
-                if (World.Party[pi].Hp > 0) candidates.Add((false, pi));
+                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0) candidates.Add((false, pi));
             for (int ei = 0; ei < Enemies.Count; ei++)
                 if (Enemies[ei].Alive) candidates.Add((true, ei));
             if (candidates.Count > 0)
@@ -10542,7 +10550,7 @@ public sealed class Wild3Battle
         if (reflectingEnemy.MonsterId == 186)
         {
             var candidates = new List<(bool IsEnemy, int Index)>(World.Party.Count + Enemies.Count);
-            for (int pi = 0; pi < World.Party.Count; pi++) if (World.Party[pi].Hp > 0) candidates.Add((false, pi));
+            for (int pi = 0; pi < World.Party.Count; pi++) if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0) candidates.Add((false, pi));
             for (int ei = 0; ei < Enemies.Count; ei++) if (Enemies[ei].Alive) candidates.Add((true, ei));
             if (candidates.Count > 0)
             {
@@ -11318,7 +11326,7 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x00209CA8..0x00209D60: starts at 1 (caster) and adds +1 for each living ally currently Guarding (+0x2798 == 1).
         int guardParticipants = 1;
         for (int i = 0; i < World.Party.Count; i++)
-            if (i != memberIndex && World.Party[i].Hp > 0 && (_guarding.Contains(i) || _fullGuarding.Contains(i)))
+            if (i != memberIndex && IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && (_guarding.Contains(i) || _fullGuarding.Contains(i)))
                 guardParticipants++;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
@@ -11466,13 +11474,13 @@ public sealed class Wild3Battle
         Wild3PartyMember actor = World.Party[memberIndex];
         _partyExploderArmed.Remove(memberIndex);
         int livingCount = 0;
-        for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) livingCount++;
+        for (int i = 0; i < World.Party.Count; i++) if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0) livingCount++;
         int blast = livingCount > 0 ? Math.Max(0, actor.Hp / livingCount) : 0;
         LastExploderDetonated = true;
         LastExploderBlastDamage = blast;
         for (int i = 0; i < World.Party.Count; i++)
         {
-            if (i == memberIndex || World.Party[i].Hp <= 0) continue;
+            if (i == memberIndex || !IsPartyMemberOnField(i) || World.Party[i].Hp <= 0) continue;
             Wild3PartyMember ally = World.Party[i];
             ally.Hp = Math.Max(0, ally.Hp - blast);
             TotalDamageTaken += blast;
@@ -12533,6 +12541,7 @@ public sealed class Wild3Battle
             int best = memberIndex;
             for (int i = 0; i < World.Party.Count; i++)
             {
+                if (!IsPartyMemberOnField(i)) continue;
                 Wild3PartyMember m = World.Party[i];
                 if (needFallen) { if (m.Hp <= 0) return i; }
                 else if (needStatus) { if (m.Hp > 0 && m.Status != Wild3Status.None) return i; }
@@ -12758,7 +12767,7 @@ public sealed class Wild3Battle
                 if (target < 0)
                 {
                     for (int i = 0; i < World.Party.Count; i++)
-                        if (i != memberIndex && World.Party[i].Hp > 0) { target = i; break; }
+                        if (i != memberIndex && IsPartyMemberOnField(i) && World.Party[i].Hp > 0) { target = i; break; }
                 }
                 return target >= 0 && PartyReplayBuffArcana(memberIndex, target, fpCost)
                     ? new Wild3ArcanaOutcome(true, 0, true, $"{World.Party[target].Name}'s action repeats after each turn!")
@@ -12937,7 +12946,7 @@ public sealed class Wild3Battle
             {
                 int totalHealed = 0;
                 for (int i = 0; i < World.Party.Count; i++)
-                    totalHealed += PartyHealArcana(memberIndex, i, fpCost: 0);
+                    if (IsPartyMemberOnField(i)) totalHealed += PartyHealArcana(memberIndex, i, fpCost: 0);
                 if (totalHealed <= 0)
                     return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} has no injured allies to heal!");
                 actor.Fp -= totalExtCost;
@@ -12949,7 +12958,7 @@ public sealed class Wild3Battle
                 int revived = 0, totalHp = 0;
                 for (int i = 0; i < World.Party.Count; i++)
                 {
-                    if (PartyReviveArcana(memberIndex, i, fpCost: 0)) { revived++; totalHp += World.Party[i].Hp; }
+                    if (IsPartyMemberOnField(i) && PartyReviveArcana(memberIndex, i, fpCost: 0)) { revived++; totalHp += World.Party[i].Hp; }
                 }
                 if (revived <= 0)
                     return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} needs a fallen ally!");
@@ -12961,7 +12970,7 @@ public sealed class Wild3Battle
             {
                 int cured = 0;
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (PartyRemedyArcana(memberIndex, i, fpCost: 0)) cured++;
+                    if (IsPartyMemberOnField(i) && PartyRemedyArcana(memberIndex, i, fpCost: 0)) cured++;
                 if (cured <= 0)
                     return new Wild3ArcanaOutcome(false, 0, true, $"Extension {spell.Name} needs an afflicted ally!");
                 actor.Fp -= totalExtCost;
@@ -12974,6 +12983,7 @@ public sealed class Wild3Battle
                 int applied = 0;
                 for (int i = 0; i < World.Party.Count; i++)
                 {
+                    if (!IsPartyMemberOnField(i)) continue;
                     bool ok = spell.Kind == Wild3ArcanaKind.Protect
                         ? PartyProtectArcana(memberIndex, fpCost: 0, targetMember: i)
                         : PartyShieldArcana(memberIndex, fpCost: 0, targetMember: i);
@@ -13003,6 +13013,7 @@ public sealed class Wild3Battle
                 Wild3Element attElem = spell.Element != Wild3Element.None ? spell.Element : Wild3Element.Fire;
                 for (int i = 0; i < World.Party.Count; i++)
                 {
+                    if (!IsPartyMemberOnField(i)) continue;
                     bool ok = spell.Kind switch
                     {
                         Wild3ArcanaKind.Quicken => PartyQuickArcana(memberIndex, i, fpCost: 0),
@@ -14009,7 +14020,7 @@ public sealed class Wild3Battle
                             ? dead.LastAttackerMemberIndex : -1;
                         if (killerIdx < 0)
                             for (int pi = 0; pi < World.Party.Count; pi++)
-                                if (World.Party[pi].Hp > 0) { killerIdx = pi; break; }
+                                if (IsPartyMemberOnField(pi) && World.Party[pi].Hp > 0) { killerIdx = pi; break; }
                         if (killerIdx >= 0)
                         {
                             Wild3PartyMember victim = World.Party[killerIdx];
