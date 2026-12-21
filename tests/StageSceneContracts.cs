@@ -5686,6 +5686,12 @@ public partial class StageSceneContracts : Node
                         int prevStFlag = rcVeh.World[stFlag];
                         rcVeh.World[stFlag] = 1;
                         rcVeh.World.SetItemCount(Wild3ItemIds.WarpStar, 1);
+                        // SCUS_972.03 0x0018CAD8..0x0018CAF8: Warp Star (#106) is disabled inside Dungeons/Towns (!InOverworld).
+                        if (!exScene.InOverworld && exScene.UseCampWarpStar(0))
+                            throw new InvalidOperationException("Live UseCampWarpStar(0) must be blocked inside a dungeon (0x0018CAEC).");
+                        if (!exScene.InOverworld && rcVeh.Interpreter is { Stages.Count: > 0 } wsInterp)
+                            exScene.Load(wsInterp.Stages[0].Name, 0);
+                        rcVeh.World.SetTransport(Wild3Transport.Foot);
                         if (!exScene.UseCampWarpStar(0) || rcVeh.World.LastWarpStarStationId != 0 || rcVeh.World.GetItemCount(Wild3ItemIds.WarpStar) != 0)
                             throw new InvalidOperationException($"Live UseCampWarpStar(0) failed: last={rcVeh.World.LastWarpStarStationId} qty={rcVeh.World.GetItemCount(Wild3ItemIds.WarpStar)}");
                         rcVeh.World[stFlag] = prevStFlag;
@@ -5694,6 +5700,10 @@ public partial class StageSceneContracts : Node
                         rcVeh.World.SetItemCount(Wild3ItemIds.CallWhistle, 1);
                         if (!exScene.UseCampCallWhistle() || rcVeh.World.ActiveTransport != Wild3Transport.Horse)
                             throw new InvalidOperationException($"Live UseCampCallWhistle failed: transport={rcVeh.World.ActiveTransport}");
+                        // SCUS_972.03 0x0018C9C4..0x0018CA08: Save Coins (#24/#25) are disabled while mounted on Horse/Sandcraft/Lombardia.
+                        rcVeh.World.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                        if (exScene.UseCampSaveCoin(relicCoin: true))
+                            throw new InvalidOperationException("Live UseCampSaveCoin must be blocked while mounted on Horse (0x0018C9C4).");
                         rcVeh.World.SetTransport(Wild3Transport.Foot);
                         rcVeh.World.SetItemCount(Wild3ItemIds.MapScope, 1);
                         rcVeh.World.SetItemCount(Wild3ItemIds.Tracker, 1);
