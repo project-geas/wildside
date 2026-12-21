@@ -3993,12 +3993,12 @@ public sealed class Wild3Battle
         return -1;
     }
 
-    private int ApplyEnemyDamage(Wild3Enemy target, int damage, bool wakeSleep = false, bool isMagic = false, Wild3Element element = Wild3Element.None)
+    private int ApplyEnemyDamage(Wild3Enemy target, int damage, bool wakeSleep = false, bool isMagic = false, Wild3Element element = Wild3Element.None, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
-        // SCUS_972.03 0x00204B64 / 0x00204BC4 / 0x0020CDD4..0x0020CE84: BTLMON.BIN +0xA8 physical & magic immunity traits.
-        if ((!isMagic && target.IsPhysicalImmune) || (isMagic && target.IsMagicImmune))
+        // SCUS_972.03 0x0020CDD4 (Kind==0 PhysicalImmune) & 0x0020D5A0..0x0020D5EC (Kind==1 MagicImmune; Kind==2/3/4 bypass MagicImmune).
+        if ((!isMagic && target.IsPhysicalImmune) || (isMagic && !bypassMagicImmune && target.IsMagicImmune))
         {
             LastAttackNullifiedByTrait = true;
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
@@ -4020,8 +4020,8 @@ public sealed class Wild3Battle
             if (FormationId == LombardiaFormationId && enemyIdx == 0 && BattleRoundCount > 0 && (BattleRoundCount % 9) is 7 or 8 or 0)
                 damage *= 3;
         }
-        // SCUS_972.03 0x0015C92C..0x0015C9B0: Zone 8 Defense Field divides physical damage by 5; Zone 9 Resistance Field divides magic/summon damage by 5.
-        if (damage > 0 && ((ActiveFieldZone == Wild3BattleFieldZone.DefenseField && !isMagic)
+        // SCUS_972.03 0x0015C92C..0x0015C9B0: Zone 8 Defense Field divides Kind==0 physical damage by 5; Zone 9 Resistance Field divides Kind==1/3 magic/summon damage by 5 (Kind==4 Gems bypass).
+        if (damage > 0 && !bypassFieldZonePenalty && ((ActiveFieldZone == Wild3BattleFieldZone.DefenseField && !isMagic)
             || (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && isMagic)))
             damage /= 5;
         // SCUS_972.03 0x0015C9B4..0x0015CA84 (foot/horseback: Level*1000 cap, 100,000 global clamp)
@@ -4456,11 +4456,11 @@ public sealed class Wild3Battle
         return baseDamage + bonus;
     }
 
-    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true, int casterMemberIndex = -1, bool skipElementalZone = false)
+    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true, int casterMemberIndex = -1, bool skipElementalZone = false, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
-        if ((!isMagic && target.IsPhysicalImmune) || (isMagic && target.IsMagicImmune))
+        if ((!isMagic && target.IsPhysicalImmune) || (isMagic && !bypassMagicImmune && target.IsMagicImmune))
         {
             LastAttackNullifiedByTrait = true;
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
@@ -4482,13 +4482,13 @@ public sealed class Wild3Battle
                     RecordPersonalSkillActivation(weakActor, 40);
                 int dmg = RetailWeaknessDamage(baseDamage, weaknessRank);
                 if (!skipElementalZone) dmg = ApplyElementalZoneMultiplier(dmg, element);
-                return ApplyEnemyDamage(target, dmg, wakeSleep, isMagic, element);
+                return ApplyEnemyDamage(target, dmg, wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty);
             }
             case Wild3Affinity.Resist:
             {
                 int dmg = baseDamage / 3;
                 if (!skipElementalZone) dmg = ApplyElementalZoneMultiplier(dmg, element);
-                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element);
+                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty);
             }
             case Wild3Affinity.Null:
                 ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
@@ -4525,7 +4525,7 @@ public sealed class Wild3Battle
             default:
             {
                 int dmg = !skipElementalZone ? ApplyElementalZoneMultiplier(baseDamage, element) : baseDamage;
-                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element);
+                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty);
             }
         }
     }
@@ -5116,9 +5116,10 @@ public sealed class Wild3Battle
                 Wild3Enemy enemy = Enemies[i];
                 if (!enemy.Alive) continue;
                 int effMdf = enemy.EffectiveMagicDefense;
-                // SCUS_972.03 0x002113E0 / 0x00213704 / 0x00213AC4 / 0x00213BBC: Elemental Gems (kind=4) bypass Protect, Zones, FP%, and Mighty Might.
+                enemy.LastAttackerMemberIndex = memberIndex;
+                // SCUS_972.03 0x002113E0 / 0x0020D5A0 / 0x0015C970: Elemental Gems (kind=4) bypass Protect, Zones (including Zone 8/9), MagicImmune, FP%, and Mighty Might.
                 int baseDmg = RetailElementalGemDamage(effMag, effMdf);
-                int dmg = ApplyElementalHit(baseDmg, gemElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true);
+                int dmg = ApplyElementalHit(baseDmg, gemElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true, bypassMagicImmune: true, bypassFieldZonePenalty: true);
                 if (!enemy.Alive)
                 {
                     ushort killBits = ElementBitsOf(gemElem);
@@ -5419,6 +5420,7 @@ public sealed class Wild3Battle
         }
         int spent = Math.Clamp(actor.Fp, 1, 100);
         int summonActionIdPre = Wild3Catalog.GuardianSummonActionId(medId);
+        if (summonActionIdPre == 17 && SystemChronosActive) return 0;
         // SCUS_972.03 0x00159DF4..0x00159DFC: every Guardian Summon spends 1 MTC.
         actor.Mtc = Math.Max(0, actor.Mtc - 1);
         // SCUS_972.03 0x0015A940..0x0015A9AC: offensive Summons (including #19 Justine Attack) clear SOS Invisible (+0x279E);
@@ -5429,7 +5431,8 @@ public sealed class Wild3Battle
         LastElementalAffinity = Wild3Affinity.Normal;
         Wild3Element elem = Wild3Catalog.GuardianElement(medId);
         int summonActionId = Wild3Catalog.GuardianSummonActionId(medId);
-        int summonPower = GetActionRecord(summonActionId) is { Power: > 0 } rec ? rec.Power : SummonPower;
+        int fallbackSummonPower = summonActionId switch { 16 => 1, 20 => 16, _ => SummonPower };
+        int summonPower = GetActionRecord(summonActionId) is { Power: > 0 } rec ? rec.Power : fallbackSummonPower;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         // SCUS_972.03 Action #17 System Chronos (Dan Dairam, 0x0015A960 / 0x00194D50..0x00194EE0):
         // Freezes time (0x0058E340 bit 0x0400) for all other combatants so the summoner acts solo, spending 25 FP per bonus turn.
@@ -5490,7 +5493,7 @@ public sealed class Wild3Battle
                 if (heal <= 0) continue;
                 int before = Math.Max(0, m.Hp);
                 m.Hp = Math.Min(EffectiveBattleMaxHp(m), before + heal);
-                if (fallen) m.Status = Wild3Status.None;
+                if (fallen) { m.Status = Wild3Status.None; ClearPartyStatusTracking(mi, ~Wild3Status.None); }
                 totalHealed += m.Hp - before;
             }
             Turn++;
@@ -5502,23 +5505,26 @@ public sealed class Wild3Battle
         {
             Wild3Enemy enemy = Enemies[ei];
             if (!enemy.Alive) continue;
-            // SCUS_972.03 Action #14 Merciless Queen (Lolithia, Case 7 0x210980..0x210A58): min(MaxHP * FP / 100, MAG * 50)
+            enemy.LastAttackerMemberIndex = memberIndex;
+            // SCUS_972.03 Action #14 Merciless Queen (Lolithia, Case 7 0x210980..0x210A58 -> 0x208D20 GravRate): min(MaxHP * FP / 100, MAG * 50)
             if (summonActionId == 14)
             {
-                if (!IsBossBattle)
+                int mqRate = enemy.EffectiveVulnerability(enemy.GravRate);
+                if (mqRate > 0 && (mqRate >= 100 || _random.Next(100) < mqRate))
                 {
                     int mqDmg = RetailMercilessQueenDamage(enemy.MaxHp, spent, effMag);
-                    totalDamage += ApplyEnemyDamage(enemy, mqDmg, wakeSleep: true);
+                    totalDamage += ApplyEnemyDamage(enemy, mqDmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true);
                     if (!enemy.Alive) Wild3World.AddMtcExp(actor, enemy.Level);
                 }
                 continue;
             }
             int effMdf = enemy.EffectiveMagicDefense;
             // the executable's summon (0x212CB8/0x212FE4): (MAG x power x mMag/16 - MGR) x spent/100, then 80 to 119 percent.
+            // SCUS_972.03 0x0020D5A0: Kind==3 Guardian Summons bypass IsMagicImmune (which checks Kind==1 only), while Zone 9 (0x15C97C) divides Kind==1||3 by 5.
             int baseDmg = Math.Max(0, (effMag * summonPower * EnemyProtectMult(enemy) / 16 - effMdf) * spent / 100) * (80 + _random.Next(40)) / 100;
             if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) baseDmg = baseDmg * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
             Wild3Element hitElem = summonActionId is 10 or 11 or 12 or 13 or 15 or 21 ? elem : Wild3Element.None;
-            totalDamage += ApplyElementalHit(baseDmg, hitElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex);
+            totalDamage += ApplyElementalHit(baseDmg, hitElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), isMagic: true, casterMemberIndex: memberIndex, bypassMagicImmune: true);
             // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
             if (!enemy.Alive && summonActionId == 16) _luckyShotKills.Add(ei);
             // SCUS_972.03 0x00200500..0x002005B0 -> 0x0018E220: Guardian Summon (#10..#21) kill awards MTC EXP,
@@ -9318,9 +9324,10 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMdf = target.EffectiveMagicDefense;
-        // SCUS_972.03 0x002113E0 / 0x00213704 / 0x00213AC4 / 0x00213BBC: Elemental Gems (kind=4) bypass Protect, Zones, FP%, and Mighty Might.
+        target.LastAttackerMemberIndex = memberIndex;
+        // SCUS_972.03 0x002113E0 / 0x0020D5A0 / 0x0015C970: Elemental Gems (kind=4) bypass Protect, Zones (including Zone 8/9), MagicImmune, FP%, and Mighty Might.
         int baseDmg = RetailElementalGemDamage(effMag, effMdf);
-        int damage = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true);
+        int damage = ApplyElementalHit(baseDmg, elem, target, SkillRank(actor, Wild3PersonalSkill.Weakness), casterMemberIndex: memberIndex, skipElementalZone: true, bypassMagicImmune: true, bypassFieldZonePenalty: true);
         if (!target.Alive)
         {
             ushort killBits = ElementBitsOf(elem);
@@ -10950,13 +10957,15 @@ public sealed class Wild3Battle
                     else if (actor.Status.HasFlag(Wild3Status.Disease)) { hit = 0; }
                     else
                     {
-                        hit = ApplyElementalHit(Math.Min(e.Hp, baseDmg), elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp, casterMemberIndex: memberIndex);
+                        bool bypassMagImm = rec is { Kind: not 1 };
+                        hit = ApplyElementalHit(Math.Min(e.Hp, baseDmg), elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp, casterMemberIndex: memberIndex, bypassMagicImmune: bypassMagImm);
                         if (hit > 0) ApplyPartyHpDrain(memberIndex, e, hit, Math.Min(hit, targetHpBefore));
                     }
                 }
                 else
                 {
-                    hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp, casterMemberIndex: memberIndex);
+                    bool bypassMagImm = rec is { Kind: not 1 };
+                    hit = ApplyElementalHit(baseDmg, elem, e, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: isMagicEp, casterMemberIndex: memberIndex, bypassMagicImmune: bypassMagImm);
                 }
             }
             if (rec is { } rCure && rCure.CureStatusMask != Wild3Status.None && e.Alive)
