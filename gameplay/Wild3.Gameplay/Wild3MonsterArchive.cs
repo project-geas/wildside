@@ -301,9 +301,11 @@ public enum Wild3MonsterCounterKind : short
     OnMagic = 65,
     OnElementBit = 66,
     OnSpecificAction = 67,
+    /// <summary>Retail <c>SCUS_972.03 0x0021C4D0..0x0021C508</c>: triggers when <c>rand() % 100 &lt; CounterChance</c> AND elemental affinity result == 1 (Weakness hit).</summary>
     OnHitLanded = 68,
     OnAnyAttack = 69,
     OnStatused = 70,
+    /// <summary>Retail <c>SCUS_972.03 0x0021C898..0x0021C8E4</c>: triggers when elemental affinity result != 1 (non-Weakness hit).</summary>
     OnNonHit = 71,
 }
 
@@ -1089,8 +1091,12 @@ public sealed class Wild3MonsterArchive
         int incomingActionId,
         bool incomingHitLanded,
         bool selfHasStatusCondition,
-        Func<int, int> nextRand)
+        Func<int, int> nextRand,
+        bool? incomingWasWeaknessHit = null)
     {
+        // SCUS_972.03 0x002145D8 -> 0x0021C4F8 / 0x0021C898: CounterKind 68 checks affinityResult == 1 (Weakness hit),
+        // and CounterKind 71 checks affinityResult != 1 (non-Weakness hit).
+        bool isWeaknessHit = incomingWasWeaknessHit ?? incomingHitLanded;
         for (int i = 0; i < rules.Count; i++)
         {
             Wild3MonsterAiRule rule = rules[i];
@@ -1101,10 +1107,10 @@ public sealed class Wild3MonsterArchive
                 Wild3MonsterCounterKind.OnMagic => incomingCategory == 1 && rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
                 Wild3MonsterCounterKind.OnElementBit => rule.CounterChance >= 0 && rule.CounterChance < 8 && (incomingElementMask & (1 << rule.CounterChance)) != 0,
                 Wild3MonsterCounterKind.OnSpecificAction => incomingActionId == rule.CounterChance,
-                Wild3MonsterCounterKind.OnHitLanded => incomingHitLanded && rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
+                Wild3MonsterCounterKind.OnHitLanded => isWeaknessHit && rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
                 Wild3MonsterCounterKind.OnAnyAttack => rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
                 Wild3MonsterCounterKind.OnStatused => selfHasStatusCondition && rule.CounterChance > 0 && nextRand(100) < rule.CounterChance,
-                Wild3MonsterCounterKind.OnNonHit => !incomingHitLanded,
+                Wild3MonsterCounterKind.OnNonHit => !isWeaknessHit,
                 _ => false,
             };
             if (fired) return i;

@@ -9865,7 +9865,7 @@ public partial class BoundaryContracts : Node
                 if (wGv.Party[0].Fp != 10 || wGv.Party[0].Hp != 500 || wGv.Party[1].Fp != 10 || wGv.Party[1].Hp != 500)
                     throw new InvalidOperationException($"Wave 20: Sandcraft Guard gives 0 FP and suppresses #51/#52 via 0x18ED30 on all crew: p0=({wGv.Party[0].Fp},{wGv.Party[0].Hp}) p1=({wGv.Party[1].Fp},{wGv.Party[1].Hp}).");
 
-                // 3. PartyDraconicGunblaze (#117) triggers OnMagic (category 1) counter, NOT OnPhysical (category 0) (0x2173D8).
+                // 3. PartyDraconicGunblaze (#117, Kind==2 at 0x468950) does NOT trigger OnMagic (Kind==1, 0x21C548), while OnSpecificAction(117) still matches.
                 var acts20 = new Wild3ActionRecord[500];
                 acts20[200] = new Wild3ActionRecord(0, 0, 0, 2, Flags0: 0x01, Flags1: 0x00, Kind: 0, NameId: 0, SpecialFormula: 0, TargetScope: 1);
                 var wDg = new Wild3World(64);
@@ -9877,8 +9877,8 @@ public partial class BoundaryContracts : Node
                 var bDg = new Wild3Battle(0, wDg, [eDg], randomSeed: 2004, actions: acts20);
                 wDg.Party[0].Fp = 100;
                 int dgDmg = bDg.PartyDraconicGunblaze(0, 50);
-                if (dgDmg <= 0 || bDg.LastEnemyCounterActionId != 200)
-                    throw new InvalidOperationException($"Wave 20: #117 Draconic Gunblaze must trigger OnMagic counter (0x2173D8): dmg={dgDmg} cnt={bDg.LastEnemyCounterActionId}.");
+                if (dgDmg <= 0 || bDg.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"Wave 20/57: #117 Draconic Gunblaze (Kind==2) must NOT trigger OnMagic (Kind==1, 0x21C548): dmg={dgDmg} cnt={bDg.LastEnemyCounterActionId}.");
 
                 // 4. Fallback ARM Weight upgrade & RefundArmUpgrades must preserve RFX (0x29280C / 0x18DFB0).
                 var wWgt = new Wild3World(64) { Gella = 5000 };
@@ -12855,6 +12855,118 @@ public partial class BoundaryContracts : Node
                 int slpDmg = bSlp.PartyAttack(0, 0);
                 if (slpDmg != 0 || !eSlp.Asleep)
                     throw new InvalidOperationException($"Wave 56 PhysicalImmune ARM Shoot must deal 0 and NOT wake sleeping enemy: dmg={slpDmg}, asleep={eSlp.Asleep}.");
+            }
+            // Wave 57 SCUS_972.03 parity (0x0021C190..0x0021C904 Enemy Counterattack Trigger):
+            // (1) CounterKind 68 (0x0021C4D0) triggers ONLY on elemental Weakness hits (affinityResult == 1), NOT normal hits.
+            // (2) CounterKind 71 (0x0021C898) triggers on non-Weakness damaging hits (affinityResult != 1), NOT Weakness hits and NOT 0-damage hits.
+            // (3) damage <= 0 (evaded / PhysicalImmune / Null) suppresses ALL enemy counters EXCEPT F#71 Asgard (0x0021C220..0x0021C238).
+            // (4) Strict Kind checks: OnMagic (65, Kind==1) ignores Summons (Kind==3), Draconic Gunblaze (Kind==2), & Elemental Gems (Kind==4);
+            //     OnPhysical (64, Kind==0) ignores Lombardia #114 Missile Might (Kind==2); Elemental Gems trigger OnElementBit/OnWeaknessHit/OnAnyAttack.
+            {
+                var w57Acts = new Wild3ActionRecord[300];
+                w57Acts[209] = new Wild3ActionRecord(0, 0, 0, Power: 2, 0, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+
+                // (1) CounterKind 68 triggers ONLY on Weakness hits
+                var w57a = new Wild3World(16);
+                w57a.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 80, 20, 20, maxBullets: 8) { Magic = 80 });
+                var eWeakCtr = new Wild3Enemy("WeakCounterFoe", 50000, 50, 10, 10, 10, weakElement: Wild3Element.Fire)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnHitLanded, 100, 0)],
+                };
+                var bWeakCtr = new Wild3Battle(0, w57a, [eWeakCtr], actions: w57Acts, randomSeed: 5);
+                w57a.Party[0].Fp = 100;
+                bWeakCtr.PartyAttack(0, 0); // non-elemental physical -> NOT Weakness
+                if (bWeakCtr.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"Wave 57 CounterKind 68 must NOT fire on non-Weakness hit: got {bWeakCtr.LastEnemyCounterActionId}.");
+                w57a.Party[0].Fp = 100;
+                bWeakCtr.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire); // Fire Weakness hit!
+                if (bWeakCtr.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 57 CounterKind 68 must fire on Weakness hit: got {bWeakCtr.LastEnemyCounterActionId}.");
+
+                // (2) CounterKind 71 triggers on non-Weakness damaging hits, NOT Weakness hits and NOT 0-dmg/evaded hits
+                var eNonWeakCtr = new Wild3Enemy("NonWeakCounterFoe", 50000, 50, 10, 10, 10, weakElement: Wild3Element.Fire)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnNonHit, 0, 0)],
+                };
+                var bNonWeakCtr = new Wild3Battle(0, w57a, [eNonWeakCtr], actions: w57Acts, randomSeed: 5);
+                w57a.Party[0].Fp = 100;
+                bNonWeakCtr.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire); // Weakness hit -> must NOT fire 71
+                if (bNonWeakCtr.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"Wave 57 CounterKind 71 must NOT fire on Weakness hit: got {bNonWeakCtr.LastEnemyCounterActionId}.");
+                w57a.Party[0].Fp = 100;
+                bNonWeakCtr.PartyAttack(0, 0); // non-Weakness damaging hit -> MUST fire 71
+                if (bNonWeakCtr.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 57 CounterKind 71 must fire on non-Weakness damaging hit: got {bNonWeakCtr.LastEnemyCounterActionId}.");
+
+                // (3) damage <= 0 (PhysicalImmune) suppresses counters outside F#71 Asgard, but F#71 Asgard still counters
+                var eZeroNorm = new Wild3Enemy("ImmuneFoe", 50000, 50, 10, 10, 10)
+                {
+                    TraitFlags = Wild3MonsterTraits.PhysicalImmune,
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0)],
+                };
+                var bZeroNorm = new Wild3Battle(0, w57a, [eZeroNorm], actions: w57Acts, randomSeed: 5);
+                bZeroNorm.PartyAttack(0, 0);
+                if (bZeroNorm.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"Wave 57 damage<=0 must suppress enemy counters outside F#71: got {bZeroNorm.LastEnemyCounterActionId}.");
+                var eZeroAsgard = new Wild3Enemy("Asgard71", 50000, 50, 10, 10, 10)
+                {
+                    TraitFlags = Wild3MonsterTraits.PhysicalImmune,
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0)],
+                };
+                var bZeroAsgard = new Wild3Battle(71, w57a, [eZeroAsgard], actions: w57Acts, randomSeed: 5);
+                bZeroAsgard.PartyAttack(0, 0);
+                if (bZeroAsgard.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 57 F#71 Asgard must still counter when damage<=0 (0x0021C228): got {bZeroAsgard.LastEnemyCounterActionId}.");
+
+                // (4) Strict Kind checks: OnMagic (Kind==1) ignores Summon (Kind==3), Elemental Gem (Kind==4), & Draconic Gunblaze (Kind==2);
+                //     Elemental Gem triggers OnElementBit (66); Lombardia #114 (Kind==2) does NOT trigger OnPhysical (64, Kind==0).
+                var w57k = new Wild3World(16);
+                w57k.Party.Add(new Wild3PartyMember("Virginia", 25, 5000, 80, 20, 20, maxBullets: 8) { Magic = 80 });
+                w57k.EquipMediumSlot(0, 0, 1); // Fiery Rage -> Moor Gault summon (Act#12)
+                w57k.SetItemCount(100, 5); // Fire Gem
+                var eMagOnly = new Wild3Enemy("ArcanaCounterFoe", 50000, 50, 10, 10, 10)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnMagic, 100, 0)],
+                };
+                var bMagOnly = new Wild3Battle(0, w57k, [eMagOnly], actions: w57Acts, randomSeed: 5);
+                w57k.Party[0].Fp = 100;
+                bMagOnly.PartySummonGuardian(0, 100);
+                if (bMagOnly.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"Wave 57 OnMagic (Kind==1) must NOT counter Guardian Summon (Kind==3): got {bMagOnly.LastEnemyCounterActionId}.");
+                bMagOnly.PartyUseElementalGem(0, 100, 0);
+                if (bMagOnly.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"Wave 57 OnMagic (Kind==1) must NOT counter Elemental Gem (Kind==4): got {bMagOnly.LastEnemyCounterActionId}.");
+                // Fire Gem DOES trigger OnElementBit (bit 0 = Fire)
+                var eFireCtr = new Wild3Enemy("FireBitCounterFoe", 50000, 50, 10, 10, 10)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnElementBit, 0, 0)],
+                };
+                var bFireCtr = new Wild3Battle(0, w57k, [eFireCtr], actions: w57Acts, randomSeed: 5);
+                bFireCtr.PartyUseElementalGem(0, 100, 0);
+                if (bFireCtr.LastEnemyCounterActionId != 209)
+                    throw new InvalidOperationException($"Wave 57 Fire Gem (Kind==4) must trigger OnElementBit (Fire): got {bFireCtr.LastEnemyCounterActionId}.");
+                // Lombardia #114 Missile Might (Kind==2) does NOT trigger OnPhysical (Kind==0), and #117 Draconic Gunblaze (Kind==2) does NOT trigger OnMagic (Kind==1)
+                var w57L = new Wild3World(16);
+                w57L.UnlockTransport(Wild3Transport.Lombardia);
+                w57L.SetTransport(Wild3Transport.Lombardia);
+                w57L.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 80, 20, 20, maxBullets: 8) { Magic = 80 });
+                var eLomCtr = new Wild3Enemy("SkyCounterFoe", 99999, 50, 10, 10, 10)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0),
+                        new Wild3MonsterAiRule(1, 209, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnMagic, 100, 0),
+                    ],
+                };
+                var bLomCtr = new Wild3Battle(0, w57L, [eLomCtr], actions: w57Acts, randomSeed: 5);
+                w57L.Party[0].Fp = 100;
+                bLomCtr.ExecuteVehicleAction(0, 114, 0);
+                if (bLomCtr.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"Wave 57 Lombardia #114 (Kind==2) must NOT trigger OnPhysical/OnMagic: got {bLomCtr.LastEnemyCounterActionId}.");
+                w57L.Party[0].Fp = 100;
+                bLomCtr.ExecuteVehicleAction(0, 117, 0);
+                if (bLomCtr.LastEnemyCounterActionId != -1)
+                    throw new InvalidOperationException($"Wave 57 Lombardia #117 (Kind==2) must NOT trigger OnPhysical/OnMagic: got {bLomCtr.LastEnemyCounterActionId}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
