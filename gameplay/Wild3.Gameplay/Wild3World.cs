@@ -4396,8 +4396,38 @@ public sealed class Wild3World(int valueCount)
     /// <see cref="Wild3ItemIds.RelicCoin"/> allows infinite saves anywhere without consumption;
     /// <see cref="Wild3ItemIds.GimelCoin"/> consumes 1 coin to save anywhere.
     /// </summary>
+    /// <summary>
+    /// Retail Camp item context-usability gate (<c>SCUS_972.03 0x0018C9C4..0x0018CB00</c>):
+    /// enforces <c>#146 Corpse Ring</c> heal lockout (<c>#0/#1/#2/#13/#15</c>), mounted transport lockout
+    /// (<c>#24/#25/#28/#106</c>), Overworld lockout (<c>#27/#29</c>), and Dungeon/Town lockout (<c>#28/#32/#106</c>).
+    /// </summary>
+    public bool IsCampItemUsable(int itemId, bool inOverworld)
+    {
+        bool mounted = ActiveTransport != Wild3Transport.Foot;
+        if (mounted && itemId is Wild3ItemIds.GimelCoin or Wild3ItemIds.RelicCoin)
+            return false;
+        if (GetItemCount(Wild3ItemIds.CorpseRing) > 0
+            && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.Nectar or Wild3ItemIds.Ambrosia)
+            return false;
+        if (inOverworld)
+        {
+            if (mounted && itemId is Wild3ItemIds.TeleportOrb or Wild3ItemIds.WarpStar)
+                return false;
+            if (itemId is Wild3ItemIds.ExodusOrb or Wild3ItemIds.Tracker)
+                return false;
+        }
+        else
+        {
+            if (itemId is Wild3ItemIds.TeleportOrb or Wild3ItemIds.CallWhistle or Wild3ItemIds.WarpStar)
+                return false;
+        }
+        return true;
+    }
+
     public bool UseFieldSaveCoin(bool relicCoin)
     {
+        // SCUS_972.03 0x0018C9C4..0x0018CA08: Gimel Coin (#24) and Relic Coin (#25) are disabled while mounted on Horse/Sandcraft/Lombardia.
+        if (ActiveTransport != Wild3Transport.Foot) return false;
         if (relicCoin) return GetItemCount(Wild3ItemIds.RelicCoin) > 0;
         return TryConsumeItem(Wild3ItemIds.GimelCoin);
     }
@@ -4786,7 +4816,7 @@ public sealed class Wild3World(int valueCount)
                     : "Cannot use Growth Egg right now.";
                 return false;
             case Wild3ItemIds.MigrantSeal:
-                if (UseMigrantSealItem()) { outcome = $"Migrant Level rose to Lv{MigrantLevel}!"; return true; }
+                if (UseMigrantSealItem()) { outcome = $"Migrant Level rose to Lv{EffectiveMigrantLevel}!"; return true; }
                 outcome = "Migrant Level is already at maximum.";
                 return false;
             case Wild3ItemIds.GrabBag:

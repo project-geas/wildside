@@ -5109,6 +5109,13 @@ public partial class StageScene : Node3D
         if (itemId == Wild3ItemIds.WarpStar) return UseCampWarpStar();
         if (itemId == Wild3ItemIds.Tracker)
         {
+            if (!_content.World.IsCampItemUsable(Wild3ItemIds.Tracker, InOverworld))
+            {
+                _campStatus = "Tracker can only be used inside a dungeon or town.";
+                PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+                RefreshCampMenu();
+                return false;
+            }
             _campStatus = _content.World.FormatTrackerRouteSummary();
             PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
@@ -5158,6 +5165,13 @@ public partial class StageScene : Node3D
     /// <summary>Uses a retail Gimel Coin (#24, consumable) or Relic Coin (#25, infinite) from Field Camp to save anywhere (<c>SCUS_972.03 0x002DFB88[24..25]</c>).</summary>
     public bool UseCampSaveCoin(bool relicCoin)
     {
+        if (!_content.World.IsCampItemUsable(relicCoin ? Wild3ItemIds.RelicCoin : Wild3ItemIds.GimelCoin, InOverworld))
+        {
+            _campStatus = "Cannot use save coins while mounted.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
         if (!_content.World.UseFieldSaveCoin(relicCoin))
         {
             _campStatus = relicCoin ? "No Relic Coin held." : "No Gimel Coin held.";
@@ -5663,6 +5677,13 @@ public partial class StageScene : Node3D
     public bool UseCampWarpStar(int stationIndex = -1)
     {
         if (_content.Executable is not { TrainStations.Count: > 0 } exe) return false;
+        if (!_content.World.IsCampItemUsable(Wild3ItemIds.WarpStar, InOverworld))
+        {
+            _campStatus = InOverworld ? "Dismount before using Warp Star." : "Warp Star can only be used on the Filgaia Overworld.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
         int dest = stationIndex;
         if (dest < 0)
         {
@@ -5691,6 +5712,13 @@ public partial class StageScene : Node3D
     public bool UseCampTeleportOrb(int stageModuleIndex = 1)
     {
         if (_content.Interpreter is not { Stages.Count: > 0 } interp) return false;
+        if (!_content.World.IsCampItemUsable(Wild3ItemIds.TeleportOrb, InOverworld))
+        {
+            _campStatus = InOverworld ? "Dismount before using Teleport Orb." : "Teleport Orb can only be used on the Filgaia Overworld.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return false;
+        }
         int clamped = Math.Clamp(stageModuleIndex, 0, interp.Stages.Count - 1);
         if (!_content.World.UseTeleportOrb(clamped, 0))
         {

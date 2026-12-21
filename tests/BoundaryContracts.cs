@@ -13744,6 +13744,48 @@ public partial class BoundaryContracts : Node
                     || w68[Wild3Shop.ExFileKeyPurchasedFlag] != 1 || w68[Wild3Shop.ExFileKeyAcquiredFlag] != 1)
                     throw new InvalidOperationException("Wave 68: EX File Key (#97) must cap buy at 1, reject re-purchase, and set both 0x79A & 0x7B1 (0x00299308).");
             }
+            // Wave 69 (SCUS_972.03 0x0018C9C4..0x0018CB00 / 0x0018CEC0):
+            // Camp item usability truth table (mounted Save Coin/Teleport/WarpStar lockouts, Overworld Exodus/Tracker lockout, Dungeon/Town CallWhistle/Teleport/WarpStar lockout) & EffectiveMigrantLevel notice.
+            {
+                var w69 = new Wild3World(64);
+                w69.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20));
+                w69.SetItemCount(Wild3ItemIds.GimelCoin, 2);
+                w69.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                w69.SetItemCount(Wild3ItemIds.MigrantSeal, 2);
+                w69.UnlockTransport(Wild3Transport.Horse);
+                w69.UnlockTransport(Wild3Transport.Sandcraft);
+                w69.UnlockTransport(Wild3Transport.Lombardia);
+
+                // Foot in Dungeon/Town (!inOverworld): Save Coins, Exodus Orb, Tracker usable; Teleport Orb, Call Whistle, Warp Star blocked.
+                w69.SetTransport(Wild3Transport.Foot);
+                if (!w69.IsCampItemUsable(Wild3ItemIds.GimelCoin, false) || !w69.IsCampItemUsable(Wild3ItemIds.ExodusOrb, false) || !w69.IsCampItemUsable(Wild3ItemIds.Tracker, false))
+                    throw new InvalidOperationException("Wave 69: GimelCoin/ExodusOrb/Tracker must be usable on Foot in dungeon.");
+                if (w69.IsCampItemUsable(Wild3ItemIds.TeleportOrb, false) || w69.IsCampItemUsable(Wild3ItemIds.CallWhistle, false) || w69.IsCampItemUsable(Wild3ItemIds.WarpStar, false))
+                    throw new InvalidOperationException("Wave 69: TeleportOrb/CallWhistle/WarpStar must be blocked inside dungeon (0x0018CAD8).");
+
+                // Foot on Overworld (inOverworld): Teleport Orb, Call Whistle, Warp Star usable; Exodus Orb, Tracker blocked.
+                if (!w69.IsCampItemUsable(Wild3ItemIds.TeleportOrb, true) || !w69.IsCampItemUsable(Wild3ItemIds.CallWhistle, true) || !w69.IsCampItemUsable(Wild3ItemIds.WarpStar, true))
+                    throw new InvalidOperationException("Wave 69: TeleportOrb/CallWhistle/WarpStar must be usable on Foot in Overworld.");
+                if (w69.IsCampItemUsable(Wild3ItemIds.ExodusOrb, true) || w69.IsCampItemUsable(Wild3ItemIds.Tracker, true))
+                    throw new InvalidOperationException("Wave 69: ExodusOrb/Tracker must be blocked on Overworld (0x0018CAB4).");
+
+                // Mounted on Horse/Sandcraft/Lombardia: Gimel Coin, Relic Coin, Teleport Orb, Warp Star blocked (0x0018C9C4..0x0018CAA8).
+                foreach (Wild3Transport tr in new[] { Wild3Transport.Horse, Wild3Transport.Sandcraft, Wild3Transport.Lombardia })
+                {
+                    w69.SetTransport(tr);
+                    if (w69.IsCampItemUsable(Wild3ItemIds.GimelCoin, true) || w69.IsCampItemUsable(Wild3ItemIds.RelicCoin, true)
+                        || w69.IsCampItemUsable(Wild3ItemIds.TeleportOrb, true) || w69.IsCampItemUsable(Wild3ItemIds.WarpStar, true)
+                        || w69.UseFieldSaveCoin(relicCoin: false) || w69.UseFieldSaveCoin(relicCoin: true))
+                        throw new InvalidOperationException($"Wave 69: Mounted on {tr} must block Save Coins, TeleportOrb, and WarpStar (0x0018C9C4).");
+                }
+                w69.SetTransport(Wild3Transport.Foot);
+                if (!w69.UseFieldSaveCoin(relicCoin: true))
+                    throw new InvalidOperationException("Wave 69: Relic Coin must succeed on Foot.");
+
+                // UseItemOutOfBattle(MigrantSeal) reports EffectiveMigrantLevel (0x0018CEC0).
+                if (!w69.UseItemOutOfBattle(Wild3ItemIds.MigrantSeal, 0, out string msMsg) || !msMsg.Contains($"Lv{w69.EffectiveMigrantLevel}", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Wave 69: UseItemOutOfBattle(MigrantSeal) must report EffectiveMigrantLevel (Lv{w69.EffectiveMigrantLevel}), got '{msMsg}'.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
