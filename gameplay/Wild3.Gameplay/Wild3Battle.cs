@@ -977,7 +977,8 @@ public sealed class Wild3Battle
     {
         int idx = World.Party.IndexOf(actor);
         if (idx >= 0 && IsPartyIncapacitatedToAct(idx, actor)) return false;
-        if (IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia)) return false;
+        // SCUS_972.03 0x0024BC00..0x0024BC0C / 0x0022275C: only Misery (+0x2714) seals Arcana/Force; Amnesia (+0x2710) only zeroes EXP.
+        if (IsHeartbroken(actor)) return false;
         if (_bypassArcanaSealForMystic) return true;
         if (IsArcanaSealedByEnemy) return false;
         if (!isResetArcana && ActiveFieldZone == Wild3BattleFieldZone.AntiArcanaZone) return false;
@@ -1504,7 +1505,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || !CanPartyMemberAct(memberIndex))
             return new Wild3ConfusedTurnResult(false, false, "", false, -1, 0, "");
 
-        bool tryArcana = !IsArcanaSealed && !IsHeartbroken(actor) && !actor.Status.HasFlag(Wild3Status.Amnesia) && _random.Next(2) == 0;
+        bool tryArcana = !IsArcanaSealed && !IsHeartbroken(actor) && _random.Next(2) == 0;
         Wild3ArcanaSpell? pickedSpell = null;
         if (tryArcana)
         {
@@ -1623,16 +1624,20 @@ public sealed class Wild3Battle
             }
         }
 
-        // Physical ARM attack (or Reload if empty)
-        if (actor.Bullets <= 0)
-        {
-            PartyReload(memberIndex);
-            return new Wild3ConfusedTurnResult(true, false, "Reload", true, memberIndex, 0, $"{actor.Name} (Confused) reloaded {actor.ArmName}.");
-        }
+        // Physical ARM attack (or Reload if empty; SCUS_972.03 0x00222780/0x00222848 block ARM Jam & Horseback empty-ARM cell 0)
         if (IsArmJammed)
         {
             Turn++;
             return new Wild3ConfusedTurnResult(true, false, "Attack", false, -1, 0, $"{actor.Name} (Confused): The ARM is jammed!");
+        }
+        if (actor.Bullets <= 0)
+        {
+            if (!PartyReload(memberIndex))
+            {
+                Turn++;
+                return new Wild3ConfusedTurnResult(true, false, "Reload", false, -1, 0, $"{actor.Name} (Confused): Melee attacks are not possible from horseback!");
+            }
+            return new Wild3ConfusedTurnResult(true, false, "Reload", true, memberIndex, 0, $"{actor.Name} (Confused) reloaded {actor.ArmName}.");
         }
         if (!targetAlly && livingEnemies.Count > 0)
         {
@@ -2579,14 +2584,16 @@ public sealed class Wild3Battle
                     case Wild3BattleCommandKind.Attack:
                     {
                         if (enemyTarget < 0) break;
-                        if (actor.Bullets <= 0)
-                        {
-                            PartyReload(turnActor.Index);
-                            roundLog.Add($"{actor.Name} reloaded {actor.ArmName}.");
-                        }
-                        else if (IsArmJammed)
+                        if (IsArmJammed)
                         {
                             roundLog.Add($"{actor.Name}: The ARM is jammed!");
+                        }
+                        else if (actor.Bullets <= 0)
+                        {
+                            if (PartyReload(turnActor.Index))
+                                roundLog.Add($"{actor.Name} reloaded {actor.ArmName}.");
+                            else if (IsHorsebackBattle)
+                                roundLog.Add($"{actor.Name}: Melee attacks are not possible from horseback!");
                         }
                         else
                         {
@@ -2602,6 +2609,10 @@ public sealed class Wild3Battle
                     case Wild3BattleCommandKind.Reload:
                         if (PartyReload(turnActor.Index))
                             roundLog.Add($"{actor.Name} reloaded {actor.ArmName}.");
+                        else if (IsArmJammed)
+                            roundLog.Add($"{actor.Name}: The ARM is jammed!");
+                        else if (IsHorsebackBattle)
+                            roundLog.Add($"{actor.Name}: Melee attacks are not possible from horseback!");
                         break;
                     case Wild3BattleCommandKind.Focus:
                         if (PartyFocus(turnActor.Index))
@@ -4391,6 +4402,13 @@ public sealed class Wild3Battle
                     scriptedBossInstantKill = true;
                 }
             }
+            // SCUS_972.03 0x0024589C..0x00245918: F#46 Janus/Romero/Dario restores Romero (slot 0) & Dario (slot 2)
+            // to MaxHP before applying party damage and clamps lethal hits to HP-1 while V[46] == 0.
+            if (FormationId == 46 && World.ScriptRegisters[46] == 0 && enemyIdx is 0 or 2 && target.Hp > 0)
+            {
+                target.Hp = target.MaxHp;
+                if (damage >= target.Hp) damage = Math.Max(0, target.Hp - 1);
+            }
             // F#77 / F#97 / F#100 Melody & Melody Clone (0x002462E0 / 0x00246980 / 0x00246AC0): flat -350 damage shield.
             if ((FormationId == 77 && enemyIdx == 0) || ((FormationId is 97 or 100) && enemyIdx == 1))
             {
@@ -4421,7 +4439,8 @@ public sealed class Wild3Battle
         {
             if (isMagic) return 0;
             bool clampShatterNonLethal = target.Hp > 0 && (
-                (FormationId == AsgardMelodyFormationId && BattleRoundCount == 0)
+                (FormationId == 46 && World.ScriptRegisters[46] == 0 && enemyIdx is 0 or 2)
+                || (FormationId == AsgardMelodyFormationId && BattleRoundCount == 0)
                 || (FormationId == 80 && GetBattleCounter(1) != 0 && enemyIdx + 4 != GetBattleCounter(0)));
             int shatterDmg = clampShatterNonLethal ? Math.Max(0, target.Hp - 1) : target.Hp;
             target.Status &= ~Wild3Status.Glass;
@@ -6723,6 +6742,8 @@ public sealed class Wild3Battle
     public bool PartyReload(int memberIndex)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return false;
+        // SCUS_972.03 0x00222780..0x00222864 & 0x00188030..0x00188114: Gremlin (#122) ARM Jam (-6) and Horseback (0x8000, -7) disable empty-ARM cell 0.
+        if (IsArmJammed || IsHorsebackBattle) return false;
         actor.Bullets = actor.MaxBullets;
         // SCUS_972.03 0x00151754 / 0x00191930: ARM Reload grants 0 base FP (only #51 Force Charge on Defend grants +25 FP).
         Turn++;
@@ -7412,8 +7433,6 @@ public sealed class Wild3Battle
         int turnBefore = Turn;
         int totalDamage = 0;
         bool isMagic = rec.IsMagicAttack || elem != Wild3Element.None;
-        if (isMagic && actor.Status.HasFlag(Wild3Status.Amnesia))
-            isMagic = false;
 
         // Exact SCUS_972.03 0x004DB580 / 0x0020F0B0 SpecialFormula party-targeting handlers.
         bool handledSpecialFormula = true;
@@ -7812,7 +7831,7 @@ public sealed class Wild3Battle
             }
         }
 
-        if (!handledSpecialFormula && LastEnemyActionId == 515 && !actor.Status.HasFlag(Wild3Status.Amnesia))
+        if (!handledSpecialFormula && LastEnemyActionId == 515)
         {
             // Retail M#383 Nega Filgaia Form 6 #515 Arcana Disaster (ActionSubKind=6, Kind=1, Pow=4):
             // casts all 8 elemental attack Arcana (Earth..Dark) consecutively on random living party members.
@@ -8961,7 +8980,7 @@ public sealed class Wild3Battle
                 break;
         }
         // F#32 Opening Train (0x002455DC) & F#58 Janus #255 Ultranegative Rainbow (0x00245C80): non-lethal to living Drifters.
-        if ((FormationId == 32 || (FormationId == 58 && LastEnemyActionId == 255)) && target.Hp > 1 && damage >= target.Hp)
+        if (((FormationId == 32 && World.ScriptRegisters[45] == 0) || (FormationId == 58 && LastEnemyActionId == 255)) && target.Hp > 1 && damage >= target.Hp)
             damage = target.Hp - 1;
         return damage;
     }
@@ -12350,8 +12369,6 @@ public sealed class Wild3Battle
 
         if (IsHeartbroken(actor))
             return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, $"{actor.Name}: Heartbroken...");
-        if (actor.Status.HasFlag(Wild3Status.Amnesia))
-            return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, $"{actor.Name} cannot cast Arcana while afflicted with Amnesia!");
         if (IsArcanaSealedByEnemy || (ActiveFieldZone == Wild3BattleFieldZone.AntiArcanaZone && spell.Kind != Wild3ArcanaKind.Reset))
             return new Wild3ArcanaOutcome(false, 0, spell.TargetsAlly, "Arcana is sealed!");
 
@@ -14376,6 +14393,8 @@ public sealed class Wild3Battle
                 }
                 return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Guard, 0, 0);
             }
+            if (IsArmJammed || (IsHorsebackBattle && m.Bullets <= 0))
+                return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Guard, 0, 0);
             if (m.Bullets <= 0 && m.Fp >= 100)
                 return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.FinestArts, defaultTarget, 0);
             if (m.Bullets <= 0)
@@ -14387,7 +14406,7 @@ public sealed class Wild3Battle
         {
             spellIndex = -1;
             targetEnemy = defaultTarget;
-            if (IsHeartbroken(m) || m.Status.HasFlag(Wild3Status.Amnesia) || IsArcanaSealed) return false;
+            if (IsHeartbroken(m) || IsArcanaSealed) return false;
             IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMemberArcana(m, World);
             int bestScore = 0;
             for (int si = 0; si < spells.Count; si++)
@@ -14443,7 +14462,7 @@ public sealed class Wild3Battle
                     break;
 
                 case Wild3AutoBattleTactic.Arcana:
-                    if (actor.HasCopiedEnemyPowers && !IsHeartbroken(actor) && !actor.Status.HasFlag(Wild3Status.Amnesia) && !IsArcanaSealed)
+                    if (actor.HasCopiedEnemyPowers && !IsHeartbroken(actor) && !IsArcanaSealed)
                     {
                         int chosenEp = -1;
                         foreach (int epId in actor.CopiedEnemyPowerIds)
@@ -14495,7 +14514,7 @@ public sealed class Wild3Battle
                 case Wild3AutoBattleTactic.HealSupport:
                 {
                     Wild3QueuedCommand? chosen = null;
-                    IReadOnlyList<Wild3ArcanaSpell> spells = IsHeartbroken(actor) || actor.Status.HasFlag(Wild3Status.Amnesia) || IsArcanaSealed
+                    IReadOnlyList<Wild3ArcanaSpell> spells = IsHeartbroken(actor) || IsArcanaSealed
                         ? []
                         : Wild3Catalog.ResolveMemberArcana(actor, World);
                     if (anyKo)
