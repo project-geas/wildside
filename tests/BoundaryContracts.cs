@@ -11030,6 +11030,56 @@ public partial class BoundaryContracts : Node
                 if (Wild3Battle.RollEncounterInitiative(0, 0, 0, 100, w34Init.Party, new Random(1), w34Init) != Wild3EncounterInitiative.Normal)
                     throw new InvalidOperationException("Wave 34: KO'd party member's #53 Eagle Eye rank must count in 0x0018EE10.");
             }
+            {
+                // Wave 35 (SCUS_972.03 0x0018DF80/0x004DD690, 0x00149644, 0x0018E090..0x0018E1DC, 0x00117084):
+                // 1) RetailArmCritBonus (0x18DF80): Virginia=1, Jet=2, Clive=3, Gallows=0 (+ CritLevel)
+                if (Wild3Battle.RetailArmCritBonus(0, 0) != 1 || Wild3Battle.RetailArmCritBonus(1, 0) != 2
+                    || Wild3Battle.RetailArmCritBonus(2, 0) != 3 || Wild3Battle.RetailArmCritBonus(3, 0) != 0
+                    || Wild3Battle.RetailArmCritBonus(2, 15) != 18)
+                    throw new InvalidOperationException("Wave 35: RetailArmCritBonus (0x0018DF80/0x004DD690) mismatch.");
+
+                // 2) Confused attacker cannot score Critical Hits (0x00149644)
+                var w35C = new Wild3World(64);
+                w35C.Party.Add(new Wild3PartyMember("Clive", 25, 2000, 100, 100, 20) { Drifter = 2, Luck = Wild3Luck.Best, CritLevel = 15, Status = Wild3Status.Confusion, Bullets = 99, MaxBullets = 99 });
+                var b35C = new Wild3Battle(0, w35C, [new Wild3Enemy("Dummy35", 99999, 10, 0, 10, 10, eva: 0)], randomSeed: 3501);
+                int hitsLandedConf = 0;
+                for (int shot = 0; shot < 40; shot++)
+                {
+                    if (b35C.PartyAttack(0, 0) > 0) hitsLandedConf++;
+                    if (b35C.LastAttackCritical)
+                        throw new InvalidOperationException("Wave 35: Confused attacker must never score Critical Hit (0x00149644).");
+                }
+                if (hitsLandedConf < 5)
+                    throw new InvalidOperationException($"Wave 35: Expected >= 5 non-skipped Confused shots, got {hitsLandedConf}.");
+
+                // 3) ApplyLevelUp EffectiveMaxHp delta (0x0018E090..0x0018E1DC): preserves Medium HP% bonus in battle without slashing HP to base MaxHp, and honors KoCount on LVL Apple
+                var w35Lv = new Wild3World(64) { ExperienceTable = [10, 20, 30] };
+                var medTable35 = new Wild3MediumStatPercent[12];
+                medTable35[1] = new Wild3MediumStatPercent(0, 0, 0, 0, 0, 0, 0, 20); // +20% MaxHP Medium (idx 0 = Fiery Rage / id 0)
+                var m35 = new Wild3PartyMember("Virginia", 1, 1000, 50, 200, 20) { Hp = 1200 };
+                w35Lv.Party.Add(m35);
+                w35Lv.EquipMediumSlot(0, 0, 0);
+                var b35Lv = new Wild3Battle(0, w35Lv, [new Wild3Enemy("ExpSlime", 1, 1, 0, gellaReward: 1, expReward: 15)], randomSeed: 3502, mediumStatBonuses: medTable35);
+                m35.Hp = 1200; // full EffectiveBattleMaxHp (1000 * 1.20)
+                b35Lv.PartyAttack(0, 0); // Levels up 1 -> 2: base MaxHp 1000 -> 1025, EffectiveBattleMaxHp 1200 -> 1230 (+30 HP!)
+                if (w35Lv.EffectiveMaxHp(m35, medTable35) != 1230 || m35.Hp != 1230)
+                    throw new InvalidOperationException($"Wave 35: Battle ApplyLevelUp must add EffectiveMaxHp delta without slashing HP to base MaxHp (0x0018E1A4): hp={m35.Hp}, effMax={w35Lv.EffectiveMaxHp(m35, medTable35)}.");
+
+                var w35Ko = new Wild3World(64) { ExperienceTable = [10, 20, 30] };
+                var m35Ko = new Wild3PartyMember("Jet", 1, 1000, 50, 50, 20) { KoCount = 1, Hp = 800 }; // EffectiveMaxHp = 800
+                w35Ko.Party.Add(m35Ko);
+                w35Ko.SetItemCount(Wild3ItemIds.LvlApple, 1);
+                w35Ko.UseLvlApple(0); // base MaxHp 1000 -> 1025, EffectiveMaxHp 800 -> 820 (+20 HP!)
+                if (w35Ko.EffectiveMaxHp(m35Ko) != 820 || m35Ko.Hp != 820)
+                    throw new InvalidOperationException($"Wave 35: Out-of-battle ApplyLevelUp must honor KoCount EffectiveMaxHp (0x0018E1A4): hp={m35Ko.Hp}, effMax={w35Ko.EffectiveMaxHp(m35Ko)}.");
+
+                // 4) #43 ECN Gauge Charge (0x00117084 -> 0x0018EE10): sums ranks across party members (not boolean holder count)
+                var w35Ecn = new Wild3World(64);
+                w35Ecn.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { EcnGaugeChargeRank = 3 });
+                w35Ecn.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 20, 20) { EcnGaugeChargeRank = 2 });
+                if (w35Ecn.RetailPostBattleEcnRecharge() != 6)
+                    throw new InvalidOperationException($"Wave 35: #43 ECN Gauge Charge (0x00117084/0x0018EE10) must sum ranks (1+3+2=6), got {w35Ecn.RetailPostBattleEcnRecharge()}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
