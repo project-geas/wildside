@@ -2388,9 +2388,20 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Base game flag for unlocked EX File Music Box tracks (<c>Flag[3968 + trackId]</c>, <c>SCUS_972.03 0x001A0600</c>).</summary>
     public const int MusicBoxUnlockFlagBase = Wild3BgmArchive.MusicBoxUnlockFlagBase;
 
+    /// <summary>Retail Gunner's Heaven Arena boss-BGM trigger flag (<c>Flag[1947]</c> / <c>0x79B</c>, <c>SCUS_972.03 0x001657DC..0x00165868</c>).</summary>
+    public const int GunnerArenaBossBgmFlag = 1947;
+
     /// <summary>True while a Gunner's Heaven Arena match is active (<c>Flag[645] != 0</c>, <c>SCUS_972.03 0x00232E14</c>).</summary>
     public bool IsGunnerArenaActive =>
         GunnerArenaActiveFlag < _values.Length && _values[GunnerArenaActiveFlag] != 0;
+
+    /// <summary>
+    /// True when Gunner's Heaven formation <paramref name="formationId"/> is a non-final league bout whose party HP/FP/Bullets/Status
+    /// carry over to the next bout (<c>SCUS_972.03 0x00153748</c> &amp; <c>0x00276F78..0x00276FCC</c>: <c>158..172</c> excluding
+    /// league final bosses <c>160</c> Novice, <c>163</c> Journeyman, and <c>168</c> Master).
+    /// </summary>
+    public static bool IsGunnerArenaCarryoverFormation(int formationId) =>
+        formationId is >= 158 and < 173 and not (160 or 163 or 168);
 
     /// <summary>
     /// Returns true when retail dungeon encounter selection should append Black Box (<c>F#150</c>, <c>0x96</c>) to the active dungeon pool
@@ -2426,7 +2437,8 @@ public sealed class Wild3World(int valueCount)
             ScriptRegisters[BattleResetRegister] = 0;
         if (BattleTurnsRegister < ScriptRegisters.Count)
             ScriptRegisters[BattleTurnsRegister] = Math.Max(0, turnsElapsed);
-        if (BattleCountRegister < ScriptRegisters.Count)
+        // SCUS_972.03 0x00232E84..0x00232EA0: V[40] counter increments up to 999 (slti at, v0, 999).
+        if (BattleCountRegister < ScriptRegisters.Count && ScriptRegisters[BattleCountRegister] < 999)
             ScriptRegisters[BattleCountRegister]++;
     }
 
@@ -2484,8 +2496,18 @@ public sealed class Wild3World(int valueCount)
         }
         if (battle.IsSandcraftBattle) return Wild3BgmArchive.SandcraftBattleTrack;
         if (battle.IsLombardiaBattle) return Wild3BgmArchive.LombardiaBattleTrack;
-        if (battle.IsBossBattle || IsGunnerArenaActive) return Wild3BgmArchive.BossBattleTrack;
-        if (battle.Initiative == Wild3EncounterInitiative.Ambush) return Wild3BgmArchive.AmbushBattleTrack;
+        if (battle.IsBossBattle) return Wild3BgmArchive.BossBattleTrack;
+        // SCUS_972.03 0x001657CC..0x00165868: in Gunner's Heaven (Flag[645]), keep current arena BGM (-1) unless Flag[1947] requests Track 83 (and clears Flag[1947]).
+        if (IsGunnerArenaActive)
+        {
+            bool bossBgm = GunnerArenaBossBgmFlag < _values.Length && _values[GunnerArenaBossBgmFlag] != 0;
+            if (!bossBgm) return -1;
+            _values[GunnerArenaBossBgmFlag] = 0;
+            return Wild3BgmArchive.BossBattleTrack;
+        }
+        // SCUS_972.03 0x00165820..0x00165858: both Ambush (2) and Surrounded (3) play Track 84 (AmbushBattleTrack); Normal (0) and Preemptive (1) play Track 85.
+        if (battle.Initiative is Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded)
+            return Wild3BgmArchive.AmbushBattleTrack;
         return Wild3BgmArchive.NormalBattleTrack;
     }
 
@@ -4516,12 +4538,82 @@ public sealed class Wild3World(int valueCount)
         return parts.Count > 0 ? string.Join(", ", parts) : "None";
     }
 
-    /// <summary>Spends 1 EX File Key to unlock <paramref name="extra"/> in the EX File menu.</summary>
+    /// <summary>Base retail game flag for the 4 EX File unlock categories (<c>Flag[3932..3935]</c>, <c>SCUS_972.03 0x002A7028</c> / <c>0x002A72C8</c>).</summary>
+    public const int ExFileUnlockFlagBase = 3932;
+
+    /// <summary>
+    /// Retail EX File Key cost table (<c>SCUS_972.03 0x004DF3C0</c>, <c>gp - 31920</c>, total 15 keys):
+    /// Slot 0 (Music Box / Sound Test, Flag 3932) = 1, Slot 1 (Opening/Event Theater, Flag 3933) = 8,
+    /// Slot 2 (Intermission/Art Gallery, Flag 3934) = 4, Slot 3 (New Game EX, Flag 3935) = 2.
+    /// </summary>
+    public static int RetailExFileKeyCost(int exSlot) => exSlot switch
+    {
+        0 => 1,
+        1 => 8,
+        2 => 4,
+        3 => 2,
+        _ => 0,
+    };
+
+    /// <summary>Retail EX File Key cost (<c>SCUS_972.03 0x004DF3C0</c>) for <paramref name="extra"/>.</summary>
+    public static int RetailExFileKeyCost(Wild3ExUnlock extra) => extra switch
+    {
+        Wild3ExUnlock.SoundTest => 1,
+        Wild3ExUnlock.EventTheater => 8,
+        Wild3ExUnlock.ArtGallery => 4,
+        Wild3ExUnlock.NewGamePlus => 2,
+        _ => 1,
+    };
+
+    private static int RetailExSlotForExtra(Wild3ExUnlock extra) => extra switch
+    {
+        Wild3ExUnlock.SoundTest => 0,
+        Wild3ExUnlock.EventTheater => 1,
+        Wild3ExUnlock.ArtGallery => 2,
+        Wild3ExUnlock.NewGamePlus => 3,
+        _ => -1,
+    };
+
+    private static Wild3ExUnlock ExtraForRetailExSlot(int exSlot) => exSlot switch
+    {
+        0 => Wild3ExUnlock.SoundTest,
+        1 => Wild3ExUnlock.EventTheater,
+        2 => Wild3ExUnlock.ArtGallery,
+        3 => Wild3ExUnlock.NewGamePlus,
+        _ => Wild3ExUnlock.None,
+    };
+
+    /// <summary>
+    /// Unlocks retail EX File slot <paramref name="exSlot"/> (<c>0..3</c>) matching <c>SCUS_972.03 0x002A7230..0x002A72D4</c>:
+    /// checks and consumes <see cref="RetailExFileKeyCost(int)"/> copies of Item <c>#97 EX File Key</c> (<c>0x61</c>),
+    /// sets <c>Flag[3932 + exSlot] = 1</c>, and activates the matching <see cref="UnlockedExExtras"/> bit.
+    /// </summary>
+    public bool TryUnlockRetailExFile(int exSlot)
+    {
+        int cost = RetailExFileKeyCost(exSlot);
+        Wild3ExUnlock extra = ExtraForRetailExSlot(exSlot);
+        if (cost <= 0 || extra == Wild3ExUnlock.None) return false;
+        int flag = ExFileUnlockFlagBase + exSlot;
+        bool alreadyFlag = flag < _values.Length && _values[flag] != 0;
+        if (alreadyFlag || UnlockedExExtras.HasFlag(extra)) return false;
+        int heldKeys = GetItemCount(Wild3ItemIds.ExFileKey);
+        if (heldKeys < cost) return false;
+        SetItemCount(Wild3ItemIds.ExFileKey, heldKeys - cost);
+        if (flag < _values.Length) _values[flag] = 1;
+        UnlockedExExtras |= extra;
+        return true;
+    }
+
+    /// <summary>Spends 1 EX File Key (or 1 held Item <c>#97 EX File Key</c>) to unlock <paramref name="extra"/> in the EX File menu and sets its retail <c>Flag[3932..3935]</c>.</summary>
     public bool UnlockExExtra(Wild3ExUnlock extra)
     {
-        if (extra == Wild3ExUnlock.None || ExFileKeys <= 0 || UnlockedExExtras.HasFlag(extra)) return false;
-        ExFileKeys--;
+        if (extra == Wild3ExUnlock.None || UnlockedExExtras.HasFlag(extra)) return false;
+        if (ExFileKeys > 0) ExFileKeys--;
+        else if (!TryConsumeItem(Wild3ItemIds.ExFileKey)) return false;
         UnlockedExExtras |= extra;
+        int slot = RetailExSlotForExtra(extra);
+        if (slot >= 0 && ExFileUnlockFlagBase + slot < _values.Length)
+            _values[ExFileUnlockFlagBase + slot] = 1;
         return true;
     }
 

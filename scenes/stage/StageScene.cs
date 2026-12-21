@@ -9071,7 +9071,10 @@ public partial class StageScene : Node3D
             WriteScriptRegister(Wild3World.BattleCountRegister, _content.World.ScriptRegisters[Wild3World.BattleCountRegister]);
             if (_content.World.IsGunnerArenaActive)
             {
-                _content.World.RestorePartyForGunnerArenaExit();
+                // SCUS_972.03 0x00153748 & 0x00276F78..0x00276FCC: preserve party state across consecutive non-final Gunner's Heaven bouts (158..172 excl. 160/163/168).
+                int arenaFormation = battle.Battle?.FormationId ?? -1;
+                if (outcome != Wild3BattleOutcome.Victory || !Wild3World.IsGunnerArenaCarryoverFormation(arenaFormation))
+                    _content.World.RestorePartyForGunnerArenaExit();
                 ResumeStageMusicAfterBattle();
                 RefreshEcnHud();
                 return;

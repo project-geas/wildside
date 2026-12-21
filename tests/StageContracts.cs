@@ -2397,10 +2397,12 @@ public partial class StageContracts : Node
                 var normalBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false, initiative: Wild3EncounterInitiative.Normal);
                 var ambushBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false, initiative: Wild3EncounterInitiative.Ambush);
                 var bossBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: true);
+                var surroundedBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false, initiative: Wild3EncounterInitiative.Surrounded);
                 if (bgmWorld.ResolveBattleBgm(normalBattle) != 85
                     || bgmWorld.ResolveBattleBgm(ambushBattle) != 84
+                    || bgmWorld.ResolveBattleBgm(surroundedBattle) != 84
                     || bgmWorld.ResolveBattleBgm(bossBattle) != 83)
-                    throw new InvalidOperationException("ResolveBattleBgm default tracks did not match retail 85/84/83.");
+                    throw new InvalidOperationException("ResolveBattleBgm default tracks did not match retail 85/84/84/83.");
                 bgmWorld.UnlockTransport(Wild3Transport.Sandcraft);
                 bgmWorld.SetTransport(Wild3Transport.Sandcraft);
                 var scBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false);

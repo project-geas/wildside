@@ -14163,6 +14163,60 @@ public partial class BoundaryContracts : Node
                         throw new InvalidOperationException($"Wave 74: New Game EX must set Flag[{nf}] (0x00288680/0x002A753C).");
             }
 
+            // Wave 75 SCUS_972.03 parity:
+            // 1. Battle BGM Surrounded -> Track 84 (0x00165820) & Gunner's Heaven Flag[645]/Flag[1947] continuous vs boss BGM (0x001657CC..0x00165868).
+            // 2. Gunner's Heaven non-final bout carryover formation range 158..172 excl. 160/163/168 (0x00276F78..0x00276FCC).
+            // 3. Retail EX File key costs (1/8/4/2 at 0x004DF3C0), Item #97 EX File Key consumption, & Flag[3932..3935] (0x002A7230..0x002A72D4).
+            // 4. ContinueCount & V[40] BattleCountRegister 999 cap (0x00232E84..0x00232EA4).
+            {
+                var w75 = new Wild3World(4100);
+                w75.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 60, 40, 20));
+                var e75 = new Wild3Enemy("ArenaFoe", 500, 20, 10, 10, 10);
+                var b75Sur = new Wild3Battle(0, w75, [e75], isBossBattle: false, initiative: Wild3EncounterInitiative.Surrounded);
+                if (w75.ResolveBattleBgm(b75Sur) != Wild3BgmArchive.AmbushBattleTrack)
+                    throw new InvalidOperationException($"Wave 75: Surrounded encounter must play Track 84 (0x00165838), got {w75.ResolveBattleBgm(b75Sur)}.");
+                var b75Norm = new Wild3Battle(158, w75, [e75], isBossBattle: false, initiative: Wild3EncounterInitiative.Normal);
+                w75[Wild3World.GunnerArenaActiveFlag] = 1;
+                if (w75.ResolveBattleBgm(b75Norm) != -1)
+                    throw new InvalidOperationException("Wave 75: Gunner's Heaven with Flag[1947]==0 must keep arena BGM (-1, 0x001657E4).");
+                w75[Wild3World.GunnerArenaBossBgmFlag] = 1;
+                if (w75.ResolveBattleBgm(b75Norm) != Wild3BgmArchive.BossBattleTrack || w75[Wild3World.GunnerArenaBossBgmFlag] != 0)
+                    throw new InvalidOperationException("Wave 75: Gunner's Heaven with Flag[1947]==1 must play Track 83 and clear Flag[1947] (0x00165810/0x00165864).");
+                if (!Wild3World.IsGunnerArenaCarryoverFormation(158) || !Wild3World.IsGunnerArenaCarryoverFormation(172)
+                    || Wild3World.IsGunnerArenaCarryoverFormation(160) || Wild3World.IsGunnerArenaCarryoverFormation(163)
+                    || Wild3World.IsGunnerArenaCarryoverFormation(168) || Wild3World.IsGunnerArenaCarryoverFormation(157)
+                    || Wild3World.IsGunnerArenaCarryoverFormation(173))
+                    throw new InvalidOperationException("Wave 75: IsGunnerArenaCarryoverFormation mismatch against 0x00276F90..0x00276FCC.");
+
+                // Retail EX File costs (1/8/4/2 = 15 keys) & Item #97 EX File Key consumption + Flag[3932..3935]
+                if (Wild3World.RetailExFileKeyCost(0) != 1 || Wild3World.RetailExFileKeyCost(1) != 8
+                    || Wild3World.RetailExFileKeyCost(2) != 4 || Wild3World.RetailExFileKeyCost(3) != 2)
+                    throw new InvalidOperationException("Wave 75: RetailExFileKeyCost mismatch against 0x004DF3C0 (1, 8, 4, 2).");
+                w75.SetItemCount(Wild3ItemIds.ExFileKey, 3);
+                if (w75.TryUnlockRetailExFile(2)) // ArtGallery costs 4 keys -> reject with 3 held
+                    throw new InvalidOperationException("Wave 75: TryUnlockRetailExFile(2) must require 4 Item #97 EX File Keys.");
+                if (!w75.TryUnlockRetailExFile(3) || w75.GetItemCount(Wild3ItemIds.ExFileKey) != 1
+                    || w75[Wild3World.ExFileUnlockFlagBase + 3] != 1 || !w75.UnlockedExExtras.HasFlag(Wild3ExUnlock.NewGamePlus))
+                    throw new InvalidOperationException("Wave 75: TryUnlockRetailExFile(3) must consume 2 Item #97 keys and set Flag[3935] + NewGamePlus.");
+                // UnlockExExtra falls back to held Item #97 EX File Key and sets Flag[3932]
+                if (!w75.UnlockExExtra(Wild3ExUnlock.SoundTest) || w75.GetItemCount(Wild3ItemIds.ExFileKey) != 0
+                    || w75[Wild3World.ExFileUnlockFlagBase + 0] != 1)
+                    throw new InvalidOperationException("Wave 75: UnlockExExtra(SoundTest) must consume held Item #97 and set Flag[3932].");
+
+                // ContinueCount & V[40] cap at 999 (0x00232E84..0x00232EA4)
+                w75.ScriptRegisters[Wild3World.BattleCountRegister] = 999;
+                w75.ApplyRetailBattleOutcome(Wild3BattleOutcome.Victory, 3);
+                if (w75.ScriptRegisters[Wild3World.BattleCountRegister] != 999)
+                    throw new InvalidOperationException($"Wave 75: V[40] BattleCountRegister must cap at 999 (0x00232E8C), got {w75.ScriptRegisters[Wild3World.BattleCountRegister]}.");
+                w75.ContinueCount = 999;
+                w75.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                var b75Cap = new Wild3Battle(0, w75, [new Wild3Enemy("Crusher", 500, 9999, 0, 10, 10, aim: 999)], randomSeed: 1);
+                w75.Party[0].Hp = 1;
+                b75Cap.EnemyAttack(0, 0);
+                if (b75Cap.Outcome != Wild3BattleOutcome.Defeat || !b75Cap.RetryWithGimelCoin() || w75.ContinueCount != 999)
+                    throw new InvalidOperationException($"Wave 75: ContinueCount must cap at 999 (0x00232E8C), got {w75.ContinueCount}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
