@@ -3994,12 +3994,16 @@ public sealed class Wild3Battle
         return true;
     }
 
-    private bool TryRollDefNull(Wild3PartyMember actor)
+    private bool TryRollDefNull(Wild3PartyMember actor, bool isCounterattack = false)
     {
+        // SCUS_972.03 0x002101B0..0x00210584: #28 DEF Null triggers ONLY on ActionKind == 0 (Physical),
+        // and is suppressed on Counterattack (0x210220), Confusion (0x210478), System Chronos/Duel (0x210494), and incapacitation.
+        if (isCounterattack || SystemChronosActive || actor.Status.HasFlag(Wild3Status.Confusion)) return false;
+        int idx = World.Party.IndexOf(actor);
+        if (idx >= 0 && IsPartyIncapacitatedToAct(idx, actor)) return false;
         if (SkillRank(actor, Wild3PersonalSkill.DefNull) <= 0) return false;
         if (_random.Next(32) >= RetailDefNullThreshold(SkillRank(actor, Wild3PersonalSkill.DefNull), LuckTierOf(actor))) return false;
         LastAttackDefNull = true;
-        int idx = World.Party.IndexOf(actor);
         if (idx >= 0) RecordPersonalSkillActivation(idx, 28);
         return true;
     }
@@ -4867,7 +4871,7 @@ public sealed class Wild3Battle
             }
         }
         // SCUS_972.03 0x00212578..0x00212734 (Accelerator 0x3E) & 0x002101F0..0x00210584 (#28 DEF Null): zero target DEF.
-        if (isAccelerated || TryRollDefNull(actor)) effDef = 0;
+        if (isAccelerated || TryRollDefNull(actor, isCounterattack)) effDef = 0;
         // the executable's attack (0x21259C): (ATT x power - DEF), then 80 to 119 percent; the attack records (1 and 2 of
         // 0x468950) carry power 2, and #46 ATT Plus (0x20D708..0x20D7E0) adds +rank directly to power
         int attPlusRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Attacker));
@@ -5516,7 +5520,7 @@ public sealed class Wild3Battle
             actor.Fp -= fpCost;
             int res;
             _bypassArcanaSealForMystic = true;
-            try { res = PartyRandomizerArcana(memberIndex, enemyIdx, fpCost: 0); }
+            try { res = PartyRandomizerArcana(memberIndex, enemyIdx, fpCost: 0, extension: true, partyWidePool: true); }
             finally { _bypassArcanaSealForMystic = false; }
             return Math.Max(1, res);
         }
@@ -9182,8 +9186,6 @@ public sealed class Wild3Battle
         int bestSlot = (!forceNonElemental && element == Wild3Element.None) ? SelectBestMediumSlot(memberIndex, enemyIndex) : -1;
         Wild3Element elem = forceNonElemental ? Wild3Element.None : (element != Wild3Element.None ? element : (bestSlot >= 0 ? Wild3Catalog.GuardianElement(actor.GetMediumSlot(bestSlot)) : Wild3Element.None));
         int effMDef = target.EffectiveMagicDefense;
-        // SCUS_972.03 0x00210558..0x00210580 & 0x00212B9C: #28 DEF Null also zeroes target MGR on magic
-        if (TryRollDefNull(actor)) effMDef = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         // SCUS_972.03 0x0020CE30 / 0x0020D868: #45 Necronomicon adds +rank directly to magic action Power (overwritten by SF=5 #61 Magnarize at 0x0021087C)
         int necroRank = skipNecronomicon ? 0 : Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
@@ -9520,7 +9522,6 @@ public sealed class Wild3Battle
             if (!enemy.Alive) continue;
             int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
             int effMDef = enemy.EffectiveMagicDefense;
-            if (TryRollDefNull(actor)) effMDef = 0;
             // the executable's spell damage runs once a target and holds no count of targets (0x212458/0x212B48)
             int baseDmg = Math.Max(0, (effMag * extPower * EnemyProtectMult(enemy) / 16 - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
             baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg, overrideFp: 100);
@@ -10534,7 +10535,6 @@ public sealed class Wild3Battle
         LastPartyArcanaReflectedDamage = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
-        if (TryRollDefNull(actor)) effMDef = 0;
         int necroRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
         if (necroRank > 0) RecordPersonalSkillActivation(memberIndex, 45);
         int power = 4 + necroRank;
@@ -10662,8 +10662,7 @@ public sealed class Wild3Battle
                 guardParticipants++;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
-        bool defNull = TryRollDefNull(actor);
-        int damage = RetailArcImpulseDamage(effMag, effMDef, guardParticipants, 80 + _random.Next(40), defNull);
+        int damage = RetailArcImpulseDamage(effMag, effMDef, guardParticipants, 80 + _random.Next(40), false);
         damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         if (target.Reflecting)
@@ -10701,9 +10700,8 @@ public sealed class Wild3Battle
         LastPartyArcanaReflectedDamage = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
-        bool defNull = TryRollDefNull(actor);
         int score = RetailDarkLuceidScore(target);
-        int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), defNull);
+        int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), false);
         damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         if (target.Reflecting)
@@ -11481,8 +11479,8 @@ public sealed class Wild3Battle
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor);
         int dmgSorceryRank = SkillRank(actor, Wild3PersonalSkill.Sorcery);
-        // SCUS_972.03 0x00212AB8/0x00212B9C vs 0x00212D00/0x00212DE4: #28 DEF Null (-0x703C) applies to Kind==0/1, NOT Kind==2 magic.
-        bool defNull = !isSf32 && (!isMagicEp || isArcanaEp) && TryRollDefNull(actor);
+        // SCUS_972.03 0x002104A8: #28 DEF Null (-0x703C) applies ONLY to ActionKind == 0 (Physical), never magic/Arcana/Kind==2.
+        bool defNull = !isSf32 && !isMagicEp && TryRollDefNull(actor);
         int totalDmg = 0;
         foreach (int ei in enemyIndices)
         {
@@ -11664,27 +11662,43 @@ public sealed class Wild3Battle
     /// invokes a random Arcana currently in the caster's equipped Mediums at 0 extra FP regardless of its normal FP cost,
     /// falling back to a random elemental cast when the caster holds no other equipped Medium Arcana.
     /// </summary>
-    public int PartyRandomizerArcana(int memberIndex, int enemyIndex, int fpCost = 6)
+    public int PartyRandomizerArcana(int memberIndex, int enemyIndex, int fpCost = 6, bool extension = false, bool partyWidePool = false)
     {
         LastRandomizerArcanaKind = null;
         LastRandomizerArcanaSummary = "";
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || !CanCastPartyArcana(actor)) return 0;
-        IReadOnlyList<Wild3ArcanaSpell> possessed = Wild3Catalog.ResolveMemberArcana(actor, World);
-        var pool = new List<Wild3ArcanaSpell>(possessed.Count);
-        foreach (Wild3ArcanaSpell sp in possessed)
+        // SCUS_972.03 0x00150004..0x0015025C & 0x0024BF50 / 0x0024C020:
+        // #51 Randomizer pools from caster's equipped Mediums; Act#179 Ark Scepter pools from all living allies' equipped Mediums.
+        // Both exclude exactly #51 Randomizer, #55 Escape, #56 Reset, #57 Weaken, and #66 Attachment.
+        var pool = new List<Wild3ArcanaSpell>(16);
+        var seenKinds = new HashSet<Wild3ArcanaKind>();
+        if (partyWidePool)
         {
-            if (sp.Kind is Wild3ArcanaKind.Randomizer or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset or Wild3ArcanaKind.Attachment) continue;
-            pool.Add(sp);
+            foreach (Wild3PartyMember m in World.Party)
+            {
+                if (m.Hp <= 0) continue;
+                foreach (Wild3ArcanaSpell sp in Wild3Catalog.ResolveMemberArcana(m, World))
+                {
+                    if (sp.Kind is Wild3ArcanaKind.Randomizer or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset or Wild3ArcanaKind.Weaken or Wild3ArcanaKind.Attachment) continue;
+                    if (seenKinds.Add(sp.Kind)) pool.Add(sp);
+                }
+            }
+        }
+        else
+        {
+            foreach (Wild3ArcanaSpell sp in Wild3Catalog.ResolveMemberArcana(actor, World))
+            {
+                if (sp.Kind is Wild3ArcanaKind.Randomizer or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset or Wild3ArcanaKind.Weaken or Wild3ArcanaKind.Attachment) continue;
+                if (seenKinds.Add(sp.Kind)) pool.Add(sp);
+            }
         }
         if (pool.Count > 0)
         {
             actor.Fp -= effCost;
             Wild3ArcanaSpell chosen = pool[_random.Next(pool.Count)];
-            int savedFp = actor.Fp;
-            actor.Fp = 100;
-            Wild3ArcanaOutcome res = ExecuteArcanaSpell(memberIndex, chosen with { FpCost = 0 }, enemyIndex, allyIndex: memberIndex, extension: false);
-            actor.Fp = savedFp;
+            // SCUS_972.03 0x001500C0..0x00150154: casts chosen Arcana at 0 extra FP using caster's real remaining FP (no fake FP=100 boost).
+            Wild3ArcanaOutcome res = ExecuteArcanaSpell(memberIndex, chosen with { FpCost = 0 }, enemyIndex, allyIndex: memberIndex, extension: extension);
             LastRandomizerArcanaKind = chosen.Kind;
             LastRandomizerArcanaSummary = res.Summary;
             return res.Succeeded ? Math.Max(1, res.Magnitude) : 1;
@@ -12414,9 +12428,15 @@ public sealed class Wild3Battle
                 Turn = turnBefore + 1;
                 return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts Extension {spell.Name} on {applied} foes!");
             }
+            case Wild3ArcanaKind.Randomizer:
+            {
+                // SCUS_972.03 0x001500DC..0x00150154: Extension + #51 Randomizer rolls ONE Arcana and invokes it with Extension (0x14F330).
+                int rMag = PartyRandomizerArcana(memberIndex, enemyIndex, fpCost: 0, extension: true);
+                string rSum = LastRandomizerArcanaSummary.Length > 0 ? LastRandomizerArcanaSummary : $"{actor.Name} extends {spell.Name}!";
+                return new Wild3ArcanaOutcome(rMag > 0 || LastRandomizerArcanaKind.HasValue, rMag, false, rSum);
+            }
             case Wild3ArcanaKind.Devastate:
             case Wild3ArcanaKind.Grav:
-            case Wild3ArcanaKind.Randomizer:
             case Wild3ArcanaKind.Familiar:
             case Wild3ArcanaKind.Magnarize:
             case Wild3ArcanaKind.ArcImpulse:
@@ -12433,7 +12453,6 @@ public sealed class Wild3Battle
                     {
                         Wild3ArcanaKind.Devastate => PartyDevastateArcana(memberIndex, ei, fpCost: 0),
                         Wild3ArcanaKind.Grav => PartyGravity(memberIndex, ei, fpCost: 0),
-                        Wild3ArcanaKind.Randomizer => PartyRandomizerArcana(memberIndex, ei, fpCost: 0),
                         Wild3ArcanaKind.Familiar => PartyFamiliarArcana(memberIndex, ei, fpCost: 0),
                         Wild3ArcanaKind.Magnarize => PartyMagnarizeArcana(memberIndex, ei, fpCost: 0),
                         Wild3ArcanaKind.ArcImpulse => PartyArcImpulse(memberIndex, ei, fpCost: 0),
@@ -12619,7 +12638,6 @@ public sealed class Wild3Battle
         LastDrainBackfireDamage = 0;
 
         int effMDef = target.EffectiveMagicDefense;
-        if (TryRollDefNull(actor)) effMDef = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int necroRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
         if (necroRank > 0) RecordPersonalSkillActivation(memberIndex, 45);
