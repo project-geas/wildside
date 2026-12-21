@@ -3267,7 +3267,8 @@ public sealed class Wild3EventVm
                 context.Host.PlaySound(new WildArmsSound(0, isKeyItem ? 0x800C : 0x800B, 127, 0));
                 break;
             }
-            // Retail 0x1B7E00 -> 0x172820 (23 calls): advance 50-tick counter V[104] (flag 0x80B) & 100-tick Secret Garden V[103] (flag 0x740).
+            // Retail 0x1B7E00 -> 0x172820 (23 calls): advance 50-tick counter V[104] (flag 0x80B), 100-tick modulo V[103] (flag 0x740),
+            // and unconditionally advance the retail 8-plot Secret Garden by V[1] ticks (0x001728C0 -> 0x00270E50(V[1])).
             case 2131:
             {
                 if (context.Host.GetGameValue(0x80B) != 0 && context.Variables.Count > 104)
@@ -3286,10 +3287,12 @@ public sealed class Wild3EventVm
                     if (next >= 100)
                     {
                         context.Variables[103] = next - 100;
-                        _world?.AdvanceGardenGrowth();
+                        _world?.AdvanceLegacyGardenOnly();
                     }
                     else context.Variables[103] = next;
                 }
+                if (v1 > 0)
+                    _world?.AdvanceRetailGarden(v1);
                 break;
             }
             // Retail 0x1BA640: give V[7] copies of item V[1] (force if V[4]!=0), setting V[9]=1 on fit else 0.

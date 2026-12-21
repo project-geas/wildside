@@ -7119,7 +7119,7 @@ public sealed class Wild3Battle
                 ApplyRetailEnemyModeShift(enemyIndex, actor, memberIndex);
             if (!string.IsNullOrEmpty(LastEnemyActionName))
                 _log.Add($"{actor.Name}: {LastEnemyActionName}");
-            TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId);
+            TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId, rec.Kind);
             Turn++;
             EvaluateOutcome();
             return 0;
@@ -7361,7 +7361,7 @@ public sealed class Wild3Battle
             if (rec.EscapesBattle && EnemyFlee(enemyIndex))
                 return 0;
 
-            TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId);
+            TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId, rec.Kind);
             Turn++;
             EvaluateOutcome();
             return 0;
@@ -8170,7 +8170,7 @@ public sealed class Wild3Battle
 
         if (actor.Alive && (rec.ShiftsWeaknessOrMode || LastEnemyActionId == 781))
             ApplyRetailEnemyModeShift(enemyIndex, actor, targets.Count > 0 ? targets[0] : memberIndex);
-        TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId);
+        TryActionTriggeredFormShift(enemyIndex, LastEnemyActionId, rec.Kind);
         Turn = turnBefore + 1;
         EvaluateOutcome();
         return totalDamage;
@@ -8734,6 +8734,9 @@ public sealed class Wild3Battle
         if (Outcome != Wild3BattleOutcome.Ongoing) return [];
         var events = new List<Wild3EndOfRoundMonsterEvent>();
         int savedTurn = Turn;
+        // SCUS_972.03 0x00249FE0..0x0024A028: System Chronos (0x58E340 & 0x2000) skips all 0x00249FE0 EOR monster actions
+        // (F#75 Balazs shell lower, F#121 #508 core exposure, Troll/Hyperion/Afro regen, and F#119 Count Counter).
+        if (!SystemChronosActive)
         for (int ei = 0; ei < Enemies.Count; ei++)
         {
             if (Outcome != Wild3BattleOutcome.Ongoing) break;
@@ -8835,8 +8838,8 @@ public sealed class Wild3Battle
                     break;
                 }
 
-                // F#75 Balazs (SCUS_972.03 0x0024A08C..0x0024A0CC): clears PhysicalImmune (0x08) & MagicImmune (0x02) at round end.
-                case 75 when Enemies.Count >= 1 && Enemies[0].Alive && (Enemies[0].IsPhysicalImmune || Enemies[0].IsMagicImmune):
+                // F#75 Balazs (SCUS_972.03 0x0024A08C..0x0024A0CC, inside 0x00249FE0 gated by !SystemChronosActive): clears PhysicalImmune & MagicImmune at round end.
+                case 75 when !SystemChronosActive && Enemies.Count >= 1 && Enemies[0].Alive && (Enemies[0].IsPhysicalImmune || Enemies[0].IsMagicImmune):
                     Enemies[0].TraitFlags &= ~(Wild3MonsterTraits.PhysicalImmune | Wild3MonsterTraits.MagicImmune);
                     events.Add(new Wild3EndOfRoundMonsterEvent(0, -1, -1, "Shell lowered!", 0, 0));
                     break;
@@ -8914,8 +8917,15 @@ public sealed class Wild3Battle
                     for (int ci = 0; ci < 8; ci++) SetBattleCounter(ci, 0);
                     break;
 
-                // F#121 Nega Filgaia (#380, 0x0024A05C..0x0024A088): end-of-round #508 "The core is exposed!" telegraph.
-                case NegaFilgaiaCoreFormationId when Enemies.Count >= 1 && Enemies[0].Alive && Enemies[0].MonsterId == NegaFilgaiaCoreMonsterId:
+                // F#121 Nega Filgaia (#380, 0x0024A05C..0x0024A088 + 0x00246E30..0x00246E78, gated by !SystemChronosActive):
+                // end-of-round #508 "The core is exposed!" shifts Enemy 0 to Form 1 preserving HP.
+                case NegaFilgaiaCoreFormationId when !SystemChronosActive && Enemies.Count >= 1 && Enemies[0].Alive && Enemies[0].MonsterId == NegaFilgaiaCoreMonsterId:
+                    if (Enemies[0].Forms.Count >= 2 && Enemies[0].CurrentFormIndex != 1
+                        && Enemies[0].TransformToForm(1, _catalog, refillHp: false))
+                    {
+                        LastTransformedEnemyIndex = 0;
+                        LastTransformedFormIndex = 1;
+                    }
                     events.Add(new Wild3EndOfRoundMonsterEvent(0, -1, NegaFilgaiaCoreExposedActionId, ResolveRetailSkillName(NegaFilgaiaCoreExposedActionId, "The core is exposed!"), 0, 0));
                     break;
 
@@ -13584,6 +13594,8 @@ public sealed class Wild3Battle
                 member.Hp = 1;
             }
         }
+        // SCUS_972.03 0x001E057C -> 0x00172820(5): battle entry advances retail 8-plot Secret Garden by +5 ticks even on Escape.
+        World.AdvanceRetailGarden(5);
         World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge());
         ClearBattleOnlyStatuses();
     }
@@ -13628,7 +13640,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Applies retail action-triggered multi-form switches &amp; boss post-action state machines (<c>SCUS_972.03 0x00245CCC..0x00247AB4</c>, <c>0x0024A864</c>).</summary>
-    private void TryActionTriggeredFormShift(int enemyIndex, int actionId)
+    private void TryActionTriggeredFormShift(int enemyIndex, int actionId, int actionKind = -1)
     {
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return;
         Wild3Enemy actor = Enemies[enemyIndex];
@@ -13646,12 +13658,23 @@ public sealed class Wild3Battle
         // F#32 Opening Train #227 Multiblast (0x00245620) & F#62 Schrodinger #391 Unbreakable spell? (0x00245E50): set c1=1.
         if ((FormationId == 32 && actionId == 227) || (FormationId == 62 && actionId == 391))
             SetBattleCounter(1, 1);
-        // F#91/92/93 Zeins #501 Intercepts cancelled. (0x00246744..0x00246830): disarm Slot 1 counter for the remainder of the round.
-        if (FormationId is EphremZeinFormationId or LuranaireZeinFormationId or ZavergaZeinFormationId && actionId == 501)
+        // F#91/92/93 Zeins (0x00246744..0x00246830): ANY Kind == 2 Enemy Power (incl. #501 Intercepts cancelled.)
+        // disarms the Zein's Slot 1 intercept counter for the remainder of the round (F#91 checks slot 0; F#92/93 any enemy).
+        if ((actionKind == 2 || actionId == 501)
+            && ((FormationId == EphremZeinFormationId && enemyIndex == 0)
+                || FormationId is LuranaireZeinFormationId or ZavergaZeinFormationId))
         {
             actor.Slot1CounterDisarmed = true;
             actor.Countering = false;
             RecordBossGimmick(enemyIndex, $"{actor.Name}'s intercepts were cancelled!");
+        }
+        // F#121 Nega Filgaia Core #508 The core is exposed! (0x00246E30..0x00246E78): shifts Enemy 0 to Form 1 preserving HP.
+        if (FormationId == NegaFilgaiaCoreFormationId && enemyIndex == 0 && actionId == NegaFilgaiaCoreExposedActionId
+            && actor.Forms.Count >= 2 && actor.CurrentFormIndex != 1
+            && actor.TransformToForm(1, _catalog, refillHp: false))
+        {
+            LastTransformedEnemyIndex = 0;
+            LastTransformedFormIndex = 1;
         }
         // F#102 Siegfried #449 Teardrop (0x00246BA8): sets c1=1.
         if (FormationId == 102 && enemyIndex == 0 && actionId == 449)

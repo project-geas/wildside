@@ -2428,12 +2428,18 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Secret Garden: advances growth of all planted plots by 1 battle (ready to harvest at 3) and ticks the retail 8-plot garden.</summary>
-    public void AdvanceGardenGrowth()
+    /// <summary>Advances only the legacy 4-plot garden by 1 step without extra retail ticks.</summary>
+    public void AdvanceLegacyGardenOnly()
     {
         for (int i = 0; i < 4; i++)
             if (_gardenItem[i] >= 0 && _gardenGrowth[i] < 3) _gardenGrowth[i]++;
-        AdvanceRetailGarden(1);
+    }
+
+    /// <summary>Secret Garden: advances legacy 4-plot garden by 1 battle and advances the retail 8-plot garden by +5 ticks (<c>SCUS_972.03 0x001E057C -> 0x00172820(5)</c>).</summary>
+    public void AdvanceGardenGrowth()
+    {
+        AdvanceLegacyGardenOnly();
+        AdvanceRetailGarden(5);
     }
 
     /// <summary>Retail Secret Garden crop count (8 varieties at <c>0x00668D44</c>) and bed count (8 plots at <c>0x00668D24</c>).</summary>

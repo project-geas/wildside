@@ -282,14 +282,17 @@ public partial class StageScene
                 return true;
             case 5:
             {
+                // SCUS_972.03 0x00292938..0x00292AC8: ARM Meister Initialize Upgrade resets ONLY the selected stat back to its
+                // level-0 ArmTuneUpTable baseline, freeing its upgrade slots out of 15 with 0 Gella refunded.
                 int slot = Math.Clamp(_subsystemMode, 0, Math.Max(0, _content.World.Party.Count - 1));
-                int refund = _content.World.RefundArmUpgrades(slot);
-                _subsystemStatus = refund > 0
-                    ? $"{ScriptVoiceOr(9, "Reset ARM customizations")} (+{refund}G refunded)"
-                    : ScriptVoiceOr(4, "No ARM customizations to refund.");
-                PlayRetailUiSfx(refund > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+                Wild3ArmStat stat = ArmMeisterStats[Math.Clamp(_subsystemSelection, 0, ArmMeisterStats.Length - 1)];
+                bool reset = _content.World.ResetArmStat(slot, stat, _content.Executable?.ArmTuneUpTable);
+                _subsystemStatus = reset
+                    ? $"{ScriptVoiceOr(9, $"Initialized ARM {stat}")} (0G refunded)"
+                    : ScriptVoiceOr(4, $"No ARM {stat} upgrades to initialize.");
+                PlayRetailUiSfx(reset ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
                 RefreshSubsystemOverlay();
-                return refund > 0;
+                return reset;
             }
             case 6:
                 CycleSubsystemSubMode(1);
