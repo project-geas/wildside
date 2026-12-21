@@ -2698,11 +2698,11 @@ public sealed class Wild3World(int valueCount)
         return itemId;
     }
 
-    public bool RestAtInn(int cost = 50)
+    public bool RestAtInn(int cost = 50, IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null)
     {
         if (cost < 0 || Gella < cost) return false;
         Gella -= cost;
-        RestorePartyAtRest();
+        RestorePartyAtRest(mediumStatTable);
         return true;
     }
 
@@ -2770,13 +2770,13 @@ public sealed class Wild3World(int valueCount)
     /// Performs retail Hook <c>2106</c> (<c>0x1B52C0</c>) full party restoration: clears ailments, refills HP/MP,
     /// reloads ARM bullets, restores VIT to 100, rolls Luck (<c>0x18C600</c>), and refills ECN gauge (<c>0x18CE70</c>).
     /// </summary>
-    public void FullRestoreAtScriptRest(Random? rng = null)
+    public void FullRestoreAtScriptRest(Random? rng = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null)
     {
         Random r = rng ?? Random.Shared;
         foreach (Wild3PartyMember m in _party)
         {
             m.KoCount = 0; // SCUS_972.03 0x001B5320: Inn rest clears KO Max HP penalty counter
-            m.Hp = m.MaxHp;
+            m.Hp = EffectiveMaxHp(m, mediumStatTable); // SCUS_972.03 0x001B5338 -> 0x0018DD90: fills to EffectiveMaxHp (Medium HP% / Corpse Ring)
             m.Mp = m.MaxMp;
             m.Status = Wild3Status.None;
             m.Bullets = m.MaxBullets;
@@ -2787,12 +2787,12 @@ public sealed class Wild3World(int valueCount)
         EncounterGauge = EncounterGaugeLimit;
     }
 
-    private void RestorePartyAtRest()
+    private void RestorePartyAtRest(IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null)
     {
         foreach (Wild3PartyMember m in _party)
         {
             m.KoCount = 0; // SCUS_972.03 0x001B5320: Inn rest clears KO Max HP penalty counter
-            m.Hp = m.MaxHp;
+            m.Hp = EffectiveMaxHp(m, mediumStatTable); // SCUS_972.03 0x001B5338 -> 0x0018DD90: fills to EffectiveMaxHp (Medium HP% / Corpse Ring)
             m.Mp = m.MaxMp;
             m.Status = Wild3Status.None;
             m.Bullets = m.MaxBullets;
@@ -4628,6 +4628,14 @@ public sealed class Wild3World(int valueCount)
             return false;
         }
 
+        // SCUS_972.03 0x0018CA0C..0x0018CA50: holding #146 Corpse Ring disables Camp healing items 0, 1, 2, 13 (Nectar), and 15 (Ambrosia).
+        if (GetItemCount(Wild3ItemIds.CorpseRing) > 0
+            && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.Nectar or Wild3ItemIds.Ambrosia)
+        {
+            outcome = "Corpse Ring blocks healing items in Camp.";
+            return false;
+        }
+
         switch (itemId)
         {
             case Wild3ItemIds.HealBerry:
@@ -4784,7 +4792,7 @@ public sealed class Wild3World(int valueCount)
             int curedBy = CureBestStatusOutOfBattle(memberIndex);
             if (curedBy >= 0) return (curedBy, 0);
         }
-        if (m.KoCount > 0 && GetItemCount(Wild3ItemIds.Nectar) > 0)
+        if (m.KoCount > 0 && GetItemCount(Wild3ItemIds.Nectar) > 0 && GetItemCount(Wild3ItemIds.CorpseRing) <= 0)
         {
             SetItemCount(Wild3ItemIds.Nectar, GetItemCount(Wild3ItemIds.Nectar) - 1);
             m.KoCount = 0;
