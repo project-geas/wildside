@@ -953,6 +953,8 @@ public sealed class Wild3Battle
     /// </summary>
     private bool IsPartyIncapacitatedToAct(int memberIndex, Wild3PartyMember actor)
     {
+        // SCUS_972.03 0x0025B204 & 0x0025D1B0: Lombardia Overheat (0x5BE710 > 0) skips command menu & zeroes all crew command slots.
+        if (IsLombardiaBattle && LombardiaOverheatTurns > 0) return true;
         Wild3Status imm = Wild3World.ResolveGear(actor.EquippedGearId).Immunity;
         if (actor.Status.HasFlag(Wild3Status.Paralysis) && !imm.HasFlag(Wild3Status.Paralysis)) return true;
         if ((actor.Status & (Wild3Status.Sleep | Wild3Status.Glass)) != Wild3Status.None) return true;
@@ -6130,7 +6132,7 @@ public sealed class Wild3Battle
             };
         }
         if (IsLombardiaBattle)
-            return [110, 111, 112, 113, 114, 115, 116, 117];
+            return LombardiaOverheatTurns > 0 ? [] : [110, 111, 112, 113, 114, 115, 116, 117];
         return [];
     }
 
@@ -6162,11 +6164,11 @@ public sealed class Wild3Battle
 
     /// <summary>Retail Lombardia Dragon ARM support abilities (<c>Right</c> cross cell, icon 26: <c>112</c> Cerebral Matter, <c>113</c> Epidermal Shell, <c>115</c> Mighty Might, <c>116</c> Self-regeneration).</summary>
     public IReadOnlyList<int> AvailableLombardiaDragonArmActions() =>
-        IsLombardiaBattle ? [112, 113, 115, 116] : [];
+        IsLombardiaBattle && LombardiaOverheatTurns <= 0 ? [112, 113, 115, 116] : [];
 
     /// <summary>Retail Lombardia Force abilities (<c>Left</c> cross cell, icon 20: <c>117</c> Draconic Gun Blaster [ALL FP], <c>116</c> Self-regeneration [25 FP]).</summary>
     public IReadOnlyList<int> AvailableLombardiaForceActions() =>
-        IsLombardiaBattle ? [117, 116] : [];
+        IsLombardiaBattle && LombardiaOverheatTurns <= 0 ? [117, 116] : [];
 
     /// <summary>
     /// Executes one of the 12 retail Sandcraft actions (<c>94..105</c>) or 8 Lombardia aerial actions (<c>110..117</c>)
@@ -6188,6 +6190,8 @@ public sealed class Wild3Battle
         string name = _catalog is { SkillNames: { } sn } && actionId < sn.Count && sn[actionId].Length > 0
             ? sn[actionId]
             : $"Action #{actionId}";
+        if (IsLombardiaBattle && LombardiaOverheatTurns > 0)
+            return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "Lombardia is overheated and cannot act!");
         if (!TryResolvePartyMember(memberIndex, out _, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor))
             return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name} needs {fpCost} FP for {name}!");
 
@@ -6221,7 +6225,7 @@ public sealed class Wild3Battle
                 bool anyLowered = false;
                 foreach (Wild3Enemy e in _enemies)
                 {
-                    if (!e.Alive || e.EvaHalved || e.StatusLocked) continue;
+                    if (!e.Alive || e.EvaHalved || e.StatusLocked || IsEnemyBlockedByGlassOrFullBronze(e)) continue;
                     int rate = e.EffectiveVulnerability(e.EvaDownRate);
                     if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
                     {
@@ -6246,7 +6250,7 @@ public sealed class Wild3Battle
                 if (targetIdx >= 0 && _enemies[targetIdx].Alive)
                 {
                     Wild3Enemy te = _enemies[targetIdx];
-                    if (!te.EvaHalved && !te.StatusLocked)
+                    if (!te.EvaHalved && !te.StatusLocked && !IsEnemyBlockedByGlassOrFullBronze(te))
                     {
                         int rate = te.EffectiveVulnerability(te.EvaDownRate);
                         if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
@@ -6539,6 +6543,7 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x00214D80..0x00215258: Sandcraft #97 (Harpoon), #100 (Main Gun), & #102 (Full Barrage) hit/evade & Critical Hit checks.
             if (IsSandcraftBattle && actionId is 97 or 100 or 102)
             {
+                // SCUS_972.03 0x002150B0..0x00215104: Anchored (== 1) or Retracted (== 2) Harpoon skips #100/#102 hit check.
                 bool skipHitCheck = (actionId is 100 or 102 && SandcraftHarpoonState >= 1)
                     || enemy.Asleep
                     || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
@@ -6554,8 +6559,11 @@ public sealed class Wild3Battle
                         continue;
                     }
                 }
+                // SCUS_972.03 0x00215120..0x002151A4 -> 0x00204DA0: Elemental Null/Active50/Active100 sets 10468(s0)=1 and suppresses Critical.
+                bool blockedByShellAffinity = element != Wild3Element.None
+                    && enemy.AffinityOf(element) is Wild3Affinity.Null or Wild3Affinity.Active50 or Wild3Affinity.Active100;
                 bool canSandcraftCrit = actionId == 97 || (actionId is 100 or 102 && SandcraftHarpoonState >= 1);
-                if (canSandcraftCrit && !enemy.Status.HasFlag(Wild3Status.Glass) && !enemy.IsFullyBronzed && !enemy.IsPhysicalImmune)
+                if (canSandcraftCrit && !blockedByShellAffinity && !enemy.Status.HasFlag(Wild3Status.Glass) && !enemy.IsFullyBronzed && !enemy.IsPhysicalImmune)
                 {
                     int partCrt = actionId == 97 ? World.SandcraftHarpoonCrt : World.SandcraftCannonCrt;
                     int critThresh = 5 + (LuckTierOf(memberIndex, actor) - 2) * 2 + partCrt;
@@ -14147,7 +14155,8 @@ public sealed class Wild3Battle
                 if (World.Party[mi].Status.HasFlag(Wild3Status.Glass) || IsPartyFullyBronzed(mi))
                     _chestTrapImmuneMembers.Add(mi);
             ClearBattleOnlyStatuses();
-            if (!IsBossBattle && !IsLinearCorridorBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
+            // SCUS_972.03 0x00233774..0x0023378C: Bosses (formation[1]&1) and Vehicle battles (battleFlags & 0x8018: Sandcraft/Lombardia) never spawn battle chests.
+            if (!IsBossBattle && !IsLinearCorridorBattle && !IsSandcraftBattle && !IsLombardiaBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
                 HasPendingBattleChest = true;
             return;
         }

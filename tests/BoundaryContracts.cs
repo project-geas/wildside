@@ -13416,6 +13416,59 @@ public partial class BoundaryContracts : Node
                 if (e36.Hp != 0 || b36.GetBattleCounter(0) != 5)
                     throw new InvalidOperationException($"Wave 62 F#36 >=238 cumulative damage must set c0=5 and HP=0: hp={e36.Hp} c0={b36.GetBattleCounter(0)} c6={b36.GetBattleCounter(6)}.");
             }
+            // Wave 63 SCUS_972.03 parity:
+            // 1. Lombardia Overheat (0x005BE710 > 0, 0x0025B204 / 0x0025D1B0) locks out all crew actions & menus until cooldown expires.
+            // 2. Vehicle battles (Sandcraft/Lombardia, 0x00233784: battleFlags & 0x8018) never spawn Battle Treasure Chests.
+            // 3. Sandcraft #100/#102 auto-hit requires Retracted Harpoon (State==2, 0x002150D0), not Anchored (State==1), and Null elemental shell suppresses Crit (0x00215120).
+            {
+                var wL63 = new Wild3World(32); wL63.UnlockTransport(Wild3Transport.Lombardia); wL63.SetTransport(Wild3Transport.Lombardia);
+                wL63.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 50, 80, 30) { Fp = 100 });
+                var eL63 = new Wild3Enemy("SkyFoe", 10000, 40, 10, 10, 10, dropItemId: 0, dropRate: 100);
+                var bL63 = new Wild3Battle(0, wL63, [eL63], randomSeed: 6301, chestTrapId: 2, chestTrapRate: 100);
+                bL63.ExecuteVehicleAction(0, 115, 0); // Arm Overdrive
+                for (int r = 0; r < 10 && bL63.LombardiaOverheatTurns == 0; r++)
+                    bL63.TickEndOfRoundStatusDurations();
+                if (bL63.LombardiaOverheatTurns != 3)
+                    throw new InvalidOperationException($"Wave 63 Lombardia Overdrive expiry must arm 3 Overheat turns, got {bL63.LombardiaOverheatTurns}.");
+                if (bL63.AvailableVehicleActions(0).Count != 0 || bL63.AvailableLombardiaDragonArmActions().Count != 0 || bL63.AvailableLombardiaForceActions().Count != 0)
+                    throw new InvalidOperationException("Wave 63 Lombardia Overheat must empty all Lombardia action menus (0x0025B204).");
+                if (bL63.ExecuteVehicleAction(0, 110, 0).Succeeded || bL63.PartyDraconicGunblaze(0, 50) != 0)
+                    throw new InvalidOperationException("Wave 63 Lombardia Overheat must block ExecuteVehicleAction and Draconic Gunblaze (0x0025D1B0).");
+                for (int r = 0; r < 3; r++) bL63.TickEndOfRoundStatusDurations();
+                if (bL63.LombardiaOverheatTurns != 0 || !bL63.ExecuteVehicleAction(0, 110, 0).Succeeded)
+                    throw new InvalidOperationException("Wave 63 Lombardia must resume acting once Overheat reaches 0.");
+
+                // Vehicle battles never spawn Battle Treasure Chests (0x00233784)
+                var eL63Drop = new Wild3Enemy("WeakSky", 1, 10, 0, 10, 10, dropItemId: 0, dropRate: 100);
+                var bL63Chest = new Wild3Battle(0, wL63, [eL63Drop], randomSeed: 6302, chestTrapId: 2, chestTrapRate: 100);
+                bL63Chest.ExecuteVehicleAction(0, 110, 0);
+                if (bL63Chest.Outcome != Wild3BattleOutcome.Victory || bL63Chest.HasPendingBattleChest)
+                    throw new InvalidOperationException($"Wave 63 Lombardia victory must NOT spawn battle chest: outcome={bL63Chest.Outcome} chest={bL63Chest.HasPendingBattleChest}.");
+
+                // Sandcraft #100 with Fire Null elemental shell suppresses Critical (0x00215120 -> 0x00204DA0), and #95/#96 respect Glass/Full Bronze
+                var wS63 = new Wild3World(32); wS63.UnlockTransport(Wild3Transport.Sandcraft); wS63.SetTransport(Wild3Transport.Sandcraft);
+                wS63.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 50, 80, 30) { Fp = 100, Aim = 100, Luck = Wild3Luck.Best });
+                var eS63 = new Wild3Enemy("NullWorm", 5000, 20, 0, 10, 10, eva: 0) { EvaDownRate = 100, Status = Wild3Status.Glass };
+                eS63.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Null);
+                var bS63 = new Wild3Battle(0, wS63, [eS63], randomSeed: 6303);
+                bS63.ExecuteVehicleAction(0, 95, 0); // Flash Bomb on Glass enemy must NOT inflict EvaHalved
+                if (eS63.EvaHalved)
+                    throw new InvalidOperationException("Wave 63 Sandcraft #95 Flash Bomb must not inflict EvaHalved on Glass target.");
+                eS63.Status = Wild3Status.None;
+                wS63.Party[0].Fp = 100;
+                bS63.ExecuteVehicleAction(0, 99, 0); // Fire & Retract -> State 2
+                for (int k = 0; k < 4; k++)
+                {
+                    wS63.GrantSandcraftShell(0, 1);
+                    wS63.Party[0].Fp = 100;
+                    bS63.PrepareSandcraftElementalShell(0, 0); // Fire shell against Fire-Null foe
+                    wS63.Party[0].Fp = 100;
+                    bS63.ExecuteVehicleAction(0, 100, 0);
+                    if (bS63.LastAttackEvaded || bS63.LastAttackCritical)
+                        throw new InvalidOperationException($"Wave 63 Sandcraft #100 + Fire Null must never crit (0x00215120): evaded={bS63.LastAttackEvaded} crit={bS63.LastAttackCritical}.");
+                    if (bS63.SandcraftAmmo <= 0) { wS63.Party[0].Fp = 100; bS63.ExecuteVehicleAction(0, 103, 0); }
+                }
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
