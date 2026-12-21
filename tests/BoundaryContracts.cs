@@ -10021,9 +10021,9 @@ public partial class BoundaryContracts : Node
                 var e22Sc = new Wild3Enemy("SandFoe", 5000, 50, 20, 10, 10) { EvaBoosted = true };
                 var b22Sc = new Wild3Battle(1, w22Sc, [e22Sc], randomSeed: 33);
                 w22Sc.Party[0].Fp = 100;
-                b22Sc.ExecuteVehicleAction(0, 98, 0);
+                b22Sc.ExecuteVehicleAction(0, 95, 0);
                 if (!e22Sc.EvaHalved || e22Sc.EvaBoosted)
-                    throw new InvalidOperationException("Wave 22: Sandcraft #98 Harpoon (0x215860) must inflict EVA Down and clear EvaBoosted.");
+                    throw new InvalidOperationException("Wave 22: Sandcraft #95 Flash Bomb (0x215860) must inflict EVA Down and clear EvaBoosted.");
             }
 
 
@@ -11765,6 +11765,83 @@ public partial class BoundaryContracts : Node
                 w42M.Party[0].Fp = 50;
                 if (b42M.GetPartyBronzeStage(0) < 2 || b42M.PartyMystic(0, Wild3ItemIds.HolyAnkh, 25) <= 0 || b42M.GetPartyBronzeStage(0) != 0)
                     throw new InvalidOperationException($"Wave 42: PartyMystic Bronze cure must reset BronzeStage to 0, got {b42M.GetPartyBronzeStage(0)}.");
+            }
+
+            // Wave 43: SCUS_972.03 Sandcraft (#94..#99, #102, 0x5BE6A2/0x5BE6A4 positioning & harpoon bonuses, 0x1F9894 RFX halving)
+            // & Lombardia #117 Draconic Gunblaze pilot MAG scaling (0x2173D8).
+            {
+                // 1) Sandcraft #94 (+50% -> +100%, EOR reset 0x1FA3BC), #95/#96 EVA Down (0x21583C), #97/#98/#99 Harpoon (0x5BE6A4 -> +100% & enemy RFX/2)
+                static int FireSandcraftMainGun(int posState, int harpoonAction)
+                {
+                    var w = new Wild3World(64);
+                    w.UnlockTransport(Wild3Transport.Sandcraft);
+                    w.SetTransport(Wild3Transport.Sandcraft);
+                    w.Party.Add(new Wild3PartyMember("Virginia", 25, 3000, 80, 40, 40, 6));
+                    var e = new Wild3Enemy("SandDummy", 99999, 20, 20, 10, 10, reflex: 60);
+                    var b = new Wild3Battle(0, w, [e], randomSeed: 4301);
+                    w.Party[0].Fp = 100;
+                    for (int s = 0; s < posState; s++) b.ExecuteVehicleAction(0, 94, 0);
+                    if (harpoonAction == 97) b.ExecuteVehicleAction(0, 97, 0);
+                    else if (harpoonAction == 98) { b.ExecuteVehicleAction(0, 97, 0); b.ExecuteVehicleAction(0, 98, 0); }
+                    else if (harpoonAction == 99) b.ExecuteVehicleAction(0, 99, 0);
+                    w.Party[0].Fp = 0; // Isolate position/harpoon bonuses from FP%
+                    return b.ExecuteVehicleAction(0, 100, 0).Magnitude;
+                }
+                int scBase = FireSandcraftMainGun(0, 0);
+                int scFlank = FireSandcraftMainGun(1, 0);      // +50% (same RNG draw as scBase)
+                int scBehind = FireSandcraftMainGun(2, 0);     // +100% (same RNG draw as scBase)
+                int scAnchor = FireSandcraftMainGun(0, 97);    // state=1 (+0%, 1 prior RNG draw from #97)
+                int scReeled = FireSandcraftMainGun(0, 98);    // state=2 (+100%, same prior RNG draw as scAnchor)
+                int scCombo99 = FireSandcraftMainGun(0, 99);   // state=2 (+100%, same prior RNG draw as scAnchor)
+                int scBoth = FireSandcraftMainGun(2, 99);      // +100% behind + 100% reeled = 3x scAnchor
+                if (scBase <= 0 || scFlank != scBase + scBase / 2 || scBehind != scBase * 2
+                    || scAnchor <= 0 || scReeled != scAnchor * 2 || scCombo99 != scAnchor * 2 || scBoth != scAnchor * 3)
+                    throw new InvalidOperationException($"Wave 43: Sandcraft 0x5BE6A2/0x5BE6A4 bonuses mismatch: base={scBase}, flank={scFlank}, behind={scBehind}, anchor={scAnchor}, reeled={scReeled}, combo99={scCombo99}, both={scBoth}.");
+
+                // #96 Feint & Pursue sets SandcraftPositionState=2 & EVA Down with 0 direct damage; EOR clears SandcraftPositionState (0x1FA3BC);
+                // Harpoon state >= 1 halves enemy RFX in ComputeTurnOrder (0x1F9894); #102 Full Barrage is single-target (Scope=0x01).
+                var w43S = new Wild3World(64);
+                w43S.UnlockTransport(Wild3Transport.Sandcraft);
+                w43S.SetTransport(Wild3Transport.Sandcraft);
+                w43S.Party.Add(new Wild3PartyMember("Virginia", 25, 3000, 80, 40, 45, 6));
+                var e43A = new Wild3Enemy("SandA", 50000, 20, 20, 10, 10, reflex: 60);
+                var e43B = new Wild3Enemy("SandB", 50000, 20, 20, 10, 10, reflex: 60);
+                var b43S = new Wild3Battle(0, w43S, [e43A, e43B], randomSeed: 4302);
+                w43S.Party[0].Fp = 100;
+                var r96 = b43S.ExecuteVehicleAction(0, 96, 0);
+                if (!r96.Succeeded || r96.Magnitude != 0 || b43S.SandcraftPositionState != 2 || !e43A.EvaHalved || e43A.Hp != 50000)
+                    throw new InvalidOperationException($"Wave 43: #96 Feint & Pursue must set pos=2 & EVA Down with 0 dmg: mag={r96.Magnitude}, pos={b43S.SandcraftPositionState}, evaDown={e43A.EvaHalved}.");
+                b43S.TickEndOfRoundStatusDurations();
+                if (b43S.SandcraftPositionState != 0)
+                    throw new InvalidOperationException("Wave 43: EOR must clear SandcraftPositionState (0x1FA3BC).");
+                var orderBefore = b43S.GetTurnOrder(); // Enemy RFX 60 > Virginia RFX 45
+                if (orderBefore[0].IsParty)
+                    throw new InvalidOperationException("Wave 43: Expected enemy (RFX 60) ahead of Virginia (RFX 45) before Harpoon.");
+                w43S.Party[0].Fp = 100;
+                b43S.ExecuteVehicleAction(0, 97, 0); // Anchors harpoon (state=1 -> enemy RFX halved to 30 < 45)
+                var orderAfter = b43S.GetTurnOrder();
+                if (!orderAfter[0].IsParty || b43S.SandcraftHarpoonState != 1)
+                    throw new InvalidOperationException("Wave 43: Sandcraft Harpoon state >= 1 must halve enemy RFX in turn order (0x1F9894).");
+                int hpB0 = e43B.Hp;
+                w43S.Party[0].Fp = 100;
+                var r102 = b43S.ExecuteVehicleAction(0, 102, 0);
+                if (!r102.Succeeded || r102.Magnitude <= 0 || e43B.Hp != hpB0)
+                    throw new InvalidOperationException($"Wave 43: #102 Full Barrage (Scope=0x01) must hit single target only: mag={r102.Magnitude}, foeB={e43B.Hp}/{hpB0}.");
+
+                // 2) Lombardia #117 Draconic Gunblaze scales from pilot MAG (9948(s4), 0x2173D8), not pilot ATT
+                var w43Low = new Wild3World(64); w43Low.UnlockTransport(Wild3Transport.Lombardia); w43Low.SetTransport(Wild3Transport.Lombardia);
+                w43Low.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 200, 30, 50) { Magic = 20 });
+                var b43Low = new Wild3Battle(0, w43Low, [new Wild3Enemy("SkyTarget", 99999, 20, 10, 10, 10, magicDefense: 10)], randomSeed: 4305);
+                w43Low.Party[0].Fp = 100;
+                int gbLowMag = b43Low.PartyDraconicGunblaze(0, 100);
+
+                var w43Hi = new Wild3World(64); w43Hi.UnlockTransport(Wild3Transport.Lombardia); w43Hi.SetTransport(Wild3Transport.Lombardia);
+                w43Hi.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 20, 30, 50) { Magic = 200 });
+                var b43Hi = new Wild3Battle(0, w43Hi, [new Wild3Enemy("SkyTarget", 99999, 20, 10, 10, 10, magicDefense: 10)], randomSeed: 4305);
+                w43Hi.Party[0].Fp = 100;
+                int gbHiMag = b43Hi.PartyDraconicGunblaze(0, 100);
+                if (gbHiMag <= gbLowMag)
+                    throw new InvalidOperationException($"Wave 43: #117 Draconic Gunblaze must scale from pilot MAG (0x2173D8), not ATT: hiMag={gbHiMag}, lowMag={gbLowMag}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
