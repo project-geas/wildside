@@ -12181,6 +12181,90 @@ public partial class BoundaryContracts : Node
                 if (w48E.Party[1].Hp != 1 || w48E.Party[1].KoCount != 1 || w48E.EncounterGauge != 5)
                     throw new InvalidOperationException($"Wave 48: Escape cleanup mismatch: jetHp={w48E.Party[1].Hp}, ko={w48E.Party[1].KoCount}, ecn={w48E.EncounterGauge}.");
             }
+            {
+                // Wave 49 (SCUS_972.03 0x0015815C, 0x0021242C..0x00212EE8, 0x0021327C/0x00213B78, 0x0021C370, 0x001575D8/0x00157654/0x00213AD4, 0x0018CA0C):
+                // 1) Enemy Guard stance (#357, +0x2798) does NOT set Shield (+0x26F1) or clear DefenseHalved, and reduces both physical & magic pre-DEF/MGR by 4/16 (stacking to 8/16 with Shield/Protect).
+                var w49G = new Wild3World(16);
+                w49G.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 100, 20, maxBullets: 6) { Aim = 200, Magic = 100 });
+                var acts49 = new Wild3ActionRecord[500];
+                acts49[357] = new Wild3ActionRecord(0x00, 0, 0, 0, 0x20, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 0);
+                var foe49 = new Wild3Enemy("GuardGob", 5000, 20, 50, 10, 10, eva: 0, magicDefense: 50) { DefenseHalved = true, DefenseHalvedTurns = 3 };
+                var b49G = new Wild3Battle(0, w49G, [foe49], randomSeed: 4901, actions: acts49);
+                b49G.ExecuteEnemyAction(0, 0, 357);
+                if (!b49G.IsEnemyGuarding(0) || foe49.DefenseBoosted || !foe49.DefenseHalved)
+                    throw new InvalidOperationException($"Wave 49: Enemy guard stance must set _enemyGuarding ONLY (not Shield/+0x26F1 or clearing DefenseHalved): guard={b49G.IsEnemyGuarding(0)}, defUp={foe49.DefenseBoosted}, defDn={foe49.DefenseHalved}.");
+                // Guard + Shield combined -> mPhys = 8/16: (100*2*8/16 - 50) = 50 -> 40..59 (vs 150 -> 120..178 unguarded, 100 -> 80..119 Shield-only)
+                foe49.DefenseHalved = false;
+                foe49.DefenseBoosted = true;
+                w49G.Party[0].Fp = 0;
+                int guardShieldPhys = b49G.PartyAttack(0, 0);
+                if (guardShieldPhys < 38 || guardShieldPhys > 65)
+                    throw new InvalidOperationException($"Wave 49: Enemy Guard+Shield must apply 8/16 pre-DEF physical mult (0x21256C): got {guardShieldPhys}.");
+                // Guard + Protect combined -> mMag = 8/16: ((100*2*8/16 - 50) * 3/4) = 37 -> 29..44 (vs 75 -> 60..89 Protect-only)
+                foe49.MagicDefenseBoosted = true;
+                w49G.Party[0].Fp = 10;
+                int guardProtMag = b49G.PartyArcana(0, 0, fpCost: 10);
+                if (guardProtMag < 25 || guardProtMag > 55)
+                    throw new InvalidOperationException($"Wave 49: Enemy Guard+Protect must apply 8/16 pre-MGR magic mult (0x212A48): got {guardProtMag}.");
+
+                // 2) System Chronos suppresses monster counters (0x0021C370..0x0021C3BC).
+                var w49C = new Wild3World(16);
+                w49C.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 30, 100, 20, maxBullets: 6) { Aim = 200, Rfx = 200, Mtc = 10, MaxMtc = 10 });
+                w49C.Party[0].SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                var acts49C = new Wild3ActionRecord[700];
+                acts49C[500] = new Wild3ActionRecord(0x00, 0, 0, 0, 0x00, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 0);
+                acts49C[644] = new Wild3ActionRecord(0x00, 0, 2, 0, 0x00, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                var virs49 = new Wild3Enemy("Virsago", 5000, 80, 10, 10, 10, eva: 0, monsterId: 44)
+                {
+                    AiRules =
+                    [
+                        new(2, 644, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
+                };
+                var b49C = new Wild3Battle(18, w49C, [virs49], randomSeed: 4910, actions: acts49C);
+                b49C.ExecuteEnemyAction(0, 0, 500);
+                w49C.Party[0].Fp = 100;
+                b49C.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Summon, 0, 0)]);
+                if (!b49C.SystemChronosActive)
+                    throw new InvalidOperationException("Wave 49 setup failed: Dan Dairam summon did not activate System Chronos.");
+                b49C.PartyAttack(0, 0);
+                if (b49C.LastEnemyCounterActionId >= 0)
+                    throw new InvalidOperationException($"Wave 49: System Chronos must suppress all monster counters (0x21C370..0x21C3BC): got counter action {b49C.LastEnemyCounterActionId}.");
+
+                // 3) PartyExtension retail gating: Misery blocks it (0x1575D8), #46 FP Save does NOT reduce its 25-FP Force cost (0x157660), and damage scales with actor.Fp rather than forced +100% (0x213AD4).
+                var w49E = new Wild3World(16);
+                w49E.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 30, 20, 20) { Magic = 100, FpSaveRank = 4, Status = Wild3Status.Misery });
+                var e49E = new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10, magicDefense: 50);
+                var b49E = new Wild3Battle(0, w49E, [e49E], randomSeed: 4920);
+                w49E.Party[0].Fp = 50;
+                if (b49E.PartyExtension(0) != 0)
+                    throw new InvalidOperationException("Wave 49: Misery must block PartyExtension (0x1575D8).");
+                w49E.Party[0].Status = Wild3Status.None;
+                w49E.Party[0].Fp = 24;
+                if (b49E.PartyExtension(0) != 0)
+                    throw new InvalidOperationException("Wave 49: #46 FP Save must NOT reduce Extension's 25-FP Lv1 Force cost (0x157660).");
+                w49E.Party[0].Fp = 25;
+                int extDmg0Fp = b49E.PartyExtension(0); // spends 25 -> 0 FP remaining; base=(100*2-50)*3/4=112 -> 89..133 (NOT 178..266 from forced +100%)
+                if (extDmg0Fp < 85 || extDmg0Fp > 140 || w49E.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"Wave 49: PartyExtension must scale by actor.Fp (0x213AD4) and spend flat 25 FP: dmg={extDmg0Fp}, fp={w49E.Party[0].Fp}.");
+
+                // 4) EnemyAttackAll ordering (0x21327C target FP reduction BEFORE 0x213B78 Charged +100% additive) & direct HealMemberWithItem CorpseRing guard (0x18CA0C).
+                var w49A = new Wild3World(16);
+                w49A.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 20, 0));
+                w49A.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                w49A.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                w49A.Party[0].Hp = 100;
+                if (w49A.HealMemberWithItem(Wild3ItemIds.HealBerry, 0) != 0)
+                    throw new InvalidOperationException("Wave 49: Direct HealMemberWithItem must be blocked while holding #146 Corpse Ring (0x18CA0C).");
+                w49A.SetItemCount(Wild3ItemIds.CorpseRing, 0);
+                var foe49A = new Wild3Enemy("Boss", 1000, 100, 10, 10, 10) { Charged = true };
+                var b49A = new Wild3Battle(0, w49A, [foe49A], randomSeed: 4930);
+                w49A.Party[0].Hp = 1000;
+                w49A.Party[0].Fp = 100; // 100/(100+100) = 50% BEFORE Charged (+100%) -> raw 200*(80..119)%=160..238 -> fpRed 80..119 -> Charged *2 = 160..238 (even numbers!)
+                int aoeCharged = b49A.EnemyAttackAll(0);
+                if (aoeCharged < 158 || aoeCharged > 240 || (aoeCharged % 2) != 0)
+                    throw new InvalidOperationException($"Wave 49: EnemyAttackAll must apply RetailFpDamageReduction before Charged +100% (0x21327C -> 0x213B78): got {aoeCharged}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

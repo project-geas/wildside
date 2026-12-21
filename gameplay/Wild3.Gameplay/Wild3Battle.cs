@@ -3611,11 +3611,21 @@ public sealed class Wild3Battle
         return Math.Max(0, baseDamage) + bonus;
     }
 
-    /// <summary>Retail target <c>Shield (0x26F1)</c> pre-DEF attack multiplier (<c>SCUS_972.03 0x0021242C</c>: <c>12/16</c> vs <c>16/16</c>).</summary>
-    private static int EnemyShieldMult(Wild3Enemy target) => target.DefenseBoosted ? 12 : 16;
+    private bool IsEnemyGuardingTarget(Wild3Enemy target)
+    {
+        if (_enemyGuarding.Count == 0) return false;
+        for (int i = 0; i < Enemies.Count; i++)
+            if (ReferenceEquals(Enemies[i], target)) return _enemyGuarding.Contains(i);
+        return false;
+    }
 
-    /// <summary>Retail target <c>Protect (0x26F3)</c> pre-MGR magic/summon multiplier (<c>SCUS_972.03 0x00212458</c>: <c>12/16</c> vs <c>16/16</c>).</summary>
-    private static int EnemyProtectMult(Wild3Enemy target) => target.MagicDefenseBoosted ? 12 : 16;
+    /// <summary>Retail target <c>Shield (0x26F1)</c> &amp; <c>Guard (0x2798)</c> pre-DEF attack multiplier (<c>SCUS_972.03 0x0021242C / 0x00212508..0x00212574</c>: <c>16</c>, <c>12</c> with Shield or Guard, <c>8</c> with both).</summary>
+    private int EnemyShieldMult(Wild3Enemy target) =>
+        (target.DefenseBoosted ? 12 : 16) - (IsEnemyGuardingTarget(target) ? 4 : 0);
+
+    /// <summary>Retail target <c>Protect (0x26F3)</c> &amp; <c>Guard (0x2798)</c> pre-MGR magic/summon multiplier (<c>SCUS_972.03 0x00212458 / 0x002129E4..0x00212EE8</c>: <c>16</c>, <c>12</c> with Protect or Guard, <c>8</c> with both).</summary>
+    private int EnemyProtectMult(Wild3Enemy target) =>
+        (target.MagicDefenseBoosted ? 12 : 16) - (IsEnemyGuardingTarget(target) ? 4 : 0);
 
     /// <summary>
     /// Applies retail live additive magic damage modifiers (<c>SCUS_972.03 0x00213A7C..0x00213BD8</c>):
@@ -7008,17 +7018,14 @@ public sealed class Wild3Battle
                     ally.ApplyScaleGuardDefense();
                 LastEnemyAppliedBuffBits |= 0x000A;
             }
-            // Enemy guard/cover stance (Flags0 & 0x20: #357 Actually, we're buddies. -> sets +0x2798 = 1 for SF 9 Will-o'-the-Wisp allies).
+            // SCUS_972.03 0x0015815C..0x00158188: Enemy guard stance (Flags0 & 0x20: #337/#357) sets Guard (+0x2798 = 1, cleared at EOR 0x002054C0) ONLY;
+            // it does NOT grant multi-turn Shield (+0x26F1) or clear DefenseHalved (+0x2701).
             else if (rec.IsEnemyGuardStance)
             {
                 foreach (Wild3Enemy ally in allyTargets)
                 {
                     for (int ei = 0; ei < Enemies.Count; ei++)
                         if (ReferenceEquals(Enemies[ei], ally)) { _enemyGuarding.Add(ei); break; }
-                    if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom);
-                    ally.DefenseBoosted = true;
-                    ally.DefenseHalved = false;
-                    ally.DefenseHalvedTurns = 0;
                 }
                 LastEnemyAppliedBuffBits |= 0x0002;
             }
@@ -8607,8 +8614,9 @@ public sealed class Wild3Battle
         if (_inEnemyCounter || Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
         Wild3Enemy enemy = Enemies[enemyIndex];
-        // SCUS_972.03 0x0021C30C..0x0021C3AC: Sleep (+4051), Paralysis (+4053), Confusion (+4054), Glass (+4055), and Bronze stage 5 (+4057) block monster counters.
-        if (!enemy.Alive || enemy.Asleep || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Confusion | Wild3Status.Glass)) != Wild3Status.None || enemy.IsFullyBronzed || Actions.Count == 0) return 0;
+        // SCUS_972.03 0x0021C30C..0x0021C3BC: Sleep (+4051), Paralysis (+4053), Confusion (+4054), Glass (+4055), Bronze stage 5 (+4057),
+        // and #17 System Chronos (0x58E340 & 0x2000 -> 0x21C3B8) block all monster counters.
+        if (SystemChronosActive || !enemy.Alive || enemy.Asleep || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Confusion | Wild3Status.Glass)) != Wild3Status.None || enemy.IsFullyBronzed || Actions.Count == 0) return 0;
         if (attackerMemberIndex < 0 || attackerMemberIndex >= World.Party.Count || World.Party[attackerMemberIndex].Hp <= 0) return 0;
 
         // SCUS_972.03 0x0021CC60..0x0021CE74: Final Boss M#389 Nega Filgaia immediately counters any elemental hit
@@ -9530,10 +9538,11 @@ public sealed class Wild3Battle
     public int PartyExtension(int memberIndex, int fpCost = 25)
     {
         if (IsArcanaSealed) return 0;
-        int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || !CanCastPartyArcana(actor)) return 0;
+        // SCUS_972.03 0x001575D8 & 0x00157654..0x00157664: Lv1 Force Ability Extension (66(s1)) is blocked by Misery (IsHeartbroken)
+        // and spends flat Force FP cost (25, NOT reduced by #46 FP Save).
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsHeartbroken(actor) || !CanCastPartyArcana(actor)) return 0;
         _invisible.Remove(memberIndex);
-        actor.Fp -= effCost;
+        actor.Fp -= fpCost;
         LastElementalAffinity = Wild3Affinity.Normal;
         int firstAlive = -1;
         for (int i = 0; i < Enemies.Count; i++) if (Enemies[i].Alive) { firstAlive = i; break; }
@@ -9555,7 +9564,8 @@ public sealed class Wild3Battle
             int effMDef = enemy.EffectiveMagicDefense;
             // the executable's spell damage runs once a target and holds no count of targets (0x212458/0x212B48)
             int baseDmg = Math.Max(0, (effMag * extPower * EnemyProtectMult(enemy) / 16 - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
-            baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg, overrideFp: 100);
+            // SCUS_972.03 0x00213AD4..0x00213B38: Extension (66(s1)) casts a Kind==1 Arcana (CommandCategory != 2), scaling by actor.Fp rather than forced +100%.
+            baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg);
             if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) baseDmg = baseDmg * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
             // SCUS_972.03 0x0014D95C..0x0014DA20: Reflect checks every target even on multi-target Extension Arcana.
             if (enemy.Reflecting)
@@ -10202,10 +10212,10 @@ public sealed class Wild3Battle
             bool fullGuard = _fullGuarding.Contains(i);
             bool guarding = !fullGuard && _guarding.Contains(i);
             int mPhys = (!isVehicle && _shielded.ContainsKey(i) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
-            // SCUS_972.03 0x0021242C..0x00212D20: physical attacks have no 3/4 AoE split penalty.
+            // SCUS_972.03 0x0021242C..0x00212D20, 0x0021327C, 0x00213B78: no 3/4 AoE split penalty; target FP damage reduction runs BEFORE attacker additive bonuses.
             int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
-            dmg = ApplyEnemyPhysicalAdditiveBonuses(actor, dmg, wasCharged);
             dmg = RetailFpDamageReduction(dmg, target.Fp);
+            dmg = ApplyEnemyPhysicalAdditiveBonuses(actor, dmg, wasCharged);
             dmg = ApplyVehicleIncomingDamageReduction(i, dmg);
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (fullGuard) dmg = dmg / 2;
@@ -12641,7 +12651,7 @@ public sealed class Wild3Battle
                 ApplyPartyKoCleanup(memberIndex, actor);
             return;
         }
-        if (!actor.Status.HasFlag(Wild3Status.Disease))
+        if (!actor.Status.HasFlag(Wild3Status.Disease) && World.GetItemCount(Wild3ItemIds.CorpseRing) <= 0)
             actor.Hp = Math.Min(EffectiveBattleMaxHp(actor), actor.Hp + Math.Max(1, healAmount));
     }
 
