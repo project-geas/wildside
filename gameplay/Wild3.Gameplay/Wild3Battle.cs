@@ -9862,6 +9862,8 @@ public sealed class Wild3Battle
     public void PartyGuard(int memberIndex)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return;
+        // SCUS_972.03 0x001516C8..0x001516F0: during System Chronos (0x2000), frozen non-caster allies skip Guard, ARM reload, #51 Force Charge, and #52 Life Charge.
+        if (SystemChronosActive && memberIndex != SystemChronosCasterIndex) return;
         // SCUS_972.03 0x0014FF74 & 0x00151714..0x00151888: Confusion (+0x2717) blocks Guard (+0x2798), ARM reload (0x191930), and #51/#52 triggers.
         bool guardChargeAllowed = !actor.Status.HasFlag(Wild3Status.Confusion);
         if (guardChargeAllowed)

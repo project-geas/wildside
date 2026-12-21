@@ -1616,12 +1616,33 @@ public sealed class Wild3World(int valueCount)
     /// Retail EX New Game+: resets story flags, prologues, chapter, and stage position while carrying over
     /// Gella, EX File Keys, Migrant Level, and Bestiary progress.
     /// </summary>
+    /// <summary>Retail New Game EX flags set by <c>SCUS_972.03 0x002A753C</c> &amp; <c>0x00288690..0x002886A4</c>.</summary>
+    public static readonly int[] NewGameExFlags = [1945, 1948, 1952, 1957];
+
+    /// <summary>
+    /// Starts retail New Game EX (<c>SCUS_972.03 0x0012F170..0x0012FC08</c>, <c>0x00288680</c>, <c>0x002A753C</c>):
+    /// preserves Level, Gella, MaxMtc/MtcExp/MtcGrowthLevel, EX File state, Bestiary, and all held + Medium-attached
+    /// <c>#91 Sheriff Star</c>s (capped at 99); resets story flags/registers/chests/Mediums/Personal Skills (PS Points = Level)/
+    /// KoCount/Luck(Normal)/Sandcraft starter parts/Secret Garden and sets New Game EX flags <c>1945/1948/1952/1957</c>.
+    /// </summary>
     public void StartNewGamePlus()
     {
+        // SCUS_972.03 0x0012F240..0x0012F2B8 & 0x0012FBD4..0x0012FC08: count Sheriff Stars (#91) attached to all 12 Mediums and return them to inventory (cap 99).
+        int attachedSheriffStars = 0;
+        for (int med = 0; med < _mediumAttachedGears.Length; med++)
+        {
+            foreach (Wild3MediumGearEntry e in _mediumAttachedGears[med])
+                if (e.GearItemId == Wild3ItemIds.SheriffStar) attachedSheriffStars++;
+            _mediumAttachedGears[med].Clear();
+        }
+        if (attachedSheriffStars > 0)
+            SetItemCount(Wild3ItemIds.SheriffStar, Math.Min(99, GetItemCount(Wild3ItemIds.SheriffStar) + attachedSheriffStars));
+
         Array.Clear(_values);
+        foreach (int ngFlag in NewGameExFlags)
+            if (ngFlag < _values.Length) _values[ngFlag] = 1;
         ScriptRegisters.Clear();
         Array.Clear(_chests);
-        foreach (List<Wild3MediumGearEntry> list in _mediumAttachedGears) list.Clear();
         StageModule = -1;
         MapSlice = -1;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
@@ -1631,17 +1652,70 @@ public sealed class Wild3World(int valueCount)
         EncounterGauge = 10;
         ActiveLeaderIndex = 0;
         ActiveTransport = Wild3Transport.Foot;
-        foreach (Wild3PartyMember m in _party)
+
+        // SCUS_972.03 0x0012F3B4..0x0012F560: reset Secret Garden plots & crops to initial New Game defaults.
+        ResetRetailGarden();
+
+        // SCUS_972.03 0x0012F98C..0x0012F9DC: reset Sandcraft parts to starter loadout (0, 8, 16, 24).
+        Array.Clear(_sandcraftOwnedParts);
+        _sandcraftOwnedParts[0] = 1;
+        _sandcraftOwnedParts[8] = 1;
+        _sandcraftOwnedParts[16] = 1;
+        _sandcraftOwnedParts[24] = 1;
+        EquippedSandcraftCannon = 0;
+        EquippedSandcraftHarpoon = 8;
+        EquippedSandcraftFrame = 16;
+        EquippedSandcraftEngine = 24;
+        _sandcraftOverweightPenalty = 0;
+
+        for (int i = 0; i < _party.Count; i++)
         {
+            Wild3PartyMember m = _party[i];
+            // SCUS_972.03 0x0012F714..0x0012F78C: unequip Mediums, clear KoCount & Personal Skills, set PsPoints = Level.
+            RespecPersonalSkills(i);
+            m.PsPoints = Math.Max(0, m.Level);
+            m.EquippedMediumId = -1;
+            m.MediumSlot1 = -1;
+            m.MediumSlot2 = -1;
+            m.KoCount = 0;
             m.Hp = m.MaxHp;
             m.Mp = m.MaxMp;
             m.Vit = 100;
             m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
             m.Status = Wild3Status.None;
-            if (m.Luck < Wild3Luck.Normal) m.Luck = Wild3Luck.Normal;
+            // SCUS_972.03 0x0012F928..0x0012F974: reset base Luck to Normal (2) and starting FP to Level.
+            m.Luck = Wild3Luck.Normal;
             m.Bullets = m.MaxBullets;
-            m.Fp = Math.Clamp(m.Level + GetEffectivePersonalSkillRank(m, Wild3PersonalSkill.FpAdvance) * 5, 0, 100);
+            m.Fp = Math.Clamp(m.Level, 0, 100);
         }
+
+        // SCUS_972.03 0x0012F9D8..0x0012FA0C: recalculate and restore Sandcraft & Lombardia HP to 100%.
+        SyncVehicleMaxHp();
+        _sandcraftHp = _sandcraftMaxHp;
+        _lombardiaHp = _lombardiaMaxHp;
+    }
+
+    /// <summary>
+    /// Advances <see cref="PlayTimeSeconds"/> by <paramref name="deltaSeconds"/> and executes retail play-time periodic hooks
+    /// (<c>SCUS_972.03 0x00116418..0x00116484</c>): every <c>1,800s</c> (<c>108,000</c> frames = 30 min) calls
+    /// <see cref="RerollPartyLuck"/> (<c>mode = 1</c>), and every <c>60s</c> (<c>3,600</c> frames = 1 min) calls
+    /// <see cref="AdvanceRetailGarden"/> (<c>+1</c> tick).
+    /// </summary>
+    public (int GardenTicks, int LuckRerolls) AdvancePlayTime(double deltaSeconds, Random? rng = null)
+    {
+        if (deltaSeconds <= 0.0) return (0, 0);
+        long prevHalfHour = (long)(PlayTimeSeconds / 1800.0);
+        long prevMinute = (long)(PlayTimeSeconds / 60.0);
+        PlayTimeSeconds += deltaSeconds;
+        long currHalfHour = (long)(PlayTimeSeconds / 1800.0);
+        long currMinute = (long)(PlayTimeSeconds / 60.0);
+        int luckRerolls = (int)Math.Min(int.MaxValue, Math.Max(0L, currHalfHour - prevHalfHour));
+        for (int i = 0; i < luckRerolls; i++)
+            RerollPartyLuck(mode: 1, rng: rng);
+        int gardenTicks = (int)Math.Min(int.MaxValue, Math.Max(0L, currMinute - prevMinute));
+        if (gardenTicks > 0)
+            AdvanceRetailGarden(gardenTicks, rng);
+        return (gardenTicks, luckRerolls);
     }
 
     /// <summary>10-bit mask of cleared Filgaia Telepath Towers.</summary>

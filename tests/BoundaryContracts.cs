@@ -1713,8 +1713,9 @@ public partial class BoundaryContracts : Node
                 if (sum is not { } s || s.LeaderName != "Clive" || s.LeaderLevel != 15 || s.ExFileKeys != 3 || s.DefeatedMonsters != 2)
                     throw new InvalidOperationException($"ReadSaveSummary mismatch: {sum}");
                 wNg.StartNewGamePlus();
-                if (wNg.ActiveTransport != Wild3Transport.Foot || wNg.Party[0].Fp != 12 || wNg.Party[1].Fp != 25)
-                    throw new InvalidOperationException($"StartNewGamePlus Foot/FP reset mismatch: transport={wNg.ActiveTransport}, fp0={wNg.Party[0].Fp}, fp1={wNg.Party[1].Fp}.");
+                // SCUS_972.03 0x0012F738 & 0x0016F730: New Game EX clears Personal Skills (PsPoints = Level) and sets FP = Level.
+                if (wNg.ActiveTransport != Wild3Transport.Foot || wNg.Party[0].Fp != 12 || wNg.Party[1].Fp != 15 || wNg.Party[1].PsPoints != 15)
+                    throw new InvalidOperationException($"StartNewGamePlus Foot/FP reset mismatch: transport={wNg.ActiveTransport}, fp0={wNg.Party[0].Fp}, fp1={wNg.Party[1].Fp}, ps1={wNg.Party[1].PsPoints}.");
             }
             // Phase 205: Wild3World.FormatCareerSummary.
             {
@@ -2121,8 +2122,9 @@ public partial class BoundaryContracts : Node
                 if (wNg.Gella != 250 || wNg.TotalGellaEarned != 750)
                     throw new InvalidOperationException("Wild3EventVm.Gella spend must not reduce TotalGellaEarned.");
                 wNg.StartNewGamePlus();
-                if (wNg.ActiveLeaderIndex != 0 || wNg.Party[0].Mp != wNg.Party[0].MaxMp || wNg.Party[0].Luck != Wild3Luck.Normal || wNg.Party[1].Luck != Wild3Luck.Best)
-                    throw new InvalidOperationException("StartNewGamePlus did not restore ActiveLeaderIndex, MP, and Luck parity.");
+                // SCUS_972.03 0x0012F928..0x0012F974: New Game EX resets every Drifter's base Luck to Normal (2).
+                if (wNg.ActiveLeaderIndex != 0 || wNg.Party[0].Mp != wNg.Party[0].MaxMp || wNg.Party[0].Luck != Wild3Luck.Normal || wNg.Party[1].Luck != Wild3Luck.Normal)
+                    throw new InvalidOperationException("StartNewGamePlus did not restore ActiveLeaderIndex, MP, and Luck(Normal) parity.");
             }
             // Phase 231: PartyLockOn full retail scaling (Medium ATP/Fragile/AttackerRank/Inspire/Hyper/TotalDamageDealt) & ReviveFruit full status cleanup.
             {
@@ -14087,6 +14089,78 @@ public partial class BoundaryContracts : Node
                 // Base 1000 with KoCount=2 => EffectiveMaxHp = 640 => 25% = 160 HP
                 if (!w73.ReviveMember(0) || w73.Party[0].Hp != 160)
                     throw new InvalidOperationException($"Wave 73: ReviveMember with KoCount=2 must revive to 25% EffectiveMaxHp (160), got {w73.Party[0].Hp}.");
+            }
+
+            // Wave 74 SCUS_972.03 parity:
+            // 1. Play-time 30-minute (1,800s / 108,000f) Luck reroll (mode 1) + 60s Secret Garden tick (0x00116424..0x00116484).
+            // 2. System Chronos PartyGuard / #51 Force Charge / #52 Life Charge lockout on frozen allies (0x001516C8..0x00151888).
+            // 3. New Game EX carryover & reset: attached #91 Sheriff Star preservation, KoCount/Medium/PS/Sandcraft/Garden reset, Flags 1945/1948/1952/1957 (0x0012F170..0x0012FC08).
+            {
+                // 1. AdvancePlayTime 30-min Luck reroll + 60s Secret Garden tick
+                var w74T = new Wild3World(2100) { PlayTimeSeconds = 1799.0 };
+                w74T.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 40, 20) { Luck = Wild3Luck.Worst });
+                w74T.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                w74T.SowRetailGardenCrop(0, 0);
+                // Advance 1 second across the 1800s boundary: triggers 1 garden tick and 1 Luck reroll (mode 1)
+                var (gTicks, lRolls) = w74T.AdvancePlayTime(1.5, new Random(7));
+                if (gTicks != 1 || lRolls != 1 || w74T.GetRetailGardenPlot(0).Progress != 1)
+                    throw new InvalidOperationException($"Wave 74: AdvancePlayTime across 1800s mismatch: gTicks={gTicks}, lRolls={lRolls}, prog={w74T.GetRetailGardenPlot(0).Progress}.");
+                bool luckChanged = false;
+                var w74Lk = new Wild3World(64);
+                w74Lk.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 40, 20) { Luck = Wild3Luck.Normal });
+                for (int k = 0; k < 40; k++)
+                {
+                    w74Lk.AdvancePlayTime(1800.0, new Random(100 + k));
+                    if (w74Lk.Party[0].Luck != Wild3Luck.Normal) { luckChanged = true; break; }
+                }
+                if (!luckChanged)
+                    throw new InvalidOperationException("Wave 74: 30-min play-time Luck reroll (0x00116424) never transitioned Luck.");
+
+                // 2. System Chronos PartyGuard / #51 Force Charge / #52 Life Charge gating (0x001516C8..0x00151888)
+                var w74C = new Wild3World(64);
+                w74C.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 60, 40, 20, 6) { Hp = 500, Bullets = 2, EquippedMediumId = 9, ForceChargeRank = 1, LifeChargeRank = 2 });
+                w74C.Party.Add(new Wild3PartyMember("Jet", 30, 1000, 60, 40, 20, 6) { Hp = 500, Bullets = 1, ForceChargeRank = 1, LifeChargeRank = 2 });
+                var b74C = new Wild3Battle(0, w74C, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10)], randomSeed: 9);
+                w74C.Party[0].Fp = 100;
+                w74C.Party[1].Fp = 20;
+                b74C.PartySummonGuardian(0); // Dan Dairam (#9) -> SystemChronosActive, Caster = 0
+                if (!b74C.SystemChronosActive || b74C.SystemChronosCasterIndex != 0)
+                    throw new InvalidOperationException("Wave 74: Dan Dairam summon did not activate System Chronos.");
+                b74C.PartyGuard(1); // frozen ally slot 1 must NOT reload, gain +25 FP, or heal via Life Charge
+                if (w74C.Party[1].Bullets != 1 || w74C.Party[1].Fp != 20 || w74C.Party[1].Hp != 500)
+                    throw new InvalidOperationException($"Wave 74: Frozen ally PartyGuard must be skipped during System Chronos (0x001516C8): blt={w74C.Party[1].Bullets}, fp={w74C.Party[1].Fp}, hp={w74C.Party[1].Hp}.");
+                w74C.Party[0].Fp = 50; // after 2 time-stopped turns (-25 FP each; 0x001FD930 suppresses FP gain while SystemChronosActive)
+                b74C.PartyGuard(0); // Chronos caster slot 0 MUST reload (2->6) and heal +100 HP via #52 Life Charge rank 2 (500->600)
+                if (w74C.Party[0].Bullets != 6 || w74C.Party[0].Fp != 50 || w74C.Party[0].Hp != 600)
+                    throw new InvalidOperationException($"Wave 74: System Chronos caster PartyGuard must reload and fire #51/#52: blt={w74C.Party[0].Bullets}, fp={w74C.Party[0].Fp}, hp={w74C.Party[0].Hp}.");
+
+                // 3. New Game EX carryover & reset (0x0012F170..0x0012FC08, 0x00288680, 0x002A753C)
+                var w74Ng = new Wild3World(2100) { Gella = 12345 };
+                w74Ng.Party.Add(new Wild3PartyMember("Virginia", 42, 1800, 80, 60, 30)
+                {
+                    Hp = 200, KoCount = 3, Luck = Wild3Luck.Best, EquippedMediumId = 0, MediumSlot1 = 1,
+                    MaxMtc = 15, Mtc = 4, MtcExp = 999, MtcGrowthLevel = 5, CounterRank = 2, PsPoints = 0
+                });
+                w74Ng.SetItemCount(Wild3ItemIds.SheriffStar, 2);
+                w74Ng.AttachGearToMedium(0, Wild3ItemIds.SheriffStar, 59); // 1 attached, 1 held
+                w74Ng.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                w74Ng.SowRetailGardenCrop(0, 0);
+                w74Ng.SetSandcraftHp(500);
+                w74Ng.SetLombardiaHp(500);
+                w74Ng.StartNewGamePlus();
+                if (w74Ng.GetItemCount(Wild3ItemIds.SheriffStar) != 2 || w74Ng.GetMediumAttachedGears(0).Count != 0)
+                    throw new InvalidOperationException($"Wave 74: New Game EX must preserve Medium-attached #91 Sheriff Star into inventory (0x0012F240): stars={w74Ng.GetItemCount(Wild3ItemIds.SheriffStar)}.");
+                var p74 = w74Ng.Party[0];
+                if (p74.Level != 42 || p74.KoCount != 0 || p74.EquippedMediumId != -1 || p74.MediumSlot1 != -1
+                    || p74.CounterRank != 0 || p74.PsPoints != 42 || p74.Luck != Wild3Luck.Normal || p74.Fp != 42
+                    || p74.MaxMtc != 15 || p74.Mtc != 15 || p74.MtcExp != 999 || p74.MtcGrowthLevel != 5)
+                    throw new InvalidOperationException($"Wave 74: New Game EX party reset/carryover mismatch: lv={p74.Level} ko={p74.KoCount} med={p74.EquippedMediumId} ps={p74.PsPoints} ctr={p74.CounterRank} luck={p74.Luck} fp={p74.Fp} mtc={p74.Mtc}/{p74.MaxMtc}.");
+                if (w74Ng.Gella != 12345 || w74Ng.GetRetailGardenPlot(0).CropIndex != -1
+                    || w74Ng.SandcraftHp != w74Ng.SandcraftMaxHp || w74Ng.LombardiaHp != w74Ng.LombardiaMaxHp)
+                    throw new InvalidOperationException("Wave 74: New Game EX did not preserve Gella or reset Garden/Sandcraft/Lombardia HP.");
+                foreach (int nf in Wild3World.NewGameExFlags)
+                    if (w74Ng[nf] != 1)
+                        throw new InvalidOperationException($"Wave 74: New Game EX must set Flag[{nf}] (0x00288680/0x002A753C).");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

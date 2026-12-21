@@ -7449,12 +7449,8 @@ public partial class StageScene : Node3D
         // field opens after the whole opening (577 s), and the hideout's 42 s of talk at 12:04 to 12:46 add only 7
         if (!ScriptCutsceneActive && _dialoguePanel is not { Visible: true })
         {
-            long prevMinute = (long)(_content.World.PlayTimeSeconds / 60.0);
-            _content.World.PlayTimeSeconds += delta;
-            long currMinute = (long)(_content.World.PlayTimeSeconds / 60.0);
-            // SCUS_972.03 0x00116458..0x00116480: every 3600 frames (60s) of play time calls 0x00172820(1) -> AdvanceRetailGarden(1).
-            if (currMinute > prevMinute)
-                _content.World.AdvanceRetailGarden((int)Math.Min(int.MaxValue, currMinute - prevMinute));
+            // SCUS_972.03 0x00116418..0x00116484: 30-min (108,000f) Luck reroll (mode 1) + 60s (3,600f) Secret Garden tick.
+            _content.World.AdvancePlayTime(delta);
         }
         if (EndingMovie is { } endMovie)
         {
