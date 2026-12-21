@@ -13469,6 +13469,25 @@ public partial class BoundaryContracts : Node
                     if (bS63.SandcraftAmmo <= 0) { wS63.Party[0].Fp = 100; bS63.ExecuteVehicleAction(0, 103, 0); }
                 }
             }
+            // Wave 64 SCUS_972.03 parity:
+            // CanPartyMemberAct & ExecuteRound respect Lombardia Overheat (0x005BE710 > 0, 0x0025B204/0x0025D1B0) and log "overheated" instead of "asleep".
+            {
+                var w64 = new Wild3World(32); w64.UnlockTransport(Wild3Transport.Lombardia); w64.SetTransport(Wild3Transport.Lombardia);
+                w64.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 50, 80, 30) { Fp = 100 });
+                var e64 = new Wild3Enemy("SkyBoss", 5000, 10, 10, 10, 10);
+                var b64 = new Wild3Battle(0, w64, [e64], randomSeed: 6401);
+                if (!b64.CanPartyMemberAct(0))
+                    throw new InvalidOperationException("Wave 64 Lombardia must be actionable before Overheat.");
+                b64.ExecuteVehicleAction(0, 115, 0);
+                for (int r = 0; r < 10 && b64.LombardiaOverheatTurns == 0; r++) b64.TickEndOfRoundStatusDurations();
+                if (b64.CanPartyMemberAct(0))
+                    throw new InvalidOperationException("Wave 64 CanPartyMemberAct must return false while LombardiaOverheatTurns > 0 (0x0025B204).");
+                var r64 = b64.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Attack, 0)]);
+                bool hasOverheatLog = false;
+                foreach (string line in r64) if (line.Contains("overheated", StringComparison.OrdinalIgnoreCase)) { hasOverheatLog = true; break; }
+                if (!hasOverheatLog || e64.Hp != 5000)
+                    throw new InvalidOperationException($"Wave 64 ExecuteRound during Overheat must skip party attack and log overheated: hp={e64.Hp} log=[{string.Join(" | ", r64)}].");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -3250,7 +3250,9 @@ public partial class StageScene : Node3D
                 _encounterInitiative = rolledInit;
                 _encounterFormation = drawn;
                 _encounterWarningActive = true;
-                _encounterWarningTimer = 2.5f;
+                // SCUS_972.03 0x001F7FE8 (90 frames = 1.5s for White/Green) & 0x001F80C0 (8 frames for Red Forced "!").
+                Wild3EncounterTier warnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel, rolledInit);
+                _encounterWarningTimer = warnTier == Wild3EncounterTier.RedForced ? (8f / 60f) : (90f / 60f);
                 LastEncounterSfxId = Wild3Executable.EncounterWarningSfxId;
                 PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId));
                 RefreshEcnHud();
@@ -4903,8 +4905,8 @@ public partial class StageScene : Node3D
     {
         bool ok = _content.World.UseMigrantSealItem();
         _campStatus = ok
-            ? $"Used Migrant Seal! Migrant Level raised to Lv{_content.World.MigrantLevel}/{Wild3World.MaxMigrantLevel}!"
-            : (_content.World.MigrantLevel >= Wild3World.MaxMigrantLevel ? $"Migrant Level is already maxed (Lv{Wild3World.MaxMigrantLevel}/{Wild3World.MaxMigrantLevel})!" : "No Migrant Seals in inventory.");
+            ? $"Used Migrant Seal! Migrant Level raised to Lv{_content.World.EffectiveMigrantLevel}/{Wild3World.MaxMigrantLevel}!"
+            : (_content.World.EffectiveMigrantLevel >= Wild3World.MaxMigrantLevel ? $"Migrant Level is already maxed (Lv{Wild3World.MaxMigrantLevel}/{Wild3World.MaxMigrantLevel})!" : "No Migrant Seals in inventory.");
         PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();
         return ok;
