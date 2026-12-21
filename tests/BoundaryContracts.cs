@@ -10673,6 +10673,60 @@ public partial class BoundaryContracts : Node
                 if (!b29G.IsBossBattle || bgHit != 1000 || bgMiss != 0)
                     throw new InvalidOperationException($"Wave 29: Grav (0x00208D20) must use GravRate on bosses without hardcoded IsBossBattle block: boss={b29G.IsBossBattle}, hit={bgHit}, miss={bgMiss}.");
             }
+            // Wave 30 SCUS_972.03 parity:
+            // 1. Kind==3 Guardian Summons bypass IsMagicImmune (0x0020D5A0), obey ResistanceField /5 (0x0015C97C) & Level*1000 cap (0x0015C9B4),
+            //    and use retail fallback Power (#16 Lucky Shot=1, #20 Phantasmic Heart=16) even without Actions loaded.
+            // 2. #14 Merciless Queen (0x00210980..0x00210A58 -> 0x00208D20) uses GravRate (no hardcoded IsBossBattle override).
+            // 3. Kind==4 Elemental Gems bypass IsMagicImmune (0x0020D5A0) and ResistanceField (0x0015C970), and obey Level*1000 cap.
+            // 4. Kind==2 copied monster magic Enemy Powers bypass IsMagicImmune (0x0020D5A0 checks Kind==1 only).
+            {
+                var w30 = new Wild3World(64);
+                w30.Party.Add(new Wild3PartyMember("Gallows", 5, 2000, 100, 50, 20) { Magic = 900, Mtc = 5, MaxMtc = 5 });
+                w30.EquipMediumSlot(0, 0, 5); // Zephyr -> #20 Phantasmic Heart (Power 16, non-elemental)
+                w30.EquipMediumSlot(0, 1, 7); // Lolithia -> #14 Merciless Queen (GravRate)
+                w30.EquipMediumSlot(0, 2, 11); // Chapapanga -> #16 Lucky Shot (Power 1)
+                w30.SetItemCount(100, 5); // Fire Gem (Kind==4)
+                var magImmBoss = new Wild3Enemy("MagImmBoss", 50000, 10, 0, 10, 10, magicDefense: 0) { TraitFlags = Wild3MonsterTraits.MagicImmune, GravRate = 100 };
+                var b30 = new Wild3Battle(18, w30, [magImmBoss], isBossBattle: true, randomSeed: 3001);
+                // Summon #20 Phantasmic Heart bypasses IsMagicImmune AND caps at Level 5 * 1000 = 5000 (0x0015C9B4)
+                w30.Party[0].Fp = 100;
+                int sum30Dmg = b30.PartySummonGuardian(0, 0);
+                if (sum30Dmg != 5000)
+                    throw new InvalidOperationException($"Wave 30: Kind==3 Summon must bypass IsMagicImmune (0x0020D5A0) and cap at Level*1000 (5000): got {sum30Dmg}.");
+                // #14 Merciless Queen uses GravRate (0x00208D20) even on bosses with GravRate > 0 and bypasses IsMagicImmune
+                w30.Party[0].Fp = 100;
+                int mqDmg = b30.PartySummonGuardian(0, 1);
+                if (mqDmg != 5000)
+                    throw new InvalidOperationException($"Wave 30: #14 Merciless Queen must obey GravRate on bosses & cap at Level*1000 (5000): got {mqDmg}.");
+                // Fallback Power without Actions: #16 Lucky Shot (Power 1) deals far less than #20 Phantasmic Heart (Power 16)
+                w30.Party[0].Level = 50; w30.Party[0].Magic = 60; w30.Party[0].Mtc = 5;
+                w30.Party[0].Fp = 100;
+                int luckyDmg = b30.PartySummonGuardian(0, 2); // Power 1 (~48..71)
+                w30.Party[0].Fp = 100;
+                int zephyrDmg = b30.PartySummonGuardian(0, 0); // Power 16 (~768..1142)
+                if (luckyDmg <= 0 || zephyrDmg < luckyDmg * 8)
+                    throw new InvalidOperationException($"Wave 30: Summon fallback Power mismatch (#16=1 vs #20=16): lucky={luckyDmg}, zephyr={zephyrDmg}.");
+                // Elemental Gem (Kind==4) bypasses IsMagicImmune & ResistanceField (Zone 9), while Kind==3 Summon IS divided by 5 in ResistanceField (0x0015C97C)
+                var z30Acts = new Wild3ActionRecord[500];
+                z30Acts[498] = new Wild3ActionRecord(0, 0, 0, 0, 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 9); // ResistanceField
+                var b30Gem = new Wild3Battle(0, w30, [new Wild3Enemy("MagImmGem", 20000, 10, 0, 10, 10, magicDefense: 0) { TraitFlags = Wild3MonsterTraits.MagicImmune }], randomSeed: 3002, actions: z30Acts);
+                int gemNormal = b30Gem.PartyUseElementalGem(0, 100, 0);
+                b30Gem.ExecuteEnemyAction(0, 0, 498);
+                int gemInResField = b30Gem.PartyUseElementalGem(0, 100, 0);
+                w30.Party[0].Fp = 100;
+                int zephyrResField = b30Gem.PartySummonGuardian(0, 0);
+                if (b30Gem.ActiveFieldZone != Wild3BattleFieldZone.ResistanceField || gemNormal <= 0 || gemInResField != gemNormal || zephyrResField > zephyrDmg / 3)
+                    throw new InvalidOperationException($"Wave 30: Kind==4 Gem must bypass ResistanceField while Kind==3 Summon divides /5: zone={b30Gem.ActiveFieldZone}, gem={gemNormal}/{gemInResField}, sum={zephyrDmg}/{zephyrResField}.");
+                // Copied Kind==2 monster magic Enemy Power bypasses IsMagicImmune (0x0020D5A0 checks Kind==1 only)
+                var acts30 = new Wild3ActionRecord[250];
+                acts30[228] = new Wild3ActionRecord(0x01, 16, 16, 3, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 24);
+                var b30Ep = new Wild3Battle(0, w30, [new Wild3Enemy("MagImmEp", 20000, 10, 0, 10, 10, magicDefense: 0) { TraitFlags = Wild3MonsterTraits.MagicImmune }], randomSeed: 3003, actions: acts30);
+                w30.Party[0].SetCopiedEnemyPowers([228]);
+                w30.Party[0].Fp = 100;
+                int epKind2Dmg = b30Ep.PartyUseCopiedEnemyPower(0, 228, 0);
+                if (epKind2Dmg <= 0)
+                    throw new InvalidOperationException($"Wave 30: Copied Kind==2 monster magic Enemy Power must bypass IsMagicImmune (0x0020D5A0): got {epKind2Dmg}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
