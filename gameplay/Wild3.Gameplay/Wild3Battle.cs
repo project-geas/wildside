@@ -2926,6 +2926,20 @@ public sealed class Wild3Battle
                         ? $"{World.Party[i].Name} took {tick} poison damage."
                         : $"{World.Party[i].Name} took {tick} damage from Contaminated Crust.");
             }
+            // SCUS_972.03 0x002053B0..0x00205B1C: EOR Poison (MaxHP/5+1) & Burning Afro (MaxHP/20+1) tick across enemy slots 4..15 after all round turns.
+            if (Outcome == Wild3BattleOutcome.Ongoing)
+            {
+                for (int ei = 0; ei < Enemies.Count; ei++)
+                {
+                    if (!Enemies[ei].Alive) continue;
+                    bool enemyPoison = Enemies[ei].Status.HasFlag(Wild3Status.Poison);
+                    int eTick = ApplyEnemyEndOfTurnStatus(ei);
+                    if (eTick > 0)
+                        roundLog.Add(enemyPoison
+                            ? $"{Enemies[ei].Name} took {eTick} poison damage."
+                            : $"{Enemies[ei].Name} took {eTick} burn damage.");
+                }
+            }
             if (Outcome == Wild3BattleOutcome.Ongoing) EvaluateOutcome();
             if (!SystemChronosActive && Outcome == Wild3BattleOutcome.Ongoing)
             {
@@ -8955,8 +8969,14 @@ public sealed class Wild3Battle
         LastExploderBlastDamage = 0;
         if (actor.Asleep || (actor.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None || actor.IsFullyBronzed)
         {
-            ApplyEnemyEndOfTurnStatus(enemyIndex);
             _log.Add($"{actor.Name} cannot act!");
+            Turn++;
+            return 0;
+        }
+        // SCUS_972.03 0x00157190..0x00157214: Confused enemy (slot >= 4) unconditionally skips its turn (0x1571AC -> 0x1571E8).
+        if (actor.Status.HasFlag(Wild3Status.Confusion))
+        {
+            _log.Add($"{actor.Name} is confused!");
             Turn++;
             return 0;
         }
@@ -8968,15 +8988,6 @@ public sealed class Wild3Battle
             EvaluateOutcome();
             return 0;
         }
-        if (actor.Status.HasFlag(Wild3Status.Confusion) && _random.Next(100) < 50)
-        {
-            ApplyEnemyEndOfTurnStatus(enemyIndex);
-            _log.Add($"{actor.Name} is confused!");
-            Turn++;
-            return 0;
-        }
-        ApplyEnemyEndOfTurnStatus(enemyIndex);
-        if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) return 0;
         actor.LastTargetMemberIndex = memberIndex;
         LastEnemyActionId = -1;
         LastEnemyActionName = actor.Actions.Count > 0 ? actor.Actions[0] : "";
@@ -12776,9 +12787,7 @@ public sealed class Wild3Battle
     public bool PartyEscapeWithTeleportOrb()
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle || !World.TryConsumeItem(Wild3ItemIds.TeleportOrb)) return false;
-        Outcome = Wild3BattleOutcome.Escaped;
-        World.TotalEscapes++;
-        ClearBattleOnlyStatuses();
+        FinalizeEscapeOutcome();
         return true;
     }
 
@@ -13073,11 +13082,13 @@ public sealed class Wild3Battle
     public bool PartyEscape(int memberIndex)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle) return false;
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return false;
+        // SCUS_972.03 0x0020E908: Confusion (+0x2717) blocks Escape.
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor)
+            || IsPartyIncapacitatedToAct(memberIndex, actor)
+            || actor.Status.HasFlag(Wild3Status.Confusion))
+            return false;
         if (_random.Next(100) >= actor.Fp) return false;
-        Outcome = Wild3BattleOutcome.Escaped;
-        World.TotalEscapes++;
-        ClearBattleOnlyStatuses();
+        FinalizeEscapeOutcome();
         return true;
     }
 
@@ -13085,10 +13096,31 @@ public sealed class Wild3Battle
     public bool Escape()
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle) return false;
+        FinalizeEscapeOutcome();
+        return true;
+    }
+
+    /// <summary>
+    /// Finalizes retail Battle Escape (<c>SCUS_972.03 0x0020E9D8 -> 0x00231670</c>, <c>0x00234218</c>, <c>0x00117084</c>):
+    /// forfeits battle spoils, revives KO'd Drifters to 1 HP with <c>KoCount++</c>, clears battle-only statuses,
+    /// and recharges the Encounter Gauge (<c>+1 + sum(PS#43)</c>).
+    /// </summary>
+    private void FinalizeEscapeOutcome()
+    {
         Outcome = Wild3BattleOutcome.Escaped;
         World.TotalEscapes++;
+        _droppedItems.Clear();
+        HasPendingBattleChest = false;
+        foreach (Wild3PartyMember member in World.Party)
+        {
+            if (member.Hp <= 0)
+            {
+                member.KoCount++;
+                member.Hp = 1;
+            }
+        }
+        World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge());
         ClearBattleOnlyStatuses();
-        return true;
     }
 
     private void ClearBattleOnlyStatuses()
@@ -13566,6 +13598,9 @@ public sealed class Wild3Battle
                 totalExp = 68_000;
                 totalGella = anyZavergaGellaCard ? 160_000 : 80_000;
             }
+            // SCUS_972.03 0x00233E64..0x00233ED8: 0x5BED40 (baseGella for #50 Gella Boost) holds enemy + Gella Card Gella ONLY;
+            // recoveredStolenGella is added to total battle Gella (0x5BECE0) without being doubled by #50 Gella Boost.
+            int baseGella = totalGella;
             totalGella += recoveredStolenGella;
             if (_guaranteedBossDropItemId >= 0 && _droppedItems.Count < SpoilsLimit && !_droppedItems.Contains(_guaranteedBossDropItemId))
             {
@@ -13591,8 +13626,7 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x00200050..0x002000DC + 0x00233E80..0x00233ED8 + 0x0018EE48: per-enemy Gella Card (0x400) already
             // doubled each marked enemy into battle baseGella (0x5BED40), then #50 Gella Boost adds +baseGella when
             // rand % 100 <= 25 * 0x18EE10(50) (0x18EE10 returns 0 in Sandcraft/Lombardia vehicle battles).
-            int baseGella = totalGella;
-            int finalGella = baseGella;
+            int finalGella = totalGella;
             if (!IsSandcraftBattle && !IsLombardiaBattle && RollGellaBoost(gellaBoostHolders, _random))
             {
                 finalGella += baseGella;
