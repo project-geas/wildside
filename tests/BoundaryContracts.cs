@@ -1873,15 +1873,18 @@ public partial class BoundaryContracts : Node
                 if (c2 != 1 || wRem.Party[1].Status != Wild3Status.None)
                     throw new InvalidOperationException($"Mystic+Medicine mismatch: cured={c2}, s1={wRem.Party[1].Status}.");
             }
-            // Phase 217: RestAtInn and UseCampTent restore MP, normalize Bad/Worst Luck while preserving Good/Best, and reject negative cost.
+            // Phase 217: RestAtInn and UseCampTent restore MP, roll retail Mode-1 Luck transition (SCUS_972.03 0x001B537C), and reject negative cost.
             {
                 var wInn = new Wild3World(32) { Gella = 100 };
                 wInn.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 40, 20, 15) { Hp = 50, Mp = 5, Luck = Wild3Luck.Worst });
                 wInn.Party.Add(new Wild3PartyMember("Jet", 5, 200, 40, 20, 15) { Luck = Wild3Luck.Best });
                 if (wInn.RestAtInn(-10))
                     throw new InvalidOperationException("RestAtInn must reject negative cost.");
-                if (!wInn.RestAtInn(50) || wInn.Gella != 50 || wInn.Party[0].Mp != 40 || wInn.Party[0].Luck != Wild3Luck.Normal || wInn.Party[1].Luck != Wild3Luck.Best)
-                    throw new InvalidOperationException($"RestAtInn parity mismatch: mp={wInn.Party[0].Mp}, luck0={wInn.Party[0].Luck}, luck1={wInn.Party[1].Luck}.");
+                var expectedRng = new Random(6101);
+                Wild3Luck expL0 = Wild3World.RetailRollLuckTransition(Wild3Luck.Worst, 1, expectedRng);
+                Wild3Luck expL1 = Wild3World.RetailRollLuckTransition(Wild3Luck.Best, 1, expectedRng);
+                if (!wInn.RestAtInn(50, rng: new Random(6101)) || wInn.Gella != 50 || wInn.Party[0].Mp != 40 || wInn.Party[0].Luck != expL0 || wInn.Party[1].Luck != expL1)
+                    throw new InvalidOperationException($"RestAtInn parity mismatch: mp={wInn.Party[0].Mp}, luck0={wInn.Party[0].Luck} (exp {expL0}), luck1={wInn.Party[1].Luck} (exp {expL1}).");
             }
             // Phase 218: UseSeedPowder growing-plot guard and ExchangeRelicCoin MaxGella guard.
             {
@@ -13294,6 +13297,50 @@ public partial class BoundaryContracts : Node
                 b60cov.PartyDevastateArcana(0, 1, allowBossIntercept: false); // Extension AoE bypasses single-target Boss Cover -> hits Janus directly!
                 if (jan.Hp >= 20000)
                     throw new InvalidOperationException($"Wave 60 Extension AoE #34 Devastate (allowBossIntercept=false) must hit Janus directly: jan={jan.Hp}.");
+            }
+            // Wave 61 SCUS_972.03 parity:
+            // 1. CollectRetailFieldGem (0x001AD35C..0x001AD3D4): Obj 202 (+5 VIT), Obj 205 (+1 VIT), Obj 200 (+10% ECN limit), Obj 203 (+1% ECN limit).
+            // 2. OpenGrabBag (0x00226290) & UseLvlApple (0x002263F8): camp level-ups roll retail Mode-1 Luck transition (0x0018E1E0 -> 0x0018C600(1)).
+            // 3. RestAtInn (0x001B537C): rolls retail Mode-1 Luck transition instead of forcing Bad/Worst -> Normal.
+            {
+                var w61 = new Wild3World(32);
+                w61.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 10, 20, 15) { Vit = 90 });
+                w61.Party.Add(new Wild3PartyMember("Jet", 1, 200, 10, 20, 15) { Vit = 98 });
+                w61.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 4); // limit = 50
+                w61.EncounterGauge = 0;
+                int vBig = w61.CollectRetailFieldGem(202);
+                int vSmall = w61.CollectRetailFieldGem(205);
+                if (vBig != 5 || vSmall != 1 || w61.Party[0].Vit != 96 || w61.Party[1].Vit != 100)
+                    throw new InvalidOperationException($"Wave 61 Blue Field Gems mismatch: vBig={vBig} vSmall={vSmall} vit0={w61.Party[0].Vit} vit1={w61.Party[1].Vit}.");
+                int eBig = w61.CollectRetailFieldGem(200);   // 50 * 10 / 100 = 5
+                int eSmall = w61.CollectRetailFieldGem(203); // 50 * 1 / 100 = 0
+                if (eBig != 5 || eSmall != 0 || w61.EncounterGauge != 5)
+                    throw new InvalidOperationException($"Wave 61 White Field Gems mismatch: eBig={eBig} eSmall={eSmall} ecn={w61.EncounterGauge}.");
+                if (w61.CollectRetailFieldGem(999) != -1)
+                    throw new InvalidOperationException("Wave 61 CollectRetailFieldGem must return -1 for unknown object ID.");
+
+                // Camp LVL Apple & Grab Bag Mode-1 Luck transition parity
+                var wLv = new Wild3World(32) { ExperienceTable = [100, 300, 700, 1500] };
+                wLv.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 10, 20, 15) { Luck = Wild3Luck.Normal });
+                wLv.SetItemCount(Wild3ItemIds.LvlApple, 1);
+                wLv.SetItemCount(Wild3ItemIds.BigGrabBag, 1);
+                Wild3Luck expAppleLuck = Wild3World.RetailRollLuckTransition(Wild3Luck.Normal, 1, new Random(6102));
+                if (!wLv.UseLvlApple(0, new Random(6102)) || wLv.Party[0].Level != 2 || wLv.Party[0].Luck != expAppleLuck)
+                    throw new InvalidOperationException($"Wave 61 UseLvlApple Mode-1 Luck mismatch: lv={wLv.Party[0].Level} luck={wLv.Party[0].Luck} exp={expAppleLuck}.");
+
+                // GrabBag levels up across ExperienceTable and rolls Mode-1 Luck on each level gained
+                wLv.Party[0].Luck = Wild3Luck.Normal;
+                wLv.Party[0].Experience = 0;
+                int beforeLv = wLv.Party[0].Level;
+                var bagRng = new Random(6103);
+                if (!wLv.OpenGrabBag(big: true, memberIndex: 0, rng: bagRng) || wLv.LastGrabBagLevelsGained <= 0)
+                    throw new InvalidOperationException($"Wave 61 OpenGrabBag failed to grant levels: before={beforeLv} gained={wLv.LastGrabBagLevelsGained}.");
+                var expBagRng = new Random(6103);
+                Wild3Luck expBagLuck = Wild3Luck.Normal;
+                for (int k = 0; k < wLv.LastGrabBagLevelsGained; k++)
+                    expBagLuck = Wild3World.RetailRollLuckTransition(expBagLuck, 1, expBagRng);
+                if (wLv.Party[0].Luck != expBagLuck)
+                    throw new InvalidOperationException($"Wave 61 OpenGrabBag Mode-1 Luck mismatch: luck={wLv.Party[0].Luck} exp={expBagLuck} gained={wLv.LastGrabBagLevelsGained}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

@@ -1157,12 +1157,15 @@ public partial class StageSceneContracts : Node
             if (!toggledBack || scene.ToggleCampBackRow())
                 throw new InvalidOperationException("StageScene.ToggleCampBackRow did not toggle BackRow cleanly.");
             int lvBefore = rc.World.Party[rc.World.ActiveLeaderIndex].Level;
-            Wild3Luck luckBefore = rc.World.Party[rc.World.ActiveLeaderIndex].Luck;
             rc.World.SetItemCount(Wild3ItemIds.LvlApple, 1);
             rc.World.SetItemCount(Wild3ItemIds.TinyFlower, 1);
             if (scene.UseCampBoostItem() != Wild3ItemIds.LvlApple || rc.World.Party[rc.World.ActiveLeaderIndex].Level != lvBefore + 1)
                 throw new InvalidOperationException("StageScene.UseCampBoostItem did not consume LVL Apple.");
-            if (luckBefore < Wild3Luck.Best && (scene.UseCampBoostItem() != Wild3ItemIds.TinyFlower || rc.World.Party[rc.World.ActiveLeaderIndex].Luck != (Wild3Luck)((int)luckBefore + 1)))
+            // Read Luck after LVL Apple since retail level-up (SCUS_972.03 0x0018E1E0) rolls Mode-1 Luck transition.
+            if (rc.World.Party[rc.World.ActiveLeaderIndex].Luck == Wild3Luck.Best)
+                rc.World.Party[rc.World.ActiveLeaderIndex].Luck = Wild3Luck.Normal;
+            Wild3Luck luckBefore = rc.World.Party[rc.World.ActiveLeaderIndex].Luck;
+            if (scene.UseCampBoostItem() != Wild3ItemIds.TinyFlower || rc.World.Party[rc.World.ActiveLeaderIndex].Luck != (Wild3Luck)((int)luckBefore + 1))
                 throw new InvalidOperationException("StageScene.UseCampBoostItem did not consume Tiny Flower.");
             // Phase 234: Camp Page 2 Relic Coin / Big Grab Bag / Grab Bag interactive action.
             rc.World.SetItemCount(Wild3ItemIds.RelicCoin, 1);
