@@ -84,7 +84,8 @@ public readonly record struct Wild3BattleChestOutcome(
     Wild3Status InflictedStatus,
     int VitDrained,
     IReadOnlyList<int> AwardedItems,
-    string Notice);
+    string Notice,
+    int ExpDrained = 0);
 
 /// <summary>Retail end-of-round monster regeneration (<c>Troll</c>/<c>Hyperion</c>/<c>Afro</c>) or per-member <c>Nega Filgaia</c> <c>Count Counter</c> event (<c>SCUS_972.03 0x0024A140..0x0024A250</c>).</summary>
 public readonly record struct Wild3EndOfRoundMonsterEvent(
@@ -1577,6 +1578,8 @@ public sealed class Wild3Battle
     public int ChestTrapRate { get; }
     /// <summary>True when a victorious non-boss battle spawned an unopened trapped treasure chest awaiting player Open/Leave input.</summary>
     public bool HasPendingBattleChest { get; private set; }
+    // SCUS_972.03 0x00231B90 / 0x00231CE0: Glass (+0x2716) & Full Bronze (+0x2719 == 5) protect from chest traps 0..9 before ClearBattleOnlyStatuses.
+    private readonly HashSet<int> _chestTrapImmuneMembers = [];
     /// <summary>Outcome of the most recent <see cref="ResolveBattleChest"/> decision, if any.</summary>
     public Wild3BattleChestOutcome? LastBattleChestOutcome { get; private set; }
 
@@ -12952,8 +12955,9 @@ public sealed class Wild3Battle
             bool anyKo = false;
             foreach (Wild3PartyMember m in World.Party)
             {
-                if (m.Hp <= 0) { anyKo = true; continue; }
+                // SCUS_972.03 0x0018EE10(50) -> 0x0018EE60..0x0018EEF8: party PS sum includes ALL active party slots (even KO'd members).
                 gellaBoostHolders += Math.Max(0, SkillRank(m, Wild3PersonalSkill.GellaBoost));
+                if (m.Hp <= 0) { anyKo = true; continue; }
                 if (SkillRank(m, Wild3PersonalSkill.ExpBoost) > maxExpBoostRank) maxExpBoostRank = SkillRank(m, Wild3PersonalSkill.ExpBoost);
             }
             // SCUS_972.03 0x00200050..0x002000DC + 0x00233E80..0x00233ED8 + 0x0018EE48: per-enemy Gella Card (0x400) already
@@ -12970,7 +12974,7 @@ public sealed class Wild3Battle
             int baseExp = totalExp;
             LastBaseExp = baseExp;
             LastGainedGella = finalGella;
-            LastGainedExp = baseExp * RetailExpMultiplierTenths(leaderBonusTenths, 0, _luckyCardMembers.Contains(0)) / 10;
+            LastGainedExp = 0;
             BattleGrade = !anyKo && BonusMultiplier >= 1.5f ? 'S' : (!anyKo ? 'A' : (BonusMultiplier >= 1.25f ? 'B' : 'C'));
             World.TotalBattlesWon++;
             World.TotalGellaEarned += finalGella;
@@ -13020,6 +13024,7 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x00234968 -> 0x0018E2E0: post-battle MTC level-up check
                 if (World.CheckAndApplyMtcLevelUp(member) > 0) _mtcLeveledUpMembers.Add(member.Name);
             }
+            LastGainedExp = _lastGainedExpPerMember.Count > 0 ? _lastGainedExpPerMember[0] : 0;
             // SCUS_972.03 0x00234A24..0x00234BC8: separate post-battle VIT recovery loop runs AFTER KO'd Drifters revive to 1 HP
             // (so revived Drifters recover from 1 HP up to their new -20% EffectiveMaxHp unless Diseased, Vit == 0, or #146 Corpse Ring is held).
             if (!hasCorpseRingVictory)
@@ -13037,6 +13042,10 @@ public sealed class Wild3Battle
                     }
                 }
             }
+            _chestTrapImmuneMembers.Clear();
+            for (int mi = 0; mi < World.Party.Count; mi++)
+                if (World.Party[mi].Status.HasFlag(Wild3Status.Glass) || IsPartyFullyBronzed(mi))
+                    _chestTrapImmuneMembers.Add(mi);
             ClearBattleOnlyStatuses();
             if (!IsBossBattle && !IsLinearCorridorBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
                 HasPendingBattleChest = true;
@@ -13105,65 +13114,78 @@ public sealed class Wild3Battle
 
         int totalDamage = 0;
         int totalVitDrain = 0;
+        int totalExpDrain = 0;
         Wild3Status inflicted = Wild3Status.None;
         bool exploded = false;
-        bool partyWide = (ChestTrapId & 1) != 0 || ChestTrapId >= 10;
+        // SCUS_972.03 0x00231960..0x00231998 & 0x00270D2C: Traps 1, 3, 5, 7, 9 affect the whole party; 0, 2, 4, 6, 8, 10 affect opener only; 11 destroys spoils with 0 damage (0x231670).
+        bool partyWide = ChestTrapId is 1 or 3 or 5 or 7 or 9;
+
+        bool IsTrapProtected(int memberIdx, Wild3PartyMember m) =>
+            _chestTrapImmuneMembers.Contains(memberIdx)
+            || m.Status.HasFlag(Wild3Status.Glass)
+            || IsPartyFullyBronzed(memberIdx);
 
         bool TryApplyTrapStatus(int memberIdx, Wild3Status status)
         {
             Wild3PartyMember m = World.Party[memberIdx];
-            if (m.Hp <= 0 || SkillRank(m, Wild3PersonalSkill.StatusLock) > 0) return false;
-            int ward = status switch
-            {
-                Wild3Status.Poison => SkillRank(m, Wild3PersonalSkill.PoisonWard),
-                Wild3Status.Amnesia => SkillRank(m, Wild3PersonalSkill.AmnesiaWard),
-                Wild3Status.Disease => SkillRank(m, Wild3PersonalSkill.DiseaseWard),
-                Wild3Status.Misery => SkillRank(m, Wild3PersonalSkill.MiseryWard),
-                _ => 0,
-            };
-            if (ward >= 4) return false;
+            if (m.Hp <= 0 || IsTrapProtected(memberIdx, m)) return false;
+            if (Wild3World.ResolveGear(m.EquippedGearId).Immunity.HasFlag(status)) return false;
+            // SCUS_972.03 0x00231D04..0x002320C8: rolls rand() % 100 < statusSusceptibility (100 - 25*(specific + Inoculation + TotalWard)).
+            int rate = EffectiveStatusSusceptibility(m, status);
+            if (rate <= 0 || _random.Next(100) >= rate) return false;
             m.Status |= status;
             return true;
         }
 
-        for (int i = 0; i < World.Party.Count; i++)
+        if (ChestTrapId == 11)
         {
-            if (!partyWide && i != opener) continue;
-            Wild3PartyMember m = World.Party[i];
-            if (m.Hp <= 0) continue;
-            switch (ChestTrapId)
+            // SCUS_972.03 0x00232160 -> 0x00231670: Exploded chest wipes all battle spoils and deals 0 HP damage.
+            exploded = true;
+        }
+        else
+        {
+            for (int i = 0; i < World.Party.Count; i++)
             {
-                case 0:
-                case 1:
-                    totalDamage += World.ApplyChestTrapDamage(i);
-                    break;
-                case 2:
-                case 3:
-                    if (TryApplyTrapStatus(i, Wild3Status.Poison)) inflicted |= Wild3Status.Poison;
-                    break;
-                case 4:
-                case 5:
-                    if (TryApplyTrapStatus(i, Wild3Status.Amnesia)) inflicted |= Wild3Status.Amnesia;
-                    break;
-                case 6:
-                case 7:
-                    if (TryApplyTrapStatus(i, Wild3Status.Disease)) inflicted |= Wild3Status.Disease;
-                    break;
-                case 8:
-                case 9:
-                    if (TryApplyTrapStatus(i, Wild3Status.Misery)) inflicted |= Wild3Status.Misery;
-                    break;
-                case 10:
+                if (!partyWide && i != opener) continue;
+                Wild3PartyMember m = World.Party[i];
+                if (m.Hp <= 0) continue;
+                switch (ChestTrapId)
                 {
-                    int drain = Math.Min(m.Vit, 50);
-                    m.Vit -= drain;
-                    totalVitDrain += drain;
-                    break;
+                    case 0:
+                    case 1:
+                        if (!IsTrapProtected(i, m))
+                            totalDamage += World.ApplyChestTrapDamage(i);
+                        break;
+                    case 2:
+                    case 3:
+                        if (TryApplyTrapStatus(i, Wild3Status.Poison)) inflicted |= Wild3Status.Poison;
+                        break;
+                    case 4:
+                    case 5:
+                        if (TryApplyTrapStatus(i, Wild3Status.Amnesia)) inflicted |= Wild3Status.Amnesia;
+                        break;
+                    case 6:
+                    case 7:
+                        if (TryApplyTrapStatus(i, Wild3Status.Disease)) inflicted |= Wild3Status.Disease;
+                        break;
+                    case 8:
+                    case 9:
+                        if (TryApplyTrapStatus(i, Wild3Status.Misery)) inflicted |= Wild3Status.Misery;
+                        break;
+                    case 10:
+                    {
+                        // SCUS_972.03 0x0023210C..0x0023215C: Energy drain resets opener's EXP to 0x4DBB2C[level] (floor of current level).
+                        int floorExp = m.Level >= 2 && m.Level - 2 < World.ExperienceTable.Count
+                            ? World.ExperienceTable[m.Level - 2]
+                            : 0;
+                        if (m.Experience > floorExp)
+                        {
+                            totalExpDrain += m.Experience - floorExp;
+                            m.Experience = floorExp;
+                        }
+                        break;
+                    }
                 }
-                case 11:
-                    exploded = true;
-                    totalDamage += World.ApplyChestTrapDamage(i);
-                    break;
             }
         }
         if (exploded)
@@ -13172,10 +13194,11 @@ public sealed class Wild3Battle
                 World.SetItemCount(itemId, Math.Max(0, World.GetItemCount(itemId) - 1));
             _droppedItems.Clear();
         }
+        _chestTrapImmuneMembers.Clear();
         string trapNotice = executable is not null && executable.BattleChestNotices.Count >= Wild3Executable.BattleChestNoticeCount
             ? executable.FormatBattleChestTrapNotice(ChestTrapId)
             : (exploded ? "The treasure chest exploded!" : "Trap triggered!");
-        var outcome = new Wild3BattleChestOutcome(true, true, false, ChestTrapId, exploded, totalDamage, inflicted, totalVitDrain, [.. _droppedItems], trapNotice);
+        var outcome = new Wild3BattleChestOutcome(true, true, false, ChestTrapId, exploded, totalDamage, inflicted, totalVitDrain, [.. _droppedItems], trapNotice, totalExpDrain);
         LastBattleChestOutcome = outcome;
         return outcome;
     }
