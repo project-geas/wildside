@@ -3084,25 +3084,12 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
-    /// Performs retail Hook <c>2106</c> (<c>0x1B52C0</c>) full party restoration: clears ailments, refills HP/MP,
-    /// reloads ARM bullets, restores VIT to 100, rolls Luck (<c>0x18C600</c>), and refills ECN gauge (<c>0x18CE70</c>).
+    /// Performs retail Hook <c>2106</c> (<c>0x1B52C0..0x1B53B0</c>) full party restoration: clears ailments, refills HP/MP,
+    /// reloads ARM bullets, restores VIT to 100, rolls Luck (<c>0x18C600</c>), restores Lombardia HP (<c>0x1B5398</c>, leaving
+    /// Sandcraft damaged until Dock Repair), and refills ECN gauge (<c>0x18CE70</c>).
     /// </summary>
-    public void FullRestoreAtScriptRest(Random? rng = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null)
-    {
-        Random r = rng ?? Random.Shared;
-        foreach (Wild3PartyMember m in _party)
-        {
-            m.KoCount = 0; // SCUS_972.03 0x001B5320: Inn rest clears KO Max HP penalty counter
-            m.Hp = EffectiveMaxHp(m, mediumStatTable); // SCUS_972.03 0x001B5338 -> 0x0018DD90: fills to EffectiveMaxHp (Medium HP% / Corpse Ring)
-            m.Mp = m.MaxMp;
-            m.Status = Wild3Status.None;
-            m.Bullets = m.MaxBullets;
-            m.Vit = 100;
-            m.Mtc = Math.Clamp(m.MaxMtc, 1, Wild3PartyMember.MaxMtcCap);
-            m.Luck = RetailRollLuckTransition(m.Luck, 1, r);
-        }
-        EncounterGauge = EncounterGaugeLimit;
-    }
+    public void FullRestoreAtScriptRest(Random? rng = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null) =>
+        RestorePartyAtRest(mediumStatTable, rng);
 
     private void RestorePartyAtRest(IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null, Random? rng = null)
     {
@@ -3205,10 +3192,11 @@ public sealed class Wild3World(int valueCount)
         EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, EncounterGaugeLimit);
 
     /// <summary>
-    /// Applies a retail dungeon Field Gem pickup (<c>SCUS_972.03 0x001AD35C..0x001AD3D4</c>):
+    /// Applies a retail dungeon Field Gem pickup (<c>SCUS_972.03 0x001AD35C..0x001AD3D4</c>, <c>0x0022FCC0..0x0022FD64</c>):
     /// object <c>202</c> (Large Blue Gem) adds <c>+5</c> VIT and <c>205</c> (Small Blue Gem) adds <c>+1</c> VIT to all party members
     /// via <c>0x0018E420</c> (capped at 100); object <c>200</c> (Large White Gem) adds <c>10%</c> of <see cref="EncounterGaugeLimit"/>
-    /// and <c>203</c> (Small White Gem) adds <c>1%</c> of <see cref="EncounterGaugeLimit"/> via <c>0x0018E4B0</c>.
+    /// and <c>203</c> (Small White Gem) adds <c>1%</c> of <see cref="EncounterGaugeLimit"/> via <c>0x0018E4B0</c>;
+    /// object <c>201</c> (<c>0x0022FD40..0x0022FD64</c>) grants both <c>+5</c> VIT and <c>+10%</c> ECN.
     /// Returns the applied VIT/ECN delta, or <c>-1</c> if <paramref name="gemObjectId"/> is not a retail Field Gem.
     /// </summary>
     public int CollectRetailFieldGem(int gemObjectId)
@@ -3230,6 +3218,14 @@ public sealed class Wild3World(int valueCount)
                 int ecnAdd = EncounterGaugeLimit * pct / 100;
                 RechargeEncounterGauge(ecnAdd);
                 return ecnAdd;
+            }
+            case 201:
+            {
+                foreach (Wild3PartyMember m in _party)
+                    m.Vit = Math.Min(100, m.Vit + 5);
+                int ecnAdd = EncounterGaugeLimit * 10 / 100;
+                RechargeEncounterGauge(ecnAdd);
+                return 5 + ecnAdd;
             }
             default:
                 return -1;
@@ -4825,13 +4821,37 @@ public sealed class Wild3World(int valueCount)
         || ActiveTransport != Wild3Transport.Foot;
 
     /// <summary>
-    /// Retail Camp item context-usability gate (<c>SCUS_972.03 0x0018C988..0x0018CB00</c>):
-    /// enforces <c>#24/#25</c> save-coin lockouts (Flag <c>2022</c>, <c>#146 Corpse Ring</c>, Flag <c>1962</c>, mounted),
+    /// Retail <c>SCUS_972.03 0x002E7A88</c> <c>Flags1 &amp; 0x01</c> Camp-usable item bitset checked at <c>0x0018C960..0x0018C984</c>:
+    /// excludes battle-only items (<c>#3 Revive Fruit</c>, <c>#6/#7/#10/#11/#12</c> battle remedies, <c>#17..#20</c>, <c>#98..#105</c>)
+    /// and passive items (<c>#30/#31/#33/#36/#95/#96/#97</c>).
+    /// </summary>
+    public static bool IsRetailCampUsableItem(int itemId) =>
+        itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry
+            or Wild3ItemIds.Antidote or Wild3ItemIds.Medicine or Wild3ItemIds.ToyHammer or Wild3ItemIds.PeppyAcorn
+            or Wild3ItemIds.Nectar or Wild3ItemIds.HolyRoot or Wild3ItemIds.Ambrosia or Wild3ItemIds.TinyFlower
+            or Wild3ItemIds.GrabBag or Wild3ItemIds.BigGrabBag or Wild3ItemIds.LvlApple
+            or Wild3ItemIds.GimelCoin or Wild3ItemIds.RelicCoin or Wild3ItemIds.Duplicator
+            or Wild3ItemIds.ExodusOrb or Wild3ItemIds.TeleportOrb or Wild3ItemIds.Tracker
+            or Wild3ItemIds.CallWhistle or Wild3ItemIds.GrowthEgg or Wild3ItemIds.NameTag
+            or Wild3ItemIds.WarpStar
+            or Wild3ItemIds.ArkScepter or Wild3ItemIds.BlackPass
+            or (>= Wild3ItemIds.RightHalf and <= Wild3ItemIds.Paperback)
+            or Wild3ItemIds.CorpseRing or Wild3ItemIds.MapShred or Wild3ItemIds.CardKey
+            or Wild3ItemIds.LastLetter or Wild3ItemIds.DreamKey
+            or (>= Wild3ItemIds.Adventure1 and <= Wild3ItemIds.LeftHalf)
+            or Wild3ItemIds.IdCard or Wild3ItemIds.WhateleyKey;
+
+    /// <summary>
+    /// Retail Camp item context-usability gate (<c>SCUS_972.03 0x0018C960..0x0018CB00</c>):
+    /// enforces <c>0x002E7A88 Flags1 &amp; 0x01</c> (<see cref="IsRetailCampUsableItem"/>),
+    /// <c>#24/#25</c> save-coin lockouts (Flag <c>2022</c>, <c>#146 Corpse Ring</c>, Flag <c>1962</c>, mounted),
     /// <c>#146 Corpse Ring</c> heal lockout (<c>#0/#1/#2/#13/#15</c>), mounted transport lockout (<c>#28/#106</c>),
     /// Overworld lockout (<c>#27/#29</c>), and Dungeon/Town lockout (<c>#28/#32/#106</c>).
     /// </summary>
     public bool IsCampItemUsable(int itemId, bool inOverworld)
     {
+        if (!IsRetailCampUsableItem(itemId))
+            return false;
         if (IsFieldSaveCoinBlocked && itemId is Wild3ItemIds.GimelCoin or Wild3ItemIds.RelicCoin)
             return false;
         if (GetItemCount(Wild3ItemIds.CorpseRing) > 0
@@ -4856,11 +4876,29 @@ public sealed class Wild3World(int valueCount)
     /// <summary>
     /// Retail Battle Item Menu usability gate (<c>SCUS_972.03 0x0018CB00..0x0018CB50</c>, mode <c>s4 == 2</c>):
     /// holding <c>#146 Corpse Ring</c> disables <c>#0 Heal Berry</c>, <c>#1 Potion Berry</c>, <c>#2 Mega Berry</c>,
-    /// <c>#13 Nectar</c>, and <c>#15 Ambrosia</c> in the Battle Item Menu (Virginia's Mystic <c>s4 == 8</c> is unaffected).
+    /// <c>#13 Nectar</c>, and <c>#15 Ambrosia</c> in the Battle Item Menu.
     /// </summary>
     public bool IsBattleItemUsable(int itemId) =>
         !(GetItemCount(Wild3ItemIds.CorpseRing) > 0
           && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.Nectar or Wild3ItemIds.Ambrosia);
+
+    /// <summary>
+    /// Retail Virginia Mystic Item Menu usability gate (<c>SCUS_972.03 0x0018CB90..0x0018CD0C</c>, <c>0x0018D200</c>, <c>0x00221200</c>):
+    /// holding <c>#146 Corpse Ring</c> disables <c>#0/#1/#2/#13/#15</c> in Mystic as well as normal Battle Items (<c>0x0018CC7C</c>),
+    /// and <c>#128 Ark Scepter</c> requires the caster (<paramref name="memberIndex"/>) to have at least 1 Medium equipped (<c>0x0018CC3C</c>).
+    /// </summary>
+    public bool IsMysticItemUsable(int itemId, int memberIndex)
+    {
+        if (GetItemCount(Wild3ItemIds.CorpseRing) > 0
+            && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.Nectar or Wild3ItemIds.Ambrosia)
+            return false;
+        if (itemId == Wild3ItemIds.ArkScepter)
+        {
+            if (!TryGetPartyMember(memberIndex, out Wild3PartyMember caster)) return false;
+            return caster.EquippedMediumId >= 0 || caster.MediumSlot1 >= 0 || caster.MediumSlot2 >= 0;
+        }
+        return true;
+    }
 
     public bool UseFieldSaveCoin(bool relicCoin)
     {

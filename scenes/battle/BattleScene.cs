@@ -6181,7 +6181,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             if (!Wild3Battle.IsMysticItem(id)) continue;
             int qty = _content.World.GetItemCount(id);
-            if (qty > 0)
+            if (qty > 0 && _content.World.IsMysticItemUsable(id, _activeMember))
             {
                 (string rName, string rDesc) = ResolveRetailBattleItemText(id, name, hint);
                 entries.Add(new SubMenuEntry($"{rName} x{qty}", Wild3BattleCommandKind.Mystic, id, false, $"Mystic (25 FP, All): {rDesc}"));
@@ -6189,7 +6189,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         foreach (var (id, name, hint) in RetailMysticReusableItems)
         {
-            if (_content.World.GetItemCount(id) <= 0) continue;
+            if (_content.World.GetItemCount(id) <= 0 || !_content.World.IsMysticItemUsable(id, _activeMember)) continue;
             (string rName, string rDesc) = ResolveRetailBattleItemText(id, name, hint);
             entries.Add(new SubMenuEntry($"{rName} [Reusable]", Wild3BattleCommandKind.Mystic, id, false, $"Mystic (25 FP, Reusable): {rDesc}"));
         }
