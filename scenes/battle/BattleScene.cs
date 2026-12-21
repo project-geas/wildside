@@ -842,10 +842,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return false; // SCUS_972.03 0x002EF660: Accelerator follow-up disables Force (slot 1 / cell 4) and Guard (slot 4 / cell 3)
         if (cell == 0)
         {
-            if (!isVehicle && Battle is { IsArmJammed: true } && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+            if (!isVehicle && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
                 Wild3PartyMember act = _content.World.Party[_activeMember];
-                if (act.Bullets > 0 || act.Fp >= 100) return false; // SCUS_972.03 0x00198AE0: Gremlin (#122) jams ARM firing
+                // SCUS_972.03 0x00222780..0x00222794 & 0x00188030..0x00188044: Gremlin (#122) jams cell 0 unconditionally (-6).
+                if (Battle is { IsArmJammed: true }) return false;
+                // SCUS_972.03 0x00222848..0x00222860 & 0x001880F8..0x00188110: Horseback (0x8000) disables empty-ARM cell 0 (-7).
+                if (Battle is { IsHorsebackBattle: true } && act.Bullets <= 0) return false;
             }
             return true;
         }
@@ -854,8 +857,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (isVehicle) return true;
             if (_activeMember < 0 || _activeMember >= _content.World.Party.Count) return false;
             Wild3PartyMember act = _content.World.Party[_activeMember];
+            // SCUS_972.03 0x0022275C / 0x0018800C: only Misery (+0x2714) seals Arcana/Force; Amnesia (+0x2710) only zeroes EXP.
             return !act.Status.HasFlag(Wild3Status.Misery)
-                && !act.Status.HasFlag(Wild3Status.Amnesia)
                 && Battle is not { IsArcanaSealed: true }
                 && (act.HasCopiedEnemyPowers || GetActiveMemberArcana().Count > 0);
         }
@@ -1077,6 +1080,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _logLabel.Text = RetailBattleNotice(5, "The ARM is jammed!");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
+            else if (_crossLevel == 1 && next == 0 && Battle is { IsHorsebackBattle: true }
+                && _activeMember >= 0 && _activeMember < _content.World.Party.Count
+                && _content.World.Party[_activeMember].Bullets <= 0)
+            {
+                _logLabel.Text = RetailBattleNotice(6, "Melee attacks are not possible from horseback!");
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            }
             else if (_crossLevel == 1 && next == 4 && _activeMember >= 0 && _activeMember < _content.World.Party.Count
                 && _content.World.Party[_activeMember].Status.HasFlag(Wild3Status.Misery))
             {
@@ -1088,7 +1098,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Wild3PartyMember act = _content.World.Party[_activeMember];
                 _logLabel.Text = act.Status.HasFlag(Wild3Status.Misery)
                     ? RetailBattleNotice(2, "Heartbroken...")
-                    : act.Status.HasFlag(Wild3Status.Amnesia) || Battle is { IsArcanaSealed: true }
+                    : Battle is { IsArcanaSealed: true }
                         ? (act.HasCopiedEnemyPowers ? RetailBattleNotice(4, "Enemy power is sealed!") : RetailBattleNotice(3, "Arcana is sealed!"))
                         : RetailBattleNotice(0, "No mediums invoked.");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
@@ -5235,7 +5245,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                                 GetViewport().SetInputAsHandled();
                                 return;
                             }
-                            if (fActor.Status.HasFlag(Wild3Status.Amnesia) || Battle is { IsArcanaSealed: true })
+                            if (fActor.Status.HasFlag(Wild3Status.Misery))
+                            {
+                                _logLabel.Text = RetailBattleNotice(2, "Heartbroken...");
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                                GetViewport().SetInputAsHandled();
+                                return;
+                            }
+                            if (Battle is { IsArcanaSealed: true })
                             {
                                 _logLabel.Text = RetailBattleNotice(3, "Arcana is sealed!");
                                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
@@ -5475,9 +5492,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             else if (_crossDir == 0)
             {
-                if (Battle.IsArmJammed && (actor.Bullets > 0 || actor.Fp >= 100))
+                if (Battle.IsArmJammed)
                 {
                     _logLabel.Text = RetailBattleNotice(5, "The ARM is jammed!");
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                }
+                else if (Battle.IsHorsebackBattle && actor.Bullets <= 0)
+                {
+                    _logLabel.Text = RetailBattleNotice(6, "Melee attacks are not possible from horseback!");
                     PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                 }
                 else if (actor.Bullets <= 0 && actor.Fp >= 100)
@@ -5674,7 +5696,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                 return;
             }
-            else if (actor.Status.HasFlag(Wild3Status.Amnesia) || battle.IsArcanaSealed)
+            else if (battle.IsArcanaSealed)
             {
                 _logLabel.Text = actor.HasCopiedEnemyPowers
                     ? RetailBattleNotice(4, "Enemy power is sealed!")

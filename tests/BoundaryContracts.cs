@@ -5023,9 +5023,9 @@ public partial class BoundaryContracts : Node
                 int epDmg = bEp.PartyUseCopiedEnemyPower(0, 200, 0);
                 if (epDmg <= 0)
                     throw new InvalidOperationException("PartyUseCopiedEnemyPower did not execute copied monster skill #200.");
-                wEp.Party[0].Status = Wild3Status.Amnesia;
+                wEp.Party[0].Status = Wild3Status.Misery;
                 if (bEp.PartyUseCopiedEnemyPower(0, 200, 0) != 0)
-                    throw new InvalidOperationException("Amnesia must block PartyUseCopiedEnemyPower.");
+                    throw new InvalidOperationException("Misery (+0x2714) must block PartyUseCopiedEnemyPower.");
                 wEp.Party[0].Status = Wild3Status.None;
 
                 // 5-category Personal Skill Auto-Allocation
@@ -5200,14 +5200,14 @@ public partial class BoundaryContracts : Node
                 if (eF1.Hp >= e1BeforeQ || eF2.Hp >= e2BeforeQ || !extLog.Any(l => l.Contains("Extension", StringComparison.Ordinal)))
                     throw new InvalidOperationException($"ExecuteQueuedRound(Extension) did not hit both enemies via equipped Arcana: log={string.Join("; ", extLog)}");
 
-                // Misery blocks Extension & Amnesia blocks Arcana
+                // Misery (+0x2714) blocks Extension & Arcana; Amnesia (+0x2710) does NOT block Arcana
                 wExt.Party[3].Status = Wild3Status.Misery;
                 wExt.Party[3].Fp = 100;
-                if (bExt.ExecuteArcanaSpell(3, cremSpell, 0, extension: true).Succeeded)
-                    throw new InvalidOperationException("Misery must block Extension.");
+                if (bExt.ExecuteArcanaSpell(3, cremSpell, 0, extension: true).Succeeded || bExt.ExecuteArcanaSpell(3, cremSpell, 0, extension: false).Succeeded)
+                    throw new InvalidOperationException("Misery (+0x2714) must block Extension and Arcana.");
                 wExt.Party[3].Status = Wild3Status.Amnesia;
-                if (bExt.ExecuteArcanaSpell(3, cremSpell, 0, extension: false).Succeeded)
-                    throw new InvalidOperationException("Amnesia must block Arcana.");
+                if (!bExt.ExecuteArcanaSpell(3, cremSpell, 0, extension: false).Succeeded)
+                    throw new InvalidOperationException("Amnesia (+0x2710) must NOT block Arcana (only zeroes EXP).");
                 wExt.Party[3].Status = Wild3Status.None;
 
                 // PartyMystic(Nectar) clears KoCount across all living allies
@@ -9039,16 +9039,16 @@ public partial class BoundaryContracts : Node
             // (0x214190..0x214598), #33 SOS Support 11-entry table (0x2B4B80), per-combatant timed Shield/Protect (+0x26F1/+0x26F3),
             // and Boss/Vehicle/F#1100..1102 ambush suppression (0x16DACC..0x16DB38).
             {
-                // 1. Amnesia (+0x2714) blocks ALL Party*Arcana & PartyHyper; AntiArcanaZone blocks regular Arcana but permits Reset & Mystic items.
+                // 1. Misery (+0x2714, 0x24BC08) blocks ALL Party*Arcana & PartyHyper; AntiArcanaZone blocks regular Arcana but permits Reset & Mystic items.
                 var wAmn = new Wild3World(64);
-                wAmn.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 35) { Fp = 100, Hp = 200, Status = Wild3Status.Amnesia });
+                wAmn.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 35) { Fp = 100, Hp = 200, Status = Wild3Status.Misery });
                 wAmn.Party.Add(new Wild3PartyMember("Jet", 20, 400, 40, 20, 20) { Hp = 0 });
                 var bAmn = new Wild3Battle(0, wAmn, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10)], randomSeed: 5);
                 wAmn.Party[0].Fp = 100;
                 if (bAmn.PartyHealArcana(0, 0) != 0 || bAmn.PartyProtectArcana(0) || bAmn.PartyShieldArcana(0)
                     || bAmn.PartyQuickArcana(0, 0) || bAmn.PartyFragileArcana(0, 0) || bAmn.PartyFeebleMindArcana(0, 0)
                     || bAmn.PartyReviveArcana(0, 1) || bAmn.PartyRemedyArcana(0, 0) || bAmn.PartyHyper(0, 0) || bAmn.PartyResetArcana(0))
-                    throw new InvalidOperationException("Wave 11: Amnesia (0x24BC08) must block all direct Party*Arcana and PartyHyper casts.");
+                    throw new InvalidOperationException("Wave 11: Misery (+0x2714, 0x24BC08) must block all direct Party*Arcana and PartyHyper casts.");
 
                 wAmn.Party[0].Status = Wild3Status.None;
                 wAmn.SetItemCount(Wild3ItemIds.FireRing, 1);
@@ -9131,15 +9131,15 @@ public partial class BoundaryContracts : Node
                 if (wSos.Party[0].Fp < 60)
                     throw new InvalidOperationException($"Wave 11: #33 SOS Support (category 0x0C != 2) must not spend FP, got fp={wSos.Party[0].Fp}.");
 
-                // Amnesia blocks SOS Support; FP Save lowers Hyper (48 -> 24) gate; Flash (#48 Valiant, idx 9) overwrites Justine (#64 Hyper, idx 7) & #46 Clearance cures Poison.
+                // Misery (+0x2714) blocks SOS Support; FP Save lowers Hyper (48 -> 24) gate; Flash (#48 Valiant, idx 9) overwrites Justine (#64 Hyper, idx 7) & #46 Clearance cures Poison.
                 var wSosAmn = new Wild3World(64);
-                wSosAmn.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 0) { Hp = 105, SosSupportRank = 1, Status = Wild3Status.Amnesia });
+                wSosAmn.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 0) { Hp = 105, SosSupportRank = 1, Status = Wild3Status.Misery });
                 wSosAmn.EquipMediumSlot(0, 0, 8);
                 var bSosAmn = new Wild3Battle(0, wSosAmn, [new Wild3Enemy("Hit", 500, 60, 0, 10, 10)], randomSeed: 2);
                 wSosAmn.Party[0].Fp = 60;
                 bSosAmn.EnemyAttack(0, 0);
                 if (bSosAmn.IsMemberShielded(0) || bSosAmn.IsMemberProtected(0))
-                    throw new InvalidOperationException("Wave 11: Amnesia (0x24BC08) must block #33 SOS Support Arcana.");
+                    throw new InvalidOperationException("Wave 11: Misery (+0x2714, 0x24BC08) must block #33 SOS Support Arcana.");
 
                 var wSosVal = new Wild3World(64);
                 wSosVal.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 0) { Hp = 105, SosSupportRank = 1, FpSaveRank = 4, Status = Wild3Status.Poison });
@@ -9358,13 +9358,13 @@ public partial class BoundaryContracts : Node
 
                 // 3. CanCastPartyArcana on PartyArcImpulse / PartyDarkLuceid / PartyExploder, and incapacitation on PartySummonGuardian / PartyValiant.
                 var wGate = new Wild3World(32);
-                wGate.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 60) { Fp = 100, Status = Wild3Status.Amnesia, Mtc = 5 });
+                wGate.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 60) { Fp = 100, Status = Wild3Status.Misery, Mtc = 5 });
                 wGate.Party[0].SetMediumSlot(0, 0);
                 wGate.Party.Add(new Wild3PartyMember("Jet", 20, 500, 40, 20, 60) { Fp = 100, Status = Wild3Status.Sleep, Mtc = 5 });
                 wGate.Party[1].SetMediumSlot(0, 0);
                 var bGate = new Wild3Battle(0, wGate, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10) { ExploderRate = 100 }], randomSeed: 9);
                 if (bGate.PartyArcImpulse(0, 0) != 0 || bGate.PartyDarkLuceid(0, 0) != 0 || bGate.PartyExploder(0, 0))
-                    throw new InvalidOperationException("Wave 13: Amnesia must block PartyArcImpulse, PartyDarkLuceid, and PartyExploder.");
+                    throw new InvalidOperationException("Wave 13: Misery (+0x2714) must block PartyArcImpulse, PartyDarkLuceid, and PartyExploder.");
                 if (bGate.PartySummonGuardian(1, 0) != 0 || bGate.PartyValiant(1, 0) != 0)
                     throw new InvalidOperationException("Wave 13: Sleep incapacitation must block PartySummonGuardian and PartyValiant.");
 
@@ -10555,14 +10555,14 @@ public partial class BoundaryContracts : Node
                 w28M.Party[0].Fp = 100; if (b28M.PartyRequiemArcana(0, 1) || w28M.Party[0].Hp <= 0 || !refVanishFoe.Alive) throw new InvalidOperationException("Wave 28: Reflected Requiem must not KO living Drifter or enemy.");
                 w28M.Party[0].Fp = 100; if (b28M.PartyVanishArcana(0, 1) || w28M.Party[0].Hp != 0 || !refVanishFoe.Alive) throw new InvalidOperationException("Wave 28: Reflected Vanish at 100 FP must KO unprotected caster.");
 
-                // 5. Escape (#55): blocked by Amnesia (CanCastPartyArcana) and rolls rand()%100 < castFp (0x00208C20)
+                // 5. Escape (#55): blocked by Misery (+0x2714, CanCastPartyArcana) and rolls rand()%100 < castFp (0x00208C20)
                 var w28Esc = new Wild3World(32);
-                w28Esc.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { Status = Wild3Status.Amnesia });
+                w28Esc.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { Status = Wild3Status.Misery });
                 var b28Esc = new Wild3Battle(0, w28Esc, [new Wild3Enemy("Rat", 500, 10, 10, 10, 10)], randomSeed: 2803);
                 w28Esc.Party[0].Fp = 100;
                 var amnEsc = b28Esc.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Escape, "Escape", 5, Wild3Element.None, true), 0);
                 if (amnEsc.Succeeded || b28Esc.Outcome == Wild3BattleOutcome.Escaped)
-                    throw new InvalidOperationException("Wave 28: Amnesia must block Escape Arcana (#55).");
+                    throw new InvalidOperationException("Wave 28: Misery (+0x2714) must block Escape Arcana (#55).");
                 w28Esc.Party[0].Status = Wild3Status.None;
                 int lowFpSuccesses = 0;
                 for (int trial = 0; trial < 20; trial++)
@@ -10682,15 +10682,15 @@ public partial class BoundaryContracts : Node
                 if (drainUndead != 0 || b29Ep.LastDrainBackfireDamage <= 0 || undeadEpFoe.Hp <= undeadPreHp || w29Ep.Party[0].Hp >= 2000)
                     throw new InvalidOperationException($"Wave 29: DrainsHp Enemy Power on Undead must reverse drain (heal Undead, damage caster): dmg={drainUndead}, backfire={b29Ep.LastDrainBackfireDamage}, undeadHp={undeadEpFoe.Hp}/{undeadPreHp}.");
 
-                // 3. Extension CanCastPartyArcana gating & FP spend when all targets Reflect/Nullify
+                // 3. Extension CanCastPartyArcana gating (Misery +0x2714) & FP spend when all targets Reflect/Nullify
                 var w29Ext = new Wild3World(64);
-                w29Ext.Party.Add(new Wild3PartyMember("Gallows", 25, 2000, 60, 20, 30) { Magic = 80, Status = Wild3Status.Amnesia });
+                w29Ext.Party.Add(new Wild3PartyMember("Gallows", 25, 2000, 60, 20, 30) { Magic = 80, Status = Wild3Status.Misery });
                 var refExtFoe = new Wild3Enemy("RefOnly", 4000, 10, 0, 10, 10, magicDefense: 0) { Reflecting = true };
                 var b29Ext = new Wild3Battle(0, w29Ext, [refExtFoe], randomSeed: 2903);
                 w29Ext.Party[0].Fp = 100;
                 var amnExtAn = b29Ext.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Analyze, "Analyze", 4, Wild3Element.None, false), 0, extension: true);
                 if (amnExtAn.Succeeded || w29Ext.Party[0].Fp != 100)
-                    throw new InvalidOperationException("Wave 29: Amnesia must block Extension Analyze.");
+                    throw new InvalidOperationException("Wave 29: Misery (+0x2714) must block Extension Analyze.");
                 w29Ext.Party[0].Status = Wild3Status.None;
                 w29Ext.Party[0].Fp = 100;
                 int fpBeforeExtRef = w29Ext.Party[0].Fp;
@@ -11176,14 +11176,14 @@ public partial class BoundaryContracts : Node
                 if (sbZone != 200)
                     throw new InvalidOperationException($"Wave 36: ResistanceField must divide #18 Sacred Blood (Kind==3) by 5 (0x0015C97C): expected 200, got {sbZone}.");
 
-                // 5) #50 Pickpocket Arcana: blocked by Amnesia/Misery, Reflect, IsMagicImmune, and seals F#102 Siegfried Teardrop
+                // 5) #50 Pickpocket Arcana: blocked by Misery (+0x2714), Reflect, IsMagicImmune, and seals F#102 Siegfried Teardrop
                 var pickSpell = Wild3Catalog.ResolveMediumArcana(11)[1]; // #50 Pickpocket (32 FP)
                 var w36Pk = new Wild3World(64);
-                w36Pk.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 50, 20, 20) { Fp = 100, Status = Wild3Status.Amnesia });
+                w36Pk.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 50, 20, 20) { Fp = 100, Status = Wild3Status.Misery });
                 var pkFoe = new Wild3Enemy("Siegfried", 5000, 40, 20, 0, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100);
                 var b36Pk = new Wild3Battle(102, w36Pk, [pkFoe], randomSeed: 1);
                 if (b36Pk.ExecuteArcanaSpell(0, pickSpell, 0).Succeeded || pkFoe.Stolen)
-                    throw new InvalidOperationException("Wave 36: Amnesia must block #50 Pickpocket Arcana.");
+                    throw new InvalidOperationException("Wave 36: Misery (+0x2714) must block #50 Pickpocket Arcana.");
                 w36Pk.Party[0].Status = Wild3Status.None;
                 w36Pk.Party[0].Fp = 100;
                 pkFoe.Reflecting = true;
@@ -13487,6 +13487,70 @@ public partial class BoundaryContracts : Node
                 foreach (string line in r64) if (line.Contains("overheated", StringComparison.OrdinalIgnoreCase)) { hasOverheatLog = true; break; }
                 if (!hasOverheatLog || e64.Hp != 5000)
                     throw new InvalidOperationException($"Wave 64 ExecuteRound during Overheat must skip party attack and log overheated: hp={e64.Hp} log=[{string.Join(" | ", r64)}].");
+            }
+            // Wave 65 SCUS_972.03 parity:
+            // (1) Amnesia (+0x2710) does NOT block Arcana, Enemy Powers, SOS Support, or enemy magic (only Misery +0x2714 at 0x0024BC08/0x0022275C seals Arcana/Force),
+            // (2) Gremlin ARM Jam (0x00222780) & Horseback (0x00222848) block manual PartyReload & auto-battle queues Guard instead,
+            // (3) F#46 Janus/Romero/Dario restores Romero (0) & Dario (2) to MaxHP and clamps lethal party damage to 1 HP while V[46] == 0 (0x0024589C..0x00245918).
+            {
+                // 1) Amnesia allows Arcana, SOS Support, and Enemy Power while still zeroing post-battle EXP
+                var w65 = new Wild3World(64);
+                w65.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 35) { Hp = 105, Fp = 100, Magic = 60, SosSupportRank = 1, Status = Wild3Status.Amnesia });
+                w65.EquipMediumSlot(0, 0, 8); // Shield/Protect
+                w65.Party[0].SetCopiedEnemyPowers([200]);
+                var acts65 = new Wild3ActionRecord[201];
+                acts65[200] = new Wild3ActionRecord(0x10, 10, 10, 4, 0, 0, 2, 0, 0, 2, 3, 0);
+                var b65 = new Wild3Battle(0, w65, [new Wild3Enemy("Dummy", 2000, 60, 0, 10, 10, magicDefense: 0)], randomSeed: 6501, actions: acts65);
+                w65.Party[0].Fp = 100;
+                if (b65.PartyHealArcana(0, 0) <= 0)
+                    throw new InvalidOperationException("Wave 65: Amnesia (+0x2710) must NOT block PartyHealArcana (0x0024BC08 checks Misery +0x2714).");
+                w65.Party[0].Fp = 100;
+                if (b65.PartyUseCopiedEnemyPower(0, 200, 0) <= 0)
+                    throw new InvalidOperationException("Wave 65: Amnesia (+0x2710) must NOT block PartyUseCopiedEnemyPower.");
+                w65.Party[0].Hp = 105;
+                w65.Party[0].Fp = 60;
+                b65.EnemyAttack(0, 0);
+                if (!b65.IsMemberShielded(0) && !b65.IsMemberProtected(0))
+                    throw new InvalidOperationException("Wave 65: Amnesia (+0x2710) must NOT block #33 SOS Support Arcana.");
+
+                // 2) Gremlin ARM Jam & Horseback block PartyReload; PartyGuard still reloads on Horseback and AutoBattle queues Guard
+                var w65r = new Wild3World(64);
+                w65r.UnlockTransport(Wild3Transport.Horse);
+                w65r.SetTransport(Wild3Transport.Horse);
+                w65r.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 20, maxBullets: 6) { Bullets = 0, Fp = 0 });
+                var b65h = new Wild3Battle(0, w65r, [new Wild3Enemy("Bandit", 500, 10, 10, 10, 10)], randomSeed: 6502);
+                if (b65h.PartyReload(0) || w65r.Party[0].Bullets != 0)
+                    throw new InvalidOperationException("Wave 65: Horseback (0x00222848) must block manual PartyReload.");
+                var autoHb = b65h.PlanAutoBattleRound();
+                if (autoHb.Count != 1 || autoHb[0].Kind != Wild3BattleCommandKind.Guard)
+                    throw new InvalidOperationException("Wave 65: Horseback empty-ARM AutoBattle must queue Guard to reload.");
+                b65h.PartyGuard(0);
+                if (w65r.Party[0].Bullets != 6)
+                    throw new InvalidOperationException("Wave 65: PartyGuard must still reload ARM bullets on Horseback (0x00151754).");
+                w65r.SetTransport(Wild3Transport.Foot);
+                w65r.Party[0].Bullets = 0;
+                var b65g = new Wild3Battle(0, w65r, [new Wild3Enemy("Gremlin", 500, 10, 10, 10, 10, monsterId: Wild3Battle.GremlinMonsterId)], randomSeed: 6503);
+                if (b65g.PartyReload(0) || w65r.Party[0].Bullets != 0)
+                    throw new InvalidOperationException("Wave 65: Gremlin (#122, 0x00222780) ARM Jam must block manual PartyReload.");
+
+                // 3) F#46 Romero (0) & Dario (2) MaxHP restore & 1-HP floor while V[46] == 0 (0x0024589C..0x00245918)
+                var w65f46 = new Wild3World(64);
+                w65f46.Party.Add(new Wild3PartyMember("Virginia", 50, 2000, 999, 50, 50, maxBullets: 6) { Fp = 100 });
+                var r46w = new Wild3Enemy("Romero", 300, 20, 0, 0, 0, monsterId: 352);
+                var j46w = new Wild3Enemy("Janus", 300, 20, 0, 0, 0, monsterId: 332);
+                var d46w = new Wild3Enemy("Dario", 50, 20, 0, 0, 0, monsterId: 349);
+                var b65f46 = new Wild3Battle(46, w65f46, [r46w, j46w, d46w], randomSeed: 6504);
+                r46w.Hp = 50;
+                b65f46.PartyAttack(0, 0);
+                if (r46w.Hp <= 50 || !r46w.Alive)
+                    throw new InvalidOperationException($"Wave 65: F#46 Romero must restore to MaxHP before non-lethal hit while V[46]==0 (0x002458FC), got hp={r46w.Hp}.");
+                b65f46.PartyAttack(0, 2);
+                if (d46w.Hp != 1 || !d46w.Alive)
+                    throw new InvalidOperationException($"Wave 65: F#46 Dario must survive lethal hit at 1 HP while V[46]==0 (0x0024589C), got hp={d46w.Hp}.");
+                w65f46.ScriptRegisters[46] = 1;
+                b65f46.PartyAttack(0, 2);
+                if (d46w.Alive)
+                    throw new InvalidOperationException("Wave 65: F#46 Dario must be killable once V[46] != 0.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

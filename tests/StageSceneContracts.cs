@@ -5523,9 +5523,27 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"Live BTLMON Troll #133 end-of-round Restoration failed: count={liveEor.Count} hp={liveTroll.Enemies[0].Hp}/{beforeTrollHp}");
                     }
                 }
-                    // Live retail Misery ("Heartbroken...") Command Cross gating on Force & Arcana + Priest Notice + Chest Trap Warning preview
+                    // Live Wave 65: Gremlin (#122, 0x00222780) disables Cell 0 even at 0 bullets; Horseback (0x00222848) disables Cell 0 at 0 bullets;
+                    // Amnesia (+0x2710) does NOT disable Arcana/Force on Command Cross (only Misery +0x2714 does).
+                    qBattle.StartEncounter(Wild3EncounterInitiative.Normal, 854, [Wild3Battle.GremlinMonsterId]);
+                    rcVeh.World.Party[0].Bullets = 0;
+                    rcVeh.World.Party[0].Fp = 0;
+                    if (qBattle.IsCommandCellOffered(1, 0))
+                        throw new InvalidOperationException("Wave 65 live Gremlin must disable Cell 0 even at 0 bullets (0x00222780).");
+                    rcVeh.World.UnlockTransport(Wild3Transport.Horse);
+                    rcVeh.World.SetTransport(Wild3Transport.Horse);
+                    qBattle.StartEncounter(98);
+                    rcVeh.World.Party[0].Bullets = 0;
+                    if (qBattle.IsCommandCellOffered(1, 0))
+                        throw new InvalidOperationException("Wave 65 live Horseback battle with 0 bullets must disable Cell 0 (-7, 0x00222848).");
+                    rcVeh.World.Party[0].Bullets = rcVeh.World.Party[0].MaxBullets;
+                    rcVeh.World.SetTransport(Wild3Transport.Foot);
+                    // Live retail Misery ("Heartbroken...") vs Amnesia Command Cross gating on Force & Arcana + Priest Notice + Chest Trap Warning preview
                     qBattle.StartEncounter(98);
                     rcVeh.World.Party[0].SetMediumSlot(0, 0);
+                    rcVeh.World.Party[0].Status = Wild3Status.Amnesia;
+                    if (!qBattle.IsCommandCellOffered(1, 2) || !qBattle.IsCommandCellOffered(1, 4))
+                        throw new InvalidOperationException("Wave 65 live Amnesia (+0x2710) must NOT disable Arcana or Force on Command Cross.");
                     rcVeh.World.Party[0].Status = Wild3Status.Misery;
                     if (qBattle.IsCommandCellOffered(1, 2) || qBattle.IsCommandCellOffered(1, 4))
                         throw new InvalidOperationException("Misery did not disable both Arcana (cell 2) and Force (cell 4) on BattleScene Command Cross.");
