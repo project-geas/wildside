@@ -4895,7 +4895,7 @@ public partial class BoundaryContracts : Node
                 if (oLeave.Opened || bLeave.DroppedItems.Count != 0 || wLeave.GetItemCount(Wild3ItemIds.HealBerry) != berriesBefore)
                     throw new InvalidOperationException($"Leaving battle chest did not forfeit drops cleanly: {oLeave}.");
 
-                // 3) Exploded trap (trapId=11) halves HP and destroys dropped items when Disarm fails (Luck Worst, DisarmRank 0)
+                // 3) Exploded trap (trapId=11, SCUS_972.03 0x00232160 -> 0x00231670) destroys dropped items with 0 HP damage when Disarm fails
                 bool sawExploded = false;
                 for (int seed = 1; seed <= 30 && !sawExploded; seed++)
                 {
@@ -4908,8 +4908,8 @@ public partial class BoundaryContracts : Node
                     Wild3BattleChestOutcome oExp = bExp.ResolveBattleChest(open: true);
                     if (!oExp.Disarmed)
                     {
-                        if (!oExp.Exploded || oExp.DamageDealt != 200 || wExp.Party[0].Hp != 201 || bExp.DroppedItems.Count != 0 || wExp.GetItemCount(Wild3ItemIds.HealBerry) != before)
-                            throw new InvalidOperationException($"Exploded battle chest (trapId=11) contract failed: {oExp}, hp={wExp.Party[0].Hp}.");
+                        if (!oExp.Exploded || oExp.DamageDealt != 0 || wExp.Party[0].Hp != 401 || bExp.DroppedItems.Count != 0 || wExp.GetItemCount(Wild3ItemIds.HealBerry) != before)
+                            throw new InvalidOperationException($"Exploded battle chest (trapId=11, 0x00231670) contract failed: {oExp}, hp={wExp.Party[0].Hp}.");
                         sawExploded = true;
                     }
                 }
@@ -4930,12 +4930,13 @@ public partial class BoundaryContracts : Node
                     }
                     if (!sawDrain)
                     {
-                        var wd = new Wild3World(256); wd.Party.Clear();
-                        wd.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Worst, DisarmRank = 0, Vit = 80 });
+                        var wd = new Wild3World(256) { ExperienceTable = [7, 26, 63, 124, 215, 342, 511, 728, 999, 1463] }; wd.Party.Clear();
+                        wd.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 20) { Luck = Wild3Luck.Worst, DisarmRank = 0, Vit = 80, Experience = 1200 });
                         var bd = new Wild3Battle(2, wd, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 10, chestTrapRate: 100);
                         bd.PartyAttack(0, 0);
                         var od = bd.ResolveBattleChest(open: true);
-                        if (!od.Disarmed) { if (od.VitDrained != 50 || wd.Party[0].Vit != 30) throw new InvalidOperationException($"Energy drain trap failed: {od}, vit={wd.Party[0].Vit}."); sawDrain = true; }
+                        // SCUS_972.03 0x0023210C..0x0023215C: Trap 10 resets opener EXP to 0x4DBB2C[10]=999 (does NOT drain VIT).
+                        if (!od.Disarmed) { if (wd.Party[0].Experience != 999 || od.ExpDrained <= 0 || wd.Party[0].Vit != 80) throw new InvalidOperationException($"Energy drain trap (0x0023210C) failed: {od}, exp={wd.Party[0].Experience}, vit={wd.Party[0].Vit}."); sawDrain = true; }
                     }
                 }
                 if (!sawPoison || !sawDrain) throw new InvalidOperationException("Failed to exercise Poison/Energy drain battle chest traps.");
@@ -10916,6 +10917,58 @@ public partial class BoundaryContracts : Node
                 b32Sc.ExecuteVehicleAction(0, 105, 0);
                 if (w32Sc.Party[0].Hp != 1000)
                     throw new InvalidOperationException($"Wave 32: Sandcraft #105 Repair must respect Disease: hp={w32Sc.Party[0].Hp}.");
+            }
+            {
+                // Wave 33 (SCUS_972.03 0x0018EE60, 0x00233EE8, 0x00231670..0x00232168):
+                // 1) #50 Gella Boost (0x18EE60) sums ALL party slots including KO'd Drifters; LastGainedExp reflects leader #49 EXP Boost & KO/Amnesia
+                var w33 = new Wild3World(64);
+                w33.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 100, 200, 20) { ExpBoostRank = 4 });
+                w33.Party.Add(new Wild3PartyMember("Jet", 20, 500, 100, 50, 20) { Hp = 0, Status = Wild3Status.Fallen, GellaBoostRank = 4 });
+                var b33 = new Wild3Battle(0, w33, [new Wild3Enemy("RichGob", 1, 10, 0, gellaReward: 100, expReward: 100)], randomSeed: 3301);
+                b33.PartyAttack(0, 0);
+                // KO'd Jet has GellaBoostRank 4 -> 25*4 = 100% -> guaranteed 2x Gella (200); Virginia has ExpBoostRank 4 -> 1.4x EXP (140)
+                if (b33.LastGainedGella != 200 || b33.LastGainedExp != 140 || b33.LastGainedExpPerMember[0] != 140)
+                    throw new InvalidOperationException($"Wave 33: #50 Gella Boost (KO ally, 0x18EE60) & LastGainedExp (#49 EXP Boost) mismatch: gella={b33.LastGainedGella}, exp={b33.LastGainedExp}/{b33.LastGainedExpPerMember[0]}.");
+
+                // 2) Battle Chest Trap 10 (0x23210C) is opener-only EXP reset (ally 1 untouched)
+                bool checkedT10Solo = false;
+                for (int seed = 1; seed <= 30 && !checkedT10Solo; seed++)
+                {
+                    var wt = new Wild3World(64) { ExperienceTable = [7, 26, 63, 124, 215, 342, 511, 728, 999, 1463] };
+                    wt.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 200, 20) { Luck = Wild3Luck.Worst, Experience = 1250 });
+                    wt.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 50, 20) { Experience = 1300 });
+                    var bt = new Wild3Battle(2, wt, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 10, chestTrapRate: 100);
+                    bt.PartyAttack(0, 0);
+                    var ot = bt.ResolveBattleChest(open: true, openerMemberIndex: 0);
+                    if (!ot.Disarmed)
+                    {
+                        if (wt.Party[0].Experience != 999 || wt.Party[1].Experience != 1310)
+                            throw new InvalidOperationException($"Wave 33: Trap 10 Energy drain must reset opener EXP to 999 only without touching ally 1: p0={wt.Party[0].Experience}, p1={wt.Party[1].Experience}.");
+                        checkedT10Solo = true;
+                    }
+                }
+                if (!checkedT10Solo) throw new InvalidOperationException("Wave 33: Failed to trigger Trap 10 within 30 seeds.");
+
+                // 3) Battle Chest Status Traps use Inoculation/TotalWard/Glass immunity (0x231CE0..0x231D28), NOT Guard-only #54 Status Lock
+                bool checkedTrapWards = false;
+                for (int seed = 1; seed <= 30 && !checkedTrapWards; seed++)
+                {
+                    var ww = new Wild3World(64);
+                    // Opener 0 has Inoculation 4 (immune to Poison); Ally 1 has StatusLock 1 only (NOT immune out of Guard); Ally 2 has Glass (immune!)
+                    ww.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 200, 20) { Luck = Wild3Luck.Worst, InoculationRank = 4 });
+                    ww.Party.Add(new Wild3PartyMember("Jet", 10, 400, 40, 50, 20) { StatusLockRank = 1 });
+                    ww.Party.Add(new Wild3PartyMember("Clive", 10, 400, 40, 50, 20) { Status = Wild3Status.Glass });
+                    var bw = new Wild3Battle(2, ww, [new Wild3Enemy("Gob", 1, 10, 0, 10, 10, dropItemId: Wild3ItemIds.HealBerry, dropRate: 100)], randomSeed: seed, chestTrapId: 3, chestTrapRate: 100);
+                    bw.PartyAttack(0, 0);
+                    var ow = bw.ResolveBattleChest(open: true, openerMemberIndex: 0);
+                    if (!ow.Disarmed)
+                    {
+                        if (ww.Party[0].Status.HasFlag(Wild3Status.Poison) || !ww.Party[1].Status.HasFlag(Wild3Status.Poison) || ww.Party[2].Status.HasFlag(Wild3Status.Poison))
+                            throw new InvalidOperationException($"Wave 33: Trap 3 Poison Gas immunity mismatch (Inoculation/StatusLock/Glass): p0={ww.Party[0].Status}, p1={ww.Party[1].Status}, p2={ww.Party[2].Status}.");
+                        checkedTrapWards = true;
+                    }
+                }
+                if (!checkedTrapWards) throw new InvalidOperationException("Wave 33: Failed to trigger Trap 3 within 30 seeds.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
