@@ -1933,6 +1933,7 @@ public sealed class Wild3Battle
     public bool LastEnemyCanceledTurn { get; private set; }
     private readonly HashSet<int> _canceledPartyTurnsThisRound = [];
     private readonly HashSet<int> _canceledEnemyTurnsThisRound = [];
+    private IReadOnlyList<Wild3TurnActor>? _activeRoundTurnOrder;
     /// <summary>Total HP healed by the enemy on the most recent enemy turn.</summary>
     public int LastEnemyHealedHp { get; private set; }
     /// <summary>Enemy index targeted by the last single-ally enemy heal/buff (e.g. Humpty -> Dumpty or Blue Book -> Spartoi), or -1.</summary>
@@ -2490,6 +2491,7 @@ public sealed class Wild3Battle
         _canceledPartyTurnsThisRound.Clear();
         _canceledEnemyTurnsThisRound.Clear();
         IReadOnlyList<Wild3TurnActor> order = GetTurnOrder();
+        _activeRoundTurnOrder = order;
         bool chronosStartedThisRound = false;
         foreach (Wild3TurnActor turnActor in order)
         {
@@ -3051,6 +3053,7 @@ public sealed class Wild3Battle
                     roundLog.Add(stEvent);
             }
         }
+        _activeRoundTurnOrder = null;
         return roundLog;
     }
 
@@ -8101,7 +8104,7 @@ public sealed class Wild3Battle
             if (EnemyHasDebuff(e)) allyHasDebuff = true;
             if (EnemyHasSpecialStatus(i, e)) allyHasSpecial = true;
         }
-        int aliveParty = 0, koParty = 0;
+        int aliveParty = 0, koParty = 0, incapacitatedParty = 0;
         bool partyHasBuff = false, partyHasDebuff = false, partyHasSpecial = false;
         var partyHpPcts = new List<int>(World.Party.Count);
         for (int i = 0; i < World.Party.Count; i++)
@@ -8109,6 +8112,11 @@ public sealed class Wild3Battle
             Wild3PartyMember pm = World.Party[i];
             if (pm.Hp <= 0) { koParty++; continue; }
             aliveParty++;
+            // SCUS_972.03 0x0021AE70 -> 0x00152650: Cond 32 counts living party members incapacitated by Paralysis/Glass/Sleep/Bronze==5 (or System Chronos freeze).
+            bool pmIncap = (pm.Status & (Wild3Status.Paralysis | Wild3Status.Glass | Wild3Status.Sleep)) != Wild3Status.None
+                || IsPartyFullyBronzed(i)
+                || (SystemChronosActive && i != SystemChronosCasterIndex);
+            if (pmIncap) incapacitatedParty++;
             // SCUS_972.03 0x00219638/0x00219890/0x002199F0/0x00219F10/0x0021A070/0x0021A860: AI party scans skip #36 SOS Invisible (-24114/+0x279A).
             if (_invisible.Contains(i)) continue;
             partyHpPcts.Add(Math.Clamp(pm.Hp * 100 / Math.Max(1, EffectiveBattleMaxHp(pm)), 0, 100));
@@ -8116,9 +8124,13 @@ public sealed class Wild3Battle
             if (PartyMemberHasDebuff(i)) partyHasDebuff = true;
             if (pm.Status != Wild3Status.None) partyHasSpecial = true;
         }
+        IReadOnlyList<Wild3TurnActor> roundOrder = _activeRoundTurnOrder ?? GetTurnOrder();
+        bool isFirstToAct = roundOrder.Count > 0 && !roundOrder[0].IsParty && roundOrder[0].Index == enemyIndex;
+        bool isLastToAct = roundOrder.Count > 0 && !roundOrder[^1].IsParty && roundOrder[^1].Index == enemyIndex;
         bool selfHasStatus = EnemyHasSpecialStatus(enemyIndex, actor);
         return new Wild3MonsterAiContext(
-            BattleTurn: Turn,
+            // SCUS_972.03 0x0016DA78 / 0x001560F0 / 0x001FA3A8 / 0x0021B214: 0x5BECE8 is the 1-based battle ROUND counter, not per-action Turn.
+            BattleTurn: BattleRoundCount + 1,
             SelfHpPercent: selfHpPct,
             SelfMonsterId: actor.MonsterId,
             AliveAllies: aliveAllies,
@@ -8282,7 +8294,10 @@ public sealed class Wild3Battle
                 for (int i = 0; i < World.Party.Count; i++)
                     if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status == Wild3Status.None) return i;
                 return -1;
-            });
+            },
+            IncapacitatedParty: incapacitatedParty,
+            IsFirstToActInRound: isFirstToAct,
+            IsLastToActInRound: isLastToAct);
     }
 
     private bool PartyMemberHasDebuff(int idx) =>
