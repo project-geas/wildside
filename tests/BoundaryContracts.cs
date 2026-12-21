@@ -12968,6 +12968,92 @@ public partial class BoundaryContracts : Node
                 if (bLomCtr.LastEnemyCounterActionId != -1)
                     throw new InvalidOperationException($"Wave 57 Lombardia #117 (Kind==2) must NOT trigger OnPhysical/OnMagic: got {bLomCtr.LastEnemyCounterActionId}.");
             }
+            // Wave 58 SCUS_972.03 parity (Monster AI Conditions 0x00219700 / 0x0021AE70 / 0x0021B210):
+            // (1) Cond 1/2/15/16 (BattleTurn*) evaluate 1-based BattleRoundCount + 1 (0x5BECE8), NOT per-action Turn.
+            // (2) Cond 10 (0x00219700) matches when enemy is FIRST in round turn order; Cond 11 (0x00219720) matches when LAST.
+            // (3) Cond 32 (0x0021AE70 -> 0x00152650) counts living INCAPACITATED party members (Paralysis/Glass/Sleep/Bronze==5) in [p1, p2].
+            {
+                var w58Acts = new Wild3ActionRecord[300];
+                w58Acts[209] = new Wild3ActionRecord(0, 0, 0, Power: 2, 0, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                w58Acts[210] = new Wild3ActionRecord(0, 0, 0, Power: 2, 0, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                w58Acts[211] = new Wild3ActionRecord(0, 0, 0, Power: 2, 0, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+
+                // (1) BattleTurnEquals(1) MUST still match in Round 1 even after 3 party actions bumped Turn to 3,
+                //     and BattleTurnEquals(2) matches only after ExecuteEndOfRoundMonsterMechanics() advances BattleRoundCount to 1!
+                var w58r = new Wild3World(16);
+                w58r.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8));
+                w58r.Party.Add(new Wild3PartyMember("Jet", 20, 5000, 40, 20, 40, maxBullets: 6));
+                var eRound = new Wild3Enemy("RoundBoss", 50000, 50, 10, 10, 10, reflex: 10)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 210, 100, Wild3MonsterAiCondition.BattleTurnEquals, 1, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 211, 100, Wild3MonsterAiCondition.BattleTurnEquals, 2, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(2, 209, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bRound = new Wild3Battle(0, w58r, [eRound], actions: w58Acts, randomSeed: 7);
+                bRound.PartyAttack(0, 0);
+                bRound.PartyAttack(1, 0);
+                bRound.PartyAttack(0, 0); // Turn is now 3, still Round 1!
+                bRound.EnemyTakeTurn(0, 0);
+                if (bRound.LastEnemyActionId != 210)
+                    throw new InvalidOperationException($"Wave 58 Cond 1 BattleTurnEquals(1) must use BattleRoundCount+1 (Round 1 despite Turn={bRound.Turn}): got act={bRound.LastEnemyActionId}.");
+                bRound.ExecuteEndOfRoundMonsterMechanics(); // now Round 2!
+                bRound.EnemyTakeTurn(0, 0);
+                if (bRound.LastEnemyActionId != 211)
+                    throw new InvalidOperationException($"Wave 58 Cond 1 BattleTurnEquals(2) must fire in Round 2 after EOR tick: got act={bRound.LastEnemyActionId}.");
+
+                // (2) Cond 10 (First in round turn order) & Cond 11 (Last in round turn order)
+                var w58ord = new Wild3World(16);
+                w58ord.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8));
+                var eFast = new Wild3Enemy("FastFoe", 50000, 50, 10, 10, 10, reflex: 200)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 210, 100, Wild3MonsterAiCondition.BattleFieldFlagEquals, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 211, 100, Wild3MonsterAiCondition.BattleScriptSlotEquals, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(2, 209, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var eSlow = new Wild3Enemy("SlowFoe", 50000, 50, 10, 10, 10, reflex: 5)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 210, 100, Wild3MonsterAiCondition.BattleFieldFlagEquals, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 211, 100, Wild3MonsterAiCondition.BattleScriptSlotEquals, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(2, 209, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bOrd = new Wild3Battle(0, w58ord, [eFast, eSlow], actions: w58Acts, randomSeed: 7);
+                bOrd.EnemyTakeTurn(0, 0); // eFast (RFX 200) is FIRST -> Cond 10 (#210)
+                if (bOrd.LastEnemyActionId != 210)
+                    throw new InvalidOperationException($"Wave 58 Cond 10 must fire when enemy is FIRST in turn order: got {bOrd.LastEnemyActionId}.");
+                bOrd.EnemyTakeTurn(1, 0); // eSlow (RFX 5) is LAST -> Cond 11 (#211)
+                if (bOrd.LastEnemyActionId != 211)
+                    throw new InvalidOperationException($"Wave 58 Cond 11 must fire when enemy is LAST in turn order: got {bOrd.LastEnemyActionId}.");
+
+                // (3) Cond 32 (0x0021AE70 -> 0x00152650) counts living INCAPACITATED party members (not all living party members)
+                var w58inc = new Wild3World(16);
+                w58inc.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 40, 20, 50, maxBullets: 8));
+                w58inc.Party.Add(new Wild3PartyMember("Jet", 20, 5000, 40, 20, 40, maxBullets: 6));
+                var ePunish = new Wild3Enemy("ShatterBoss", 50000, 50, 10, 10, 10)
+                {
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 210, 100, Wild3MonsterAiCondition.AlivePartyInRange, 1, 4, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 209, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bInc = new Wild3Battle(0, w58inc, [ePunish], actions: w58Acts, randomSeed: 7);
+                bInc.EnemyTakeTurn(0, 0); // 0 incapacitated Drifters (2 conscious) -> must NOT match Cond 32 [1..4]
+                if (bInc.LastEnemyActionId != 209)
+                    throw new InvalidOperationException($"Wave 58 Cond 32 must NOT fire when 0 Drifters are incapacitated (even with 2 alive): got {bInc.LastEnemyActionId}.");
+                w58inc.Party[1].Status = Wild3Status.Glass; // 1 incapacitated Drifter -> MUST match Cond 32 [1..4]
+                bInc.EnemyTakeTurn(0, 0);
+                if (bInc.LastEnemyActionId != 210)
+                    throw new InvalidOperationException($"Wave 58 Cond 32 must fire when 1 living Drifter is incapacitated (Glass): got {bInc.LastEnemyActionId}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

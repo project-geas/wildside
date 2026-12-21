@@ -408,7 +408,10 @@ public readonly record struct Wild3MonsterAiContext(
     Func<int, int>? FindPartyWithStatusId = null,
     Func<int, int>? FindAllyLackingBuffId = null,
     Func<int, bool>? SelfLacksBuffId = null,
-    Func<int>? FindPartyWithoutStatus = null);
+    Func<int>? FindPartyWithoutStatus = null,
+    int? IncapacitatedParty = null,
+    bool IsFirstToActInRound = false,
+    bool IsLastToActInRound = false);
 
 /// <summary>
 /// Decoded retail monster stats from sub-block 7 (8,896 bytes) of a <c>BTL/BTLMON.BIN</c> monster entry:
@@ -893,6 +896,10 @@ public sealed class Wild3MonsterArchive
                 case Wild3MonsterAiCondition.PartyKoCount: return InRange(ctx.KoParty, p1, p2);
                 case Wild3MonsterAiCondition.AliveAlliesMax: return InRange(ctx.AliveAllies, 0, p1);
                 case Wild3MonsterAiCondition.AlivePartyMax: return InRange(ctx.AliveParty, 0, p1);
+                // SCUS_972.03 0x00219700 (Cond 10): self is FIRST in round turn-order array 0x5BECC0[0].
+                case Wild3MonsterAiCondition.BattleFieldFlagEquals: return ctx.IsFirstToActInRound;
+                // SCUS_972.03 0x00219720 (Cond 11): self is LAST in round turn-order array 0x5BECC0[last].
+                case Wild3MonsterAiCondition.BattleScriptSlotEquals: return ctx.IsLastToActInRound;
                 case Wild3MonsterAiCondition.SelfHasDebuff: return ctx.SelfHasDebuff;
                 case Wild3MonsterAiCondition.AllyHasDebuff:
                     if (ctx.FindAllyWithDebuff is not null)
@@ -957,7 +964,8 @@ public sealed class Wild3MonsterArchive
                     // SCUS_972.03 0x0021B8E0 -> 0x00219A60(0, self, p1): Cond 46 checks if SELF LACKS specific buff p1 (0..14).
                     if (ctx.SelfLacksBuffId is not null) return ctx.SelfLacksBuffId(p1);
                     return ctx.SelfHasBuffId is not null ? !ctx.SelfHasBuffId(p1) : !ctx.SelfHasBuff;
-                case Wild3MonsterAiCondition.AlivePartyInRange: return InRange(ctx.AliveParty, p1, p2);
+                // SCUS_972.03 0x0021B70C -> 0x0021AE70 -> 0x00152650: Cond 32 counts living INCAPACITATED party members (Paralysis/Glass/Sleep/Bronze==5) in [p1, p2].
+                case Wild3MonsterAiCondition.AlivePartyInRange: return InRange(ctx.IncapacitatedParty ?? ctx.AliveParty, p1, p2);
                 case Wild3MonsterAiCondition.AllAliveEnemiesSameMonsterId: return ctx.AliveAllyMonsterIds is { Count: > 0 } allIds && AllEqual(allIds, ctx.SelfMonsterId);
                 case Wild3MonsterAiCondition.SelfHasBuff: return ctx.SelfHasBuff;
                 case Wild3MonsterAiCondition.AllyHasBuff:
