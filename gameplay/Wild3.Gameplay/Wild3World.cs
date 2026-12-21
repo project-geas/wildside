@@ -3396,6 +3396,14 @@ public sealed class Wild3World(int valueCount)
         _ => false,
     };
 
+    /// <summary>Retail Filgaia Overworld <c>#36 Sonar Kit</c> Chebyshev detection half-extent in PS2 world units (<c>SCUS_972.03 0x0025F0DC..0x0025F0F8</c>: <c>|dx| &lt;= 3200 &amp;&amp; |dz| &lt;= 3200</c>).</summary>
+    public const int RetailSonarKitRangePs2 = 3200;
+
+    /// <summary>Returns true when an undiscovered Overworld pin lies within <see cref="RetailSonarKitRangePs2"/> (<c>3200</c> PS2 units on both X and Z).</summary>
+    public static bool IsWithinRetailSonarKitRange(float playerWorldX, float playerWorldZ, float pinWorldX, float pinWorldZ) =>
+        MathF.Abs(pinWorldX - playerWorldX) <= RetailSonarKitRangePs2
+        && MathF.Abs(pinWorldZ - playerWorldZ) <= RetailSonarKitRangePs2;
+
     public int AdvanceMtcRecoverySteps(int stepDelta)
     {
         if (stepDelta <= 0) return 0;
