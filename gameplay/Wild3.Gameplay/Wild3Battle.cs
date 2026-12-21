@@ -757,6 +757,7 @@ public sealed class Wild3Battle
     // SCUS_972.03 0x001FDDEC / 0x001FDEE4 (-0x5CE0 / -0x5CE2): once-per-round guards for #42 Restoration and #41 Regeneration, cleared at round start (0x15AB5C / 0x208878).
     private readonly HashSet<int> _restorationUsedThisRound = [];
     private readonly HashSet<int> _regenerationUsedThisRound = [];
+    private readonly HashSet<int> _canceledThisRound = [];
     public bool IsPartyAtkHalved(int memberIndex) => _partyAtkHalved.ContainsKey(memberIndex);
     public bool IsPartyFragile(int memberIndex) => _partyFragile.ContainsKey(memberIndex);
     public bool IsPartyMagHalved(int memberIndex) => _partyMagHalved.ContainsKey(memberIndex);
@@ -1255,6 +1256,7 @@ public sealed class Wild3Battle
         _guarding.Clear();
         _enemyGuarding.Clear();
         _fullGuarding.Clear();
+        _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
         SandcraftGuardCount = 0;
         SandcraftPositionState = 0; // SCUS_972.03 0x001FA3BC: sh $zero, 0x5BE6A2
         LombardiaGuardCount = 0;
@@ -2316,6 +2318,7 @@ public sealed class Wild3Battle
         if (Outcome != Wild3BattleOutcome.Ongoing) return roundLog;
         _restorationUsedThisRound.Clear();
         _regenerationUsedThisRound.Clear();
+        _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
 
         var queued = new Wild3QueuedCommand?[World.Party.Count];
         var roundAccelerated = new HashSet<int>();
@@ -3758,8 +3761,8 @@ public sealed class Wild3Battle
             if (SkillRank(target, Wild3PersonalSkill.SosRfxBoost) > 0)
                 RecordPersonalSkillActivation(memberIndex, 34);
         }
-        // SCUS_972.03 0x00219204..0x0021925C & 0x00212560: #31 SOS Guard activates Guard on entering and on hits while in SOS
-        if (SkillRank(target, Wild3PersonalSkill.SosGuard) > 0)
+        // SCUS_972.03 0x00219204..0x002192DC & 0x00212560: #31 SOS Guard activates Guard in SOS unless Sleep/Paralysis/Glass/Full-Bronze.
+        if (SkillRank(target, Wild3PersonalSkill.SosGuard) > 0 && !IsPartyIncapacitatedToAct(memberIndex, target))
         {
             _guarding.Add(memberIndex);
             RecordPersonalSkillActivation(memberIndex, 31);
@@ -3965,6 +3968,8 @@ public sealed class Wild3Battle
     public bool PartyCancelCommand(int memberIndex)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        // SCUS_972.03 0x00155834 / 0x00156A78: each Drifter can Cancel at most once per round (+10828).
+        if (_canceledThisRound.Contains(memberIndex)) return false;
         Wild3PartyMember actor = World.Party[memberIndex];
         if (actor.Hp <= 0 || IsPartyIncapacitatedToAct(memberIndex, actor)) return false;
         int pcRank = SkillRank(actor, Wild3PersonalSkill.PowerCancel);
@@ -3973,6 +3978,7 @@ public sealed class Wild3Battle
         int cost = RetailCancelFpCost(pcRank);
         if (actor.Fp < cost) return false;
         actor.Fp -= cost;
+        _canceledThisRound.Add(memberIndex);
         if (pcRank > 0) RecordPersonalSkillActivation(memberIndex, 30);
         return true;
     }
@@ -5234,6 +5240,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         int qty = World.GetItemCount(itemId);
         if (qty <= 0) return 0;
+        bool hasCorpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
         if (itemId == Wild3ItemIds.ReviveFruit)
         {
             bool anyFallen = false;
@@ -5247,7 +5254,7 @@ public sealed class Wild3Battle
                 Wild3PartyMember m = World.Party[pi];
                 if (m.Hp > 0) continue;
                 int rfMax = EffectiveBattleMaxHp(m);
-                m.Hp = Math.Min(rfMax, RetailReviveFruitHp(rfMax));
+                m.Hp = hasCorpseRing ? 1 : Math.Min(rfMax, RetailReviveFruitHp(rfMax));
                 m.Status = Wild3Status.None;
                 ClearPartyStatusTracking(pi, ~Wild3Status.None);
                 revivedHp += m.Hp;
@@ -5344,7 +5351,7 @@ public sealed class Wild3Battle
         {
             bool anyNeedAmb = false;
             foreach (Wild3PartyMember m in World.Party)
-                if (m.Hp <= 0 || m.Hp < EffectiveBattleMaxHp(m) || m.Status != Wild3Status.None) { anyNeedAmb = true; break; }
+                if (m.Hp <= 0 || m.Status != Wild3Status.None || (hasCorpseRing ? m.Hp > 1 : m.Hp < EffectiveBattleMaxHp(m))) { anyNeedAmb = true; break; }
             if (!anyNeedAmb) return 0;
             actor.Fp -= fpCost;
             World.SetItemCount(itemId, qty - 1);
@@ -5352,11 +5359,20 @@ public sealed class Wild3Battle
             for (int pi = 0; pi < World.Party.Count; pi++)
             {
                 Wild3PartyMember m = World.Party[pi];
+                bool wasFallen = m.Hp <= 0;
                 int before = Math.Max(0, m.Hp);
-                m.Hp = EffectiveBattleMaxHp(m);
                 m.Status = Wild3Status.None;
                 ClearPartyStatusTracking(pi, ~Wild3Status.None);
-                total += Math.Max(0, m.Hp - before);
+                if (hasCorpseRing)
+                {
+                    if (wasFallen) { m.Hp = 1; total += 1; }
+                    else ApplyCorpseRingDropToOneOnParty(pi, m);
+                }
+                else
+                {
+                    m.Hp = EffectiveBattleMaxHp(m);
+                    total += Math.Max(0, m.Hp - before);
+                }
             }
             Turn++; return Math.Max(1, total);
         }
@@ -5420,24 +5436,31 @@ public sealed class Wild3Battle
             EvaluateOutcome();
             return totalDamage;
         }
-        // SCUS_972.03 Action #181 Teardrop (SF=17, f0=0x02, reusable): full MaxHP heal on all living non-Diseased allies.
+        // SCUS_972.03 Action #181 Teardrop (SF=17, f0=0x02, reusable): full MaxHP heal on all living non-Diseased allies (or Corpse Ring drop to 1 HP).
         if (itemId == Wild3ItemIds.Teardrop)
         {
             bool anyNeed = false;
             foreach (Wild3PartyMember m in World.Party)
-                if (m.Hp > 0 && !m.Status.HasFlag(Wild3Status.Disease) && m.Hp < EffectiveBattleMaxHp(m)) { anyNeed = true; break; }
+                if (m.Hp > 0 && ((hasCorpseRing && m.Hp > 1) || (!hasCorpseRing && !m.Status.HasFlag(Wild3Status.Disease) && m.Hp < EffectiveBattleMaxHp(m)))) { anyNeed = true; break; }
             if (!anyNeed) return 0;
             actor.Fp -= fpCost;
             int healed = 0;
-            foreach (Wild3PartyMember m in World.Party)
+            for (int pi = 0; pi < World.Party.Count; pi++)
             {
-                if (m.Hp <= 0 || m.Status.HasFlag(Wild3Status.Disease)) continue;
+                Wild3PartyMember m = World.Party[pi];
+                if (m.Hp <= 0) continue;
+                if (hasCorpseRing)
+                {
+                    ApplyCorpseRingDropToOneOnParty(pi, m);
+                    continue;
+                }
+                if (m.Status.HasFlag(Wild3Status.Disease)) continue;
                 int before = m.Hp;
                 m.Hp = EffectiveBattleMaxHp(m);
                 healed += m.Hp - before;
             }
             Turn++;
-            return healed;
+            return hasCorpseRing ? 1 : healed;
         }
         // SCUS_972.03 Action #179 Ark Scepter (NameId=0x04 matching #51 Randomizer, reusable): invokes random equipped Medium Arcana at 0 extra FP.
         if (itemId == Wild3ItemIds.ArkScepter)
@@ -5506,22 +5529,31 @@ public sealed class Wild3Battle
         bool anyTarget = false;
         foreach (Wild3PartyMember m in World.Party)
         {
-            if (m.Hp <= 0 || m.Status.HasFlag(Wild3Status.Disease)) continue;
+            if (m.Hp <= 0) continue;
+            if (hasCorpseRing) { if (m.Hp > 1) { anyTarget = true; break; } continue; }
+            if (m.Status.HasFlag(Wild3Status.Disease)) continue;
             if (m.Hp < EffectiveBattleMaxHp(m)) { anyTarget = true; break; }
         }
         if (!anyTarget) return 0;
         actor.Fp -= fpCost;
         World.SetItemCount(itemId, qty - 1);
         int totalHealed = 0;
-        foreach (Wild3PartyMember member in World.Party)
+        for (int pi = 0; pi < World.Party.Count; pi++)
         {
-            if (member.Hp <= 0 || member.Status.HasFlag(Wild3Status.Disease)) continue;
+            Wild3PartyMember member = World.Party[pi];
+            if (member.Hp <= 0) continue;
+            if (hasCorpseRing)
+            {
+                ApplyCorpseRingDropToOneOnParty(pi, member);
+                continue;
+            }
+            if (member.Status.HasFlag(Wild3Status.Disease)) continue;
             int before = member.Hp;
             member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + heal);
             totalHealed += member.Hp - before;
         }
         Turn++;
-        return totalHealed;
+        return hasCorpseRing ? 1 : totalHealed;
     }
 
     /// <summary>Selects the best equipped Guardian Medium slot (0..2) on <paramref name="memberIndex"/> (preferring Weak and avoiding Null/Absorb on analyzed <paramref name="targetEnemyIndex"/>), or -1 if none equipped.</summary>
@@ -5662,6 +5694,18 @@ public sealed class Wild3Battle
                 if (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField)
                     heal = fallen ? Math.Max(1, heal / 5) : heal / 5;
                 if (heal <= 0) continue;
+                if (World.GetItemCount(Wild3ItemIds.CorpseRing) > 0)
+                {
+                    if (fallen)
+                    {
+                        m.Hp = 1;
+                        m.Status = Wild3Status.None;
+                        ClearPartyStatusTracking(mi, ~Wild3Status.None);
+                        totalHealed += 1;
+                    }
+                    else ApplyCorpseRingDropToOneOnParty(mi, m);
+                    continue;
+                }
                 int before = Math.Max(0, m.Hp);
                 m.Hp = Math.Min(EffectiveBattleMaxHp(m), before + heal);
                 if (fallen) { m.Status = Wild3Status.None; ClearPartyStatusTracking(mi, ~Wild3Status.None); }
@@ -7572,30 +7616,30 @@ public sealed class Wild3Battle
                 if (inflictMask.HasFlag(Wild3Status.Fallen))
                 {
                     Wild3PartyMember pm = World.Party[t];
-                    // SCUS_972.03 0x0020B7A4..0x0020B7DC: Fallen is blocked by Glass/Full-Bronze, FullGuard, Gear Fallen immunity, #59 Status Lock (+0x26F9), and Guard + #56 Status Guard.
-                    if (IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass) || _fullGuarding.Contains(t)
-                        || _statusLockBuff.ContainsKey(t) || Wild3World.ResolveGear(pm.EquippedGearId).Immunity.HasFlag(Wild3Status.Fallen))
-                        continue;
-                    if (SkillRank(pm, Wild3PersonalSkill.StatusLock) > 0 && _guarding.Contains(t))
+                    // SCUS_972.03 0x0020B7A4..0x0020BA04: Fallen is blocked by Glass/Full-Bronze, FullGuard, Gear Fallen immunity, #59 Status Lock (+0x26F9), and Guard + #56 Status Guard;
+                    // normal enemy Fallen rolls rand()%100 < target.FallenRate (0x20B98C..0x20B9C4) and falls through to remaining statuses if target survives.
+                    bool fallenBlocked = IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass) || _fullGuarding.Contains(t)
+                        || _statusLockBuff.ContainsKey(t) || Wild3World.ResolveGear(pm.EquippedGearId).Immunity.HasFlag(Wild3Status.Fallen);
+                    if (!fallenBlocked && SkillRank(pm, Wild3PersonalSkill.StatusLock) > 0 && _guarding.Contains(t))
                     {
                         RecordPersonalSkillActivation(t, 56);
-                        continue;
+                        fallenBlocked = true;
                     }
-                    if (slotStatusChance < 100 && _random.Next(100) >= slotStatusChance) continue;
-                    int fallenSusc = EffectiveStatusSusceptibility(pm, Wild3Status.Fallen);
-                    if (fallenSusc <= 0 || (fallenSusc < 100 && _random.Next(100) >= fallenSusc))
+                    if (!fallenBlocked && (slotStatusChance >= 100 || _random.Next(100) < slotStatusChance))
                     {
-                        RecordStatusWardActivation(t, Wild3Status.Fallen);
-                        continue;
+                        int fallenSusc = EffectiveStatusSusceptibility(pm, Wild3Status.Fallen);
+                        if (fallenSusc <= 0 || (fallenSusc < 100 && _random.Next(100) >= fallenSusc))
+                        {
+                            RecordStatusWardActivation(t, Wild3Status.Fallen);
+                        }
+                        else
+                        {
+                            pm.Hp = 0;
+                            LastEnemyInflictedStatus |= Wild3Status.Fallen;
+                            ApplyPartyKoCleanup(t, pm);
+                        }
                     }
-                    int chance = EffectivePartyFallenChance(Math.Max(25, actor.Magic), pm);
-                    if (chance > 0 && _random.Next(100) < chance)
-                    {
-                        pm.Hp = 0;
-                        LastEnemyInflictedStatus |= Wild3Status.Fallen;
-                        ApplyPartyKoCleanup(t, pm);
-                    }
-                    continue;
+                    if (pm.Hp <= 0) continue;
                 }
                 foreach (Wild3Status st in allStatuses)
                 {
@@ -9206,12 +9250,21 @@ public sealed class Wild3Battle
             // Party-wide Ambrosia requires Virginia's Mystic (PartyMystic).
             Wild3PartyMember ambTarget = World.Party[targetMember];
             int ambMax = EffectiveBattleMaxHp(ambTarget);
-            if (ambTarget.Hp > 0 && ambTarget.Hp >= ambMax && ambTarget.Status == Wild3Status.None) return 0;
+            bool hasCorpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
+            if (ambTarget.Hp > 0 && (hasCorpseRing ? ambTarget.Hp <= 1 : ambTarget.Hp >= ambMax) && ambTarget.Status == Wild3Status.None) return 0;
             World.SetItemCount(itemId, qty - 1);
+            bool wasFallen = ambTarget.Hp <= 0;
             int b = Math.Max(0, ambTarget.Hp);
-            ambTarget.Hp = ambMax;
             ambTarget.Status = Wild3Status.None;
             ClearPartyStatusTracking(targetMember, ~Wild3Status.None);
+            if (hasCorpseRing)
+            {
+                if (wasFallen) { ambTarget.Hp = 1; Turn++; return 1; }
+                int drop = ApplyCorpseRingDropToOneOnParty(targetMember, ambTarget);
+                Turn++;
+                return drop > 0 ? -drop : 1;
+            }
+            ambTarget.Hp = ambMax;
             Turn++;
             return Math.Max(1, ambTarget.Hp - b);
         }
@@ -9227,12 +9280,12 @@ public sealed class Wild3Battle
         }
         if (itemId == Wild3ItemIds.ReviveFruit)
         {
-            // SCUS_972.03 Action #153, Case 13 (0x00210F78..0x00210FA8): revives KO'd ally to 25% MaxHP
+            // SCUS_972.03 Action #153, Case 13 (0x00210F78..0x00210FA8): revives KO'd ally to 25% MaxHP (or 1 HP with #146 Corpse Ring at 0x0015CBF0).
             Wild3PartyMember fallen = World.Party[targetMember];
             if (fallen.Hp > 0) return 0;
             World.SetItemCount(itemId, qty - 1);
             int rfMax = EffectiveBattleMaxHp(fallen);
-            fallen.Hp = Math.Min(rfMax, RetailReviveFruitHp(rfMax));
+            fallen.Hp = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0 ? 1 : Math.Min(rfMax, RetailReviveFruitHp(rfMax));
             fallen.Status = Wild3Status.None;
             ClearPartyStatusTracking(targetMember, ~Wild3Status.None);
             Turn++;
@@ -9243,7 +9296,16 @@ public sealed class Wild3Battle
         int heal = RetailBerryHeal(itemId, gtRank);
         if (heal <= 0) return 0;
         Wild3PartyMember target = World.Party[targetMember];
-        if (target.Hp <= 0 || target.Status.HasFlag(Wild3Status.Disease)) return 0;
+        if (target.Hp <= 0) return 0;
+        if (World.GetItemCount(Wild3ItemIds.CorpseRing) > 0)
+        {
+            if (target.Hp <= 1) return 0;
+            World.SetItemCount(itemId, qty - 1);
+            int drop = ApplyCorpseRingDropToOneOnParty(targetMember, target);
+            Turn++;
+            return -drop;
+        }
+        if (target.Status.HasFlag(Wild3Status.Disease)) return 0;
         int effMax = EffectiveBattleMaxHp(target);
         if (target.Hp >= effMax) return 0;
         World.SetItemCount(itemId, qty - 1);
@@ -9486,6 +9548,7 @@ public sealed class Wild3Battle
         _enemyStolenGella.Clear();
         _restorationUsedThisRound.Clear();
         _regenerationUsedThisRound.Clear();
+        _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
         _burningAfroEnemies.Clear();
         ActiveFieldZone = Wild3BattleFieldZone.None;
         FieldZoneTurnsRemaining = 0;
@@ -9639,10 +9702,35 @@ public sealed class Wild3Battle
     /// <paramref name="targetMember"/>. Retail <c>0x212028..0x2120cc</c> computes
     /// <c>((MAG * 3) / 2) * (80 + rand() % 40) / 100</c>.
     /// </summary>
+    /// <summary>
+    /// Applies retail <c>#146 Corpse Ring</c> battle-heal reversal (<c>SCUS_972.03 0x0015CBF0..0x0015CC30</c>)
+    /// to living party member <paramref name="memberIndex"/>, reducing HP to <c>1</c> and triggering SOS checks.
+    /// </summary>
+    private int ApplyCorpseRingDropToOneOnParty(int memberIndex, Wild3PartyMember target)
+    {
+        int drop = Math.Max(0, target.Hp - 1);
+        if (drop <= 0) return 0;
+        bool wasInSos = IsInBattleSos(target);
+        target.Hp = 1;
+        TotalDamageTaken += drop;
+        CheckSosEntryTriggers(memberIndex, target, wasInSos);
+        _log.Add($"Corpse Ring reduced {target.Name} to 1 HP (-{drop})!");
+        return drop;
+    }
+
     public int PartyHealArcana(int memberIndex, int targetMember, int fpCost = 12)
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out Wild3PartyMember target, effCost) || !CanCastPartyArcana(actor)) return 0;
+        // SCUS_972.03 0x0015CBF0..0x0015CC30: holding #146 Corpse Ring rewrites any party battle heal into damage = target.Hp - 1.
+        if (World.GetItemCount(Wild3ItemIds.CorpseRing) > 0)
+        {
+            if (target.Hp <= 1) return 0;
+            actor.Fp -= effCost;
+            int drop = ApplyCorpseRingDropToOneOnParty(targetMember, target);
+            Turn++;
+            return -drop;
+        }
         int maxHp = EffectiveBattleMaxHp(target);
         if (target.Hp >= maxHp || target.Status.HasFlag(Wild3Status.Disease)) return 0;
         actor.Fp -= effCost;
@@ -11571,6 +11659,7 @@ public sealed class Wild3Battle
         _enemyStolenGella.Clear();
         _restorationUsedThisRound.Clear();
         _regenerationUsedThisRound.Clear();
+        _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
         _burningAfroEnemies.Clear();
         _processedDeadEnemies.Clear();
         _pendingBossDeathEffects.Clear();
