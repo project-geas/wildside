@@ -2247,6 +2247,9 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0024A770..0x0024A79C: F#1101 Siegfried begins with scripted invulnerability (bit 0x04) until end of round 4.
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
+        // SCUS_972.03 0x0024206C..0x002420A8: F#313 Gespenst opens shrouded in Zone 13 darkness (BattleFlagBit0Set = true) until Light clears it.
+        if (FormationId == 313 && Enemies.Count > 0)
+            BattleFlagBit0Set = true;
         EvaluateOutcome();
     }
 
@@ -4033,22 +4036,6 @@ public sealed class Wild3Battle
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
             return 0;
         }
-        // SCUS_972.03 0x00245370 pre-HP boss damage modifiers:
-        if (damage > 0)
-        {
-            // F#35 Hobgob Boss (0x002457A0): Arcana/magic attacks deal 2x damage.
-            if (FormationId == 35 && isMagic && enemyIdx == 0)
-                damage *= 2;
-            // F#77 / F#97 / F#100 Melody & Melody Clone (0x002462E0 / 0x00246980 / 0x00246AC0): flat -350 damage shield.
-            if ((FormationId == 77 && enemyIdx == 0) || ((FormationId is 97 or 100) && enemyIdx == 1))
-            {
-                if (FormationId == 77) SetBattleCounter(0, 1);
-                damage = Math.Max(0, damage - 350);
-            }
-            // F#88 Lombardia (0x002465DC): connecting hits during round % 9 in {7, 8, 0} deal 3x damage.
-            if (FormationId == LombardiaFormationId && enemyIdx == 0 && BattleRoundCount > 0 && (BattleRoundCount % 9) is 7 or 8 or 0)
-                damage *= 3;
-        }
         // SCUS_972.03 0x0015C92C..0x0015C9B0: Zone 8 Defense Field divides Kind==0 physical damage by 5; Zone 9 Resistance Field divides Kind==1/3 magic/summon damage by 5 (Kind==4 Gems bypass).
         if (damage > 0 && !bypassFieldZonePenalty && ((ActiveFieldZone == Wild3BattleFieldZone.DefenseField && !isMagic)
             || (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && isMagic)))
@@ -4066,6 +4053,33 @@ public sealed class Wild3Battle
             int globalCap = (IsSandcraftBattle || IsLombardiaBattle) ? 999_999 : 100_000;
             if (damage > globalCap) damage = globalCap;
         }
+        // SCUS_972.03 0x0015CA8C -> 0x00245370 boss damage modifiers run AFTER Zone /5 and Level*1000 cap:
+        if (damage > 0)
+        {
+            // F#35 Hobgob Boss (0x002457A0): Arcana/magic attacks deal 2x damage.
+            if (FormationId == 35 && isMagic && enemyIdx == 0)
+                damage *= 2;
+            // F#77 / F#97 / F#100 Melody & Melody Clone (0x002462E0 / 0x00246980 / 0x00246AC0): flat -350 damage shield.
+            if ((FormationId == 77 && enemyIdx == 0) || ((FormationId is 97 or 100) && enemyIdx == 1))
+            {
+                if (FormationId == 77) SetBattleCounter(0, 1);
+                damage = Math.Max(0, damage - 350);
+            }
+            // F#88 Lombardia (0x002465DC): connecting hits during round % 9 in {7, 8, 0} deal 3x damage.
+            if (FormationId == LombardiaFormationId && enemyIdx == 0 && BattleRoundCount > 0 && (BattleRoundCount % 9) is 7 or 8 or 0)
+                damage *= 3;
+            // F#313 Gespenst (0x00246D90 at 0x0015CA8C before 0x0015CCD4): Light dissipates shroud so the Light hit itself lands.
+            if (FormationId == 313 && enemyIdx == 0 && element == Wild3Element.Light && BattleFlagBit0Set)
+            {
+                BattleFlagBit0Set = false;
+                ActiveFieldZone = Wild3BattleFieldZone.None;
+                RecordBossGimmick(enemyIdx, $"{target.Name}'s darkness dissipated!");
+            }
+        }
+        // SCUS_972.03 0x0015CCD4..0x0015CD64: while F#313 Gespenst is shrouded in Zone 13 darkness (BattleFlagBit0Set),
+        // non-Light party damage skips HP subtraction (0 damage) until Light clears the shroud.
+        if (FormationId == 313 && enemyIdx == 0 && BattleFlagBit0Set && damage > 0)
+            return 0;
         // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
         if (target.IsFullyBronzed) return 0;
         // SCUS_972.03 0x00210074..0x002101A8: Glass nullifies non-physical/magic attacks (0x210088 -> NO EFFECT)
@@ -4372,11 +4386,12 @@ public sealed class Wild3Battle
     /// or deals Undead heal-reversal damage / instant KO when <see cref="Wild3Enemy.UndeadRate"/> &gt; 0
     /// (<c>SCUS_972.03 0x00210B80</c>). Returns positive HP healed, or negative damage dealt on Undead reversal.
     /// </summary>
-    public int PartyHealEnemy(int memberIndex, int enemyIndex, int healAmount, int fpCost = 0, bool isRevive = false)
+    public int PartyHealEnemy(int memberIndex, int enemyIndex, int healAmount, int fpCost = 0, bool isRevive = false, bool isMagicHeal = false)
     {
         LastHealEnemyReversedUndead = false;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         _invisible.Remove(memberIndex);
+        target.LastAttackerMemberIndex = memberIndex;
         actor.Fp = Math.Max(0, actor.Fp - fpCost);
         int amount = Math.Max(1, healAmount);
         if (target.UndeadRate > 0)
@@ -4395,12 +4410,31 @@ public sealed class Wild3Battle
                     return -Math.Max(1, hpWas);
                 }
             }
-            int dmg = ApplyEnemyDamage(target, amount, wakeSleep: true, isMagic: true);
+            int dmg = ApplyEnemyDamage(target, amount, wakeSleep: true, isMagic: isMagicHeal);
             _log.Add($"{actor.Name}'s heal damaged Undead {target.Name} for {dmg}!");
             Turn++;
             EvaluateOutcome();
             return -dmg;
         }
+        // SCUS_972.03 0x0015CBF0..0x0015CC30: holding #146 Corpse Ring rewrites any party-originated battle heal (damage < 0)
+        // into positive damage = target.Hp - 1, dropping the living target to 1 HP instead of healing.
+        if (World.GetItemCount(Wild3ItemIds.CorpseRing) > 0)
+        {
+            int ringDmg = Math.Max(0, target.Hp - 1);
+            target.Hp -= ringDmg;
+            if (ringDmg > 0)
+            {
+                TotalDamageDealt += ringDmg;
+                target.HitsTakenCount++;
+            }
+            _log.Add($"Corpse Ring reduced {target.Name} to 1 HP (-{ringDmg})!");
+            Turn++;
+            EvaluateOutcome();
+            return -ringDmg;
+        }
+        // SCUS_972.03 0x0015C968..0x0015C9B0: Zone 9 ResistanceField divides Kind==1/3 magic/summon heals by 5.
+        if (isMagicHeal && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField)
+            amount /= 5;
         int actual = target.Status.HasFlag(Wild3Status.Disease) ? 0 : Math.Min(amount, Math.Max(0, target.MaxHp - target.Hp));
         target.Hp += actual;
         if (FormationId == 64 && enemyIndex == 0)
@@ -4441,7 +4475,7 @@ public sealed class Wild3Battle
         int mag = Math.Max(1, EffectivePartyMagicWithMedium(memberIndex, actor, useSpellPower: false));
         // SCUS_972.03 0x00212068..0x002120CC: Action #31 Heal uses (MAG * 3 / 2) * (80..119) / 100.
         int amount = Math.Max(1, ((mag * 3) / 2) * (80 + _random.Next(40)) / 100);
-        return PartyHealEnemy(memberIndex, enemyIndex, amount, effCost, isRevive);
+        return PartyHealEnemy(memberIndex, enemyIndex, amount, effCost, isRevive, isMagicHeal: true);
     }
 
     /// <summary>Uses a retail healing/revive item (<c>Heal Berry</c>, <c>Mega Berry</c>, <c>Potion Berry</c>, <c>Revive Fruit</c>, <c>Ambrosia</c>) cross-side onto enemy <paramref name="enemyIndex"/>.</summary>
@@ -5523,6 +5557,10 @@ public sealed class Wild3Battle
                 int roll = 80 + _random.Next(40);
                 int sbMax = EffectiveBattleMaxHp(m);
                 int heal = RetailSacredBloodHeal(sbMax, spent, fallen, effMag, summonPower, roll);
+                if (heal <= 0) continue;
+                // SCUS_972.03 0x0015C968..0x0015C9B0: Zone 9 ResistanceField divides Kind==3 Summon heal (#18 Sacred Blood) by 5.
+                if (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField)
+                    heal = fallen ? Math.Max(1, heal / 5) : heal / 5;
                 if (heal <= 0) continue;
                 int before = Math.Max(0, m.Hp);
                 m.Hp = Math.Min(EffectiveBattleMaxHp(m), before + heal);
@@ -9393,6 +9431,8 @@ public sealed class Wild3Battle
         int roll = 80 + _random.Next(40);
         int heal = Math.Max(1, ((mag * 3) / 2) * roll / 100);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) heal = heal * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
+        // SCUS_972.03 0x0015C968..0x0015C9B0: Zone 9 ResistanceField divides Kind==1 Arcana heal (#31) by 5.
+        if (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField) heal /= 5;
         int before = target.Hp;
         target.Hp = Math.Min(maxHp, target.Hp + heal);
         Turn++;
@@ -11508,9 +11548,30 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Pickpocket:
             {
                 int effCost = ResolveArcanaCost(memberIndex, fpCost);
-                if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out _, out Wild3Enemy pickTarget, effCost))
+                if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out _, out Wild3Enemy pickTarget, effCost) || !CanCastPartyArcana(actor))
                     return new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {effCost} FP for {spell.Name}!");
+                _invisible.Remove(memberIndex);
+                LastAttackNullifiedByTrait = false;
                 actor.Fp -= effCost;
+                // SCUS_972.03 0x00468950[50] (Kind=1, ActionSubKind=0x02): Reflectable (0x14D92C -> 0x208E94 party-slot no-op) and blocked by IsMagicImmune (0x20D5A0).
+                if (pickTarget.Reflecting)
+                {
+                    Turn++;
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{pickTarget.Name} reflected {actor.Name}'s {spell.Name}!");
+                }
+                if (pickTarget.IsMagicImmune)
+                {
+                    LastAttackNullifiedByTrait = true;
+                    Turn++;
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{pickTarget.Name} nullified {spell.Name}!");
+                }
+                // SCUS_972.03 0x00246BE4: F#102 Siegfried #50 Pickpocket seals his #449 Teardrop AI slot (cond=23) and sets c0=1.
+                if (FormationId == 102 && enemyIndex == 0 && GetBattleCounter(0) == 0)
+                {
+                    SetBattleCounter(0, 1);
+                    _siegfriedTeardropSealed = true;
+                    RecordBossGimmick(enemyIndex, $"{pickTarget.Name}'s Teardrop was sealed!");
+                }
                 Turn++;
                 int stolen = RollStealFromEnemy(pickTarget);
                 return stolen >= 0
