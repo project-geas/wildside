@@ -780,6 +780,30 @@ public sealed class Wild3Battle
     public int SandcraftPositionState { get; private set; }
     /// <summary>Retail Sandcraft harpoon anchor state (<c>SCUS_972.03 0x005BE6A4</c>): 0=none, 1=anchored (#97, halves enemy RFX at 0x1F9894), 2=reeled in (#98/#99, +100% Sandcraft damage at 0x216814).</summary>
     public int SandcraftHarpoonState { get; private set; }
+
+    /// <summary>
+    /// Retail Sandcraft Harpoon Critical deep-hook flag (<c>SCUS_972.03 0x005BE6AA</c>, set at <c>0x002150A4</c>):
+    /// absorbs one enemy break-free attempt (<c>0x001F9EA0..0x001F9F0C</c>) without releasing the harpoon anchor.
+    /// </summary>
+    public bool SandcraftHarpoonCriticalLock { get; private set; }
+
+    /// <summary>
+    /// Resolves an enemy attempt to snap an active Sandcraft Harpoon anchor (<c>SCUS_972.03 0x001F9EA0..0x001F9F0C</c>):
+    /// if <see cref="SandcraftHarpoonCriticalLock"/> (<c>0x5BE6AA</c>) is set, consumes the lock and keeps the harpoon anchored;
+    /// otherwise releases <see cref="SandcraftHarpoonState"/> back to <c>0</c>.
+    /// </summary>
+    public bool TryEnemyBreakSandcraftHarpoon()
+    {
+        if (SandcraftHarpoonState is not (1 or 2)) return false;
+        if (SandcraftHarpoonCriticalLock)
+        {
+            SandcraftHarpoonCriticalLock = false;
+            return false;
+        }
+        SandcraftHarpoonState = 0;
+        SandcraftHarpoonCriticalLock = false;
+        return true;
+    }
     private readonly Dictionary<int, ushort> _elementalKillBits = [];
 
     /// <summary>
@@ -1112,6 +1136,25 @@ public sealed class Wild3Battle
         if (_partyAtkHalved.ContainsKey(memberIndex)) atk /= 2;
         return atk;
     }
+
+    /// <summary>
+    /// Retail party unarmed/Finest Arts ATT (<c>SCUS_972.03 0x002124A8..0x00212504</c>, <c>0x002086BC</c>):
+    /// <c>Action #2</c> (<c>#26 Finest Arts</c>) strips <see cref="Wild3PartyMember.ArmPower"/> (<c>0x26E6</c> character
+    /// ATT + Medium ATT%), and Bronze stage &gt;= 3 zeroes it (<c>sh $zero, 9958</c>).
+    /// </summary>
+    private int EffectivePartyUnarmedAttackWithMedium(int memberIndex, Wild3PartyMember actor)
+    {
+        if (GetPartyBronzeStage(memberIndex) >= 3) return 0;
+        int atk = Math.Max(0, actor.Attack - actor.ArmPower) + MediumBonus(actor).Atp;
+        if (_partyAtkHalved.ContainsKey(memberIndex)) atk /= 2;
+        return atk;
+    }
+
+    private static bool CanEnemyEvadeAt999(Wild3Enemy target) =>
+        target.EffectiveEva >= 999
+        && !target.Asleep
+        && (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None
+        && !target.IsFullyBronzed;
 
     /// <summary>
     /// Retail party effective MAG (<c>SCUS_972.03 0x00207EEC</c>): halves MAG when MAG Down (<c>+0x2702</c>) is active.
@@ -2231,7 +2274,7 @@ public sealed class Wild3Battle
             IsSandcraftBattle = world.ActiveTransport == Wild3Transport.Sandcraft;
             IsLombardiaBattle = world.ActiveTransport == Wild3Transport.Lombardia;
         }
-        SandcraftMaxAmmo = Math.Max(2, 2 + Math.Max(0, world.SandcraftCannonLevel) + (world.EquippedSandcraftCannon > 0 ? 1 : 0));
+        SandcraftMaxAmmo = world.HasRetailSandcraftParts && world.SandcraftCannonBlt > 0 ? world.SandcraftCannonBlt : Math.Max(2, 2 + Math.Max(0, world.SandcraftCannonLevel) + (world.EquippedSandcraftCannon > 0 ? 1 : 0));
         SandcraftAmmo = SandcraftMaxAmmo;
         LombardiaMaxAmmo = Math.Max(2, 2 + Math.Max(0, world.LombardiaLevel));
         LombardiaAmmo = LombardiaMaxAmmo;
@@ -5055,9 +5098,10 @@ public sealed class Wild3Battle
             LastFinestArtsTriggered = true;
             RecordPersonalSkillActivation(memberIndex, 26);
             actor.Fp = 0;
-            int faBase = RetailFinestArtsBaseDamage(effAtk, shotPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
-            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper, attackerFpOverride: 100);
-            if (attached != Wild3Element.None)
+            int faAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+            int faBase = CanEnemyEvadeAt999(target) || faAtk <= 0 ? 0 : RetailFinestArtsBaseDamage(faAtk, shotPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
+            int faDmg = faBase <= 0 ? 0 : ApplyArmDamageModifiers(memberIndex, actor, faBase, hyper, attackerFpOverride: 100);
+            if (faDmg > 0 && attached != Wild3Element.None)
             {
                 faDmg = ApplyElementalHit(faDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
                 if (!target.Alive)
@@ -5142,10 +5186,11 @@ public sealed class Wild3Battle
             LastFinestArtsTriggered = true;
             RecordPersonalSkillActivation(memberIndex, 26);
             actor.Fp = 0;
-            int faBase = RetailFinestArtsBaseDamage(effAtk, shotPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
-            int faDmg = ApplyArmDamageModifiers(memberIndex, actor, Math.Max(1, faBase), hyper, attackerFpOverride: 100);
             Wild3Enemy finalTarget = Enemies[finalIdx];
-            if (attached != Wild3Element.None)
+            int faAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+            int faBase = CanEnemyEvadeAt999(finalTarget) || faAtk <= 0 ? 0 : RetailFinestArtsBaseDamage(faAtk, shotPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
+            int faDmg = faBase <= 0 ? 0 : ApplyArmDamageModifiers(memberIndex, actor, faBase, hyper, attackerFpOverride: 100);
+            if (faDmg > 0 && attached != Wild3Element.None)
             {
                 faDmg = ApplyElementalHit(faDmg, attached, finalTarget, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
                 if (!finalTarget.Alive)
@@ -5951,13 +5996,14 @@ public sealed class Wild3Battle
                 }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} moves behind target with Flash Bomb (+100% damage & enemy EVA down)!");
-            // Sandcraft Harpoon (97..99): SCUS_972.03 0x0021588C, 0x001FCF64..0x001FD500 (0x5BE6A4)
+            // Sandcraft Harpoon (97..99): SCUS_972.03 0x00215004..0x002150A8, 0x0021588C, 0x001FCF64..0x001FD500 (0x5BE6A4 / 0x5BE6AA)
             case 97:
             {
                 actor.Fp -= fpCost;
-                SandcraftHarpoonState = Math.Max(SandcraftHarpoonState, 1);
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.0f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Harpoon for {dmg} and anchors target (enemy RFX halved)!");
+                if (!LastAttackEvaded) SandcraftHarpoonState = Math.Max(SandcraftHarpoonState, 1);
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false,
+                    LastAttackEvaded ? $"{actor.Name}'s Harpoon missed!" : $"{actor.Name} fires Harpoon for {dmg} and anchors target (enemy RFX halved)!");
             }
             case 98:
                 // SCUS_972.03 0x001FD20C..0x001FD24C & 0x00215D3C: Retract Harpoon deals 0 damage and drags anchored foe close (0x5BE6A4: 1 -> 2, +100% Sandcraft damage).
@@ -5973,8 +6019,9 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x001FD45C..0x001FD500: Fire & Retract executes #97 (harpoon hit + anchor) and #98 (retract -> 0x5BE6A4=2) in one turn.
                 actor.Fp -= fpCost;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.0f, SandcraftAttackBonus(memberIndex), allEnemies: false, 97);
-                SandcraftHarpoonState = 2;
-                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires and retracts Harpoon for {dmg} (+100% Sandcraft damage & enemy RFX halved)!");
+                if (!LastAttackEvaded) SandcraftHarpoonState = 2;
+                return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false,
+                    LastAttackEvaded ? $"{actor.Name}'s Fire & Retract missed!" : $"{actor.Name} fires and retracts Harpoon for {dmg} (+100% Sandcraft damage & enemy RFX halved)!");
             }
             // Sandcraft Main Cannon (100..102): SCUS_972.03 0x002D7978 requires loaded Sandcraft cannon ammo
             case 100:
@@ -6054,15 +6101,23 @@ public sealed class Wild3Battle
                 int rollPct = 80 + _random.Next(40);
                 int retailHeal = Math.Max(1, effMag * 100 * rollPct / 100);
                 bool corpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
-                foreach (Wild3PartyMember m in World.Party)
+                for (int mi = 0; mi < World.Party.Count; mi++)
                 {
-                    if (m.Hp <= 0 || corpseRing || m.Status.HasFlag(Wild3Status.Disease)) continue;
+                    Wild3PartyMember m = World.Party[mi];
+                    if (m.Hp <= 0) continue;
+                    if (corpseRing)
+                    {
+                        ApplyCorpseRingDropToOneOnParty(mi, m);
+                        continue;
+                    }
+                    if (m.Status.HasFlag(Wild3Status.Disease)) continue;
                     int before = m.Hp;
                     m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + retailHeal);
                     totalHeal += m.Hp - before;
                 }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false, $"{actor.Name} repairs the Sandcraft (+{totalHeal} HP)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false,
+                    corpseRing ? $"Corpse Ring reversed {actor.Name}'s repair (party dropped to 1 HP)!" : $"{actor.Name} repairs the Sandcraft (+{totalHeal} HP)!");
             }
             // Lombardia Aerial Actions (110..119): SCUS_972.03 0x00216DE0..0x002181B0
             case 110:
@@ -6129,15 +6184,23 @@ public sealed class Wild3Battle
                 int rollPct = 80 + _random.Next(40);
                 int retailHeal = Math.Max(1, effMag * 100 * rollPct / 100);
                 bool corpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
-                foreach (Wild3PartyMember m in World.Party)
+                for (int mi = 0; mi < World.Party.Count; mi++)
                 {
-                    if (m.Hp <= 0 || corpseRing || m.Status.HasFlag(Wild3Status.Disease)) continue;
+                    Wild3PartyMember m = World.Party[mi];
+                    if (m.Hp <= 0) continue;
+                    if (corpseRing)
+                    {
+                        ApplyCorpseRingDropToOneOnParty(mi, m);
+                        continue;
+                    }
+                    if (m.Status.HasFlag(Wild3Status.Disease)) continue;
                     int before = m.Hp;
                     m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + retailHeal);
                     totalHeal += m.Hp - before;
                 }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false, $"Lombardia casts {name} (+{totalHeal} HP)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false,
+                    corpseRing ? $"Corpse Ring reversed Lombardia's {name} (party dropped to 1 HP)!" : $"Lombardia casts {name} (+{totalHeal} HP)!");
             }
             case 117:
             {
@@ -6196,16 +6259,53 @@ public sealed class Wild3Battle
         Wild3PartyMember actor = World.Party[memberIndex];
         Wild3MediumBonus med = MediumBonus(actor);
         int baseAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + actor.Level * 2 + vehicleBonus + 20;
+        LastAttackEvaded = false;
+        LastAttackCritical = false;
         int total = 0;
         for (int ei = 0; ei < _enemies.Count; ei++)
         {
             if (!_enemies[ei].Alive) continue;
             if (!allEnemies && ei != targetIdx) continue;
             Wild3Enemy enemy = _enemies[ei];
+            bool sandcraftCrit = false;
+            // SCUS_972.03 0x00214D80..0x00215258: Sandcraft #97 (Harpoon) & #100 (Main Gun) hit/evade & Critical Hit checks.
+            if (IsSandcraftBattle && actionId is 97 or 100)
+            {
+                bool skipHitCheck = (actionId == 100 && SandcraftHarpoonState >= 1)
+                    || enemy.Asleep
+                    || (enemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+                    || enemy.IsFullyBronzed;
+                if (!skipHitCheck)
+                {
+                    int pilotAim = EffectivePartyAimWithMedium(memberIndex, actor)
+                        + (World.HasRetailSandcraftParts ? (actionId == 97 ? World.SandcraftHarpoonHit : World.SandcraftCannonHit) : 0);
+                    int hitThreshold = 900 + pilotAim - enemy.EffectiveEva;
+                    if (_random.Next(1000) >= hitThreshold)
+                    {
+                        LastAttackEvaded = true;
+                        continue;
+                    }
+                }
+                bool canSandcraftCrit = actionId == 97 || (actionId == 100 && SandcraftHarpoonState >= 1);
+                if (canSandcraftCrit && !enemy.Status.HasFlag(Wild3Status.Glass) && !enemy.IsFullyBronzed && !enemy.IsPhysicalImmune)
+                {
+                    int partCrt = actionId == 97 ? World.SandcraftHarpoonCrt : World.SandcraftCannonCrt;
+                    int critThresh = 5 + (LuckTierOf(memberIndex, actor) - 2) * 2 + partCrt;
+                    if (_random.Next(48) < critThresh)
+                    {
+                        sandcraftCrit = true;
+                        LastAttackCritical = true;
+                        if (actionId == 97) SandcraftHarpoonCriticalLock = true; // 0x002150A4 -> 0x5BE6AA = 1
+                    }
+                }
+            }
             // SCUS_972.03 0x002158A8/0x00215960/0x00215AAC/0x0021701C/0x002171CC/0x002174F4: vehicle physical attacks subtract full enemy DEF (0x26DA).
             int effDef = enemy.EffectiveDefense;
             int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
             int dmg = Math.Max(1, raw * (80 + _random.Next(40)) / 100);
+            // SCUS_972.03 0x0021624C..0x002162D4: Sandcraft Critical multiplies damage by (2.0 + 0.25 * PS#22 Critical Hit).
+            if (sandcraftCrit)
+                dmg = RetailCriticalDamage(dmg, SkillRank(actor, Wild3PersonalSkill.CriticalHit), sosCriticalRank: 0);
             // SCUS_972.03 0x002163C0..0x00216400 (Sandcraft) & 0x00217C38..0x00217C74 (Lombardia): Enemy Shield (+0x26F1) scales post-DEF physical damage by 75/100.
             if (enemy.DefenseBoosted) dmg = dmg * 75 / 100;
             // SCUS_972.03 0x00216734..0x00216898 (Sandcraft) & 0x00217DE8..0x00217EAC (Lombardia): additive +FP% and +100% Sandcraft / +200% Lombardia #115 buffs.
@@ -9505,6 +9605,7 @@ public sealed class Wild3Battle
         SandcraftGuardCount = 0;
         SandcraftPositionState = 0;
         SandcraftHarpoonState = 0;
+        SandcraftHarpoonCriticalLock = false;
         LombardiaGuardCount = 0;
         LombardiaSpeedTurns = 0;
         LombardiaBarrierTurns = 0;
@@ -9606,14 +9707,29 @@ public sealed class Wild3Battle
         target.LastAttackerMemberIndex = memberIndex;
         _invisible.Remove(memberIndex);
         LastFinestArtsTriggered = true;
+        LastAttackEvaded = false;
         actor.Fp = 0;
-        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor);
+        // SCUS_972.03 0x0020440C..0x00204464: Finest Arts (#2) misses EVA >= 999 targets unless incapacitated.
+        if (CanEnemyEvadeAt999(target))
+        {
+            LastAttackEvaded = true;
+            _log.Add($"{target.Name} evaded {actor.Name}'s Finest Arts!");
+            Turn++;
+            EvaluateOutcome();
+            return 0;
+        }
+        // SCUS_972.03 0x002124A8..0x00212504 & 0x002086BC: Action #2 (Finest Arts) uses unarmed character ATT (excluding ArmPower; 0 at Bronze >= 3).
+        int effAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor);
         int faAttPlusRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Attacker));
         if (faAttPlusRank > 0) RecordPersonalSkillActivation(memberIndex, 46);
         int atkPower = AttackPower + faAttPlusRank;
         bool isHyper = _hyper.ContainsKey(memberIndex);
         int totalDamage;
-        if (SkillRank(actor, Wild3PersonalSkill.FinestArts) > 0)
+        if (effAtk <= 0)
+        {
+            totalDamage = 0;
+        }
+        else if (SkillRank(actor, Wild3PersonalSkill.FinestArts) > 0)
         {
             RecordPersonalSkillActivation(memberIndex, 26);
             // SCUS_972.03 0x002127B0..0x002128B4 & 0x00213AEC: #26 Finest Arts deals (effAtk * power * rank * 10) * (80..119) / 100 with 100% Force FP scaling
@@ -9626,7 +9742,7 @@ public sealed class Wild3Battle
             totalDamage = perHit * 5;
         }
         Wild3Element attached = GetAttachedElement(memberIndex);
-        if (attached != Wild3Element.None)
+        if (totalDamage > 0 && attached != Wild3Element.None)
         {
             totalDamage = ApplyElementalHit(totalDamage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
             if (!target.Alive)
@@ -11647,6 +11763,7 @@ public sealed class Wild3Battle
         SandcraftGuardCount = 0;
         SandcraftPositionState = 0;
         SandcraftHarpoonState = 0;
+        SandcraftHarpoonCriticalLock = false;
         LombardiaGuardCount = 0;
         LombardiaSpeedTurns = 0;
         LombardiaBarrierTurns = 0;

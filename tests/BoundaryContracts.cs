@@ -11908,6 +11908,91 @@ public partial class BoundaryContracts : Node
                 if (!b44C.PartyCancelCommand(0))
                     throw new InvalidOperationException("Wave 44: PartyCancelCommand must re-enable after EOR reset (0x208A58).");
             }
+            // Wave 45 SCUS_972.03 parity:
+            //   1) #26 Finest Arts (Action #2) uses unarmed ATT (excluding ArmPower; 0 at Bronze >= 3) & misses EVA >= 999 (0x2124A8, 0x2086BC, 0x20440C)
+            //   2) #146 Corpse Ring reverses Sandcraft #105 Repair & Lombardia #116 Heal to 1 HP (0x15CBF0)
+            //   3) Sandcraft #97/#100 Hit/Evasion (0x214D80), Harpoon-gated Cannon Critical (0x2151AC), & Harpoon Critical deep-hook (0x2150A4 / 0x1F9EA0)
+            {
+                // 1a) Finest Arts ignores ArmPower upgrades (Action #2 uses 9958 = CharATT without ArmPower)
+                var w45Fa1 = new Wild3World(64);
+                w45Fa1.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 100, 20) { ArmPower = 0, Bullets = 0, FinestArtsRank = 1 });
+                var b45Fa1 = new Wild3Battle(0, w45Fa1, [new Wild3Enemy("DummyFa1", 99999, 10, 10, 10, 10)], randomSeed: 4501);
+                w45Fa1.Party[0].Fp = 100;
+                int dmgNoArm = b45Fa1.PartyFinestArts(0, 0);
+
+                var w45Fa2 = new Wild3World(64);
+                w45Fa2.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 250, 20) { ArmPower = 150, Bullets = 0, FinestArtsRank = 1 });
+                var b45Fa2 = new Wild3Battle(0, w45Fa2, [new Wild3Enemy("DummyFa2", 99999, 10, 10, 10, 10)], randomSeed: 4501);
+                w45Fa2.Party[0].Fp = 100;
+                int dmgWithArm = b45Fa2.PartyFinestArts(0, 0);
+                if (dmgNoArm <= 0 || dmgWithArm != dmgNoArm)
+                    throw new InvalidOperationException($"Wave 45: #26 Finest Arts must ignore ArmPower (0x2124A8): noArm={dmgNoArm}, withArm={dmgWithArm}.");
+
+                // 1b) Finest Arts misses EVA >= 999 (Airborne) unless incapacitated
+                var w45Air = new Wild3World(64);
+                w45Air.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 100, 20) { Bullets = 0, FinestArtsRank = 2 });
+                var b45Air = new Wild3Battle(0, w45Air, [new Wild3Enemy("SkyBoss", 99999, 10, 10, 10, 10, eva: 999)], randomSeed: 4502);
+                w45Air.Party[0].Fp = 100;
+                int dmgAir = b45Air.PartyFinestArts(0, 0);
+                if (dmgAir != 0 || !b45Air.LastAttackEvaded)
+                    throw new InvalidOperationException($"Wave 45: Finest Arts must miss EVA >= 999 target (0x20440C): dmg={dmgAir}, evaded={b45Air.LastAttackEvaded}.");
+
+                // 2) Corpse Ring reverses Sandcraft #105 Repair & Lombardia #116 Heal to 1 HP
+                var w45ScCr = new Wild3World(64);
+                w45ScCr.UnlockTransport(Wild3Transport.Sandcraft);
+                w45ScCr.SetTransport(Wild3Transport.Sandcraft);
+                w45ScCr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                w45ScCr.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 50, 20) { Hp = 700 });
+                var b45ScCr = new Wild3Battle(0, w45ScCr, [new Wild3Enemy("SandFoe", 5000, 10, 10, 10, 10)], randomSeed: 4503);
+                w45ScCr.Party[0].Fp = 50;
+                b45ScCr.ExecuteVehicleAction(0, 105, 0);
+                if (w45ScCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"Wave 45: Corpse Ring must drop party to 1 HP on Sandcraft #105 Repair: hp={w45ScCr.Party[0].Hp}.");
+
+                var w45LomCr = new Wild3World(64);
+                w45LomCr.UnlockTransport(Wild3Transport.Lombardia);
+                w45LomCr.SetTransport(Wild3Transport.Lombardia);
+                w45LomCr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                w45LomCr.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 50, 20) { Hp = 800 });
+                var b45LomCr = new Wild3Battle(0, w45LomCr, [new Wild3Enemy("SkyFoe", 5000, 10, 10, 10, 10)], randomSeed: 4504);
+                w45LomCr.Party[0].Fp = 50;
+                b45LomCr.ExecuteVehicleAction(0, 116, 0);
+                if (w45LomCr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"Wave 45: Corpse Ring must drop party to 1 HP on Lombardia #116 Heal: hp={w45LomCr.Party[0].Hp}.");
+
+                // 3) Sandcraft #100 Cannon: guaranteed hit when Harpoon anchored, misses EVA 999 when unanchored; Harpoon Critical sets deep-hook lock (0x5BE6AA)
+                var w45Sc = new Wild3World(64);
+                w45Sc.UnlockTransport(Wild3Transport.Sandcraft);
+                w45Sc.SetTransport(Wild3Transport.Sandcraft);
+                w45Sc.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 60, 20) { Aim = 50, Luck = Wild3Luck.Best });
+                var b45Sc = new Wild3Battle(0, w45Sc, [new Wild3Enemy("SandEvasive", 50000, 10, 10, 10, 10, eva: 999)], randomSeed: 4505);
+                w45Sc.Party[0].Fp = 50;
+                // Unanchored against EVA 999 with AIM 50 (900 + 50 - 999 = -49 < 0 -> guaranteed miss)
+                var missRes = b45Sc.ExecuteVehicleAction(0, 100, 0);
+                if (!b45Sc.LastAttackEvaded || missRes.Magnitude != 0)
+                    throw new InvalidOperationException($"Wave 45: Unanchored Sandcraft #100 must miss when 900+AIM-EVA <= 0 (0x214D80): evaded={b45Sc.LastAttackEvaded}, dmg={missRes.Magnitude}.");
+                // Once anchored, #100 skips 0x214D80 hit check (0x2150C0 -> guaranteed hit even vs EVA 999)
+                var b45ScHit = new Wild3Battle(0, w45Sc, [new Wild3Enemy("SandAnchored", 50000, 10, 10, 10, 10, eva: 10)], randomSeed: 4506);
+                w45Sc.Party[0].Fp = 50;
+                bool sawCritLock = false;
+                for (int trial = 0; trial < 40 && !sawCritLock; trial++)
+                {
+                    var bTrial = new Wild3Battle(0, w45Sc, [new Wild3Enemy("SandCrit", 50000, 10, 10, 10, 10, eva: 10)], randomSeed: 4510 + trial);
+                    w45Sc.Party[0].Fp = 50;
+                    bTrial.ExecuteVehicleAction(0, 97, 0);
+                    if (bTrial.LastAttackCritical && bTrial.SandcraftHarpoonCriticalLock)
+                    {
+                        // First enemy break-free consumes lock (0x1F9EA0..0x1F9EFC) while keeping anchor; second snaps anchor
+                        if (bTrial.TryEnemyBreakSandcraftHarpoon() || bTrial.SandcraftHarpoonState != 1 || bTrial.SandcraftHarpoonCriticalLock)
+                            throw new InvalidOperationException("Wave 45: First break-free with Critical Lock must clear lock without releasing Harpoon.");
+                        if (!bTrial.TryEnemyBreakSandcraftHarpoon() || bTrial.SandcraftHarpoonState != 0)
+                            throw new InvalidOperationException("Wave 45: Second break-free must release Harpoon anchor.");
+                        sawCritLock = true;
+                    }
+                }
+                if (!sawCritLock)
+                    throw new InvalidOperationException("Wave 45: Sandcraft #97 Harpoon failed to trigger Critical + Deep-Hook lock in 40 Best-Luck trials (0x2150A4).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
