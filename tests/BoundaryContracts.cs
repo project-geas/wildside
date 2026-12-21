@@ -3373,8 +3373,10 @@ public partial class BoundaryContracts : Node
                 bNd.PartyAttack(0, 0);
                 if (bNd.DroppedItems.Count != 1 || bNd.DroppedItems[0] != 6)
                     throw new InvalidOperationException("Normal Drop Stage 2 (+0x0C/+0x0E) failed when RareDropRate=0.");
-                // Retail FP gain on damage (clamp(dmg*10/maxHp, 1, 9), 0x214B9C..0x214CD0) & Mini Carrot (+25 FP, 0x20EDF4).
-                if (Wild3Battle.RetailDamageTakenFpGain(0, 500) != 0
+                // Retail FP gain on damage (0x214B5C bltz -> clamp(dmg*10/maxHp, 1, 9) for dmg>=0; 0x216980 Sandcraft 0..9) & Mini Carrot (+25 FP, 0x20EDF4).
+                if (Wild3Battle.RetailDamageTakenFpGain(-1, 500) != 0
+                    || Wild3Battle.RetailDamageTakenFpGain(0, 500) != 1
+                    || Wild3Battle.RetailSandcraftDamageTakenFpGain(0, 500) != 0
                     || Wild3Battle.RetailDamageTakenFpGain(1, 500) != 1
                     || Wild3Battle.RetailDamageTakenFpGain(250, 500) != 5
                     || Wild3Battle.RetailDamageTakenFpGain(499, 500) != 9)
@@ -3689,8 +3691,9 @@ public partial class BoundaryContracts : Node
                 wQ.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 0, 20, 20) { Fp = 10 });
                 var bQ = new Wild3Battle(0, wQ, [new Wild3Enemy("Gob", 200, 10, 10, 10, 10, reflex: 1)]);
                 bQ.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.FragileArcana, 0)]);
-                if (!bQ.Enemies[0].DefenseHalved || wQ.Party[0].Fp != 4)
-                    throw new InvalidOperationException($"Queued FragileArcana retail default expected 6 FP (4 left), got fp={wQ.Party[0].Fp}.");
+                // 10 - 6 (Fragile) + 1 (Gob's 0-dmg non-blocked hit grants +1 FP per SCUS_972.03 0x00214B5C..0x00214C28) = 5 FP
+                if (!bQ.Enemies[0].DefenseHalved || wQ.Party[0].Fp != 5)
+                    throw new InvalidOperationException($"Queued FragileArcana retail default expected 6 FP cost + 1 hit FP (5 left), got fp={wQ.Party[0].Fp}.");
             }
             // Wave 23: Retail Distortion barrier (0x20A8D0/0x213F64), Status Lock (0x20A880), Weaken (0x20A240), Vanish (0x2097A0), Eraser (0x20DA68), & Boss Stage-1 drop skip (0x1FF3DC).
             {
@@ -12056,6 +12059,66 @@ public partial class BoundaryContracts : Node
                 int arkOut = bArk.PartyMystic(0, Wild3ItemIds.ArkScepter);
                 if (arkOut <= 0 || !bArk.LastRandomizerArcanaKind.HasValue || bArk.LastRandomizerArcanaKind == Wild3ArcanaKind.Randomizer)
                     throw new InvalidOperationException($"Wave 46: Ark Scepter must draw from living allies' Mediums (0x24C020): out={arkOut}, kind={bArk.LastRandomizerArcanaKind}.");
+            }
+            // Wave 47: SCUS_972.03 parity for #44 Arcana Blocker 0 FP, #41 Regeneration Corpse Ring suppression,
+            // Foot/Lombardia (1..9 incl. 0-dmg) vs Sandcraft (0..9) damage-taken FP, evaded Sandcraft 0 FP, & PartySteal/PartyReload 0 FP.
+            {
+                // 1) #44 Arcana Blocker (0x00214A20 / 0x00203C98) blocks Kind==1 Arcana with 0 FP gain.
+                var w47Ab = new Wild3World(16);
+                w47Ab.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 30, 30, 30) { ArcanaBlockerRank = 4 });
+                var b47Ab = new Wild3Battle(0, w47Ab, [new Wild3Enemy("Mage", 500, 30, 10, 10, 10, magic: 80)], randomSeed: 4701);
+                w47Ab.Party[0].Fp = 30;
+                int abDmg = b47Ab.EnemyMagicAttack(0, 0, isArcanaKind: true);
+                if (abDmg != 0 || !b47Ab.LastAttackBlockedByArcana || w47Ab.Party[0].Fp != 30)
+                    throw new InvalidOperationException($"Wave 47: #44 Arcana Blocker must grant 0 FP (0x214A20): dmg={abDmg}, fp={w47Ab.Party[0].Fp}.");
+
+                // 2) #41 Regeneration (0x001FDEAC / 0x0021944C) is zeroed while holding #146 Corpse Ring (still records activation).
+                var w47Reg = new Wild3World(16);
+                w47Reg.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 30, 30) { RegenerationRank = 4, Hp = 500 });
+                w47Reg.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                w47Reg.SetItemCount(Wild3ItemIds.MiniCarrot, 1);
+                var b47Reg = new Wild3Battle(0, w47Reg, [new Wild3Enemy("Foe", 500, 10, 10, 10, 10)], randomSeed: 4702);
+                w47Reg.Party[0].Hp = 500;
+                w47Reg.Party[0].Fp = 10;
+                b47Reg.PartyUseCarrot(0, Wild3ItemIds.MiniCarrot); // crosses 25 FP -> triggers #41 Regeneration
+                if (w47Reg.Party[0].Hp != 500 || !b47Reg.GetTriggeredPersonalSkills(0).Contains(41))
+                    throw new InvalidOperationException($"Wave 47: #41 Regeneration must heal 0 under #146 Corpse Ring (0x21944C): hp={w47Reg.Party[0].Hp}.");
+
+                // 3) Foot 0-damage non-blocked hit grants +1 FP (0x214B5C..0x214C28), whereas Sandcraft <10% damage grants 0 FP (0x216980..0x216A24).
+                var w47Fp = new Wild3World(16);
+                w47Fp.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 999, 30));
+                var b47Foot = new Wild3Battle(0, w47Fp, [new Wild3Enemy("WeakGob", 500, 5, 10, 10, 10, aim: 200)], randomSeed: 4703);
+                w47Fp.Party[0].Fp = 10;
+                int zeroDmg = b47Foot.EnemyAttack(0, 0);
+                if (zeroDmg != 0 || b47Foot.LastAttackEvaded || b47Foot.LastAttackBlocked || w47Fp.Party[0].Fp != 11)
+                    throw new InvalidOperationException($"Wave 47: Foot 0-dmg non-blocked hit must grant +1 FP (0x214B5C): dmg={zeroDmg}, fp={w47Fp.Party[0].Fp}.");
+
+                var w47Sc = new Wild3World(16);
+                w47Sc.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 999, 30));
+                w47Sc.UnlockTransport(Wild3Transport.Sandcraft);
+                w47Sc.SetTransport(Wild3Transport.Sandcraft);
+                var b47Sc = new Wild3Battle(0, w47Sc, [new Wild3Enemy("SandFoe", 500, 5, 10, 10, 10, aim: 200, eva: 999)], randomSeed: 4704);
+                w47Sc.Party[0].Fp = 10;
+                int scZero = b47Sc.EnemyAttack(0, 0);
+                if (scZero != 0 || b47Sc.LastAttackEvaded || w47Sc.Party[0].Fp != 10)
+                    throw new InvalidOperationException($"Wave 47: Sandcraft <10% damage hit must grant 0 FP (0x216980): dmg={scZero}, fp={w47Sc.Party[0].Fp}.");
+
+                // 4) Evaded Sandcraft #97/#100 attack grants 0 FP (0x2168F4..0x216900).
+                w47Sc.Party[0].Fp = 20;
+                w47Sc.Party[0].Aim = 0;
+                int scEvDmg = b47Sc.ExecuteVehicleAction(0, 100, 0).Magnitude;
+                if (scEvDmg != 0 || !b47Sc.LastAttackEvaded || w47Sc.Party[0].Fp != 20)
+                    throw new InvalidOperationException($"Wave 47: Evaded Sandcraft attack must grant 0 FP (0x2168F4): dmg={scEvDmg}, evaded={b47Sc.LastAttackEvaded}, fp={w47Sc.Party[0].Fp}.");
+
+                // 5) PartySteal (#50 Pickpocket) and PartyReload (0x191930) grant 0 base FP.
+                var w47Sr = new Wild3World(16);
+                w47Sr.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 40, 30, 30, maxBullets: 6) { WeightLevel = 5, Bullets = 0 });
+                var b47Sr = new Wild3Battle(0, w47Sr, [new Wild3Enemy("LootGob", 500, 10, 10, 10, 10, stealItemId: Wild3ItemIds.HealBerry, stealRate: 100)], randomSeed: 4705);
+                w47Sr.Party[0].Fp = 15;
+                if (!b47Sr.PartyReload(0) || w47Sr.Party[0].Bullets != 6 || w47Sr.Party[0].Fp != 15)
+                    throw new InvalidOperationException($"Wave 47: PartyReload must grant 0 base FP (0x191930): bullets={w47Sr.Party[0].Bullets}, fp={w47Sr.Party[0].Fp}.");
+                if (b47Sr.PartySteal(0, 0) != Wild3ItemIds.HealBerry || w47Sr.Party[0].Fp != 15)
+                    throw new InvalidOperationException($"Wave 47: PartySteal must grant 0 FP (0x208DF0): fp={w47Sr.Party[0].Fp}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

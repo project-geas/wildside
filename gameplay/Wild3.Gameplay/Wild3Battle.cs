@@ -1479,8 +1479,8 @@ public sealed class Wild3Battle
                 }
                 if (RetailArcanaBlockerTriggers(victim.Fp, SkillRank(victim, Wild3PersonalSkill.ArcanaBlocker)))
                 {
+                    // SCUS_972.03 0x00214A20 & 0x00203C98: #44 Arcana Blocker blocks Kind==1 Arcana with 0 FP gain (+1 FP is Kind==0 physical only).
                     RecordPersonalSkillActivation(ai, 44);
-                    GainForcePoints(victim, 1);
                     dmg = 0;
                 }
                 else if (IsPartyFullyBronzed(ai) || victim.Status.HasFlag(Wild3Status.Glass))
@@ -1519,7 +1519,7 @@ public sealed class Wild3Battle
                     if (victim.Hp <= 0) ApplyPartyKoCleanup(ai, victim);
                     else
                     {
-                        GainForcePoints(victim, RetailDamageTakenFpGain(dmg, EffectiveBattleMaxHp(victim)));
+                        GainForcePoints(victim, DamageTakenFpGain(dmg, EffectiveBattleMaxHp(victim)));
                         CheckSosEntryTriggers(ai, victim, wasInSos);
                     }
                 }
@@ -1591,7 +1591,7 @@ public sealed class Wild3Battle
                 {
                     victim.Status &= ~Wild3Status.Sleep;
                     _partyStatusTurns.Remove((ai, Wild3Status.Sleep));
-                    GainForcePoints(victim, RetailDamageTakenFpGain(dmg, EffectiveBattleMaxHp(victim)));
+                    GainForcePoints(victim, DamageTakenFpGain(dmg, EffectiveBattleMaxHp(victim)));
                     CheckSosEntryTriggers(ai, victim, wasInSos);
                 }
             }
@@ -3357,12 +3357,16 @@ public sealed class Wild3Battle
                 }
             }
             if (SkillRank(member, Wild3PersonalSkill.Regeneration) > 0
-                && !member.Status.HasFlag(Wild3Status.Disease)
                 && (memberIndex < 0 || _regenerationUsedThisRound.Add(memberIndex)))
             {
-                int regenMax = EffectiveBattleMaxHp(member);
-                member.Hp = Math.Min(regenMax, member.Hp + RetailRegenerationHeal(regenMax, SkillRank(member, Wild3PersonalSkill.Regeneration)));
+                // SCUS_972.03 0x001FDEAC..0x001FDF38 & 0x00219440..0x0021947C: PS#41 queues on Force Level Up;
+                // both Disease (+0x2711) and #146 Corpse Ring zero the queued Regeneration heal.
                 if (memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 41);
+                if (!member.Status.HasFlag(Wild3Status.Disease) && World.GetItemCount(Wild3ItemIds.CorpseRing) == 0)
+                {
+                    int regenMax = EffectiveBattleMaxHp(member);
+                    member.Hp = Math.Min(regenMax, member.Hp + RetailRegenerationHeal(regenMax, SkillRank(member, Wild3PersonalSkill.Regeneration)));
+                }
             }
         }
         // SCUS_972.03 0x001FE0FC..0x001FE1C4 + 0x0018D100: reaching 100 FP from < 100 FP with at least one
@@ -3933,11 +3937,22 @@ public sealed class Wild3Battle
     public static int RetailCancelFpCost(int powerCancelRank) => powerCancelRank > 0 ? 0 : 25;
 
     /// <summary>
-    /// Retail FP gained from taking damage (<c>SCUS_972.03</c> <c>0x00214B8C..0x00214CD8</c>):
-    /// <c>clamp((damage * 10) / maxHp, 1, 9)</c> (0 when no damage was taken), passed into <c>AddFP</c> (<c>0x1FD920</c>).
+    /// Retail FP gained from taking a non-evaded, non-blocked, non-lethal hit in Foot (<c>SCUS_972.03 0x00214B5C..0x00214CD8</c>)
+    /// and Lombardia (<c>0x00217FB0..0x002180C0</c>) battles: <c>clamp((damage * 10) / maxHp, 1, 9)</c> for any <c>damage &gt;= 0</c>
+    /// (<c>bltz</c> skips only heals, so even a 0-damage non-blocked hit grants +1 FP), passed into <c>AddFP</c> (<c>0x1FD920</c>).
     /// </summary>
     public static int RetailDamageTakenFpGain(int damage, int maxHp) =>
-        damage <= 0 ? 0 : Math.Clamp(damage * 10 / Math.Max(1, maxHp), 1, 9);
+        damage < 0 ? 0 : Math.Clamp(damage * 10 / Math.Max(1, maxHp), 1, 9);
+
+    /// <summary>
+    /// Retail FP gained from taking a non-evaded, non-blocked hit in Sandcraft battles (<c>SCUS_972.03 0x00216980..0x00216A24</c>):
+    /// <c>min(9, (damage * 10) / maxHp)</c> (<c>0..9</c>, with NO floor of 1 unlike Foot/Lombardia).
+    /// </summary>
+    public static int RetailSandcraftDamageTakenFpGain(int damage, int maxHp) =>
+        damage <= 0 ? 0 : Math.Min(9, damage * 10 / Math.Max(1, maxHp));
+
+    private int DamageTakenFpGain(int damage, int maxHp) =>
+        IsSandcraftBattle ? RetailSandcraftDamageTakenFpGain(damage, maxHp) : RetailDamageTakenFpGain(damage, maxHp);
 
     /// <summary>
     /// Retail Status Ward susceptibility percentage (<c>SCUS_972.03</c> <c>0x00206350..0x00206A64</c>):
@@ -6266,6 +6281,7 @@ public sealed class Wild3Battle
         LastAttackEvaded = false;
         LastAttackCritical = false;
         int total = 0;
+        bool anyHitLanded = false;
         for (int ei = 0; ei < _enemies.Count; ei++)
         {
             if (!_enemies[ei].Alive) continue;
@@ -6303,6 +6319,7 @@ public sealed class Wild3Battle
                     }
                 }
             }
+            anyHitLanded = true;
             // SCUS_972.03 0x002158A8/0x00215960/0x00215AAC/0x0021701C/0x002171CC/0x002174F4: vehicle physical attacks subtract full enemy DEF (0x26DA).
             int effDef = enemy.EffectiveDefense;
             int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
@@ -6335,11 +6352,15 @@ public sealed class Wild3Battle
             }
         }
         TotalDamageDealt += total;
-        // SCUS_972.03 0x0021689C..0x00216928 (Sandcraft: +6 FP on hit / +2 FP on 0 dmg) & 0x00217ECC..0x00217F44 (Lombardia #110/#118: +6 FP; #114: 0 FP).
-        if (IsSandcraftBattle)
-            GainForcePoints(actor, total > 0 ? 6 : 2);
-        else if (IsLombardiaBattle && actionId is 110 or 118)
-            GainForcePoints(actor, 6);
+        // SCUS_972.03 0x0021689C..0x00216928 (Sandcraft: +6 FP on hit / +2 FP on 0 dmg, 0 FP on evade)
+        // & 0x00217ECC..0x00217F44 (Lombardia #110/#118: +6 FP on non-evaded hit; #114: 0 FP).
+        if (anyHitLanded)
+        {
+            if (IsSandcraftBattle)
+                GainForcePoints(actor, total > 0 ? 6 : 2);
+            else if (IsLombardiaBattle && actionId is 110 or 118)
+                GainForcePoints(actor, 6);
+        }
         ClearLastEnemyCounter();
         for (int ei = 0; ei < _enemies.Count; ei++)
         {
@@ -6429,17 +6450,17 @@ public sealed class Wild3Battle
             _siegfriedTeardropSealed = true;
             RecordBossGimmick(enemyIndex, $"{target.Name}'s Teardrop was sealed!");
         }
-        GainForcePoints(actor, 10);
+        // SCUS_972.03 0x00208DF0..0x00209170 & exhaustive 0x001FD920 audit: #50 Pickpocket grants 0 FP.
         Turn++;
         return RollStealFromEnemy(target);
     }
 
-    /// <summary>Reloads party member <paramref name="memberIndex"/>'s ARM to full bullet capacity and grants +5 FP.</summary>
+    /// <summary>Reloads party member <paramref name="memberIndex"/>'s ARM to full bullet capacity (<c>SCUS_972.03 0x00191930</c>: 0 base FP).</summary>
     public bool PartyReload(int memberIndex)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return false;
         actor.Bullets = actor.MaxBullets;
-        GainForcePoints(actor, 5 + actor.WeightLevel * 5);
+        // SCUS_972.03 0x00151754 / 0x00191930: ARM Reload grants 0 base FP (only #51 Force Charge on Defend grants +25 FP).
         Turn++;
         return true;
     }
@@ -6584,7 +6605,7 @@ public sealed class Wild3Battle
                 {
                     LastAttackBlocked = true;
                     if (beforeWard > 0) RecordElementalNullCounter(memberIndex);
-                    GainForcePoints(target, 1);
+                    if (!isVehicle) GainForcePoints(target, 1);
                     Turn++;
                     EvaluateOutcome();
                     return 0;
@@ -6611,7 +6632,7 @@ public sealed class Wild3Battle
         {
             target.Status &= ~Wild3Status.Sleep;
             _partyStatusTurns.Remove((memberIndex, Wild3Status.Sleep));
-            GainForcePoints(target, RetailDamageTakenFpGain(damage, EffectiveBattleMaxHp(target)));
+            GainForcePoints(target, DamageTakenFpGain(damage, EffectiveBattleMaxHp(target)));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
             int targetLuckTier = LuckTierOf(target);
             // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze==5 and Sandcraft/Lombardia battles.
@@ -6668,10 +6689,10 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x00203C74..0x00203D5C: #44 Arcana Blocker checks Kind == 1 (Arcana) ONLY (Kind == 2 monster magic skills bypass it) at FP >= 125 - 25 * rank.
         if (isArcanaKind && RetailArcanaBlockerTriggers(target.Fp, SkillRank(target, Wild3PersonalSkill.ArcanaBlocker)))
         {
+            // SCUS_972.03 0x00214A20 & 0x00203C98: #44 Arcana Blocker grants 0 FP (+1 FP on block/null is Kind==0 physical only).
             LastAttackBlocked = true;
             LastAttackBlockedByArcana = true;
             RecordPersonalSkillActivation(memberIndex, 44);
-            GainForcePoints(target, 1);
             _log.Add($"{target.Name} blocked {actor.Name}'s magic with Arcana Blocker!");
             Turn++;
             EvaluateOutcome();
@@ -6698,13 +6719,12 @@ public sealed class Wild3Battle
         int damage = magCore * (80 + _random.Next(40)) / 100;
         // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
-        // SCUS_972.03 0x00213704..0x002137EC: Elemental Field Zones (2.0x / 0.25x)
-        damage = ApplyElementalZoneMultiplier(damage, element);
-        // SCUS_972.03 0x00202FE0..0x00203B60 & 0x00213854..0x002138E4: specific Elemental Ward (#13..#20) + #21 Elemental Ward (-25% per rank);
+        // SCUS_972.03 0x00213518..0x002138E4: Weak (*3) runs FIRST, Elemental Field Zone (2.0x / 0.25x) SECOND, Elemental Ward THIRD;
         // 100% immunity (rank >= 4) sets 0x28E4 = 1 (Blocked), skipping damage-taken FP (0x214B4C) & Barrier.
+        if (element != Wild3Element.None && IsPartyWeakenedTo(memberIndex, element)) damage *= 3;
+        damage = ApplyElementalZoneMultiplier(damage, element);
         if (element != Wild3Element.None)
         {
-            if (IsPartyWeakenedTo(memberIndex, element)) damage *= 3;
             int specificWard = EffectiveElementWardRank(target, element);
             int totalWard = specificWard + SkillRank(target, Wild3PersonalSkill.ElementalWard);
             if (totalWard > 0)
@@ -6740,7 +6760,7 @@ public sealed class Wild3Battle
             ApplyPartyKoCleanup(memberIndex, target);
         else
         {
-            GainForcePoints(target, RetailDamageTakenFpGain(damage, EffectiveBattleMaxHp(target)));
+            GainForcePoints(target, DamageTakenFpGain(damage, EffectiveBattleMaxHp(target)));
             CheckSosEntryTriggers(memberIndex, target, wasInSos);
         }
         Turn++;
@@ -7091,10 +7111,10 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x00203C74: #44 Arcana Blocker checks Kind == 1 (Arcana) only.
                 if (rec.Kind == 1 && RetailArcanaBlockerTriggers(pm.Fp, SkillRank(pm, Wild3PersonalSkill.ArcanaBlocker)))
                 {
+                    // SCUS_972.03 0x00214A20 & 0x00203C98: #44 Arcana Blocker grants 0 FP (+1 FP on block/null is Kind==0 physical only).
                     LastAttackBlocked = true;
                     LastAttackBlockedByArcana = true;
                     RecordPersonalSkillActivation(t, 44);
-                    GainForcePoints(pm, 1);
                     continue;
                 }
                 int raw = rec.SpecialFormula switch
@@ -7141,9 +7161,9 @@ public sealed class Wild3Battle
                 totalDamage += gravDmg;
                 if (pm.Hp == 0)
                     ApplyPartyKoCleanup(t, pm);
-                else if (gravDmg > 0)
+                else
                 {
-                    GainForcePoints(pm, RetailDamageTakenFpGain(gravDmg, EffectiveBattleMaxHp(pm)));
+                    GainForcePoints(pm, DamageTakenFpGain(gravDmg, EffectiveBattleMaxHp(pm)));
                     CheckSosEntryTriggers(t, pm, wasInSos);
                 }
             }
@@ -7184,7 +7204,7 @@ public sealed class Wild3Battle
                     TotalDamageTaken += eqDmg;
                     totalDamage += eqDmg;
                     if (pm.Hp == 0) ApplyPartyKoCleanup(t, pm);
-                    else if (eqDmg > 0) { GainForcePoints(pm, RetailDamageTakenFpGain(eqDmg, EffectiveBattleMaxHp(pm))); CheckSosEntryTriggers(t, pm, wasInSosEq); }
+                    else if (eqDmg > 0) { GainForcePoints(pm, DamageTakenFpGain(eqDmg, EffectiveBattleMaxHp(pm))); CheckSosEntryTriggers(t, pm, wasInSosEq); }
                     continue;
                 }
                 int rawDmg;
@@ -7228,7 +7248,7 @@ public sealed class Wild3Battle
                     ApplyPartyKoCleanup(t, pm);
                 else if (dealt > 0)
                 {
-                    GainForcePoints(pm, RetailDamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
+                    GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
                     CheckSosEntryTriggers(t, pm, wasInSos);
                 }
             }
@@ -7336,7 +7356,7 @@ public sealed class Wild3Battle
                         pm.Status &= ~Wild3Status.Sleep;
                         _partyStatusTurns.Remove((t, Wild3Status.Sleep));
                     }
-                    GainForcePoints(pm, RetailDamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
+                    GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
                     CheckSosEntryTriggers(t, pm, wasInSos);
                 }
             }
@@ -7457,7 +7477,7 @@ public sealed class Wild3Battle
                 }
                 else
                 {
-                    GainForcePoints(pm, RetailDamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
+                    GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
                     CheckSosEntryTriggers(t, pm, wasInSos);
                 }
             }
@@ -9143,10 +9163,10 @@ public sealed class Wild3Battle
         int abRank = SkillRank(actor, Wild3PersonalSkill.ArcanaBlocker);
         if (abRank > 0 && RetailArcanaBlockerTriggers(actor.Fp, abRank))
         {
+            // SCUS_972.03 0x00214A20 & 0x00203C98: #44 Arcana Blocker grants 0 FP (+1 FP on block/null is Kind==0 physical only).
             LastAttackBlocked = true;
             LastAttackBlockedByArcana = true;
             RecordPersonalSkillActivation(memberIndex, 44);
-            GainForcePoints(actor, 1);
             return 0;
         }
         int bounced = Math.Max(1, ApplyElementalZoneMultiplier(baseDmg, elem));
@@ -9978,8 +9998,8 @@ public sealed class Wild3Battle
         Wild3PartyMember victim = World.Party[partyTarget];
         if (RetailArcanaBlockerTriggers(victim.Fp, SkillRank(victim, Wild3PersonalSkill.ArcanaBlocker)))
         {
+            // SCUS_972.03 0x00214A20 & 0x00203C98: #44 Arcana Blocker grants 0 FP (+1 FP on block/null is Kind==0 physical only).
             RecordPersonalSkillActivation(partyTarget, 44);
-            GainForcePoints(victim, 1);
             return;
         }
         switch (debuffKind)
@@ -10189,7 +10209,7 @@ public sealed class Wild3Battle
             {
                 target.Status &= ~Wild3Status.Sleep;
                 _partyStatusTurns.Remove((i, Wild3Status.Sleep));
-                GainForcePoints(target, RetailDamageTakenFpGain(dmg, EffectiveBattleMaxHp(target)));
+                GainForcePoints(target, DamageTakenFpGain(dmg, EffectiveBattleMaxHp(target)));
                 CheckSosEntryTriggers(i, target, wasInSos);
             }
             totalDamage += dmg;
