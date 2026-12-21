@@ -1112,8 +1112,8 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Maximum distinct Gear attachment slots per Guardian Medium (retail <c>Attach Gear</c> menu).</summary>
-    public const int MaxGearSlotsPerMedium = 4;
+    /// <summary>Maximum Gear attachment slots per Guardian Medium (<c>SCUS_972.03 0x0022BF80</c>: 5 slots after 3 innate PS).</summary>
+    public const int MaxGearSlotsPerMedium = 5;
 
     private readonly List<Wild3MediumGearEntry>[] _mediumAttachedGears =
     [
@@ -1133,16 +1133,14 @@ public sealed class Wild3World(int valueCount)
     {
         int psId = executable.ResolveGearPersonalSkillId(gearItemId);
         if (psId < 0) return -1;
-        bool stackable = executable.IsStackableWardGear(gearItemId);
-        int maxCopies = stackable && psId < executable.PersonalSkills.Count && executable.PersonalSkills[psId].MaxRank > 0
-            ? executable.PersonalSkills[psId].MaxRank
-            : 1;
-        return AttachGearToMedium(mediumId, gearItemId, psId, maxCopies);
+        // SCUS_972.03 0x0022B1D0..0x0022B258: each Personal Skill may appear at most once per Medium across its 5 Gear slots.
+        return AttachGearToMedium(mediumId, gearItemId, psId, maxCopies: 1);
     }
 
     /// <summary>
     /// Attaches one copy of <paramref name="gearItemId"/> granting Personal Skill <paramref name="psId"/> (<c>0..59</c>)
-    /// from inventory onto Guardian Medium <paramref name="mediumId"/> (<c>0..11</c>).
+    /// from inventory onto Guardian Medium <paramref name="mediumId"/> (<c>0..11</c>), enforcing retail 5-slot capacity
+    /// and rejecting duplicate Personal Skill IDs on the same Medium (<c>SCUS_972.03 0x0022B1D0..0x0022B258</c>, <c>0x0022BF80</c>).
     /// </summary>
     public int AttachGearToMedium(int mediumId, int gearItemId, int psId, int maxCopies = 1)
     {
@@ -1150,15 +1148,13 @@ public sealed class Wild3World(int valueCount)
         int owned = GetItemCount(gearItemId);
         if (owned <= 0) return -1;
         List<Wild3MediumGearEntry> slots = _mediumAttachedGears[mediumId];
-        int sameCount = 0;
-        var distinctGears = new HashSet<int>();
+        if (slots.Count >= MaxGearSlotsPerMedium) return -1;
+        int samePsCount = 0;
         foreach (Wild3MediumGearEntry entry in slots)
         {
-            distinctGears.Add(entry.GearItemId);
-            if (entry.GearItemId == gearItemId) sameCount++;
+            if (entry.PersonalSkillId == psId || entry.GearItemId == gearItemId) samePsCount++;
         }
-        if (sameCount >= Math.Max(1, maxCopies)) return -1;
-        if (sameCount == 0 && distinctGears.Count >= MaxGearSlotsPerMedium) return -1;
+        if (samePsCount >= Math.Max(1, maxCopies)) return -1;
         SetItemCount(gearItemId, owned - 1);
         slots.Add(new Wild3MediumGearEntry(gearItemId, psId));
         return psId;
@@ -1166,18 +1162,21 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>
     /// Removes attached Gear at <paramref name="slotIndex"/> from Guardian Medium <paramref name="mediumId"/> (<c>0..11</c>)
-    /// and returns <c>+1</c> copy to inventory (retail <c>MenuHelps[5]</c>: "Remove gear from medium.").
+    /// per <c>SCUS_972.03 0x0022C070..0x0022C248</c>: permanently consumes/discards the Gear (does NOT return it to inventory)
+    /// and refunds any learned PS points (<c>learnedRank * psCost</c>) for its Personal Skill to the Medium's current owner.
     /// Returns the removed Gear item ID, or <c>-1</c> if invalid.
     /// </summary>
-    public int RemoveGearFromMedium(int mediumId, int slotIndex)
+    public int RemoveGearFromMedium(int mediumId, int slotIndex, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
     {
         if (mediumId < 0 || mediumId >= _mediumAttachedGears.Length) return -1;
         List<Wild3MediumGearEntry> slots = _mediumAttachedGears[mediumId];
         if (slotIndex < 0 || slotIndex >= slots.Count) return -1;
-        int gearId = slots[slotIndex].GearItemId;
+        Wild3MediumGearEntry removed = slots[slotIndex];
         slots.RemoveAt(slotIndex);
-        SetItemCount(gearId, GetItemCount(gearId) + 1);
-        return gearId;
+        (int ownerIdx, _) = FindMediumOwner(mediumId);
+        if (ownerIdx >= 0 && PersonalSkillFromRecordIndex(removed.PersonalSkillId) is { } skill)
+            ResetPersonalSkill(ownerIdx, skill, personalSkills);
+        return removed.GearItemId;
     }
 
     /// <summary>Sums rank bonus granted to <paramref name="member"/> for <paramref name="skill"/> by retail Gears attached to their 3 equipped Guardian Mediums.</summary>
@@ -3449,11 +3448,11 @@ public sealed class Wild3World(int valueCount)
     public int GetPersonalSkillRank(int memberIndex, Wild3PersonalSkill skill) =>
         TryGetPartyMember(memberIndex, out Wild3PartyMember m) ? GetPersonalSkillRank(m, skill) : 0;
 
-    /// <summary>Returns the current learned + Medium-Gear rank of <paramref name="skill"/> on <paramref name="member"/>.</summary>
-    public int GetPersonalSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill)
+    /// <summary>Returns only the PS-point learned rank (excluding Medium-attached Gears) of <paramref name="skill"/> on <paramref name="member"/>.</summary>
+    public static int GetLearnedPersonalSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill)
     {
         Wild3PartyMember m = member;
-        int own = skill switch
+        return skill switch
         {
             Wild3PersonalSkill.HpUp => m.HpUpRank,
             Wild3PersonalSkill.FpAdvance => m.FpAdvanceRank,
@@ -3521,8 +3520,89 @@ public sealed class Wild3World(int valueCount)
             Wild3PersonalSkill.DarkWard => m.DarkWardRank,
             _ => 0,
         };
-        return own + GetMediumAttachedSkillRank(m, skill);
     }
+
+    private static void ClearLearnedPersonalSkillRank(Wild3PartyMember m, Wild3PersonalSkill skill)
+    {
+        switch (skill)
+        {
+            case Wild3PersonalSkill.HpUp:
+                if (m.HpUpRank > 0)
+                {
+                    m.MaxHp = Math.Max(50, m.MaxHp - m.HpUpRank * 15);
+                    m.Hp = Math.Min(m.Hp, m.MaxHp);
+                    m.HpUpRank = 0;
+                }
+                break;
+            case Wild3PersonalSkill.FpAdvance: m.FpAdvanceRank = 0; break;
+            case Wild3PersonalSkill.Counter: m.CounterRank = 0; break;
+            case Wild3PersonalSkill.Attacker: m.AttackerRank = 0; break;
+            case Wild3PersonalSkill.Defender: m.DefenderRank = 0; break;
+            case Wild3PersonalSkill.Sorcery: m.SorceryRank = 0; break;
+            case Wild3PersonalSkill.Resister: m.ResisterRank = 0; break;
+            case Wild3PersonalSkill.Initiative: m.InitiativeRank = 0; break;
+            case Wild3PersonalSkill.StatusLock: m.StatusLockRank = 0; break;
+            case Wild3PersonalSkill.GreenThumb: m.GreenThumbRank = 0; break;
+            case Wild3PersonalSkill.GellaBoost: m.GellaBoostRank = 0; break;
+            case Wild3PersonalSkill.ExpBoost: m.ExpBoostRank = 0; break;
+            case Wild3PersonalSkill.ClearMind: m.ClearMindRank = 0; break;
+            case Wild3PersonalSkill.EagleEye: m.EagleEyeRank = 0; break;
+            case Wild3PersonalSkill.Lifebringer: m.LifebringerRank = 0; break;
+            case Wild3PersonalSkill.AttBlocker: m.AttBlockerRank = 0; break;
+            case Wild3PersonalSkill.Resurrection: m.ResurrectionRank = 0; break;
+            case Wild3PersonalSkill.FpSave: m.FpSaveRank = 0; break;
+            case Wild3PersonalSkill.Regeneration: m.RegenerationRank = 0; break;
+            case Wild3PersonalSkill.Restoration: m.RestorationRank = 0; break;
+            case Wild3PersonalSkill.ArcanaBlocker: m.ArcanaBlockerRank = 0; break;
+            case Wild3PersonalSkill.Necronomicon: m.NecronomiconRank = 0; break;
+            case Wild3PersonalSkill.SosGuard: m.SosGuardRank = 0; break;
+            case Wild3PersonalSkill.SosCritical: m.SosCriticalRank = 0; break;
+            case Wild3PersonalSkill.SosRfxBoost: m.SosRfxBoostRank = 0; break;
+            case Wild3PersonalSkill.SosFpBoost: m.SosFpBoostRank = 0; break;
+            case Wild3PersonalSkill.SosPowerBoost: m.SosPowerBoostRank = 0; break;
+            case Wild3PersonalSkill.ForceCharge: m.ForceChargeRank = 0; break;
+            case Wild3PersonalSkill.LifeCharge: m.LifeChargeRank = 0; break;
+            case Wild3PersonalSkill.LuckBoost: m.LuckBoostRank = 0; break;
+            case Wild3PersonalSkill.Inoculation: m.InoculationRank = 0; break;
+            case Wild3PersonalSkill.Focus: m.FocusRank = 0; break;
+            case Wild3PersonalSkill.TotalWard: m.TotalWardRank = 0; break;
+            case Wild3PersonalSkill.ElementalWard: m.ElementalWardRank = 0; break;
+            case Wild3PersonalSkill.CriticalHit: m.CriticalHitRank = 0; break;
+            case Wild3PersonalSkill.FinestArts: m.FinestArtsRank = 0; break;
+            case Wild3PersonalSkill.AutoReload: m.AutoReloadRank = 0; break;
+            case Wild3PersonalSkill.DefNull: m.DefNullRank = 0; break;
+            case Wild3PersonalSkill.PowerCancel: m.PowerCancelRank = 0; break;
+            case Wild3PersonalSkill.SosSupport: m.SosSupportRank = 0; break;
+            case Wild3PersonalSkill.SosInvisible: m.SosInvisibleRank = 0; break;
+            case Wild3PersonalSkill.Weakness: m.WeaknessRank = 0; break;
+            case Wild3PersonalSkill.EcnGaugeCharge: m.EcnGaugeChargeRank = 0; break;
+            case Wild3PersonalSkill.MtcRecovery: m.MtcRecoveryRank = 0; m.MtcStepAccumulator = 0; break;
+            case Wild3PersonalSkill.Disarm: m.DisarmRank = 0; break;
+            case Wild3PersonalSkill.GunHero: m.GunHeroRank = 0; break;
+            case Wild3PersonalSkill.DiseaseWard: m.DiseaseWardRank = 0; break;
+            case Wild3PersonalSkill.PoisonWard: m.PoisonWardRank = 0; break;
+            case Wild3PersonalSkill.FallenWard: m.FallenWardRank = 0; break;
+            case Wild3PersonalSkill.BronzeWard: m.BronzeWardRank = 0; break;
+            case Wild3PersonalSkill.MiseryWard: m.MiseryWardRank = 0; break;
+            case Wild3PersonalSkill.AmnesiaWard: m.AmnesiaWardRank = 0; break;
+            case Wild3PersonalSkill.ConfusionWard: m.ConfusionWardRank = 0; break;
+            case Wild3PersonalSkill.ParalysisWard: m.ParalysisWardRank = 0; break;
+            case Wild3PersonalSkill.GlassWard: m.GlassWardRank = 0; break;
+            case Wild3PersonalSkill.SleepWard: m.SleepWardRank = 0; break;
+            case Wild3PersonalSkill.FireWard: m.FireWardRank = 0; break;
+            case Wild3PersonalSkill.IceWard: m.IceWardRank = 0; break;
+            case Wild3PersonalSkill.WindWard: m.WindWardRank = 0; break;
+            case Wild3PersonalSkill.EarthWard: m.EarthWardRank = 0; break;
+            case Wild3PersonalSkill.ThunderWard: m.ThunderWardRank = 0; break;
+            case Wild3PersonalSkill.WaterWard: m.WaterWardRank = 0; break;
+            case Wild3PersonalSkill.LightWard: m.LightWardRank = 0; break;
+            case Wild3PersonalSkill.DarkWard: m.DarkWardRank = 0; break;
+        }
+    }
+
+    /// <summary>Returns the current learned + Medium-Gear rank of <paramref name="skill"/> on <paramref name="member"/>.</summary>
+    public int GetPersonalSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill) =>
+        GetLearnedPersonalSkillRank(member, skill) + GetMediumAttachedSkillRank(member, skill);
 
     /// <summary>
     /// Returns all mapped retail Personal Skills (<c>SCUS_972.03 0x004DDBF0</c>, 0..59) ordered by retail record index
@@ -3897,6 +3977,131 @@ public sealed class Wild3World(int valueCount)
         Wild3PersonalSkill.GunHero => 59,        // Gun Hero (0x3B, 0x18ED98)
         _ => -1,
     };
+
+    /// <summary>Inverse of <see cref="PersonalSkillRecordIndex"/>: maps retail <c>0x004DDBF0</c> index (<c>0..59</c>) to <see cref="Wild3PersonalSkill"/>.</summary>
+    public static Wild3PersonalSkill? PersonalSkillFromRecordIndex(int recordIndex) => recordIndex switch
+    {
+        0 => Wild3PersonalSkill.PoisonWard,
+        1 => Wild3PersonalSkill.DiseaseWard,
+        2 => Wild3PersonalSkill.ParalysisWard,
+        3 => Wild3PersonalSkill.ConfusionWard,
+        4 => Wild3PersonalSkill.AmnesiaWard,
+        5 => Wild3PersonalSkill.MiseryWard,
+        6 => Wild3PersonalSkill.SleepWard,
+        7 => Wild3PersonalSkill.GlassWard,
+        8 => Wild3PersonalSkill.BronzeWard,
+        9 => Wild3PersonalSkill.FallenWard,
+        10 => Wild3PersonalSkill.Inoculation,
+        11 => Wild3PersonalSkill.Focus,
+        12 => Wild3PersonalSkill.TotalWard,
+        13 => Wild3PersonalSkill.FireWard,
+        14 => Wild3PersonalSkill.IceWard,
+        15 => Wild3PersonalSkill.WindWard,
+        16 => Wild3PersonalSkill.EarthWard,
+        17 => Wild3PersonalSkill.ThunderWard,
+        18 => Wild3PersonalSkill.WaterWard,
+        19 => Wild3PersonalSkill.LightWard,
+        20 => Wild3PersonalSkill.DarkWard,
+        21 => Wild3PersonalSkill.ElementalWard,
+        22 => Wild3PersonalSkill.CriticalHit,
+        23 => Wild3PersonalSkill.Counter,
+        24 => Wild3PersonalSkill.AttBlocker,
+        25 => Wild3PersonalSkill.Defender,
+        26 => Wild3PersonalSkill.FinestArts,
+        27 => Wild3PersonalSkill.AutoReload,
+        28 => Wild3PersonalSkill.DefNull,
+        29 => Wild3PersonalSkill.Resurrection,
+        30 => Wild3PersonalSkill.PowerCancel,
+        31 => Wild3PersonalSkill.SosGuard,
+        32 => Wild3PersonalSkill.SosCritical,
+        33 => Wild3PersonalSkill.SosSupport,
+        34 => Wild3PersonalSkill.SosRfxBoost,
+        35 => Wild3PersonalSkill.SosFpBoost,
+        36 => Wild3PersonalSkill.SosInvisible,
+        37 => Wild3PersonalSkill.SosPowerBoost,
+        38 => Wild3PersonalSkill.FpAdvance,
+        39 => Wild3PersonalSkill.FpSave,
+        40 => Wild3PersonalSkill.Weakness,
+        41 => Wild3PersonalSkill.Regeneration,
+        42 => Wild3PersonalSkill.Restoration,
+        43 => Wild3PersonalSkill.EcnGaugeCharge,
+        44 => Wild3PersonalSkill.ArcanaBlocker,
+        45 => Wild3PersonalSkill.Necronomicon,
+        46 => Wild3PersonalSkill.Attacker,
+        47 => Wild3PersonalSkill.MtcRecovery,
+        48 => Wild3PersonalSkill.GreenThumb,
+        49 => Wild3PersonalSkill.ExpBoost,
+        50 => Wild3PersonalSkill.GellaBoost,
+        51 => Wild3PersonalSkill.ForceCharge,
+        52 => Wild3PersonalSkill.LifeCharge,
+        53 => Wild3PersonalSkill.EagleEye,
+        54 => Wild3PersonalSkill.LuckBoost,
+        55 => Wild3PersonalSkill.Initiative,
+        56 => Wild3PersonalSkill.StatusLock,
+        57 => Wild3PersonalSkill.Disarm,
+        58 => Wild3PersonalSkill.Lifebringer,
+        59 => Wild3PersonalSkill.GunHero,
+        _ => null,
+    };
+
+    // Exact two-pass retail Auto-Allocate PS ID priority tables (SCUS_972.03 0x002EFA00..0x002EFC80, 0x0022BBF0..0x0022BCC8).
+    private static readonly int[] RetailAutoAllocAveragePass1 = [59, 56, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 18, 14, 13, 15, 17, 19, 20, 33, 22, 23, 24, 25, 27, 34, 28, 32, 38, 39, 40, 57, 49, 31, 50, 53, 55, 26, 41, 54, 10, 52, 30, 37, 21, 29, 35, 43, 44, 58, 11, 36, 42, 51, 12, 48, 45, 46, 47];
+    private static readonly int[] RetailAutoAllocAttackPass1 = [59, 22, 23, 27, 34, 28, 32, 55, 26, 37, 45, 46, 47];
+    private static readonly int[] RetailAutoAllocAttackPass2 = [56, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 18, 14, 13, 15, 17, 19, 20, 24, 25, 33, 38, 39, 40, 57, 49, 31, 50, 53, 41, 54, 10, 52, 30, 21, 29, 35, 43, 44, 58, 11, 36, 42, 51, 12, 48];
+    private static readonly int[] RetailAutoAllocDefensePass1 = [59, 56, 24, 25, 31, 41, 53, 52, 43, 44, 36, 42, 51];
+    private static readonly int[] RetailAutoAllocDefensePass2 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 18, 14, 13, 15, 17, 19, 20, 33, 22, 23, 27, 34, 28, 32, 38, 39, 40, 57, 49, 50, 55, 26, 54, 10, 30, 37, 21, 29, 35, 58, 11, 12, 48, 45, 46, 47];
+    private static readonly int[] RetailAutoAllocElementalPass1 = [59, 16, 18, 14, 13, 15, 17, 19, 20, 21];
+    private static readonly int[] RetailAutoAllocElementalPass2 = [56, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 33, 22, 23, 24, 25, 27, 34, 28, 32, 38, 39, 40, 57, 49, 31, 50, 53, 55, 26, 41, 54, 10, 52, 30, 37, 29, 35, 43, 44, 58, 11, 36, 42, 51, 12, 48, 45, 46, 47];
+    private static readonly int[] RetailAutoAllocStatusPass1 = [59, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    private static readonly int[] RetailAutoAllocStatusPass2 = [56, 16, 18, 14, 13, 15, 17, 19, 20, 33, 22, 23, 24, 25, 27, 34, 28, 32, 38, 39, 40, 57, 49, 31, 50, 53, 55, 26, 41, 54, 52, 30, 37, 21, 29, 35, 43, 44, 58, 36, 42, 51, 48, 45, 46, 47];
+
+    /// <summary>
+    /// Retail two-pass round-robin Personal Skill Auto-Allocation (<c>SCUS_972.03 0x0022A550..0x0022A720</c>,
+    /// <c>0x0022BBF0..0x0022BCC8</c>, tables <c>0x002EFA00..0x002EFC80</c>): sweeps Pass 1 repeatedly adding +1 rank
+    /// per eligible skill until exhausted, then sweeps Pass 2 repeatedly until exhausted. Returns total ranks allocated.
+    /// </summary>
+    public int AutoAllocatePersonalSkillsRetail(
+        int memberIndex,
+        Wild3PersonalSkillAutoCategory category,
+        IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null,
+        IReadOnlyCollection<int>? availableSkillIds = null)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m) || m.PsPoints <= 0) return 0;
+        IReadOnlyList<Wild3PersonalSkillRecord>? records = personalSkills ?? (PersonalSkillRecords.Count > 0 ? PersonalSkillRecords : null);
+        (int[] pass1, int[] pass2) = category switch
+        {
+            Wild3PersonalSkillAutoCategory.Attack => (RetailAutoAllocAttackPass1, RetailAutoAllocAttackPass2),
+            Wild3PersonalSkillAutoCategory.Defense => (RetailAutoAllocDefensePass1, RetailAutoAllocDefensePass2),
+            Wild3PersonalSkillAutoCategory.Elemental => (RetailAutoAllocElementalPass1, RetailAutoAllocElementalPass2),
+            Wild3PersonalSkillAutoCategory.Status => (RetailAutoAllocStatusPass1, RetailAutoAllocStatusPass2),
+            _ => (RetailAutoAllocAveragePass1, Array.Empty<int>()),
+        };
+        HashSet<int>? allowed = availableSkillIds is null ? null : [.. availableSkillIds];
+        int allocated = 0;
+        foreach (int[] pass in new[] { pass1, pass2 })
+        {
+            if (pass.Length == 0) continue;
+            bool allocatedAny;
+            do
+            {
+                allocatedAny = false;
+                foreach (int psId in pass)
+                {
+                    if (allowed is not null && !allowed.Contains(psId)) continue;
+                    if (PersonalSkillFromRecordIndex(psId) is not { } skill) continue;
+                    int maxRank = records is not null && psId < records.Count ? Math.Max(1, (int)records[psId].MaxRank) : 4;
+                    int cost = records is not null && psId < records.Count ? Math.Max(1, (int)records[psId].PsCost) : 1;
+                    if (GetLearnedPersonalSkillRank(m, skill) >= maxRank || m.PsPoints < cost) continue;
+                    if (LearnPersonalSkill(memberIndex, skill, records))
+                    {
+                        allocated++;
+                        allocatedAny = true;
+                    }
+                }
+            } while (allocatedAny && m.PsPoints > 0);
+        }
+        return allocated;
+    }
 
     /// <summary>
     /// Learns one rank of <paramref name="skill"/> on <paramref name="memberIndex"/>. When
@@ -4954,44 +5159,36 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Resets all Personal Skill ranks on <paramref name="memberIndex"/> at the Baskar Shrine, refunding all spent PS Points.</summary>
-    public int RespecPersonalSkills(int memberIndex)
+    /// <summary>
+    /// Resets a single learned Personal Skill on <paramref name="memberIndex"/> (<c>SCUS_972.03 0x0022BD90..0x0022BE38</c>),
+    /// refunding <c>learnedRank * psCost</c> (<c>0x004DDBF0</c>, fallback <c>1</c>) to <c>PsPoints</c> and clearing the learned rank.
+    /// </summary>
+    public int ResetPersonalSkill(int memberIndex, Wild3PersonalSkill skill, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
     {
         if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
-        int refunded = m.HpUpRank + m.FpAdvanceRank + m.CounterRank + m.AttackerRank + m.DefenderRank + m.SorceryRank
-            + m.ResisterRank + m.InitiativeRank + m.StatusLockRank + m.GreenThumbRank + m.GellaBoostRank + m.ExpBoostRank + m.ClearMindRank
-            + m.EagleEyeRank + m.LifebringerRank + m.AttBlockerRank + m.ResurrectionRank
-            + m.FpSaveRank + m.RegenerationRank + m.RestorationRank + m.ArcanaBlockerRank + m.NecronomiconRank
-            + m.SosGuardRank + m.SosCriticalRank + m.SosRfxBoostRank + m.SosFpBoostRank + m.SosPowerBoostRank
-            + m.ForceChargeRank + m.LifeChargeRank + m.LuckBoostRank
-            + m.InoculationRank + m.FocusRank + m.TotalWardRank + m.ElementalWardRank
-            + m.CriticalHitRank + m.FinestArtsRank + m.AutoReloadRank + m.DefNullRank + m.PowerCancelRank
-            + m.SosSupportRank + m.SosInvisibleRank + m.WeaknessRank
-            + m.EcnGaugeChargeRank + m.MtcRecoveryRank + m.DisarmRank + m.GunHeroRank
-            + m.DiseaseWardRank + m.PoisonWardRank + m.FallenWardRank + m.BronzeWardRank + m.MiseryWardRank
-            + m.AmnesiaWardRank + m.ConfusionWardRank + m.ParalysisWardRank + m.GlassWardRank + m.SleepWardRank
-            + m.FireWardRank + m.IceWardRank + m.WindWardRank + m.EarthWardRank
-            + m.ThunderWardRank + m.WaterWardRank + m.LightWardRank + m.DarkWardRank;
-        if (refunded <= 0) return 0;
-        m.MaxHp = Math.Max(50, m.MaxHp - m.HpUpRank * 15);
-        m.Hp = Math.Min(m.Hp, m.MaxHp);
-        // #55 Initiative does not modify RFX (SCUS_972.03 0x001F7244).
-        m.HpUpRank = m.FpAdvanceRank = m.CounterRank = m.AttackerRank = m.DefenderRank = m.SorceryRank = 0;
-        m.ResisterRank = m.InitiativeRank = m.StatusLockRank = m.GreenThumbRank = m.GellaBoostRank = m.ExpBoostRank = m.ClearMindRank = 0;
-        m.EagleEyeRank = m.LifebringerRank = m.AttBlockerRank = m.ResurrectionRank = 0;
-        m.FpSaveRank = m.RegenerationRank = m.RestorationRank = m.ArcanaBlockerRank = m.NecronomiconRank = 0;
-        m.SosGuardRank = m.SosCriticalRank = m.SosRfxBoostRank = m.SosFpBoostRank = m.SosPowerBoostRank = 0;
-        m.ForceChargeRank = m.LifeChargeRank = m.LuckBoostRank = 0;
-        m.InoculationRank = m.FocusRank = m.TotalWardRank = m.ElementalWardRank = 0;
-        m.CriticalHitRank = m.FinestArtsRank = m.AutoReloadRank = m.DefNullRank = m.PowerCancelRank = 0;
-        m.SosSupportRank = m.SosInvisibleRank = m.WeaknessRank = 0;
-        m.EcnGaugeChargeRank = m.MtcRecoveryRank = m.DisarmRank = m.GunHeroRank = 0;
-        m.DiseaseWardRank = m.PoisonWardRank = m.FallenWardRank = m.BronzeWardRank = m.MiseryWardRank = 0;
-        m.AmnesiaWardRank = m.ConfusionWardRank = m.ParalysisWardRank = m.GlassWardRank = m.SleepWardRank = 0;
-        m.FireWardRank = m.IceWardRank = m.WindWardRank = m.EarthWardRank = 0;
-        m.ThunderWardRank = m.WaterWardRank = m.LightWardRank = m.DarkWardRank = 0;
-        m.MtcStepAccumulator = 0;
+        int rank = GetLearnedPersonalSkillRank(m, skill);
+        if (rank <= 0) return 0;
+        IReadOnlyList<Wild3PersonalSkillRecord>? records = personalSkills ?? (PersonalSkillRecords.Count > 0 ? PersonalSkillRecords : null);
+        int psIdx = PersonalSkillRecordIndex(skill);
+        int cost = records is not null && psIdx >= 0 && psIdx < records.Count ? Math.Max(1, (int)records[psIdx].PsCost) : 1;
+        int refunded = rank * cost;
+        ClearLearnedPersonalSkillRank(m, skill);
         m.PsPoints += refunded;
+        return refunded;
+    }
+
+    /// <summary>
+    /// Resets all learned Personal Skill ranks on <paramref name="memberIndex"/>, refunding <c>learnedRank * psCost</c>
+    /// (<c>SCUS_972.03 0x0022BD90..0x0022BE38</c>, <c>0x004DDBF0</c>) for every learned skill.
+    /// </summary>
+    public int RespecPersonalSkills(int memberIndex, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
+    {
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return 0;
+        IReadOnlyList<Wild3PersonalSkillRecord>? records = personalSkills ?? (PersonalSkillRecords.Count > 0 ? PersonalSkillRecords : null);
+        int refunded = 0;
+        foreach (Wild3PersonalSkill skill in Enum.GetValues<Wild3PersonalSkill>())
+            refunded += ResetPersonalSkill(memberIndex, skill, records);
+        if (refunded > 0) m.MtcStepAccumulator = 0;
         return refunded;
     }
 

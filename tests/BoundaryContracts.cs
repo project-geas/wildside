@@ -14390,6 +14390,83 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 78: Auto-Battle during SystemChronosActive must only command Chronos caster 0, got count={chrCmds.Count}.");
             }
 
+            // Wave 79 SCUS_972.03 parity:
+            // 1) ResolveBattleChest skips off-field Surrounded allies for opener selection & party-wide traps (0x002319F4..0x00231A30).
+            // 2) Medium Gear 5-slot cap (0x0022BF80), no duplicate PS per Medium (0x0022B1D0..0x0022B258), permanent Gear discard + owner PS refund on remove (0x0022C070..0x0022C248).
+            // 3) Single-skill ResetPersonalSkill & PsCost-weighted RespecPersonalSkills (0x0022BD90..0x0022BE38, 0x004DDBF0).
+            // 4) Exact two-pass round-robin AutoAllocatePersonalSkillsRetail (0x0022A550..0x0022A720, 0x002EFA00..0x002EFC80).
+            {
+                // 1) ResolveBattleChest Surrounded off-field isolation
+                var w79 = new Wild3World(4096);
+                w79.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 50, 6) { Hp = 1000, Luck = Wild3Luck.Worst });
+                w79.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 50, 50, 6) { Hp = 1000, Luck = Wild3Luck.Best, DisarmRank = 4 });
+                var b79Sur = new Wild3Battle(0, w79, [new Wild3Enemy("Slime", 1, 1, 0, 10, 10, eva: 0)], randomSeed: 79, initiative: Wild3EncounterInitiative.Surrounded, chestTrapId: 1, chestTrapRate: 100);
+                int victim = b79Sur.SurroundedVictimIndex;
+                int offField = victim == 0 ? 1 : 0;
+                // Make victim fail Disarm (Worst luck, 0 Disarm) and off-field ally have 100% Disarm (Best luck + Disarm 4).
+                w79.Party[victim].Luck = Wild3Luck.Worst; w79.Party[victim].DisarmRank = 0; w79.Party[victim].Hp = 1000;
+                w79.Party[offField].Luck = Wild3Luck.Best; w79.Party[offField].DisarmRank = 4; w79.Party[offField].Hp = 1000;
+                Wild3BattleChestOutcome chest79 = b79Sur.ResolveBattleChest(open: true, openerMemberIndex: -1);
+                if (chest79.Disarmed || w79.Party[victim].Hp >= 1000 || w79.Party[offField].Hp != 1000)
+                    throw new InvalidOperationException($"Wave 79: Surrounded chest must use on-field victim={victim} and spare off-field ally={offField} (0x002319F4): disarmed={chest79.Disarmed}, vicHp={w79.Party[victim].Hp}, offHp={w79.Party[offField].Hp}.");
+
+                // 2) Medium Gear 5-slot cap, no duplicate PS, permanent discard + owner PS refund
+                var psRec79 = new Wild3PersonalSkillRecord[60];
+                for (int i = 0; i < 60; i++) psRec79[i] = new Wild3PersonalSkillRecord(1, 4, 0, 0);
+                psRec79[25] = new Wild3PersonalSkillRecord(2, 2, 60, 2);   // Defender: cost 2, max 2
+                psRec79[59] = new Wild3PersonalSkillRecord(100, 1, 91, 0); // Gun Hero: cost 100, max 1
+                psRec79[22] = new Wild3PersonalSkillRecord(2, 4, 57, 1);   // Critical Hit: cost 2, max 4
+                psRec79[23] = new Wild3PersonalSkillRecord(2, 2, 58, 1);   // Counter: cost 2, max 2
+                var w79G = new Wild3World(256) { PersonalSkillRecords = psRec79 };
+                w79G.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 50, 6) { PsPoints = 110 });
+                w79G.EquipMediumSlot(0, 0, 0);
+                if (Wild3World.MaxGearSlotsPerMedium != 5)
+                    throw new InvalidOperationException($"Wave 79: MaxGearSlotsPerMedium must be retail 5 (0x0022BF80), got {Wild3World.MaxGearSlotsPerMedium}.");
+                // Attach 5 distinct Gears onto Medium 0, reject duplicate PS and 6th slot
+                int[] gearIds5 = [37, 38, 39, 40, 60];
+                int[] psIds5 = [0, 1, 2, 3, 25];
+                for (int k = 0; k < 5; k++)
+                {
+                    w79G.SetItemCount(gearIds5[k], 2);
+                    if (w79G.AttachGearToMedium(0, gearIds5[k], psIds5[k]) != psIds5[k])
+                        throw new InvalidOperationException($"Wave 79: AttachGearToMedium failed on slot {k} of 5.");
+                }
+                if (w79G.AttachGearToMedium(0, 37, 0) != -1)
+                    throw new InvalidOperationException("Wave 79: Duplicate PS on same Medium must be rejected (0x0022B1D0..0x0022B258).");
+                w79G.SetItemCount(41, 1);
+                if (w79G.AttachGearToMedium(0, 41, 4) != -1)
+                    throw new InvalidOperationException("Wave 79: 6th Gear slot on Medium must be rejected (0x0022BF80).");
+                // Learn Defender (cost 2, 1 rank -> PsPoints 108) and Gun Hero (cost 100 -> PsPoints 8), then remove Gear #60 (Defender)
+                w79G.LearnPersonalSkill(0, Wild3PersonalSkill.Defender, psRec79); // +1 learned (total 2 with Gear), -2 PS -> 108
+                w79G.LearnPersonalSkill(0, Wild3PersonalSkill.GunHero, psRec79);  // +1 learned, -100 PS -> 8
+                int item60BeforeRemove = w79G.GetItemCount(60); // 1 left in bag
+                if (w79G.RemoveGearFromMedium(0, 4, psRec79) != 60
+                    || w79G.GetItemCount(60) != item60BeforeRemove
+                    || w79G.Party[0].DefenderRank != 0
+                    || w79G.Party[0].PsPoints != 10)
+                    throw new InvalidOperationException($"Wave 79: RemoveGearFromMedium must discard Gear and refund owner learned PS (0x0022C070..0x0022C248): count={w79G.GetItemCount(60)}, defRank={w79G.Party[0].DefenderRank}, ps={w79G.Party[0].PsPoints}.");
+
+                // 3) Single-skill ResetPersonalSkill & PsCost-weighted RespecPersonalSkills (0x0022BD90..0x0022BE38)
+                int refSingle = w79G.ResetPersonalSkill(0, Wild3PersonalSkill.GunHero, psRec79);
+                if (refSingle != 100 || w79G.Party[0].GunHeroRank != 0 || w79G.Party[0].PsPoints != 110)
+                    throw new InvalidOperationException($"Wave 79: ResetPersonalSkill(GunHero) must refund 100 PS (0x0022BD90): ref={refSingle}, ps={w79G.Party[0].PsPoints}.");
+                w79G.LearnPersonalSkill(0, Wild3PersonalSkill.GunHero, psRec79);
+                w79G.LearnPersonalSkill(0, Wild3PersonalSkill.CriticalHit, psRec79);
+                w79G.LearnPersonalSkill(0, Wild3PersonalSkill.CriticalHit, psRec79);
+                int refAll = w79G.RespecPersonalSkills(0);
+                if (refAll != 104 || w79G.Party[0].PsPoints != 110 || w79G.Party[0].GunHeroRank != 0 || w79G.Party[0].CriticalHitRank != 0)
+                    throw new InvalidOperationException($"Wave 79: RespecPersonalSkills must refund rank*PsCost (100+4=104): ref={refAll}, ps={w79G.Party[0].PsPoints}.");
+
+                // 4) Exact two-pass round-robin AutoAllocatePersonalSkillsRetail (0x0022A550..0x0022A720)
+                // Attack Pass 1: [59, 22, 23, ...], Pass 2: [56, 0, ...]. With available {22 (cost 2, max 4), 23 (cost 2, max 2), 0 (cost 1, max 4)} and 13 PS:
+                // Pass 1 sweeps: (22+1, 23+1 -> -4, 9 left), (22+1, 23+1 -> -4, 5 left, 23 maxed!), (22+1 -> -2, 3 left), (22+1 -> -2, 1 left, 22 maxed!).
+                // Pass 2 sweep: (0+1 -> -1, 0 left). Expected: Crit=4, Counter=2, PoisonWard=1, PsPoints=0!
+                w79G.Party[0].PsPoints = 13;
+                int autoRanks = w79G.AutoAllocatePersonalSkillsRetail(0, Wild3PersonalSkillAutoCategory.Attack, psRec79, [22, 23, 0]);
+                if (autoRanks != 7 || w79G.Party[0].CriticalHitRank != 4 || w79G.Party[0].CounterRank != 2 || w79G.Party[0].PoisonWardRank != 1 || w79G.Party[0].PsPoints != 0)
+                    throw new InvalidOperationException($"Wave 79: AutoAllocatePersonalSkillsRetail(Attack) mismatch (0x0022A550): ranks={autoRanks}, crit={w79G.Party[0].CriticalHitRank}, ctr={w79G.Party[0].CounterRank}, poi={w79G.Party[0].PoisonWardRank}, ps={w79G.Party[0].PsPoints}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

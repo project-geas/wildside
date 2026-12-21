@@ -2959,8 +2959,9 @@ public partial class StageContracts : Node
                 wGear2.LoadFromBytes(v32);
                 if (wGear2.GetMediumAttachedGears(0).Count != 3 || wGear2.GetPersonalSkillRank(1, Wild3PersonalSkill.Defender) != 1)
                     throw new InvalidOperationException($"Save v32 Medium Gear round-trip mismatch: count={wGear2.GetMediumAttachedGears(0).Count}.");
-                if (wGear2.RemoveGearFromMedium(0, 1) != 60 || wGear2.GetItemCount(60) != 1 || wGear2.GetPersonalSkillRank(1, Wild3PersonalSkill.Defender) != 0)
-                    throw new InvalidOperationException("RemoveGearFromMedium did not refund Lion Shield or clear Defender rank.");
+                // SCUS_972.03 0x0022C1E4..0x0022C240: removing a Medium Gear permanently discards it (does NOT return to inventory) and clears Defender.
+                if (wGear2.RemoveGearFromMedium(0, 1) != 60 || wGear2.GetItemCount(60) != 0 || wGear2.GetPersonalSkillRank(1, Wild3PersonalSkill.Defender) != 0)
+                    throw new InvalidOperationException("RemoveGearFromMedium did not discard Lion Shield (0x0022C1E4) or clear Defender rank.");
             }
 
             // Retail System Window labels (0x002E36BC), BattleStatEffectMessages (0x002DE720), & BattleBarrierMessages (0x002DE8AC).

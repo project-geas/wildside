@@ -4911,8 +4911,9 @@ public partial class StageSceneContracts : Node
                     || !exScene.CampMenuText.Contains("Lion Shield", StringComparison.Ordinal)
                     || rcVeh.World.GetPersonalSkillRank(0, Wild3PersonalSkill.Defender) < 1)
                     throw new InvalidOperationException($"Camp Page 1 AttachHeldGearToLeaderMedium failed: {exScene.CampMenuText}");
-                if (exScene.RemoveGearFromLeaderMedium() != 60 || rcVeh.World.GetItemCount(60) != 1)
-                    throw new InvalidOperationException("Camp Page 1 RemoveGearFromLeaderMedium failed to return Lion Shield.");
+                // SCUS_972.03 0x0022C1E4..0x0022C240: removing a Medium Gear permanently discards it (count stays 0).
+                if (exScene.RemoveGearFromLeaderMedium() != 60 || rcVeh.World.GetItemCount(60) != 0)
+                    throw new InvalidOperationException("Camp Page 1 RemoveGearFromLeaderMedium did not remove/discard Lion Shield per 0x0022C1E4.");
                 exScene.ToggleCampMenu();
 
                 exScene.OpenRetailSubsystem(4); // Rolling Stone Music Box

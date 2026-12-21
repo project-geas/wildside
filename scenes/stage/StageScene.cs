@@ -4867,8 +4867,8 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>
-    /// Removes the last attached retail Gear from the active leader's primary Guardian Medium and returns it to
-    /// inventory (<c>MenuHelps[5]</c>: "Remove gear from medium.").
+    /// Removes the last attached retail Gear from the active leader's primary Guardian Medium
+    /// (<c>SCUS_972.03 0x0022C070..0x0022C248</c>: permanently consumes the Gear and refunds owner PS points).
     /// </summary>
     public int RemoveGearFromLeaderMedium()
     {
@@ -5541,7 +5541,7 @@ public partial class StageScene : Node3D
         return psId;
     }
 
-    /// <summary>Removes the last attached Gear from <see cref="CampGearMediumId"/> and returns it to inventory.</summary>
+    /// <summary>Removes the last attached Gear from <see cref="CampGearMediumId"/> (<c>SCUS_972.03 0x0022C070..0x0022C248</c>).</summary>
     public int RemoveGearFromSelectedCampMedium()
     {
         IReadOnlyList<Wild3MediumGearEntry> attached = _content.World.GetMediumAttachedGears(_campGearMediumId);
