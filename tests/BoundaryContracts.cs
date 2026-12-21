@@ -14533,6 +14533,63 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 80: GetEquippedMediumPersonalSkillIds must return innate + attached Gear PS across all 3 slots.");
             }
 
+            // Wave 81 SCUS_972.03 parity:
+            // 1) Complete Surrounded on-field party isolation across #29 Resurrection (0x1FEE78), #25 Defender (0x14CFC0),
+            //    #18 Sacred Blood (0x20F960), PartyMystic, Extension Arcana, and #68 Exploder (0x1E26A0).
+            // 2) RetailFieldStepDelta (0x1F7E2C..0x1F7F50): Lombardia (5,0), Sandcraft (10,0), Horse (10,10), Foot (10/20/4).
+            // 3) IsOverworldMapModeUnlocked (0x260A54..0x260ABC): Mode 0 always, Mode 1 (#30), Mode 2 (#31), Mode 3 (#30 && #31).
+            {
+                var w81 = new Wild3World(256);
+                w81.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 50, 6) { Hp = 1000, Fp = 100, Mtc = 5, EquippedMediumId = 3, Luck = Wild3Luck.Best, ResurrectionRank = 4, DefenderRank = 4 });
+                w81.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 20, 50, 6) { Hp = 1000, Fp = 100, Mtc = 5, EquippedMediumId = 3, Luck = Wild3Luck.Best, ResurrectionRank = 4, DefenderRank = 4 });
+                var b81 = new Wild3Battle(0, w81, [new Wild3Enemy("Boss", 5000, 9999, 10, 10, 10)], randomSeed: 81, initiative: Wild3EncounterInitiative.Surrounded);
+                int vic = b81.SurroundedVictimIndex;
+                int off = vic == 0 ? 1 : 0;
+
+                // Off-field ally must NOT be healed/revived by #18 Sacred Blood, PartyMystic(Ambrosia), or Extension Heal
+                w81.Party[vic].Hp = 400; w81.Party[vic].Fp = 100; w81.Party[vic].Mtc = 5;
+                w81.Party[off].Hp = 0;   // KO off-field ally
+                w81.SetItemCount(Wild3ItemIds.Ambrosia, 2);
+                b81.PartyMystic(vic, Wild3ItemIds.Ambrosia, fpCost: 25);
+                if (w81.Party[off].Hp != 0 || w81.Party[vic].Hp != 1000)
+                    throw new InvalidOperationException($"Wave 81: Surrounded PartyMystic(Ambrosia) must spare/ignore off-field ally: vic={w81.Party[vic].Hp}, off={w81.Party[off].Hp}.");
+                w81.Party[vic].Hp = 400; w81.Party[vic].Fp = 100;
+                b81.PartySummonGuardian(vic, 0); // Raftina Sacred Blood (100 FP -> would revive KO allies if on-field)
+                if (w81.Party[off].Hp != 0 || w81.Party[vic].Hp != 1000)
+                    throw new InvalidOperationException($"Wave 81: Surrounded Sacred Blood must not revive off-field ally: vic={w81.Party[vic].Hp}, off={w81.Party[off].Hp}.");
+                w81.Party[vic].Hp = 400; w81.Party[vic].Fp = 100;
+                w81.Party[off].Hp = 300;
+                b81.ExecuteArcanaSpell(vic, new Wild3ArcanaSpell(Wild3ArcanaKind.Heal, "Heal", 8, Wild3Element.None, true), 0, extension: true);
+                if (w81.Party[off].Hp != 300 || w81.Party[vic].Hp <= 400)
+                    throw new InvalidOperationException($"Wave 81: Surrounded Extension Heal must not heal off-field ally: vic={w81.Party[vic].Hp}, off={w81.Party[off].Hp}.");
+
+                // Off-field ally with Defender Rank 4 + Best Luck must NOT intercept attacks on victim, and victim's lethal KO must NOT trigger #29 Resurrection (solo wipe -> Defeat)
+                w81.Party[vic].Hp = 50; w81.Party[vic].Fp = 100;
+                w81.Party[off].Hp = 1000;
+                b81.EnemyAttack(0, vic, actionPower: 5000);
+                if (b81.LastDefenderCoverIndex != -1 || b81.LastAttackResurrected || b81.Outcome != Wild3BattleOutcome.Defeat || w81.Party[off].Hp != 1000)
+                    throw new InvalidOperationException($"Wave 81: Surrounded solo wipe must skip off-field Defender & #29 Resurrection: cover={b81.LastDefenderCoverIndex}, res={b81.LastAttackResurrected}, outcome={b81.Outcome}, offHp={w81.Party[off].Hp}.");
+
+                // RetailFieldStepDelta (0x001F7E2C..0x001F7F50)
+                if (Wild3World.RetailFieldStepDelta(Wild3Transport.Lombardia) != (5, 0)
+                    || Wild3World.RetailFieldStepDelta(Wild3Transport.Sandcraft) != (10, 0)
+                    || Wild3World.RetailFieldStepDelta(Wild3Transport.Horse) != (10, 10)
+                    || Wild3World.RetailFieldStepDelta(Wild3Transport.Foot, isRunning: false) != (10, 10)
+                    || Wild3World.RetailFieldStepDelta(Wild3Transport.Foot, isRunning: true) != (20, 20)
+                    || Wild3World.RetailFieldStepDelta(Wild3Transport.Foot, isSlow: true) != (4, 4))
+                    throw new InvalidOperationException("Wave 81: RetailFieldStepDelta mismatch against SCUS_972.03 0x001F7E2C..0x001F7F50.");
+
+                // IsOverworldMapModeUnlocked (0x00260A54..0x00260ABC)
+                if (!w81.IsOverworldMapModeUnlocked(0) || w81.IsOverworldMapModeUnlocked(1) || w81.IsOverworldMapModeUnlocked(2) || w81.IsOverworldMapModeUnlocked(3))
+                    throw new InvalidOperationException("Wave 81: Only mode 0 should be unlocked without #30 Map Scope or #31 World Screen.");
+                w81.SetItemCount(Wild3ItemIds.MapScope, 1);
+                if (!w81.IsOverworldMapModeUnlocked(1) || w81.IsOverworldMapModeUnlocked(2) || w81.IsOverworldMapModeUnlocked(3))
+                    throw new InvalidOperationException("Wave 81: #30 Map Scope alone unlocks mode 1 only.");
+                w81.SetItemCount(Wild3ItemIds.WorldScreen, 1);
+                if (!w81.IsOverworldMapModeUnlocked(2) || !w81.IsOverworldMapModeUnlocked(3))
+                    throw new InvalidOperationException("Wave 81: #30 Map Scope + #31 World Screen must unlock modes 2 & 3.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

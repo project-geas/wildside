@@ -3219,7 +3219,7 @@ public partial class StageScene : Node3D
     /// and the [!] warning comes when a number drawn below the slice's odds falls under the count. In the Filgaia
     /// Overworld, Slice 204 Block 4 supplies the rate (500, 100), 301 convex quad regions, and transport/flag rules.
     /// </summary>
-    public bool RecordFieldStep(float distance)
+    public bool RecordFieldStep(float distance, bool isRunning = false)
     {
         if (distance <= 0f || _encounterWarningActive) return _encounterWarningActive;
         // A slice without a field encounter table or in area 0 or 1 brings no random battle.
@@ -3236,8 +3236,9 @@ public partial class StageScene : Node3D
             _content.World.MarkOverworldPositionExplored(fx, fz);
             StreamOverworldTerrainForPosition(stepActor.Position);
         }
-        _content.World.AdvanceMtcRecoverySteps(EncounterGaugePerFrame);
-        _encounterGauge += EncounterGaugePerFrame;
+        (int encStepDelta, int mtcStepDelta) = Wild3World.RetailFieldStepDelta(_content.World.ActiveTransport, isRunning);
+        if (mtcStepDelta > 0) _content.World.AdvanceMtcRecoverySteps(mtcStepDelta);
+        _encounterGauge += encStepDelta;
         if (_encounterGauge <= threshold) return _encounterWarningActive;
         _encounterGauge = EncounterGaugeRestart;
         _encounterPasses++;
