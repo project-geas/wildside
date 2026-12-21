@@ -675,10 +675,22 @@ public sealed class Wild3Battle
     private readonly HashSet<int> _accelerated = [];
     private readonly Dictionary<int, int> _hasted = [];
     private readonly Dictionary<int, int> _hyper = [];
-    public bool IsMemberHyper(int memberIndex) => _hyper.ContainsKey(memberIndex);
-    public bool IsMemberInspired(int memberIndex) => _inspired.ContainsKey(memberIndex);
-    public bool IsMemberHasted(int memberIndex) => _hasted.ContainsKey(memberIndex);
-    public bool IsMemberTurbulent(int memberIndex) => _turbulence.ContainsKey(memberIndex);
+    // SCUS_972.03 0x005BE698[crewIdx] (0x215BAC/0x1F9848/0x204EB0): Sandcraft #104 dedicated crew RFX 3/2 timer (3..6 actions, non-refreshing, ticks on crew action).
+    private readonly Dictionary<int, int> _sandcraftSpeedTurns = [];
+    /// <summary>Remaining retail Sandcraft <c>#104</c> speed-boost actions (<c>SCUS_972.03 0x005BE698[crewIdx]</c>, <c>3/2</c> RFX) for <paramref name="memberIndex"/>.</summary>
+    public int GetSandcraftSpeedTurns(int memberIndex) => _sandcraftSpeedTurns.GetValueOrDefault(memberIndex);
+    /// <summary>Remaining retail Lombardia <c>#112</c> speed/evasion turns (<c>SCUS_972.03 0x005BE70A</c>: RFX 3/2, EVA 5/4, non-refreshing).</summary>
+    public int LombardiaSpeedTurns { get; private set; }
+    /// <summary>Remaining retail Lombardia <c>#113</c> barrier turns (<c>SCUS_972.03 0x005BE70C</c>: halves incoming damage, non-refreshing).</summary>
+    public int LombardiaBarrierTurns { get; private set; }
+    /// <summary>Remaining retail Lombardia <c>#115</c> Overdrive turns (<c>SCUS_972.03 0x005BE70E</c>: +200% outgoing damage, 2x FP gains, expires into 3 turns Overheat).</summary>
+    public int LombardiaOverdriveTurns { get; private set; }
+    /// <summary>Remaining retail Lombardia Overdrive exhaustion / Overheat turns (<c>SCUS_972.03 0x005BE710</c>: +200% incoming damage for 3 turns after #115 expires).</summary>
+    public int LombardiaOverheatTurns { get; private set; }
+    public bool IsMemberHyper(int memberIndex) => _hyper.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaOverdriveTurns > 0);
+    public bool IsMemberInspired(int memberIndex) => _inspired.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaOverdriveTurns > 0);
+    public bool IsMemberHasted(int memberIndex) => _hasted.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaSpeedTurns > 0) || (IsSandcraftBattle && _sandcraftSpeedTurns.ContainsKey(memberIndex));
+    public bool IsMemberTurbulent(int memberIndex) => _turbulence.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaSpeedTurns > 0);
     public bool IsMemberValiant(int memberIndex) => _valiantBuff.ContainsKey(memberIndex);
     /// <summary>Remaining retail buff turns (<c>3..6</c>, <c>0x00206A80</c>) for <c>Hyper</c> (<c>0x26F0</c>), or <c>0</c>.</summary>
     public int GetHyperTurns(int memberIndex) => _hyper.GetValueOrDefault(memberIndex);
@@ -881,17 +893,17 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, int> _protected = new();
     private readonly Dictionary<int, int> _shielded = new();
 
-    /// <summary>True when any party member has retail <c>#27 Protect</c> Arcana (<c>SCUS_972.03 +0x26F3</c>, <c>0x00212458</c>) active, softening incoming magic damage.</summary>
-    public bool PartyProtected => _protected.Count > 0;
+    /// <summary>True when any party member has retail <c>#27 Protect</c> Arcana (<c>SCUS_972.03 +0x26F3</c>, <c>0x00212458</c>) or Lombardia <c>#113</c> (<c>0x5BE70C</c>) active.</summary>
+    public bool PartyProtected => _protected.Count > 0 || (IsLombardiaBattle && LombardiaBarrierTurns > 0);
 
-    /// <summary>True when any party member has retail <c>#26 Shield</c> Arcana (<c>SCUS_972.03 +0x26F1</c>, <c>0x0021242C</c>) active, softening incoming physical damage.</summary>
-    public bool PartyShielded => _shielded.Count > 0;
+    /// <summary>True when any party member has retail <c>#26 Shield</c> Arcana (<c>SCUS_972.03 +0x26F1</c>, <c>0x0021242C</c>) or Lombardia <c>#113</c> (<c>0x5BE70C</c>) active.</summary>
+    public bool PartyShielded => _shielded.Count > 0 || (IsLombardiaBattle && LombardiaBarrierTurns > 0);
 
-    /// <summary>True when <paramref name="memberIndex"/> has Protect Arcana (<c>+0x26F3</c>) active.</summary>
-    public bool IsMemberProtected(int memberIndex) => _protected.ContainsKey(memberIndex);
+    /// <summary>True when <paramref name="memberIndex"/> has Protect Arcana (<c>+0x26F3</c>) or Lombardia <c>#113</c> (<c>0x5BE70C</c>) active.</summary>
+    public bool IsMemberProtected(int memberIndex) => _protected.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaBarrierTurns > 0);
 
-    /// <summary>True when <paramref name="memberIndex"/> has Shield Arcana (<c>+0x26F1</c>) active.</summary>
-    public bool IsMemberShielded(int memberIndex) => _shielded.ContainsKey(memberIndex);
+    /// <summary>True when <paramref name="memberIndex"/> has Shield Arcana (<c>+0x26F1</c>) or Lombardia <c>#113</c> (<c>0x5BE70C</c>) active.</summary>
+    public bool IsMemberShielded(int memberIndex) => _shielded.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaBarrierTurns > 0);
 
     /// <summary>
     /// Retail Arcana casting gate (<c>SCUS_972.03 0x0024BBA0..0x0024BC0C</c>): blocks casting when the Drifter is
@@ -1167,6 +1179,7 @@ public sealed class Wild3Battle
         _protected.Remove(memberIndex);
         _inspired.Remove(memberIndex);
         _hasted.Remove(memberIndex);
+        _sandcraftSpeedTurns.Remove(memberIndex);
         _hyper.Remove(memberIndex);
         _valiantBuff.Remove(memberIndex);
         _reflecting.Remove(memberIndex);
@@ -1241,6 +1254,19 @@ public sealed class Wild3Battle
         _fullGuarding.Clear();
         SandcraftGuardCount = 0;
         LombardiaGuardCount = 0;
+        if (IsLombardiaBattle)
+        {
+            // SCUS_972.03 0x00205F98..0x002060AC: decrement #112 (0x5BE70A), #113 (0x5BE70C), Overheat (0x5BE710),
+            // then #115 Overdrive (0x5BE70E); when Overdrive expires (1 -> 0), arm 3 turns of Overheat (0x5BE710 = 3).
+            if (LombardiaSpeedTurns > 0) LombardiaSpeedTurns--;
+            if (LombardiaBarrierTurns > 0) LombardiaBarrierTurns--;
+            if (LombardiaOverheatTurns > 0) LombardiaOverheatTurns--;
+            if (LombardiaOverdriveTurns > 0 && --LombardiaOverdriveTurns == 0)
+            {
+                LombardiaOverheatTurns = 3;
+                events.Add("Lombardia's Overdrive wore off — armor overheated!");
+            }
+        }
 
         ReadOnlySpan<Wild3Status> timedStatuses = [Wild3Status.Confusion, Wild3Status.Paralysis, Wild3Status.Sleep, Wild3Status.Glass];
         for (int i = 0; i < World.Party.Count; i++)
@@ -2878,7 +2904,7 @@ public sealed class Wild3Battle
                     // SCUS_972.03 0x00207B44..0x00207BD4: Horseback battle multiplies DEF and RFX by 1.25f
                     if (IsHorsebackBattle) baseRfx = RetailHorsebackStat(baseRfx);
                     if (IsInBattleSos(m) && SkillRank(m, Wild3PersonalSkill.SosRfxBoost) > 0) baseRfx = RetailSosRfx(baseRfx, SkillRank(m, Wild3PersonalSkill.SosRfxBoost));
-                    if (_hasted.ContainsKey(i)) baseRfx = baseRfx * 3 / 2;
+                    if (_hasted.ContainsKey(i) || (IsLombardiaBattle && LombardiaSpeedTurns > 0) || (IsSandcraftBattle && _sandcraftSpeedTurns.ContainsKey(i))) baseRfx = baseRfx * 3 / 2;
                     if (_partySlowed.ContainsKey(i)) baseRfx = Math.Max(1, baseRfx / 2);
                 }
                 order.Add(new Wild3TurnActor(true, i, m.Name, baseRfx));
@@ -3221,6 +3247,8 @@ public sealed class Wild3Battle
         int fpPlus = Math.Max(0, SkillRank(member, Wild3PersonalSkill.FpAdvance));
         if (fpPlus > 0 && memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 38);
         int adjusted = baseGain + fpPlus;
+        // SCUS_972.03 0x001FE6A0..0x001FE6BC: Lombardia #115 Overdrive (0x5BE70E) doubles all Lombardia FP gains (sll 1).
+        if (IsLombardiaBattle && LombardiaOverdriveTurns > 0) adjusted *= 2;
         // SCUS_972.03 0x001FDBF0..0x001FDC00: Misery clamps every FP gain to +1.
         int gain = member.Status.HasFlag(Wild3Status.Misery) ? 1 : adjusted;
         member.Fp = Math.Min(100, member.Fp + gain);
@@ -3453,8 +3481,11 @@ public sealed class Wild3Battle
             if (LombardiaGuardCount > 0)
                 damage = RetailLombardiaGuardDamage(damage, LombardiaGuardCount);
             // SCUS_972.03 0x00217BD8..0x00217C04: Lombardia #113 (0x5BE70C) halves incoming damage.
-            if (_shielded.ContainsKey(memberIndex))
+            if (LombardiaBarrierTurns > 0 || _shielded.ContainsKey(memberIndex))
                 damage /= 2;
+            // SCUS_972.03 0x00217E78..0x00217EAC: Lombardia Overdrive Overheat (0x5BE710) adds +200% incoming damage (3x total).
+            if (LombardiaOverheatTurns > 0)
+                damage += damage * 2;
         }
         return damage;
     }
@@ -4376,8 +4407,22 @@ public sealed class Wild3Battle
             return false;
         }
         attacker.Status |= status;
+        // SCUS_972.03 0x0020B4AC..0x0020B788 & 0x00218F00..0x00218F8C: temporary timers + Glass/Bronze5 FP zero & buff strip.
         if (status is Wild3Status.Sleep or Wild3Status.Paralysis or Wild3Status.Confusion)
             _partyStatusTurns[(memberIndex, status)] = RetailTemporaryStatusDuration(LuckTierOf(attacker));
+        else if (status == Wild3Status.Glass)
+        {
+            attacker.Fp = 0;
+            _partyStatusTurns[(memberIndex, Wild3Status.Glass)] = 2;
+            ClearPartyTemporaryBuffs(memberIndex);
+        }
+        else if (status == Wild3Status.Bronze)
+        {
+            int nextStage = Math.Clamp((_partyBronzeStage.TryGetValue(memberIndex, out int cur) ? cur : 0) + 1, 1, 5);
+            _partyBronzeStage[memberIndex] = nextStage;
+            if (nextStage >= 5) { attacker.Fp = 0; ClearPartyTemporaryBuffs(memberIndex); }
+            EvaluateOutcome();
+        }
         SyncStatusToBoundEnemies(memberIndex, status);
         return true;
     }
@@ -5770,6 +5815,13 @@ public sealed class Wild3Battle
             ? enemyIndex
             : FirstLivingEnemyIndex();
 
+        // SCUS_972.03 0x00204E88..0x00204EF8: Sandcraft #104 crew speed timer (0x5BE698[crewIdx]) ticks down by 1 when that crew member acts.
+        if (isSandcraftAct && actionId != 104 && _sandcraftSpeedTurns.TryGetValue(memberIndex, out int scSpd))
+        {
+            if (scSpd <= 1) _sandcraftSpeedTurns.Remove(memberIndex);
+            else _sandcraftSpeedTurns[memberIndex] = scSpd - 1;
+        }
+
         switch (actionId)
         {
             // Sandcraft Helm (94..96)
@@ -5880,22 +5932,31 @@ public sealed class Wild3Battle
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} reloads all Sandcraft ammunition ({SandcraftAmmo}/{SandcraftMaxAmmo})!");
             case 104:
+                // SCUS_972.03 0x00215BAC..0x00215C5C: sets dedicated Sandcraft RFX 3/2 timer (0x5BE698[crewIdx] = 3..6) only when inactive (no refresh).
                 actor.Fp -= fpCost;
-                for (int i = 0; i < World.Party.Count; i++) if (World.Party[i].Hp > 0) { SetTimedBuff(_hasted, i); _partySlowed.Remove(i); }
+                for (int i = 0; i < World.Party.Count; i++)
+                {
+                    if (World.Party[i].Hp <= 0) continue;
+                    if (!_sandcraftSpeedTurns.ContainsKey(i))
+                        _sandcraftSpeedTurns[i] = RetailBuffDuration(LuckTierOf(i, World.Party[i]), _buffDurationRandom);
+                    _partySlowed.Remove(i);
+                }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} assists piloting (Crew RFX UP)!");
             case 105:
             {
+                // SCUS_972.03 0x00215C64..0x00215D34: Sandcraft Repair heals MAG * 100 * (80 + rand() % 40) / 100.
                 actor.Fp -= fpCost;
                 int totalHeal = 0;
-                int bonus = SandcraftDefenseBonus(memberIndex);
+                int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
+                int rollPct = 80 + _random.Next(40);
+                int retailHeal = Math.Max(1, effMag * 100 * rollPct / 100);
                 bool corpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
                 foreach (Wild3PartyMember m in World.Party)
                 {
                     if (m.Hp <= 0 || corpseRing || m.Status.HasFlag(Wild3Status.Disease)) continue;
-                    int heal = Math.Max(1, EffectiveBattleMaxHp(m) * 40 / 100 + bonus);
                     int before = m.Hp;
-                    m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + heal);
+                    m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + retailHeal);
                     totalHeal += m.Hp - before;
                 }
                 Turn++;
@@ -5911,65 +5972,66 @@ public sealed class Wild3Battle
             case 111:
                 PartyGuard(memberIndex);
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia defends (+20 FP)!");
-            // SCUS_972.03 0x00468950 #112 buff=0x0030 (EVA + RFX), #113 buff=0x000A (DEF + MGR), #115 buff=0x0005 (ATT 2x + MAG 2x)
+            // SCUS_972.03 0x002170C8..0x002173D0: dedicated non-refreshing Lombardia timers (#112 0x5BE70A, #113 0x5BE70C, #115 0x5BE70E) & #116 MAG*(80..119) heal.
             case 112:
                 actor.Fp -= fpCost;
+                if (LombardiaSpeedTurns <= 0)
+                    LombardiaSpeedTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 for (int i = 0; i < World.Party.Count; i++)
                 {
                     if (World.Party[i].Hp <= 0) continue;
-                    SetTimedBuff(_hasted, i);
                     _partySlowed.Remove(i);
-                    SetTimedBuff(_turbulence, i);
                     _partyEvaHalved.Remove(i);
                 }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (RFX + EVA UP)!");
             case 113:
                 actor.Fp -= fpCost;
+                if (LombardiaBarrierTurns <= 0)
+                    LombardiaBarrierTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 for (int i = 0; i < World.Party.Count; i++)
                 {
                     if (World.Party[i].Hp <= 0) continue;
-                    SetTimedBuff(_shielded, i);
                     _partyFragile.Remove(i);
-                    SetTimedBuff(_protected, i);
                     _partyFeebleMind.Remove(i);
                 }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (DEF + MGR UP)!");
             case 114:
             {
-                // SCUS_972.03 0x002171A8..0x002171B8 & 0x00217ECC: #114 Missile Might consumes 1 missile from 0x0059E38E and grants 0 FP.
+                // SCUS_972.03 0x002171A8..0x002171E0 & 0x00217ECC: #114 Missile Might consumes 1 missile (0x59E38E), deals 16/10 (1.6x) of #110, and grants 0 FP.
                 if (LombardiaAmmo <= 0)
                     return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"Lombardia: No missiles!");
                 LombardiaAmmo--;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.0f, World.LombardiaLevel * 16, allEnemies: false, actionId);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.4f, World.LombardiaLevel * 12, allEnemies: false, actionId);
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia launches {name} for {dmg} ({LombardiaAmmo}/{LombardiaMaxAmmo} missiles)!");
             }
             case 115:
                 actor.Fp -= fpCost;
+                if (LombardiaOverdriveTurns <= 0)
+                    LombardiaOverdriveTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 for (int i = 0; i < World.Party.Count; i++)
                 {
                     if (World.Party[i].Hp <= 0) continue;
-                    SetTimedBuff(_hyper, i);
                     _partyAtkHalved.Remove(i);
-                    _valiantBuff.Remove(i);
-                    _attachedElement.Remove(i);
-                    SetTimedBuff(_inspired, i);
                     _partyMagHalved.Remove(i);
                 }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia roars {name} (ATT + MAG 2x)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia roars {name} (Overdrive: +200% DMG & 2x FP)!");
             case 116:
             {
+                // SCUS_972.03 0x002172E4..0x002173D0: Lombardia Heal restores MAG * 100 * (80 + rand() % 40) / 100.
                 actor.Fp -= fpCost;
                 int totalHeal = 0;
+                int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
+                int rollPct = 80 + _random.Next(40);
+                int retailHeal = Math.Max(1, effMag * 100 * rollPct / 100);
                 bool corpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
                 foreach (Wild3PartyMember m in World.Party)
                 {
                     if (m.Hp <= 0 || corpseRing || m.Status.HasFlag(Wild3Status.Disease)) continue;
-                    int heal = Math.Max(1, EffectiveBattleMaxHp(m) * 35 / 100 + World.LombardiaLevel * 15);
                     int before = m.Hp;
-                    m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + heal);
+                    m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + retailHeal);
                     totalHeal += m.Hp - before;
                 }
                 Turn++;
@@ -6046,7 +6108,7 @@ public sealed class Wild3Battle
             if (enemy.DefenseBoosted) dmg = dmg * 75 / 100;
             // SCUS_972.03 0x00216734..0x00216898 (Sandcraft) & 0x00217DE8..0x00217EAC (Lombardia): additive +FP% and +100% Sandcraft / +200% Lombardia #115 buffs.
             int addDmg = dmg * Math.Max(0, actor.Fp) / 100;
-            if (IsLombardiaBattle && _hyper.ContainsKey(memberIndex)) addDmg += dmg * 2;
+            if (IsLombardiaBattle && (LombardiaOverdriveTurns > 0 || _hyper.ContainsKey(memberIndex))) addDmg += dmg * 2;
             else if (IsSandcraftBattle && _hyper.ContainsKey(memberIndex)) addDmg += dmg;
             dmg += addDmg;
             enemy.LastAttackerMemberIndex = memberIndex;
@@ -6097,7 +6159,7 @@ public sealed class Wild3Battle
             int effMgr = enemy.EffectiveMagicDefense;
             int baseDmg = Math.Max(0, power * AttackPower - effMgr) * spentFp / 100;
             int dmg = Math.Max(0, baseDmg * (80 + _random.Next(40)) / 100);
-            if (_inspired.ContainsKey(memberIndex)) dmg += dmg * 2;
+            if (LombardiaOverdriveTurns > 0 || _inspired.ContainsKey(memberIndex)) dmg += dmg * 2;
             enemy.LastAttackerMemberIndex = memberIndex;
             total += ApplyEnemyDamage(enemy, dmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true, bypassFieldZonePenalty: true);
         }
@@ -6223,8 +6285,10 @@ public sealed class Wild3Battle
         if ((target.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None && GetPartyBronzeStage(memberIndex) < 2)
         {
             int totalEva = target.Eva + targetMed.Eva + horseEva;
-            // SCUS_972.03 0x00207CF4..0x00207D54: Turbulence (9972) multiplies EVA by 200 / 100 (2.0x)
-            if (_turbulence.ContainsKey(memberIndex)) totalEva *= 2;
+            // SCUS_972.03 0x00207CF4..0x00207D54: Turbulence (9972) multiplies EVA by 200 / 100 (2.0x);
+            // 0x0020791C..0x00207974: Lombardia #112 (0x5BE70A) multiplies EVA by 5 / 4 (1.25x).
+            if (IsLombardiaBattle && LombardiaSpeedTurns > 0) totalEva = totalEva * 5 / 4;
+            else if (_turbulence.ContainsKey(memberIndex)) totalEva *= 2;
             if (_partyEvaHalved.ContainsKey(memberIndex)) totalEva /= 2;
             bool evaded;
             int effActorAim = actor.EffectiveAim;
@@ -9253,6 +9317,11 @@ public sealed class Wild3Battle
         _enemyGuarding.Clear();
         SandcraftGuardCount = 0;
         LombardiaGuardCount = 0;
+        LombardiaSpeedTurns = 0;
+        LombardiaBarrierTurns = 0;
+        LombardiaOverdriveTurns = 0;
+        LombardiaOverheatTurns = 0;
+        _sandcraftSpeedTurns.Clear();
         _accelerated.Clear();
         _hasted.Clear();
         _hyper.Clear();
@@ -11319,6 +11388,11 @@ public sealed class Wild3Battle
         _enemyGuarding.Clear();
         SandcraftGuardCount = 0;
         LombardiaGuardCount = 0;
+        LombardiaSpeedTurns = 0;
+        LombardiaBarrierTurns = 0;
+        LombardiaOverdriveTurns = 0;
+        LombardiaOverheatTurns = 0;
+        _sandcraftSpeedTurns.Clear();
         _accelerated.Clear();
         _fledEnemies.Clear();
         _enemyStolenItems.Clear();
