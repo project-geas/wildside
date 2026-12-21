@@ -5562,12 +5562,18 @@ public sealed class Wild3Battle
             foreach (int gid in wardGears)
                 if (World.GetItemCount(gid) > 0 && (partyStatuses & Wild3World.ResolveMysticWardGearCureMask(gid)) != Wild3Status.None) return gid;
         }
+        bool hasCorpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
         if (anyDamagedNonDisease)
         {
             ReadOnlySpan<int> berries = [Wild3ItemIds.HealBerry, Wild3ItemIds.PotionBerry, Wild3ItemIds.MegaBerry, Wild3ItemIds.Teardrop];
-            foreach (int bid in berries) if (World.GetItemCount(bid) > 0) return bid;
+            foreach (int bid in berries)
+            {
+                // SCUS_972.03 0x0018CC7C..0x0018CCD4: #146 Corpse Ring disables #0/#1/#2/#13/#15 in Mystic too (#140 Teardrop remains usable).
+                if (hasCorpseRing && bid is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry) continue;
+                if (World.GetItemCount(bid) > 0) return bid;
+            }
         }
-        if (anyNeedNectar && World.GetItemCount(Wild3ItemIds.Nectar) > 0) return Wild3ItemIds.Nectar;
+        if (anyNeedNectar && !hasCorpseRing && World.GetItemCount(Wild3ItemIds.Nectar) > 0) return Wild3ItemIds.Nectar;
         return -1;
     }
 
@@ -14343,10 +14349,11 @@ public sealed class Wild3Battle
                 int memberExp = amnesiac ? 0 : baseExp * multTenths / 10;
                 _lastGainedExpPerMember.Add(memberExp);
                 _lastBonusMultiplierPerMember.Add(amnesiac ? 0.0f : multTenths / 10.0f);
-                // EXP is the running total; the disc's table gives the total each level takes, its last entry the most kept
+                // SCUS_972.03 0x002347F8 & 0x00234938: EXP is capped at 9,999,999 (0x98967F) or the loaded ExperienceTable ceiling.
                 IReadOnlyList<int> levels = World.ExperienceTable;
+                int expCap = levels.Count > 0 ? Math.Min(9_999_999, levels[^1]) : 9_999_999;
                 if (memberExp > 0)
-                    member.Experience = (int)Math.Min(levels.Count > 0 ? levels[^1] : int.MaxValue, (long)member.Experience + memberExp);
+                    member.Experience = (int)Math.Min(expCap, (long)member.Experience + memberExp);
                 while (member.Level < Wild3PartyMember.MaxLevel && member.Level - 1 < levels.Count && member.Experience >= levels[member.Level - 1])
                     member.ApplyLevelUp(World.StatsFor(member), hasCorpseRingVictory, _random, EffectiveBattleMaxHp);
                 if (member.Level > beforeLevel) _leveledUpMembers.Add(member.Name);

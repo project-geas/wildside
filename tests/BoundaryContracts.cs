@@ -14264,6 +14264,69 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 76: Countdown timer hitting 0 must clear Flag[2022] and return true (0x0011656C).");
             }
 
+            // Wave 77 SCUS_972.03 parity:
+            // 1) Hook 2106 FullRestoreAtScriptRest restores Lombardia HP (0x001B5398) while leaving Sandcraft damaged.
+            // 2) Field Gem Object 201 (0x0022FD40..0x0022FD64) grants both +5 VIT and +10% ECN.
+            // 3) Camp IsCampItemUsable enforces 0x002E7A88 Flags1&0x01 (0x0018C960..0x0018C984).
+            // 4) Mystic IsMysticItemUsable (0x0018CB90..0x0018CD0C, 0x0018D200) gates #0/#1/#2/#13/#15 under #146 Corpse Ring & #128 Ark Scepter on >= 1 equipped Medium, and SelectBestMysticItem skips Corpse-Ring-blocked healers while allowing #140 Teardrop.
+            // 5) Victory EXP caps at retail 9,999,999 (0x98967F, 0x00234938).
+            {
+                var w77 = new Wild3World(4096);
+                w77.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 50, 6) { Vit = 90, EquippedMediumId = -1, MediumSlot1 = -1, MediumSlot2 = -1 });
+                w77.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 50, 50, 6) { Vit = 98 });
+                w77.SyncVehicleMaxHp();
+                w77.SetSandcraftHp(w77.SandcraftMaxHp - 2000);
+                w77.SetLombardiaHp(w77.LombardiaMaxHp - 3000);
+                int scBefore77 = w77.SandcraftHp;
+                w77.FullRestoreAtScriptRest(new Random(77));
+                if (w77.LombardiaHp != w77.LombardiaMaxHp || w77.SandcraftHp != scBefore77)
+                    throw new InvalidOperationException($"Wave 77: Hook 2106 FullRestoreAtScriptRest must restore Lombardia HP and preserve Sandcraft damage (0x001B5398): lomb={w77.LombardiaHp}/{w77.LombardiaMaxHp}, sc={w77.SandcraftHp}/{scBefore77}.");
+
+                // Field Gem Object 201 (+5 VIT & +10% ECN)
+                w77.Party[0].Vit = 90;
+                w77.Party[1].Vit = 98;
+                w77.SetItemCount(Wild3ItemIds.EncounterGaugeWidener, 4); // limit 50 -> 10% = 5
+                w77.EncounterGauge = 0;
+                int gem201 = w77.CollectRetailFieldGem(201);
+                if (gem201 != 10 || w77.Party[0].Vit != 95 || w77.Party[1].Vit != 100 || w77.EncounterGauge != 5)
+                    throw new InvalidOperationException($"Wave 77: Field Gem 201 must grant +5 VIT and +10% ECN (0x0022FD40): ret={gem201} vit0={w77.Party[0].Vit} vit1={w77.Party[1].Vit} ecn={w77.EncounterGauge}.");
+
+                // Camp Flags1&0x01 usability gate (0x0018C960)
+                if (w77.IsCampItemUsable(Wild3ItemIds.ReviveFruit, false) || w77.IsCampItemUsable(Wild3ItemIds.PixieDust, false)
+                    || w77.IsCampItemUsable(Wild3ItemIds.MiniCarrot, false) || w77.IsCampItemUsable(Wild3ItemIds.MapScope, true)
+                    || w77.IsCampItemUsable(Wild3ItemIds.MigrantSeal, false) || !w77.IsCampItemUsable(Wild3ItemIds.HealBerry, false)
+                    || !w77.IsCampItemUsable(Wild3ItemIds.Antidote, false) || !w77.IsCampItemUsable(Wild3ItemIds.TinyFlower, false))
+                    throw new InvalidOperationException("Wave 77: IsCampItemUsable must enforce retail 0x002E7A88 Flags1&0x01 (0x0018C960).");
+
+                // Mystic IsMysticItemUsable (0x0018CB90..0x0018CD0C) & SelectBestMysticItem Corpse Ring gate
+                if (w77.IsMysticItemUsable(Wild3ItemIds.ArkScepter, 0))
+                    throw new InvalidOperationException("Wave 77: Mystic #128 Ark Scepter must be disabled when caster has 0 equipped Mediums (0x0018CC3C/0x0018D200).");
+                w77.Party[0].MediumSlot1 = 3;
+                if (!w77.IsMysticItemUsable(Wild3ItemIds.ArkScepter, 0))
+                    throw new InvalidOperationException("Wave 77: Mystic #128 Ark Scepter must be enabled when caster has >= 1 equipped Medium.");
+                w77.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                if (w77.IsMysticItemUsable(Wild3ItemIds.HealBerry, 0) || w77.IsMysticItemUsable(Wild3ItemIds.PotionBerry, 0)
+                    || w77.IsMysticItemUsable(Wild3ItemIds.MegaBerry, 0) || w77.IsMysticItemUsable(Wild3ItemIds.Nectar, 0)
+                    || w77.IsMysticItemUsable(Wild3ItemIds.Ambrosia, 0) || !w77.IsMysticItemUsable(Wild3ItemIds.Teardrop, 0)
+                    || !w77.IsMysticItemUsable(Wild3ItemIds.ReviveFruit, 0))
+                    throw new InvalidOperationException("Wave 77: Mystic IsMysticItemUsable must disable #0/#1/#2/#13/#15 under #146 Corpse Ring while keeping #140 Teardrop & #3 Revive Fruit (0x0018CC7C).");
+                w77.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                w77.SetItemCount(Wild3ItemIds.Nectar, 2);
+                w77.SetItemCount(Wild3ItemIds.Teardrop, 1);
+                w77.Party[0].KoCount = 1;
+                var b77 = new Wild3Battle(0, w77, [new Wild3Enemy("Slime", 1, 1, 0, 10, 5000, eva: 0)], randomSeed: 77);
+                if (b77.SelectBestMysticItem() != -1)
+                    throw new InvalidOperationException($"Wave 77: SelectBestMysticItem under #146 Corpse Ring must not pick Nectar (#13), got {b77.SelectBestMysticItem()}.");
+
+                // Victory EXP cap 9,999,999 (0x98967F, 0x00234938)
+                w77.SetItemCount(Wild3ItemIds.CorpseRing, 0);
+                w77.Party[0].Experience = 9_999_000;
+                w77.Party[0].Aim = 100;
+                b77.PartyAttack(0, 0);
+                if (b77.Outcome != Wild3BattleOutcome.Victory || w77.Party[0].Experience != 9_999_999)
+                    throw new InvalidOperationException($"Wave 77: Victory EXP must cap at retail 9,999,999 (0x98967F, 0x00234938), got {w77.Party[0].Experience}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
