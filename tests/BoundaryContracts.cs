@@ -14467,6 +14467,72 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 79: AutoAllocatePersonalSkillsRetail(Attack) mismatch (0x0022A550): ranks={autoRanks}, crit={w79G.Party[0].CriticalHitRank}, ctr={w79G.Party[0].CounterRank}, poi={w79G.Party[0].PoisonWardRank}, ps={w79G.Party[0].PsPoints}.");
             }
 
+            // Wave 80 SCUS_972.03 parity:
+            // 1) 12-Medium x 3-innate PS table (0x002B4630) & duplicate innate PS Gear block on AttachGearToMedium (0x0022B1E0..0x0022B234).
+            // 2) #59 Gun Hero (Sheriff Star) boosts innate Medium PS to MaxRank even with 0 learned ranks (0x0018EC90..0x0018EDD8).
+            // 3) SwapMediumSlotRetail scales living HP proportionally (0x0022A400) & refunds learned PS on unequipped Medium's 8 slots (0x0022A450).
+            {
+                var psRec80 = new Wild3PersonalSkillRecord[60];
+                for (int i = 0; i < 60; i++) psRec80[i] = new Wild3PersonalSkillRecord(1, 4, 0, 0);
+                psRec80[18] = new Wild3PersonalSkillRecord(1, 4, 53, 3);  // Water Ward
+                psRec80[14] = new Wild3PersonalSkillRecord(1, 4, 49, 3);  // Ice Ward
+                psRec80[24] = new Wild3PersonalSkillRecord(2, 2, 59, 2);  // ATT Blocker
+                psRec80[49] = new Wild3PersonalSkillRecord(2, 4, 0, 0);   // EXP Boost
+                psRec80[50] = new Wild3PersonalSkillRecord(3, 1, 84, 0);  // Gella Boost
+                psRec80[59] = new Wild3PersonalSkillRecord(100, 1, 91, 0);// Gun Hero
+
+                var medStats80 = new Wild3MediumStatPercent[12];
+                // Table idx 1 (Schturdark, catalog medId 0): +10% HP; Table idx 10 (Zephyr, catalog medId 5): +50% HP.
+                medStats80[1] = new Wild3MediumStatPercent(0, 0, 30, 0, 0, 0, 0, 10);
+                medStats80[10] = new Wild3MediumStatPercent(0, 50, 0, 0, 0, 0, 25, 50);
+
+                var w80 = new Wild3World(256) { PersonalSkillRecords = psRec80 };
+                w80.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 50, 50, 6) { Hp = 1000, PsPoints = 20 });
+                w80.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 50, 50, 6) { Hp = 500, PsPoints = 20 });
+
+                // 1) Innate PS table & duplicate innate PS rejection on AttachGearToMedium (0x0022B1E0)
+                w80.SetItemCount(53, 1); // Water Ring -> PS 18 (innate on Schturdark medId 0!)
+                if (w80.AttachGearToMedium(0, 53, 18) != -1)
+                    throw new InvalidOperationException("Wave 80: AttachGearToMedium must reject Water Ring (PS 18) on Schturdark because Water Ward is innate (0x0022B1E0).");
+                // Same Water Ring succeeds on Zephyr (medId 5, innate [32, 58, 51])
+                if (w80.AttachGearToMedium(5, 53, 18) != 18)
+                    throw new InvalidOperationException("Wave 80: Water Ring should attach onto Zephyr (medId 5).");
+
+                // 2) #59 Gun Hero boosts innate Medium PS to MaxRank with 0 learned ranks (0x0018EC90..0x0018EDD8)
+                w80.EquipMediumSlot(0, 0, 0);  // Schturdark: innate [18 Water Ward, 14 Ice Ward, 24 ATT Blocker]
+                w80.EquipMediumSlot(0, 1, 11); // Chapapanga: innate [49 EXP Boost, 54 Luck Boost, 50 Gella Boost]
+                w80.SetItemCount(Wild3ItemIds.SheriffStar, 1);
+                w80.AttachGearToMedium(0, Wild3ItemIds.SheriffStar, 59);
+                if (w80.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.WaterWard, psRec80) != 4
+                    || w80.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.AttBlocker, psRec80) != 2
+                    || w80.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.ExpBoost, psRec80) != 4
+                    || w80.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.FireWard, psRec80) != 0)
+                    throw new InvalidOperationException("Wave 80: #59 Gun Hero must boost innate Medium PS (WaterWard/AttBlocker/ExpBoost) to MaxRank without boosting unequipped FireWard (0x0018EC90).");
+                var b80 = new Wild3Battle(0, w80, [new Wild3Enemy("Aqua", 5000, 120, 10, 120, 10)], randomSeed: 80);
+                if (b80.EnemyMagicAttack(0, 0, 4, Wild3Element.Water) != 0)
+                    throw new InvalidOperationException("Wave 80: Live battle must negate Water magic via Schturdark innate Water Ward + Sheriff Star Gun Hero.");
+
+                // 3) SwapMediumSlotRetail HP% scaling (0x0022A400) & old Medium PS refund (0x0022A450)
+                w80.Party[0].Hp = 550; // 50% of Schturdark's 1100 MaxHP
+                w80.LearnPersonalSkill(0, Wild3PersonalSkill.AttBlocker, psRec80); // cost 2 -> PsPoints 18
+                w80.LearnPersonalSkill(0, Wild3PersonalSkill.WaterWard, psRec80);  // cost 1 -> PsPoints 17
+                // Swap slot 0 from Schturdark (+10% HP = 1100) to Zephyr (+50% HP = 1500):
+                // Refunds AttBlocker (2) + WaterWard (1) = +3 PS -> 20 PS; scales HP 550/1100 (50%) -> 750/1500!
+                w80.SwapMediumSlotRetail(0, 0, 5, medStats80, psRec80);
+                if (w80.Party[0].PsPoints != 20 || w80.Party[0].AttBlockerRank != 0 || w80.Party[0].WaterWardRank != 0
+                    || w80.Party[0].Hp != 750)
+                    throw new InvalidOperationException($"Wave 80: SwapMediumSlotRetail HP% scaling / PS refund mismatch (0x0022A400/0x0022A450): ps={w80.Party[0].PsPoints}, blk={w80.Party[0].AttBlockerRank}, hp={w80.Party[0].Hp}.");
+                // KO member keeps 0 HP on Medium swap (0x0022B818)
+                w80.Party[1].Hp = 0;
+                w80.SwapMediumSlotRetail(1, 0, 0, medStats80, psRec80);
+                if (w80.Party[1].Hp != 0)
+                    throw new InvalidOperationException("Wave 80: SwapMediumSlotRetail must keep KO Drifter at 0 HP.");
+                // GetEquippedMediumPersonalSkillIds covers innate + attached Gears
+                var equippedIds = w80.GetEquippedMediumPersonalSkillIds(0);
+                if (!equippedIds.Contains(32) || !equippedIds.Contains(51) || !equippedIds.Contains(18) || !equippedIds.Contains(49))
+                    throw new InvalidOperationException("Wave 80: GetEquippedMediumPersonalSkillIds must return innate + attached Gear PS across all 3 slots.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

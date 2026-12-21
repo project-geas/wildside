@@ -5407,7 +5407,7 @@ public partial class StageScene : Node3D
         int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         if (li >= _content.World.Party.Count) return false;
         int medId = Math.Clamp(_campMediumCursor, 0, Wild3Catalog.GuardianCount - 1);
-        bool ok = _content.World.EquipMediumSlot(li, _campMediumEditSlot, medId);
+        bool ok = _content.World.SwapMediumSlotRetail(li, _campMediumEditSlot, medId, _content.Executable?.MediumStatBonuses, _content.Executable?.PersonalSkills);
         var anLbls = _content.Executable?.AnalyzeAndMediumLabels;
         string invLbl = anLbls is { Count: > 17 } && anLbls[17].Length > 0 ? anLbls[17] : "Invoke";
         string gName = _content.Catalog?.GuardianSummary(medId) ?? $"Medium #{medId}";
@@ -5434,7 +5434,7 @@ public partial class StageScene : Node3D
             RefreshCampMenu();
             return false;
         }
-        _content.World.EquipMediumSlot(li, _campMediumEditSlot, -1);
+        _content.World.SwapMediumSlotRetail(li, _campMediumEditSlot, -1, _content.Executable?.MediumStatBonuses, _content.Executable?.PersonalSkills);
         string gName = _content.Catalog?.GuardianSummary(cur) ?? $"Medium #{cur}";
         _campStatus = $"{_content.World.Party[li].Name} {relLbl}: {gName} (Slot {_campMediumEditSlot + 1}).";
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);

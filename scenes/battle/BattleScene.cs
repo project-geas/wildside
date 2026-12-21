@@ -5801,7 +5801,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (other != clampedSlot && m.GetMediumSlot(other) == cand) { heldElsewhereBySelf = true; break; }
             if (!heldElsewhereBySelf) { next = cand; break; }
         }
-        if (_content.World.EquipMediumSlot(memberIndex, clampedSlot, next))
+        if (_content.World.SwapMediumSlotRetail(memberIndex, clampedSlot, next, _content.Executable?.MediumStatBonuses, _content.Executable?.PersonalSkills))
         {
             string gName = _content.Catalog!.GuardianNames[next];
             _logLabel.Text = $"{m.Name} invoked {gName} (Slot {clampedSlot + 1})!";

@@ -1396,6 +1396,10 @@ public sealed class Wild3Executable
     public const uint MediumStatTableAddress = 0x004DD5C0;
     public const int MediumStatCount = 26;
     public const int MediumStatEntryBytes = 8;
+    /// <summary>Retail 12-Medium x 3-innate Personal Skill ID table (<c>SCUS_972.03 0x002B4630</c>, copied at <c>0x0012FA94..0x0012FAE4</c>).</summary>
+    public const uint MediumInnatePersonalSkillTableAddress = 0x002B4630;
+    public const int MediumInnatePersonalSkillMediumCount = 12;
+    public const int MediumInnatePersonalSkillSlots = 3;
     public const uint ItemTableAddress = 0x002E7A88;
     public const int ItemRecordCount = 256;
     public const int ItemRecordBytes = 16;
@@ -1516,6 +1520,13 @@ public sealed class Wild3Executable
     /// Raftina, Justine, Zephyr, Luceid per <c>0x002E20D0</c>), and entries 13..24 are the upgraded tier (<c>+13</c> at <c>0x18D634</c>).
     /// </summary>
     public IReadOnlyList<Wild3MediumStatPercent> MediumStatBonuses { get; }
+
+    /// <summary>
+    /// Retail 12 Guardian Mediums' 3 innate Personal Skill IDs (<c>0..59</c>) decoded from <c>SCUS_972.03 0x002B4630</c>
+    /// (indexed by retail Medium table index <c>0..11</c>: Grudiev, Schturdark, Moor Gault, Fengalon, Celesdue, Stare Roe,
+    /// Chapapanga, Dan Dairam, Raftina, Justine, Zephyr, Luceid).
+    /// </summary>
+    public IReadOnlyList<IReadOnlyList<int>> MediumInnatePersonalSkills { get; }
 
     /// <summary>Each Drifter's ARM load before any tune-up.</summary>
     public IReadOnlyList<int> DrifterArmLoads { get; }
@@ -1743,6 +1754,16 @@ public sealed class Wild3Executable
                 (sbyte)ms[4], (sbyte)ms[5], (sbyte)ms[6], (sbyte)ms[7]);
         }
         MediumStatBonuses = medStats;
+        int innatePsTable = OffsetOf(MediumInnatePersonalSkillTableAddress);
+        if (innatePsTable < 0 || innatePsTable + MediumInnatePersonalSkillMediumCount * MediumInnatePersonalSkillSlots > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Guardian Medium innate Personal Skill table.");
+        var innatePs = new int[MediumInnatePersonalSkillMediumCount][];
+        for (int m = 0; m < MediumInnatePersonalSkillMediumCount; m++)
+        {
+            int o = innatePsTable + m * MediumInnatePersonalSkillSlots;
+            innatePs[m] = [(sbyte)bytes[o], (sbyte)bytes[o + 1], (sbyte)bytes[o + 2]];
+        }
+        MediumInnatePersonalSkills = innatePs;
         int itemTable = OffsetOf(ItemTableAddress);
         if (itemTable < 0 || itemTable + ItemRecordCount * ItemRecordBytes > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the retail item table.");
