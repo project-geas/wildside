@@ -668,6 +668,8 @@ public readonly record struct Wild3ArcanaOutcome(bool Succeeded, int Magnitude, 
 public sealed class Wild3Battle
 {
     private readonly HashSet<int> _guarding = [];
+    // SCUS_972.03 0x00209DF8 / 0x002054C0: enemy slots currently in Guard stance (+0x2798 == 1, cleared at EOR & Reset).
+    private readonly HashSet<int> _enemyGuarding = [];
     private readonly HashSet<int> _accelerated = [];
     private readonly Dictionary<int, int> _hasted = [];
     private readonly Dictionary<int, int> _hyper = [];
@@ -698,6 +700,7 @@ public sealed class Wild3Battle
     public bool IsMemberReflecting(int memberIndex) => _reflecting.ContainsKey(memberIndex);
     /// <summary>True when party member <paramref name="memberIndex"/> is currently Guarding (<c>+0x2798</c>).</summary>
     public bool IsMemberGuarding(int memberIndex) => _guarding.Contains(memberIndex);
+    public bool IsEnemyGuarding(int enemyIndex) => _enemyGuarding.Contains(enemyIndex);
     private readonly HashSet<int> _invisible = [];
     private readonly Dictionary<int, int> _turbulence = [];
     private readonly Dictionary<int, int> _valiantBuff = [];
@@ -1230,6 +1233,7 @@ public sealed class Wild3Battle
 
         // SCUS_972.03 0x002054C0 (sh $zero, 0x2798) & 0x001FA3C4 (sh $zero, 0x5BE696): Guard & Sandcraft crew guard expire at end of round.
         _guarding.Clear();
+        _enemyGuarding.Clear();
         _fullGuarding.Clear();
         SandcraftGuardCount = 0;
         LombardiaGuardCount = 0;
@@ -6265,7 +6269,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's magic attack using its retail <c>MAG</c> stat against <paramref name="memberIndex"/>.</summary>
-    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true)
+    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true, bool isArcanaKind = true)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -6290,14 +6294,14 @@ public sealed class Wild3Battle
             if (actor.MagicBoosted) refBase += refBase;
             int bounced = element != Wild3Element.None
                 ? ApplyElementalHit(refBase, element, actor, weaknessRank: 0, wakeSleep: false, isMagic: true)
-                : ApplyEnemyDamage(actor, refBase, wakeSleep: false);
+                : ApplyEnemyDamage(actor, refBase, wakeSleep: false, isMagic: true);
             LastReflectedDamage = bounced;
             TotalDamageDealt += bounced;
             _log.Add($"{target.Name} reflected magic back at {actor.Name} for {bounced}!");
             Turn++; EvaluateOutcome(); return 0;
         }
-        // SCUS_972.03 0x00203C98..0x00203D5C: #44 Arcana Blocker nullifies enemy magic at FP >= 125 - 25 * rank
-        if (RetailArcanaBlockerTriggers(target.Fp, SkillRank(target, Wild3PersonalSkill.ArcanaBlocker)))
+        // SCUS_972.03 0x00203C74..0x00203D5C: #44 Arcana Blocker checks Kind == 1 (Arcana) ONLY (Kind == 2 monster magic skills bypass it) at FP >= 125 - 25 * rank.
+        if (isArcanaKind && RetailArcanaBlockerTriggers(target.Fp, SkillRank(target, Wild3PersonalSkill.ArcanaBlocker)))
         {
             LastAttackBlocked = true;
             LastAttackBlockedByArcana = true;
@@ -6357,7 +6361,8 @@ public sealed class Wild3Battle
         damage = ApplyVehicleIncomingDamageReduction(memberIndex, damage);
         if (SkillRank(target, Wild3PersonalSkill.Resister) > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - SkillRank(target, Wild3PersonalSkill.Resister) * 15) / 100);
         if (fullGuard) damage = damage / 2;
-        if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField) damage /= 5;
+        // SCUS_972.03 0x0015C970: Resistance Field (/5) applies to Kind == 1 Arcana (and Kind == 3 Summons), not Kind == 2 monster skills.
+        if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && isArcanaKind) damage /= 5;
         damage = ApplyBossEnemyDamageModifiers(enemyIndex, target, damage);
         damage = AbsorbWithBarrier(memberIndex, damage);
         bool wasInSos = IsInBattleSos(target);
@@ -6601,11 +6606,13 @@ public sealed class Wild3Battle
                     ally.ApplyScaleGuardDefense();
                 LastEnemyAppliedBuffBits |= 0x000A;
             }
-            // Enemy guard/cover stance (Flags0 & 0x20: #357 Actually, we're buddies.).
+            // Enemy guard/cover stance (Flags0 & 0x20: #357 Actually, we're buddies. -> sets +0x2798 = 1 for SF 9 Will-o'-the-Wisp allies).
             else if (rec.IsEnemyGuardStance)
             {
                 foreach (Wild3Enemy ally in allyTargets)
                 {
+                    for (int ei = 0; ei < Enemies.Count; ei++)
+                        if (ReferenceEquals(Enemies[ei], ally)) { _enemyGuarding.Add(ei); break; }
                     if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom);
                     ally.DefenseBoosted = true;
                     ally.DefenseHalved = false;
@@ -6698,9 +6705,10 @@ public sealed class Wild3Battle
 
         // Exact SCUS_972.03 0x004DB580 / 0x0020F0B0 SpecialFormula party-targeting handlers.
         bool handledSpecialFormula = true;
-        if (rec.SpecialFormula is 3 or 19 || (rec.Power == 0 && rec.IsGravityOrFractional && rec.SpecialFormula == 0))
+        if (rec.SpecialFormula is 3 or 7 or 19 || (rec.Power == 0 && rec.IsGravityOrFractional && rec.SpecialFormula == 0))
         {
-            // SCUS_972.03 SF = 3 (0x210780: min(HP/2, caster.MAG*20), #773 Grav/#451 Graviton/#417 Divide Shot/#401 Barrier Flood)
+            // SCUS_972.03 SF = 3 (0x210780: min(HP/2, caster.MAG*20), #773 Grav/#451 Graviton/#417 Divide Shot/#401 Barrier Flood),
+            // SF = 7 (0x210980 / 0x159D7C: enemy spentFp=25 -> min(MaxHP*25/100, caster.MAG*50), #569 Merciless Queen / #576 Final Disaster),
             // & SF = 19 (0x2114C0/0x2115B8: party target HP/2, #423 Outer World) -> branch via 0x211F28 into common post-raw pipeline 0x2131E8.
             LastAttackEvaded = false;
             LastAttackBlocked = false;
@@ -6711,8 +6719,9 @@ public sealed class Wild3Battle
             {
                 if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                 Wild3PartyMember pm = World.Party[t];
-                if (pm.Hp <= 1 || IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass)) continue;
-                if (RetailArcanaBlockerTriggers(pm.Fp, SkillRank(pm, Wild3PersonalSkill.ArcanaBlocker)))
+                if (pm.Hp <= 0 || (rec.SpecialFormula != 7 && pm.Hp <= 1) || IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass)) continue;
+                // SCUS_972.03 0x00203C74: #44 Arcana Blocker checks Kind == 1 (Arcana) only.
+                if (rec.Kind == 1 && RetailArcanaBlockerTriggers(pm.Fp, SkillRank(pm, Wild3PersonalSkill.ArcanaBlocker)))
                 {
                     LastAttackBlocked = true;
                     LastAttackBlockedByArcana = true;
@@ -6720,9 +6729,12 @@ public sealed class Wild3Battle
                     GainForcePoints(pm, 1);
                     continue;
                 }
-                int raw = rec.SpecialFormula == 3
-                    ? RetailGravDamage(pm.Hp, actor.EffectiveMagic)
-                    : (pm.Hp / 2);
+                int raw = rec.SpecialFormula switch
+                {
+                    3 => RetailGravDamage(pm.Hp, actor.EffectiveMagic),
+                    7 => RetailMercilessQueenDamage(EffectiveBattleMaxHp(pm), 25, actor.EffectiveMagic),
+                    _ => pm.Hp / 2,
+                };
                 // SCUS_972.03 0x0021327C: target FP damage reduction 100 / (100 + target.FP)
                 raw = RetailFpDamageReduction(raw, pm.Fp);
                 // SCUS_972.03 0x00213704..0x002138E4: Elemental Field Zones & Elemental Ward (#13..#21)
@@ -6752,6 +6764,8 @@ public sealed class Wild3Battle
                     raw = ApplyVehicleIncomingDamageReduction(t, raw);
                 else if (raw > 0 && _fullGuarding.Contains(t))
                     raw /= 2;
+                if (raw > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && (rec.Kind == 1 || rec.Kind == 3))
+                    raw /= 5;
                 int gravDmg = raw > 0 ? AbsorbWithBarrier(t, raw) : 0;
                 bool wasInSos = IsInBattleSos(pm);
                 pm.Hp = Math.Max(0, pm.Hp - gravDmg);
@@ -6768,7 +6782,8 @@ public sealed class Wild3Battle
         }
         else if (rec.SpecialFormula is 20 or 23 or 24 or 26 or 32)
         {
-            // Direct-damage / equalization retail SpecialFormulas (0x2115E8, 0x2118CC, 0x2119A8, 0x211AA0, 0x211EE4).
+            // Direct-return retail SpecialFormulas (0x2115E8, 0x2118CC, 0x2119A8, 0x211AA0, 0x211EE4) all jump directly to 0x214D40,
+            // bypassing the common post-raw pipeline and Barrier (0x213F64).
             LastAttackEvaded = false;
             LastAttackBlocked = false;
             LastAttackBlockedByArcana = false;
@@ -6781,18 +6796,21 @@ public sealed class Wild3Battle
                 if (IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass)) continue;
                 if (rec.SpecialFormula == 26)
                 {
-                    // SF = 26 (0x211AA0, #380 Go Gob-to-Gob!): equalizes target HP to attacker HP (heals if target HP < attacker HP).
+                    // SF = 26 (0x211AA0, #380 Go Gob-to-Gob!): equalizes target HP to attacker HP (heals via flags=4 if target HP < attacker HP).
                     int diff = pm.Hp - actor.Hp;
                     if (diff < 0)
                     {
-                        int effMax = EffectiveBattleMaxHp(pm);
-                        int before = pm.Hp;
-                        pm.Hp = Math.Min(effMax, pm.Hp + (-diff));
-                        LastEqualizedTargetHealedHp += Math.Max(0, pm.Hp - before);
+                        if (!pm.Status.HasFlag(Wild3Status.Disease) && World.GetItemCount(Wild3ItemIds.CorpseRing) <= 0)
+                        {
+                            int effMax = EffectiveBattleMaxHp(pm);
+                            int before = pm.Hp;
+                            pm.Hp = Math.Min(effMax, pm.Hp + (-diff));
+                            LastEqualizedTargetHealedHp += Math.Max(0, pm.Hp - before);
+                        }
                         continue;
                     }
                     if (diff == 0) continue;
-                    int eqDmg = AbsorbWithBarrier(t, diff);
+                    int eqDmg = diff;
                     bool wasInSosEq = IsInBattleSos(pm);
                     pm.Hp = Math.Max(0, pm.Hp - eqDmg);
                     TotalDamageTaken += eqDmg;
@@ -6801,19 +6819,36 @@ public sealed class Wild3Battle
                     else if (eqDmg > 0) { GainForcePoints(pm, RetailDamageTakenFpGain(eqDmg, EffectiveBattleMaxHp(pm))); CheckSosEntryTriggers(t, pm, wasInSosEq); }
                     continue;
                 }
-                int rawDmg = rec.SpecialFormula switch
+                int rawDmg;
+                if (rec.SpecialFormula == 23)
                 {
-                    // SF = 20 (0x2115E8, #247 Insect Breath): reduces target to 1 HP.
-                    20 => Math.Max(0, pm.Hp - 1),
-                    // SF = 23 (0x2118CC, #488 Spontaneous Combustion): target.Hp - target.Hp * (FireWard + ElementalWard) / 4.
-                    23 => Math.Max(0, pm.Hp - pm.Hp * (SkillRank(pm, Wild3PersonalSkill.FireWard) + SkillRank(pm, Wild3PersonalSkill.ElementalWard)) / 4),
-                    // SF = 24 (0x2119A8, #489 Gella Storm): fixed World.Gella % 10000.
-                    24 => World.Gella % 10000,
-                    // SF = 32 (0x211EE4, #353/#479/#657/#704/#707): attacker's exact missing HP.
-                    _ => Math.Max(0, actor.MaxHp - actor.Hp),
-                };
+                    // SF = 23 (0x2118CC..0x2119A0, #488 Spontaneous Combustion): target.Hp - target.Hp * (PS#13 FireWard + PS#21 ElementalWard) / 4.
+                    int fireWard = EffectiveElementWardRank(pm, Wild3Element.Fire);
+                    int totalFireWard = fireWard + SkillRank(pm, Wild3PersonalSkill.ElementalWard);
+                    rawDmg = Math.Max(0, pm.Hp - pm.Hp * totalFireWard / 4);
+                    if (totalFireWard > 0 && pm.Hp > 0 && rawDmg < pm.Hp)
+                        RecordElementalWardActivation(t, Wild3Element.Fire);
+                    if (totalFireWard >= 4)
+                    {
+                        LastAttackBlocked = true;
+                        if (pm.Hp > 0) RecordElementalNullCounter(t);
+                        continue;
+                    }
+                }
+                else
+                {
+                    rawDmg = rec.SpecialFormula switch
+                    {
+                        // SF = 20 (0x2115E8, #247 Insect Breath): reduces target to 1 HP.
+                        20 => Math.Max(0, pm.Hp - 1),
+                        // SF = 24 (0x2119A8, #489 Gella Storm): fixed World.Gella % 10000.
+                        24 => World.Gella % 10000,
+                        // SF = 32 (0x211EE4, #353/#479/#657/#704/#707): attacker's exact missing HP.
+                        _ => Math.Max(0, actor.MaxHp - actor.Hp),
+                    };
+                }
                 if (rawDmg <= 0) continue;
-                int dealt = AbsorbWithBarrier(t, rawDmg);
+                int dealt = rawDmg;
                 if (rec.SpecialFormula == 20 && dealt >= pm.Hp) dealt = Math.Max(0, pm.Hp - 1);
                 bool wasInSos = IsInBattleSos(pm);
                 pm.Hp = Math.Max(0, pm.Hp - dealt);
@@ -7004,7 +7039,7 @@ public sealed class Wild3Battle
                     if (World.Party[i].Hp > 0) living.Add(i);
                 if (living.Count == 0) break;
                 int picked = living[_random.Next(living.Count)];
-                totalDamage += EnemyMagicAttack(enemyIndex, picked, disasterPow, strikeElem, reflectable: rec.IsReflectable);
+                totalDamage += EnemyMagicAttack(enemyIndex, picked, disasterPow, strikeElem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1);
                 strikes++;
             }
             LastArcanaDisasterHitCount = strikes;
@@ -7016,14 +7051,21 @@ public sealed class Wild3Battle
             int effectivePower = rec.Power;
             if (effectivePower == 0)
             {
-                effectivePower = rec.SpecialFormula switch
+                if (rec.SpecialFormula == 9)
                 {
-                    7 => 4, // Merciless Queen (#569) / Final Disaster (#576)
-                    9 => Math.Max(1, LivingEnemyCount) * 3, // Case 9 (0x209C20, #385 Will-o'-the-Wisp): living-ally-scaled magic
-                    _ => rec.DrainsHp ? 2 : 0,
-                };
-                if (rec.SpecialFormula is 7 or 9 && !actor.Status.HasFlag(Wild3Status.Amnesia))
+                    // SCUS_972.03 0x00209D6C..0x00209E1C (#385 Will-o'-the-Wisp): counts other living enemies currently in Guard stance (+0x2798 == 1);
+                    // power = 3 * (1 + guardingAllies), always magic (MAG - MGR).
+                    int guardingAllies = 0;
+                    for (int ei = 0; ei < Enemies.Count; ei++)
+                        if (ei != enemyIndex && Enemies[ei].Alive && _enemyGuarding.Contains(ei))
+                            guardingAllies++;
+                    effectivePower = (1 + guardingAllies) * 3;
                     isMagic = true;
+                }
+                else
+                {
+                    effectivePower = rec.DrainsHp ? 2 : 0;
+                }
             }
             if (rec.IsMultiEnemyCombo && effectivePower > 0)
                 effectivePower += Math.Min(3, Math.Max(0, LivingEnemyCount - 1));
@@ -7035,7 +7077,7 @@ public sealed class Wild3Battle
                     if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
                     if (wasCharged) actor.Charged = true;
                     int dealt = isMagic
-                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable)
+                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1)
                         : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem);
                     totalDamage += dealt;
                 }
@@ -9088,6 +9130,7 @@ public sealed class Wild3Battle
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
         _guarding.Clear();
+        _enemyGuarding.Clear();
         SandcraftGuardCount = 0;
         LombardiaGuardCount = 0;
         _accelerated.Clear();
@@ -11142,6 +11185,7 @@ public sealed class Wild3Battle
         actor.Fp -= effCost;
         ApplyResetFieldAndStatus();
         _guarding.Clear();
+        _enemyGuarding.Clear();
         SandcraftGuardCount = 0;
         LombardiaGuardCount = 0;
         _accelerated.Clear();

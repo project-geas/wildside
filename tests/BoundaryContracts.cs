@@ -10727,6 +10727,109 @@ public partial class BoundaryContracts : Node
                 if (epKind2Dmg <= 0)
                     throw new InvalidOperationException($"Wave 30: Copied Kind==2 monster magic Enemy Power must bypass IsMagicImmune (0x0020D5A0): got {epKind2Dmg}.");
             }
+            {
+                // Wave 31 (SCUS_972.03 0x00203C74, 0x0015C970, 0x00210980, 0x002115E8..0x00211F20, 0x00209D6C):
+                // 1) #44 Arcana Blocker & ResistanceField apply to Kind==1 enemy Arcana, NOT Kind==2 monster magic skills
+                var acts31 = new Wild3ActionRecord[600];
+                acts31[201] = new Wild3ActionRecord(0x00, 0, 0, 10, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1); // Kind==1 Arcana
+                acts31[202] = new Wild3ActionRecord(0x00, 0, 0, 10, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1); // Kind==2 Monster Magic
+                acts31[247] = new Wild3ActionRecord(0x00, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 20, ActionSubKind: 1, TargetScope: 1); // SF 20 Insect Breath
+                acts31[353] = new Wild3ActionRecord(0x00, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 32, ActionSubKind: 1, TargetScope: 1); // SF 32 Missing HP
+                acts31[357] = new Wild3ActionRecord(0x00, 0, 0, 0, 0x20, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 0); // Enemy Guard stance
+                acts31[380] = new Wild3ActionRecord(0x00, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 26, ActionSubKind: 1, TargetScope: 1); // SF 26 Go Gob-to-Gob
+                acts31[385] = new Wild3ActionRecord(0x00, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 9, ActionSubKind: 1, TargetScope: 1); // SF 9 Will-o'-the-Wisp
+                acts31[488] = new Wild3ActionRecord(0x01, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 23, ActionSubKind: 1, TargetScope: 1); // SF 23 Spontaneous Combustion
+                acts31[489] = new Wild3ActionRecord(0x00, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 24, ActionSubKind: 1, TargetScope: 1); // SF 24 Gella Storm
+                acts31[569] = new Wild3ActionRecord(0x00, 0, 0, 0, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 7, ActionSubKind: 1, TargetScope: 1); // SF 7 Merciless Queen
+
+                var w31 = new Wild3World(64) { Gella = 12345 };
+                w31.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 50, 10) { Magic = 50, MagicDefense = 10, Fp = 100, ArcanaBlockerRank = 4 });
+                var b31 = new Wild3Battle(0, w31, [new Wild3Enemy("Mage31", 5000, 100, 0, 10, 10, magic: 200, magicDefense: 0)], randomSeed: 3101, actions: acts31);
+                int kind1Dmg = b31.ExecuteEnemyAction(0, 0, 201);
+                if (kind1Dmg != 0 || !b31.LastAttackBlockedByArcana)
+                    throw new InvalidOperationException($"Wave 31: Kind==1 enemy Arcana must be blocked by #44 Arcana Blocker: dmg={kind1Dmg}, blocked={b31.LastAttackBlockedByArcana}.");
+                int kind2Dmg = b31.ExecuteEnemyAction(0, 0, 202);
+                if (kind2Dmg <= 0 || b31.LastAttackBlockedByArcana)
+                    throw new InvalidOperationException($"Wave 31: Kind==2 monster magic skill must bypass #44 Arcana Blocker (0x00203C74): dmg={kind2Dmg}, blocked={b31.LastAttackBlockedByArcana}.");
+
+                // 2) Non-elemental Reflect in EnemyMagicAttack must pass isMagic: true (does NOT shatter Glass enemy caster)
+                var w31Ref = new Wild3World(64);
+                w31Ref.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 50, 10) { Magic = 50, MagicDefense = 10, Fp = 100 });
+                var glassCaster = new Wild3Enemy("GlassMage", 5000, 50, 0, 10, 10, magic: 200, magicDefense: 0) { Status = Wild3Status.Glass };
+                var b31Ref = new Wild3Battle(0, w31Ref, [glassCaster], randomSeed: 3102, actions: acts31);
+                b31Ref.PartyReflectArcana(0, 0);
+                b31Ref.EnemyMagicAttack(0, 0, actionPower: 10, element: Wild3Element.None, reflectable: true);
+                if (!glassCaster.Alive || glassCaster.Hp != 5000 || b31Ref.LastReflectedDamage != 0)
+                    throw new InvalidOperationException($"Wave 31: Non-elemental reflected EnemyMagicAttack must use isMagic:true and NOT shatter Glass enemy: alive={glassCaster.Alive}, hp={glassCaster.Hp}, ref={b31Ref.LastReflectedDamage}.");
+
+                // 3) SF 7 enemy Merciless Queen (#569): spentFp=25 -> min(MaxHP*25/100, MAG*50), bypasses #44 Arcana Blocker, can KO at 1 HP
+                var w31Sf7 = new Wild3World(64);
+                w31Sf7.Party.Add(new Wild3PartyMember("Virginia", 30, 4000, 100, 50, 10) { Magic = 50, MagicDefense = 10, Fp = 0, ArcanaBlockerRank = 4 });
+                var b31Sf7 = new Wild3Battle(0, w31Sf7, [new Wild3Enemy("QueenFoe", 5000, 50, 0, 10, 10, magic: 100, magicDefense: 0)], randomSeed: 3103, actions: acts31);
+                w31Sf7.Party[0].Fp = 0;
+                int sf7Dmg = b31Sf7.ExecuteEnemyAction(0, 0, 569);
+                if (sf7Dmg != 1000)
+                    throw new InvalidOperationException($"Wave 31: Enemy SF 7 Merciless Queen must deal min(MaxHP*25/100, MAG*50)=1000 (0x00159D7C/0x00210980): got {sf7Dmg}.");
+                w31Sf7.Party[0].Hp = 1;
+                w31Sf7.Party[0].Fp = 100;
+                int sf7Ko = b31Sf7.ExecuteEnemyAction(0, 0, 569);
+                if (sf7Ko <= 0 || w31Sf7.Party[0].Hp != 0)
+                    throw new InvalidOperationException($"Wave 31: Enemy SF 7 must hit & KO party at 1 HP and bypass #44 Arcana Blocker (Kind==2): dealt={sf7Ko}, hp={w31Sf7.Party[0].Hp}.");
+
+                // 4) Direct-return SF 20/23/24/26/32 jump to 0x214D40 bypassing Barrier (0x213F64); SF 26 heal respects Disease
+                var w31Dir = new Wild3World(64) { Gella = 12345 };
+                w31Dir.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 100, 50, 10) { Magic = 50, MagicDefense = 10, Fp = 100 });
+                var enemyDir = new Wild3Enemy("DirFoe", 5000, 50, 0, 10, 10, magic: 100, magicDefense: 0) { Hp = 4200 }; // missing 800
+                var b31Dir = new Wild3Battle(0, w31Dir, [enemyDir], randomSeed: 3104, actions: acts31);
+                b31Dir.PartyDistortionArcana(0, 0);
+                int initBar31 = b31Dir.GetBarrierHp(0);
+                if (initBar31 <= 0) throw new InvalidOperationException("Wave 31: Distortion must erect Barrier.");
+                int sf24Dmg = b31Dir.ExecuteEnemyAction(0, 0, 489); // Gella % 10000 = 2345
+                if (sf24Dmg != 2345 || b31Dir.GetBarrierHp(0) != initBar31)
+                    throw new InvalidOperationException($"Wave 31: SF 24 Gella Storm must bypass Barrier (0x002119A8 -> 0x00214D40): dealt={sf24Dmg}, barrier={b31Dir.GetBarrierHp(0)}/{initBar31}.");
+                int sf32Dmg = b31Dir.ExecuteEnemyAction(0, 0, 353); // missing 800
+                if (sf32Dmg != 800 || b31Dir.GetBarrierHp(0) != initBar31)
+                    throw new InvalidOperationException($"Wave 31: SF 32 must bypass Barrier (0x00211EE4 -> 0x00214D40): dealt={sf32Dmg}, barrier={b31Dir.GetBarrierHp(0)}/{initBar31}.");
+                int sf20Dmg = b31Dir.ExecuteEnemyAction(0, 0, 247); // reduce to 1 HP
+                if (w31Dir.Party[0].Hp != 1 || b31Dir.GetBarrierHp(0) != initBar31)
+                    throw new InvalidOperationException($"Wave 31: SF 20 Insect Breath must bypass Barrier and leave 1 HP (0x002115E8): hp={w31Dir.Party[0].Hp}, dealt={sf20Dmg}, barrier={b31Dir.GetBarrierHp(0)}/{initBar31}.");
+                // SF 26 heal blocked by Disease
+                w31Dir.Party[0].Status = Wild3Status.Disease;
+                b31Dir.ExecuteEnemyAction(0, 0, 380);
+                if (w31Dir.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"Wave 31: SF 26 Go Gob-to-Gob heal must respect Disease: hp={w31Dir.Party[0].Hp}.");
+                w31Dir.Party[0].Status = Wild3Status.None;
+                w31Dir.Party[0].Hp = 1000;
+                w31Dir.Party[0].FireWardRank = 4;
+                int sf23Immune = b31Dir.ExecuteEnemyAction(0, 0, 488);
+                if (sf23Immune != 0 || !b31Dir.LastAttackBlocked || w31Dir.Party[0].Hp != 1000)
+                    throw new InvalidOperationException($"Wave 31: SF 23 Spontaneous Combustion at FireWard 4 must deal 0 and set LastAttackBlocked: dmg={sf23Immune}, blocked={b31Dir.LastAttackBlocked}.");
+
+                // 5) SF 9 Will-o'-the-Wisp (0x00209D6C): power = 3 * (1 + other guarding enemies), always magic even under Amnesia
+                var w31Wisp = new Wild3World(64);
+                w31Wisp.Party.Add(new Wild3PartyMember("Virginia", 30, 9999, 100, 50, 999) { Magic = 50, MagicDefense = 1, Fp = 0 }); // DEF 999 vs MGR 1
+                var wisp0 = new Wild3Enemy("Wisp0", 5000, 10, 0, 10, 10, magic: 100, magicDefense: 0) { Status = Wild3Status.Amnesia };
+                var wisp1 = new Wild3Enemy("Wisp1", 5000, 10, 0, 10, 10, magic: 100, magicDefense: 0);
+                var wisp2 = new Wild3Enemy("Wisp2", 5000, 10, 0, 10, 10, magic: 100, magicDefense: 0);
+                var b31Wisp = new Wild3Battle(0, w31Wisp, [wisp0, wisp1, wisp2], randomSeed: 3105, actions: acts31);
+                w31Wisp.Party[0].Fp = 0;
+                // 0 guarding allies -> power = 3 -> (100*3)*3/4 = 225 * (80..119)% = 180..267
+                int wispBase = b31Wisp.ExecuteEnemyAction(0, 0, 385);
+                if (wispBase < 170 || wispBase > 280)
+                    throw new InvalidOperationException($"Wave 31: SF 9 Will-o'-the-Wisp with 0 guarding allies must use power=3 magic (even under Amnesia): got {wispBase}.");
+                // Make allies 1 and 2 enter Guard stance (#357) -> power = 3 * (1 + 2) = 9 -> (100*9)*3/4 = 675 * (80..119)% = 540..803
+                b31Wisp.ExecuteEnemyAction(1, 0, 357);
+                b31Wisp.ExecuteEnemyAction(2, 0, 357);
+                if (!b31Wisp.IsEnemyGuarding(1) || !b31Wisp.IsEnemyGuarding(2))
+                    throw new InvalidOperationException("Wave 31: Enemy guard stance (#357) must mark _enemyGuarding.");
+                w31Wisp.Party[0].Fp = 0;
+                int wispBoosted = b31Wisp.ExecuteEnemyAction(0, 0, 385);
+                if (wispBoosted < 520 || wispBoosted > 820)
+                    throw new InvalidOperationException($"Wave 31: SF 9 Will-o'-the-Wisp with 2 guarding allies must use power=9: got {wispBoosted}.");
+                b31Wisp.TickEndOfRoundStatusDurations();
+                if (b31Wisp.IsEnemyGuarding(1) || b31Wisp.IsEnemyGuarding(2))
+                    throw new InvalidOperationException("Wave 31: TickEndOfRoundStatusDurations must clear _enemyGuarding (0x002054C0).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
