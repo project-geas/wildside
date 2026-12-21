@@ -4594,6 +4594,8 @@ public sealed class Wild3World(int valueCount)
     public int HealMemberWithItem(int itemId, int memberIndex)
     {
         if (!TryGetPartyMember(memberIndex, out _)) return 0;
+        // SCUS_972.03 0x0018CA0C..0x0018CA50: holding #146 Corpse Ring disables Camp healing berries (items 0, 1, 2).
+        if (GetItemCount(Wild3ItemIds.CorpseRing) > 0) return 0;
         int qty = GetItemCount(itemId);
         if (qty <= 0) return 0;
         // SCUS_972.03 0x00225B90..0x00225D64: Camp berries heal flat 300/1000/3000 HP (no #48 Green Thumb in Camp),
