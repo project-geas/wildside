@@ -14217,6 +14217,53 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 75: ContinueCount must cap at 999 (0x00232E8C), got {w75.ContinueCount}.");
             }
 
+            // Wave 76 SCUS_972.03 parity:
+            // 1. Secret Garden Sow rejected when HarvestStock >= 99 (0x002719F0..0x00271A44).
+            // 2. Battle-exit V[111] BattleBgmRegister clear (0x00116FD8..0x00116FDC).
+            // 3. New Game EX tool reset to 0x004DBA78 (Jet #3, Clive #6) & ownedOnly tool cycling skipping -1 slots (0x0018EA00..0x0018EA68).
+            // 4. Flag[2022] / V[101] countdown timer tick & timeout clear (0x00116488..0x00116578).
+            {
+                var w76 = new Wild3World(2200);
+                w76.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 60, 40, 20));
+                w76.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                if (!w76.SowRetailGardenCrop(0, 0))
+                    throw new InvalidOperationException("Wave 76: Initial sow of crop 0 failed.");
+                // Force crop 0 stock to 99 via deterministic 100% breeding + ticks
+                w76.SetItemCount(Wild3ItemIds.HealBerry, 30);
+                while (w76.GetRetailGardenCrop(0).HarvestChancePct < 100) w76.BreedRetailGardenCrop(0);
+                for (int k = 0; k < 99; k++) w76.AdvanceRetailGarden(25, new Random(1));
+                if (w76.GetRetailGardenCrop(0).HarvestStock != 99)
+                    throw new InvalidOperationException($"Wave 76: Expected crop 0 HarvestStock=99, got {w76.GetRetailGardenCrop(0).HarvestStock}.");
+                if (w76.SowRetailGardenCrop(1, 0))
+                    throw new InvalidOperationException("Wave 76: SowRetailGardenCrop must reject crop with HarvestStock >= 99 (0x00271A28).");
+
+                // Battle-exit V[111] clear (0x00116FD8)
+                w76.ScriptRegisters[Wild3World.BattleBgmRegister] = 82;
+                w76.ApplyRetailBattleOutcome(Wild3BattleOutcome.Victory, 4);
+                if (w76.ScriptRegisters[Wild3World.BattleBgmRegister] != 0)
+                    throw new InvalidOperationException($"Wave 76: ApplyRetailBattleOutcome must clear V[111] to 0 (0x00116FD8), got {w76.ScriptRegisters[Wild3World.BattleBgmRegister]}.");
+
+                // New Game EX tool reset (0x0012F888 / 0x004DBA78) & ownedOnly cycling (0x0018EA00)
+                w76.GiveTool(0); // Virginia Tindercrest
+                w76.GiveTool(2); // Virginia Changecrest (skip slot 1 Galecrest!)
+                w76.SetActiveToolSlot(0, 0);
+                if (w76.CycleActiveTool(1, ownedOnly: true) != Wild3Tool.ChangeCrest || w76.GetActiveToolSlot(0) != 2)
+                    throw new InvalidOperationException($"Wave 76: ownedOnly CycleActiveTool must skip unowned slot 1 -> slot 2 (0x0018EA48): slot={w76.GetActiveToolSlot(0)}.");
+                if (w76.CycleActiveTool(1, ownedOnly: true) != Wild3Tool.Tindercrest || w76.GetActiveToolSlot(0) != 0)
+                    throw new InvalidOperationException("Wave 76: ownedOnly CycleActiveTool must wrap back to owned slot 0.");
+                w76.StartNewGamePlus();
+                if (w76.ToolInSlot(0, 0) != -1 || w76.ToolInSlot(0, 2) != -1 || w76.ToolInSlot(1, 0) != 3 || w76.ToolInSlot(2, 0) != 6 || w76.ToolInSlot(3, 0) != -1)
+                    throw new InvalidOperationException("Wave 76: New Game EX must reset tool slots to retail 0x004DBA78 (Jet #3, Clive #6, others -1).");
+
+                // Flag[2022] / V[101] countdown timer (0x00116488..0x00116578)
+                w76[Wild3World.NoSaveEventFlag] = 1;
+                w76.ScriptRegisters[Wild3World.BattleTurnsRegister] = 120;
+                if (w76.TickRetailCountdownTimer(60) || w76.ScriptRegisters[Wild3World.BattleTurnsRegister] != 60 || w76[Wild3World.NoSaveEventFlag] != 1)
+                    throw new InvalidOperationException("Wave 76: Countdown timer should decrement 120->60 without timing out.");
+                if (!w76.TickRetailCountdownTimer(60) || w76.ScriptRegisters[Wild3World.BattleTurnsRegister] != 0 || w76[Wild3World.NoSaveEventFlag] != 0)
+                    throw new InvalidOperationException("Wave 76: Countdown timer hitting 0 must clear Flag[2022] and return true (0x0011656C).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
