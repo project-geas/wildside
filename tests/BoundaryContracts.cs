@@ -10574,6 +10574,105 @@ public partial class BoundaryContracts : Node
                 if (discShop28.Stock[0].BuyPrice != 250 || discShop28.Stock[0].SellPrice != 250)
                     throw new InvalidOperationException($"Wave 28: Discounted shop must keep SellPrice=rawPrice/2 (250), got buy={discShop28.Stock[0].BuyPrice}, sell={discShop28.Stock[0].SellPrice}.");
             }
+            // Wave 29 SCUS_972.03 parity:
+            // 1. Vehicle battles (Sandcraft 0x0015C5E4 / Lombardia 0x0015C764) clamp damage at 999,999 (not foot 100,000 / Level*1000).
+            // 2. PartyUseCopiedEnemyPower: Reflect & IsMagicImmune across Debuff/Status/Grav/Eraser/Damage/Heal-on-enemy,
+            //    retail *3/4*(80..119)% magic formula & physical ATT scaling, Eraser ClearAllDebuffs, Corpse Ring / Undead drain reversal.
+            // 3. ExecuteExtendedArcanaSpell: CanCastPartyArcana gating (Amnesia blocks Extension Analyze) & FP consumption when all targets Reflect/Nullify.
+            {
+                // 1. Lombardia / Sandcraft 999,999 damage clamp (0x0015C5E4 / 0x0015C764)
+                var w29V = new Wild3World(64);
+                w29V.UnlockTransport(Wild3Transport.Lombardia);
+                w29V.SetTransport(Wild3Transport.Lombardia);
+                w29V.Party.Add(new Wild3PartyMember("Virginia", 10, 5000, 100, 800_000, 40) { Magic = 9999, Fp = 100 });
+                var skyBoss = new Wild3Enemy("SkyBoss", 1_500_000, 10, 0, 10, 10, magicDefense: 0);
+                var b29V = new Wild3Battle(1, w29V, [skyBoss], randomSeed: 2901);
+                w29V.Party[0].Fp = 100;
+                int skyDmg = b29V.PartyDraconicGunblaze(0, 100);
+                if (skyDmg <= 100_000 || skyDmg > 999_999)
+                    throw new InvalidOperationException($"Wave 29: Lombardia damage must exceed foot 100,000 cap and clamp at 999,999 (0x0015C764): got {skyDmg}.");
+
+                // 2. PartyUseCopiedEnemyPower Reflect/MagicImmune, Eraser debuffs, Grav Boss/Reflect, physical ATT & Undead drain reversal
+                var w29Ep = new Wild3World(64);
+                w29Ep.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 100, 150, 40) { Attack = 150, Magic = 20, Fp = 100 });
+                var epActs29 = new Wild3ActionRecord[300];
+                epActs29[35] = new Wild3ActionRecord(0, 6, 6, 0, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 3, DebuffBits: 0x0002, TargetScope: 1, DescriptionIndex: 10); // Fragile (Kind=1, Reflectable)
+                epActs29[43] = new Wild3ActionRecord(0, 24, 24, 0, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, TargetScope: 1, DescriptionIndex: 11); // Eraser
+                epActs29[44] = new Wild3ActionRecord(0, 16, 16, 0, 0, 0, Kind: 1, NameId: 0, SpecialFormula: 3, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 12); // Grav
+                epActs29[210] = new Wild3ActionRecord(0, 10, 10, 4, 0, 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1, DescriptionIndex: 13); // Physical Enemy Power (uses ATT=150, not MAG=20)
+                epActs29[211] = new Wild3ActionRecord(0, 16, 16, 4, Flags0: 0x80, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 1, TargetScope: 1, DescriptionIndex: 14); // Magic HP Drain Enemy Power
+                w29Ep.Party[0].SetCopiedEnemyPowers([35, 43, 44, 210, 211]);
+
+                var refEpFoe = new Wild3Enemy("RefFoe", 4000, 10, 0, 10, 10, magicDefense: 0) { Reflecting = true, DefDownRate = 100, GravRate = 100 };
+                var immEpFoe = new Wild3Enemy("ImmFoe", 4000, 10, 0, 10, 10, magicDefense: 0) { TraitFlags = Wild3MonsterTraits.MagicImmune, DefDownRate = 100, EraserRate = 100, DefenseHalved = true };
+                var debEpFoe = new Wild3Enemy("DebFoe", 4000, 10, 0, 10, 10, magicDefense: 0) { EraserRate = 100, DefenseHalved = true };
+                var undeadEpFoe = new Wild3Enemy("Zombie", 4000, 10, 0, 10, 10, magicDefense: 0) { Hp = 2000, TraitFlags = Wild3MonsterTraits.UndeadBody };
+                var b29Ep = new Wild3Battle(0, w29Ep, [refEpFoe, immEpFoe, debEpFoe, undeadEpFoe], randomSeed: 2902, actions: epActs29);
+                // Copied #35 Fragile reflects onto caster
+                w29Ep.Party[0].Fp = 100;
+                b29Ep.PartyUseCopiedEnemyPower(0, 35, 0);
+                if (refEpFoe.DefenseHalved || !b29Ep.IsPartyFragile(0))
+                    throw new InvalidOperationException("Wave 29: Copied reflectable #35 Fragile must reflect onto caster.");
+                // Copied #35 Fragile & #43 Eraser blocked by IsMagicImmune
+                w29Ep.Party[0].Fp = 100;
+                b29Ep.PartyUseCopiedEnemyPower(0, 35, 1);
+                if (!b29Ep.LastAttackNullifiedByTrait || immEpFoe.DefenseHalved == false)
+                    throw new InvalidOperationException("Wave 29: Copied Kind=1 #35 Fragile must be blocked by IsMagicImmune.");
+                w29Ep.Party[0].Fp = 100;
+                b29Ep.PartyUseCopiedEnemyPower(0, 43, 1);
+                if (!b29Ep.LastAttackNullifiedByTrait || !immEpFoe.DefenseHalved)
+                    throw new InvalidOperationException("Wave 29: Copied Kind=1 #43 Eraser must be blocked by IsMagicImmune.");
+                // Copied #43 Eraser clears enemy debuffs (0x20DAD8)
+                w29Ep.Party[0].Fp = 100;
+                b29Ep.PartyUseCopiedEnemyPower(0, 43, 2);
+                if (!b29Ep.LastCopiedPowerSucceeded || debEpFoe.DefenseHalved)
+                    throw new InvalidOperationException("Wave 29: Copied #43 Eraser must clear enemy debuffs (0x0020DAD8).");
+                // Copied #44 Grav reflects off Reflecting enemy
+                w29Ep.Party[0].Fp = 100;
+                int hpPreGrav = w29Ep.Party[0].Hp;
+                int gRef = b29Ep.PartyUseCopiedEnemyPower(0, 44, 0);
+                if (gRef != 0 || b29Ep.LastPartyArcanaReflectedDamage <= 0 || w29Ep.Party[0].Hp >= hpPreGrav)
+                    throw new InvalidOperationException($"Wave 29: Copied #44 Grav must bounce off Reflect: hit={gRef}, refl={b29Ep.LastPartyArcanaReflectedDamage}.");
+                w29Ep.Party[0].SetCopiedEnemyPowers([210, 211]);
+                // Physical Enemy Power #210 uses ATT (150 * 4 = 600 * 0.8..1.19 >= 480) instead of MAG (20 * 4 = 80)
+                w29Ep.Party[0].Hp = 2000; w29Ep.Party[0].Fp = 100;
+                int physEpDmg = b29Ep.PartyUseCopiedEnemyPower(0, 210, 2);
+                if (physEpDmg < 400)
+                    throw new InvalidOperationException($"Wave 29: Physical Enemy Power must scale from ATT (150), not MAG (20): got {physEpDmg}.");
+                // DrainsHp Enemy Power #211 against Undead reverses drain: heals Undead & damages caster (0x213EB4)
+                w29Ep.Party[0].Magic = 120; w29Ep.Party[0].Hp = 2000; w29Ep.Party[0].Fp = 100;
+                int undeadPreHp = undeadEpFoe.Hp;
+                int drainUndead = b29Ep.PartyUseCopiedEnemyPower(0, 211, 3);
+                if (drainUndead != 0 || b29Ep.LastDrainBackfireDamage <= 0 || undeadEpFoe.Hp <= undeadPreHp || w29Ep.Party[0].Hp >= 2000)
+                    throw new InvalidOperationException($"Wave 29: DrainsHp Enemy Power on Undead must reverse drain (heal Undead, damage caster): dmg={drainUndead}, backfire={b29Ep.LastDrainBackfireDamage}, undeadHp={undeadEpFoe.Hp}/{undeadPreHp}.");
+
+                // 3. Extension CanCastPartyArcana gating & FP spend when all targets Reflect/Nullify
+                var w29Ext = new Wild3World(64);
+                w29Ext.Party.Add(new Wild3PartyMember("Gallows", 25, 2000, 60, 20, 30) { Magic = 80, Status = Wild3Status.Amnesia });
+                var refExtFoe = new Wild3Enemy("RefOnly", 4000, 10, 0, 10, 10, magicDefense: 0) { Reflecting = true };
+                var b29Ext = new Wild3Battle(0, w29Ext, [refExtFoe], randomSeed: 2903);
+                w29Ext.Party[0].Fp = 100;
+                var amnExtAn = b29Ext.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Analyze, "Analyze", 4, Wild3Element.None, false), 0, extension: true);
+                if (amnExtAn.Succeeded || w29Ext.Party[0].Fp != 100)
+                    throw new InvalidOperationException("Wave 29: Amnesia must block Extension Analyze.");
+                w29Ext.Party[0].Status = Wild3Status.None;
+                w29Ext.Party[0].Fp = 100;
+                int fpBeforeExtRef = w29Ext.Party[0].Fp;
+                b29Ext.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Devastate, "Devastate", 20, Wild3Element.None, false), 0, extension: true);
+                if (w29Ext.Party[0].Fp >= fpBeforeExtRef || b29Ext.LastPartyArcanaReflectedDamage <= 0)
+                    throw new InvalidOperationException($"Wave 29: Extension Devastate reflected by all foes must still spend FP: fp={w29Ext.Party[0].Fp}/{fpBeforeExtRef}, refl={b29Ext.LastPartyArcanaReflectedDamage}.");
+
+                // 4. Grav (#44, 0x00208D20): gated solely by BTLMON GravRate (not hardcoded IsBossBattle)
+                var bossGravVuln = new Wild3Enemy("BossGrav25", 2000, 10, 10, 10, 10) { GravRate = 100 };
+                var bossGravImm = new Wild3Enemy("BossGrav0", 2000, 10, 10, 10, 10) { GravRate = 0 };
+                var b29G = new Wild3Battle(18, w29Ext, [bossGravVuln, bossGravImm], isBossBattle: true, randomSeed: 2904); // F#18 = Boss
+                w29Ext.Party[0].Fp = 100;
+                int bgHit = b29G.PartyGravity(0, 0);
+                w29Ext.Party[0].Fp = 100;
+                int bgMiss = b29G.PartyGravity(0, 1);
+                if (!b29G.IsBossBattle || bgHit != 1000 || bgMiss != 0)
+                    throw new InvalidOperationException($"Wave 29: Grav (0x00208D20) must use GravRate on bosses without hardcoded IsBossBattle block: boss={b29G.IsBossBattle}, hit={bgHit}, miss={bgMiss}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
