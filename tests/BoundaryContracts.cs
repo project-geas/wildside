@@ -13643,6 +13643,70 @@ public partial class BoundaryContracts : Node
                 if (!zein.Slot1CounterDisarmed || zein.Countering)
                     throw new InvalidOperationException("Wave 66: F#91 Zein executing any Kind==2 Enemy Power must disarm Slot 1 intercept (0x00246754).");
             }
+            // Wave 67 (SCUS_972.03 0x0020F180..0x0020F398 / 0x0024861C / 0x0024AD94..0x0024AE20 / 0x0024B11C / 0x0024AC50):
+            // 1. SF=30 Combine Together absorbs ALL other living allies (incl. slot 0 when slot 1 acts) and writes BattleCounter[0]=count so F#93 Zaverga Zein 4x/9x/16x boost fires.
+            {
+                var w67z = new Wild3World(64);
+                w67z.Party.Add(new Wild3PartyMember("Virginia", 50, 9999, 80, 10, 40));
+                var acts67 = new Wild3ActionRecord[510];
+                acts67[503] = new Wild3ActionRecord(0, 0, 0, 2, 0x01, 0x00, 0, 0, SpecialFormula: 30, ActionSubKind: 2, TargetScope: 6);
+                var z0 = new Wild3Enemy("Zaverga A", 2000, 100, 20, 20, 100);
+                var z1 = new Wild3Enemy("Zaverga B", 2000, 100, 20, 20, 100);
+                var z2 = new Wild3Enemy("Zaverga C", 2000, 100, 20, 20, 100);
+                var b67z = new Wild3Battle(Wild3Battle.ZavergaZeinFormationId, w67z, [z0, z1, z2], randomSeed: 21, isBossBattle: true, actions: acts67);
+                int baseDmg = b67z.EnemyAttack(1, 0);
+                w67z.Party[0].Hp = 9999;
+                b67z.ExecuteEnemyAction(1, 0, 503); // non-slot-0 acts -> must absorb z0 AND z2, setting BattleCounter[0]=3!
+                if (z0.Alive || !z0.AbsorbedByCombine || z2.Alive || !z2.AbsorbedByCombine || !z1.Alive || b67z.GetBattleCounter(0) != 3)
+                    throw new InvalidOperationException($"Wave 67: SF=30 Combine from slot 1 must absorb slot 0 & 2 and set c0=3 (0x0020F398), z0={z0.Alive}, z2={z2.Alive}, c0={b67z.GetBattleCounter(0)}.");
+                int boostedDmg = b67z.EnemyAttack(1, 0);
+                if (boostedDmg < baseDmg * 5) // 9x boost (accounting for +-20% variance -> at least 5x)
+                    throw new InvalidOperationException($"Wave 67: F#93 Zaverga Zein after 3-way combine (c0=3) must deal ~9x damage (0x00246890), base={baseDmg}, boosted={boostedDmg}.");
+            }
+            // 2. F#93 Zaverga Zein Post-AI Round 4 check uses 1-based battle round (BattleRoundCount+1==4), not per-action Turn==4 (0x0024861C).
+            {
+                var w67r = new Wild3World(64);
+                w67r.Party.Add(new Wild3PartyMember("Virginia", 50, 9999, 10, 10, 40));
+                var acts67r = new Wild3ActionRecord[310];
+                acts67r[300] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 5, 0, SpecialFormula: 0, TargetScope: 1);
+                acts67r[301] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 5, 0, SpecialFormula: 0, TargetScope: 1);
+                var r0 = new Wild3Enemy("Zaverga 0", 5000, 20, 20, 20, 100)
+                {
+                    ActionIds = [300, 301],
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 300, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 301, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var r1 = new Wild3Enemy("Zaverga 1", 5000, 20, 20, 20, 100);
+                var b67r = new Wild3Battle(Wild3Battle.ZavergaZeinFormationId, w67r, [r0, r1], randomSeed: 23, isBossBattle: true, actions: acts67r);
+                for (int i = 0; i < 4; i++) b67r.PartyGuard(0); // Turn == 4, BattleRoundCount == 0 (Round 1!)
+                b67r.EnemyTakeTurn(0, 0);
+                if (b67r.LastEnemyActionId != 300)
+                    throw new InvalidOperationException($"Wave 67: F#93 must NOT force Slot 1 on Round 1 when Turn==4 (0x0024861C), got action #{b67r.LastEnemyActionId}.");
+                for (int r = 0; r < 3; r++) b67r.ExecuteEndOfRoundMonsterMechanics(); // BattleRoundCount == 3 -> Round 4!
+                b67r.EnemyTakeTurn(0, 0);
+                if (b67r.LastEnemyActionId != 301)
+                    throw new InvalidOperationException($"Wave 67: F#93 must force Slot 1 on Round 4 (BattleRoundCount+1==4, 0x0024861C), got action #{b67r.LastEnemyActionId}.");
+            }
+            // 3. F#91 Ephrem Zein suppresses guaranteed #134 Dragon Idol drop when already Pickpocketed (0x0024B130) & F#87 does not write c0 (0x0024AC54).
+            {
+                var w67e = new Wild3World(64);
+                w67e.Party.Add(new Wild3PartyMember("Virginia", 60, 5000, 500, 20, 40) { Aim = 200 });
+                var eph67 = new Wild3Enemy("Ephrem Zein", 1, 20, 0, 20, 100, eva: 0, stealItemId: Wild3Battle.DragonIdolItemId, stealRate: 100) { Stolen = true };
+                var b67e = new Wild3Battle(Wild3Battle.EphremZeinFormationId, w67e, [eph67], randomSeed: 31, isBossBattle: true);
+                b67e.PartyAttack(0, 0);
+                if (w67e.GetItemCount(Wild3Battle.DragonIdolItemId) != 0)
+                    throw new InvalidOperationException($"Wave 67: F#91 Ephrem Zein must not drop duplicate Dragon Idol once stolen (0x0024B130), qty={w67e.GetItemCount(Wild3Battle.DragonIdolItemId)}.");
+
+                var w67f87 = new Wild3World(64);
+                w67f87.Party.Add(new Wild3PartyMember("Virginia", 60, 5000, 500, 20, 40) { Aim = 200 });
+                var b67f87 = new Wild3Battle(87, w67f87, [new Wild3Enemy("S0", 1, 20, 0, 20, 100, eva: 0), new Wild3Enemy("S1", 5000, 20, 20, 20, 100)], randomSeed: 37, isBossBattle: true);
+                b67f87.PartyAttack(0, 0);
+                if (b67f87.GetBattleCounter(0) != 0 || b67f87.GetBattleCounter(1) != 3)
+                    throw new InvalidOperationException($"Wave 67: F#87 must not write c0 (0x0024AC54) and must set c1=4-1=3, got c0={b67f87.GetBattleCounter(0)}, c1={b67f87.GetBattleCounter(1)}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
