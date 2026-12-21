@@ -3545,7 +3545,9 @@ public partial class StageScene : Node3D
         _encounterInitiative = rolledInit;
         _encounterFormation = drawn;
         _encounterWarningActive = true;
-        _encounterWarningTimer = 2.5f;
+        // SCUS_972.03 0x001F7FE8 (90 frames = 1.5s) & 0x001F80C0 (8 frames for Red Forced "!").
+        Wild3EncounterTier warnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel, rolledInit);
+        _encounterWarningTimer = warnTier == Wild3EncounterTier.RedForced ? (8f / 60f) : (90f / 60f);
         LastEncounterSfxId = Wild3Executable.EncounterWarningSfxId;
         PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId));
         return true;
@@ -8475,12 +8477,14 @@ public partial class StageScene : Node3D
                 : drawn;
         }
         if (StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
-        int groupIndex = 0;
-        if (string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase))
-        {
-            int floor = Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100);
-            groupIndex = floor < 11 ? 0 : (floor < 31 ? 1 : (floor < 61 ? 2 : 3));
-        }
+        // SCUS_972.03 0x001F71C4..0x001F71EC: Flag[128] != 0 && Flag[2474] == 0 suppresses dungeon random encounters.
+        if (_content.World.AreDungeonEncountersSuppressed) return -1;
+        int stageMod = Stage?.Index ?? _content.World.StageModule;
+        int abyssFloor = string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase)
+            ? Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100)
+            : -1;
+        int groupIndex = _content.World.ResolveDungeonEncounterGroupIndex(
+            abyssFloor >= 1 ? 52 : stageMod, abyssFloor);
         if (map.EncounterGroup(map.Slices[StageSlice], groupIndex) is { } group)
             return group.DrawFormation(initiative, _encounterRandom, _content.World);
         IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice], groupIndex);
