@@ -11407,18 +11407,20 @@ public partial class BoundaryContracts : Node
                 if (dmg110 <= 0 || Math.Abs(dmg114 - dmg110 * 16 / 10) > 2)
                     throw new InvalidOperationException($"Wave 38: Lombardia #114 Missile Might must be 16/10 (1.6x) of #110 (0x2171DC): #110={dmg110}, #114={dmg114}.");
 
-                // 3) Lombardia #116 Heal (0x2172E4) & Sandcraft #105 Repair (0x215C64) use MAG * (80..119), independent of MaxHp
+                // 3) Lombardia #116 Heal (0x2172E4) & Sandcraft #105 Repair (0x215C64) heal shared Slot 5 VehicleHp by MAG * (80..119), independent of MaxHp
                 var w38H = new Wild3World(64); w38H.UnlockTransport(Wild3Transport.Lombardia); w38H.SetTransport(Wild3Transport.Lombardia);
                 w38H.Party.Add(new Wild3PartyMember("Virginia", 30, 99999, 50, 30, 20, 6) { Hp = 1, Fp = 100, Magic = 40 });
+                w38H.SetLombardiaHp(1);
                 var b38H = new Wild3Battle(0, w38H, [new Wild3Enemy("Target", 99999, 10, 20, 10, 10)], randomSeed: 3804);
                 w38H.Party[0].Fp = 100;
                 int lomHeal = b38H.ExecuteVehicleAction(0, 116, 0).Magnitude;
                 // MAG=40 -> 40 * (80..119) = 3200..4760 (old synthetic 35% of 99999 would be ~35000!)
-                if (lomHeal < 40 * 80 || lomHeal > 40 * 119)
-                    throw new InvalidOperationException($"Wave 38: Lombardia #116 Heal must be MAG*(80..119) (3200..4760, 0x2172E4), got {lomHeal}.");
+                if (lomHeal < 40 * 80 || lomHeal > 40 * 119 || b38H.VehicleHp != 1 + lomHeal)
+                    throw new InvalidOperationException($"Wave 38: Lombardia #116 Heal must heal VehicleHp by MAG*(80..119) (3200..4760, 0x2172E4), got {lomHeal} vehHp={b38H.VehicleHp}.");
 
                 var w38R = new Wild3World(64); w38R.UnlockTransport(Wild3Transport.Sandcraft); w38R.SetTransport(Wild3Transport.Sandcraft);
                 w38R.Party.Add(new Wild3PartyMember("Virginia", 30, 99999, 50, 30, 20, 6) { Hp = 1, Fp = 100, Magic = 35 });
+                w38R.SetSandcraftHp(1);
                 var b38R = new Wild3Battle(0, w38R, [new Wild3Enemy("Target", 99999, 10, 20, 10, 10)], randomSeed: 3805);
                 w38R.Party[0].Fp = 100;
                 int scHeal = b38R.ExecuteVehicleAction(0, 105, 0).Magnitude;
@@ -11952,17 +11954,18 @@ public partial class BoundaryContracts : Node
                 if (dmgAir != 0 || !b45Air.LastAttackEvaded)
                     throw new InvalidOperationException($"Wave 45: Finest Arts must miss EVA >= 999 target (0x20440C): dmg={dmgAir}, evaded={b45Air.LastAttackEvaded}.");
 
-                // 2) Corpse Ring reverses Sandcraft #105 Repair & Lombardia #116 Heal to 1 HP
+                // 2) Corpse Ring (SCUS_972.03 0x0015CBEC..0x0015CC34) reverses Sandcraft #105 Repair & Lombardia #116 Heal, dropping shared Slot 5 VehicleHp to 1 HP
                 var w45ScCr = new Wild3World(64);
                 w45ScCr.UnlockTransport(Wild3Transport.Sandcraft);
                 w45ScCr.SetTransport(Wild3Transport.Sandcraft);
                 w45ScCr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
                 w45ScCr.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 50, 20) { Hp = 700 });
                 var b45ScCr = new Wild3Battle(0, w45ScCr, [new Wild3Enemy("SandFoe", 5000, 10, 10, 10, 10)], randomSeed: 4503);
+                int scVehBeforeCr = b45ScCr.VehicleHp;
                 w45ScCr.Party[0].Fp = 50;
                 b45ScCr.ExecuteVehicleAction(0, 105, 0);
-                if (w45ScCr.Party[0].Hp != 1)
-                    throw new InvalidOperationException($"Wave 45: Corpse Ring must drop party to 1 HP on Sandcraft #105 Repair: hp={w45ScCr.Party[0].Hp}.");
+                if (scVehBeforeCr <= 1000 || b45ScCr.VehicleHp != 1)
+                    throw new InvalidOperationException($"Wave 45: Corpse Ring must drop Sandcraft VehicleHp to 1 HP: before={scVehBeforeCr} after={b45ScCr.VehicleHp}.");
 
                 var w45LomCr = new Wild3World(64);
                 w45LomCr.UnlockTransport(Wild3Transport.Lombardia);
@@ -11970,10 +11973,11 @@ public partial class BoundaryContracts : Node
                 w45LomCr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
                 w45LomCr.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 80, 50, 20) { Hp = 800 });
                 var b45LomCr = new Wild3Battle(0, w45LomCr, [new Wild3Enemy("SkyFoe", 5000, 10, 10, 10, 10)], randomSeed: 4504);
+                int lomVehBeforeCr = b45LomCr.VehicleHp;
                 w45LomCr.Party[0].Fp = 50;
                 b45LomCr.ExecuteVehicleAction(0, 116, 0);
-                if (w45LomCr.Party[0].Hp != 1)
-                    throw new InvalidOperationException($"Wave 45: Corpse Ring must drop party to 1 HP on Lombardia #116 Heal: hp={w45LomCr.Party[0].Hp}.");
+                if (lomVehBeforeCr <= 1000 || b45LomCr.VehicleHp != 1)
+                    throw new InvalidOperationException($"Wave 45: Corpse Ring must drop Lombardia VehicleHp to 1 HP: before={lomVehBeforeCr} after={b45LomCr.VehicleHp}.");
 
                 // 3) Sandcraft #100 Cannon: guaranteed hit when Harpoon anchored, misses EVA 999 when unanchored; Harpoon Critical sets deep-hook lock (0x5BE6AA)
                 var w45Sc = new Wild3World(64);
@@ -13941,6 +13945,104 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 71: Ambush Round 1 must skip party attack and allow enemy strike (foeHp={slowFoe71.Hp} partyHp={wAmb71.Party[0].Hp}).");
                 if (!bAmb71.CanPartyMemberAct(0) || !bAmb71.GetTurnOrder().Any(t => t.IsParty))
                     throw new InvalidOperationException("Wave 71: Party must regain actions on Round 2 after Ambush Round 1.");
+            }
+
+            // Wave 72 (SCUS_972.03 0x0016F970..0x0016FA18, 0x00200C08..0x00200C78, 0x00234070..0x002340A8, 0x0020E8A8..0x0020E8DC, 0x0020B0C0..0x0020B118):
+            // 1) SaveVersion 38 persists Sandcraft & Lombardia HP/MaxHP;
+            // 2) Shared Slot 5 VehicleHp pool absorbs single & AoE damage ONCE leaving Drifter HP untouched, triggers Defeat at 0, syncs back on Victory & Escape, and restores on ResetBattle;
+            // 3) SystemChronosActive blocks Escape for non-casters & fleeing enemies while permitting the Chronos caster to escape;
+            // 4) #56 Status Guard is skipped for the active System Chronos caster while remaining active for frozen guarding allies.
+            {
+                // 1) SaveVersion 38 round-trip persistence for Sandcraft/Lombardia HP
+                var w72Save = new Wild3World(64);
+                w72Save.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20));
+                w72Save.Party.Add(new Wild3PartyMember("Jet", 10, 600, 45, 22, 20));
+                w72Save.SetSandcraftHp(12345);
+                w72Save.SetLombardiaHp(23456);
+                byte[] bytes72 = w72Save.SaveToBytes();
+                var w72Load = new Wild3World(64);
+                w72Load.LoadFromBytes(bytes72);
+                if (w72Load.SandcraftHp != 12345 || w72Load.LombardiaHp != 23456
+                    || w72Load.SandcraftMaxHp != w72Save.SandcraftMaxHp || w72Load.LombardiaMaxHp != w72Save.LombardiaMaxHp)
+                    throw new InvalidOperationException($"Wave 72: SaveVersion 38 did not preserve vehicle HP: sc={w72Load.SandcraftHp}/{w72Load.SandcraftMaxHp} lomb={w72Load.LombardiaHp}/{w72Load.LombardiaMaxHp}.");
+
+                // 2) Shared Sandcraft Slot 5 VehicleHp: AoE hits ONCE, Drifter HP untouched, Escape syncs VehicleHp to World, ResetBattle restores initial VehicleHp, 0 -> Defeat
+                var w72Sc = new Wild3World(64);
+                w72Sc.UnlockTransport(Wild3Transport.Sandcraft);
+                w72Sc.SetTransport(Wild3Transport.Sandcraft);
+                w72Sc.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 60, 10, 20) { Eva = 0 });
+                w72Sc.Party.Add(new Wild3PartyMember("Jet", 10, 600, 60, 10, 20) { Eva = 0 });
+                w72Sc.SetSandcraftHp(5000);
+                var foe72 = new Wild3Enemy("SandBoss", 10, 400, 0, 10, 10, aim: 999);
+                var b72Sc = new Wild3Battle(0, w72Sc, [foe72], randomSeed: 72, isBossBattle: false);
+                if (!b72Sc.IsVehicleBattle || b72Sc.VehicleHp != 5000 || b72Sc.VehicleMaxHp != w72Sc.SandcraftMaxHp)
+                    throw new InvalidOperationException($"Wave 72: Sandcraft battle did not load World.SandcraftHp/MaxHp: {b72Sc.VehicleHp}/{b72Sc.VehicleMaxHp}.");
+                int aoeDmg = b72Sc.EnemyAttackAll(0);
+                if (aoeDmg <= 0 || b72Sc.VehicleHp != 5000 - aoeDmg || w72Sc.Party[0].Hp != 500 || w72Sc.Party[1].Hp != 600)
+                    throw new InvalidOperationException($"Wave 72: Sandcraft AoE must damage shared VehicleHp once leaving Drifters untouched: aoe={aoeDmg} veh={b72Sc.VehicleHp} p0={w72Sc.Party[0].Hp} p1={w72Sc.Party[1].Hp}.");
+                // #56 Reset Arcana restores initial VehicleHp before Escape
+                w72Sc.Party[0].Fp = 100;
+                if (!b72Sc.PartyResetArcana(0) || b72Sc.VehicleHp != 5000 || w72Sc.SandcraftHp != 5000)
+                    throw new InvalidOperationException($"Wave 72: #56 Reset must restore initial VehicleHp: battle={b72Sc.VehicleHp} world={w72Sc.SandcraftHp}.");
+                int aoeDmg2 = b72Sc.EnemyAttackAll(0);
+                b72Sc.Escape();
+                if (w72Sc.SandcraftHp != 5000 - aoeDmg2)
+                    throw new InvalidOperationException($"Wave 72: Escape must sync Sandcraft VehicleHp back to World (0x234088): expected {5000 - aoeDmg2}, got {w72Sc.SandcraftHp}.");
+
+                // Victory syncs Lombardia VehicleHp back to World
+                var w72Lomb = new Wild3World(64);
+                w72Lomb.UnlockTransport(Wild3Transport.Lombardia);
+                w72Lomb.SetTransport(Wild3Transport.Lombardia);
+                w72Lomb.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 100, 10, 20) { Eva = 0 });
+                w72Lomb.SetLombardiaHp(4000);
+                var skyFoe72 = new Wild3Enemy("SkyMob", 1, 200, 0, 10, 10, aim: 999);
+                var b72Lomb = new Wild3Battle(0, w72Lomb, [skyFoe72], randomSeed: 72);
+                int skyHit = b72Lomb.EnemyAttack(0, 0);
+                b72Lomb.PartyAttack(0, 0);
+                if (b72Lomb.Outcome != Wild3BattleOutcome.Victory || w72Lomb.LombardiaHp != 4000 - skyHit || w72Lomb.Party[0].Hp != 500)
+                    throw new InvalidOperationException($"Wave 72: Victory must sync Lombardia VehicleHp back to World (0x2340A4): out={b72Lomb.Outcome} lomb={w72Lomb.LombardiaHp} expected={4000 - skyHit} p0={w72Lomb.Party[0].Hp}.");
+
+                // Defeat triggers immediately when VehicleHp reaches 0 (0x200C08..0x200C78) even while Drifters have full HP; Gimel Coin Retry restores VehicleHp
+                var w72Def = new Wild3World(64);
+                w72Def.UnlockTransport(Wild3Transport.Sandcraft);
+                w72Def.SetTransport(Wild3Transport.Sandcraft);
+                w72Def.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                w72Def.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 50, 1, 20) { Eva = 0 });
+                w72Def.SetSandcraftHp(1);
+                var b72Def = new Wild3Battle(0, w72Def, [new Wild3Enemy("Crusher", 500, 300, 0, 10, 10, aim: 999)], randomSeed: 72);
+                b72Def.EnemyAttack(0, 0);
+                if (b72Def.Outcome != Wild3BattleOutcome.Defeat || b72Def.VehicleHp != 0 || w72Def.Party[0].Hp != 500)
+                    throw new InvalidOperationException($"Wave 72: VehicleHp==0 must trigger Defeat immediately (0x200C70): out={b72Def.Outcome} veh={b72Def.VehicleHp} p0={w72Def.Party[0].Hp}.");
+                if (!b72Def.RetryWithGimelCoin() || b72Def.Outcome != Wild3BattleOutcome.Ongoing || b72Def.VehicleHp != 1)
+                    throw new InvalidOperationException($"Wave 72: RetryWithGimelCoin must restore VehicleHp on vehicle Defeat: out={b72Def.Outcome} veh={b72Def.VehicleHp}.");
+
+                // 3) SystemChronosActive escape gating (0x0020E8A8..0x0020E8DC) & 4) #56 Status Guard Chronos caster bypass (0x0020B0C0..0x0020B118)
+                var w72Ch = new Wild3World(64);
+                var v72 = new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { StatusLockRank = 1 };
+                v72.SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                w72Ch.Party.Add(v72);
+                w72Ch.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 20, 20) { StatusLockRank = 1 });
+                var foe72Ch = new Wild3Enemy("ChronosFoe", 5000, 30, 10, 10, 10);
+                var b72Ch = new Wild3Battle(0, w72Ch, [foe72Ch], randomSeed: 72, isBossBattle: false);
+                w72Ch.Party[0].Fp = 100;
+                w72Ch.Party[1].Fp = 100;
+                b72Ch.PartyGuard(0);
+                b72Ch.PartyGuard(1);
+                b72Ch.PartySummonGuardian(0); // Dan Dairam (#17) -> SystemChronosActive, CasterIndex = 0
+                if (!b72Ch.SystemChronosActive || b72Ch.SystemChronosCasterIndex != 0)
+                    throw new InvalidOperationException("Wave 72: Dan Dairam summon did not activate System Chronos.");
+                if (b72Ch.EnemyFlee(0))
+                    throw new InvalidOperationException("Wave 72: EnemyFlee must be blocked while SystemChronosActive (0x0020E8B0).");
+                if (b72Ch.PartyEscape(1))
+                    throw new InvalidOperationException("Wave 72: Non-caster PartyEscape must be blocked while SystemChronosActive (0x0020E8D8).");
+                // #56 Status Guard: frozen guarding ally (slot 1) is still protected, while active Chronos caster (slot 0) bypasses Status Guard (0x0020B110)
+                if (b72Ch.EnemyInflictStatus(0, 1, Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 72: Frozen guarding ally with #56 Status Guard must still block Poison during System Chronos.");
+                if (!b72Ch.EnemyInflictStatus(0, 0, Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 72: Active System Chronos caster must bypass #56 Status Guard (0x0020B110).");
+                w72Ch.Party[0].Fp = 100;
+                if (!b72Ch.PartyEscape(0) || b72Ch.Outcome != Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException("Wave 72: System Chronos caster must still be permitted to Escape (0x0020E8D8).");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
