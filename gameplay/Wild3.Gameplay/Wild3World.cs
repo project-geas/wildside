@@ -1869,8 +1869,11 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Cached retail battle stat bonuses from equipped Sandcraft parts (<c>SCUS_972.03 0x0018DB30</c>).</summary>
     public int SandcraftCannonSht { get; private set; }
     public int SandcraftCannonHit { get; private set; }
+    public int SandcraftCannonBlt { get; private set; }
+    public int SandcraftCannonCrt { get; private set; }
     public int SandcraftHarpoonSht { get; private set; }
     public int SandcraftHarpoonHit { get; private set; }
+    public int SandcraftHarpoonCrt { get; private set; }
     public int SandcraftFrameDef { get; private set; }
     public int SandcraftFrameMgr { get; private set; }
 
@@ -1900,8 +1903,11 @@ public sealed class Wild3World(int valueCount)
         Wild3SandcraftPartRecord frame = executable.SandcraftParts[Math.Clamp(EquippedSandcraftFrame, 16, 23)];
         SandcraftCannonSht = cannon.Sht;
         SandcraftCannonHit = cannon.Hit;
+        SandcraftCannonBlt = cannon.Blt;
+        SandcraftCannonCrt = cannon.Crt;
         SandcraftHarpoonSht = harpoon.Sht;
         SandcraftHarpoonHit = harpoon.Hit;
+        SandcraftHarpoonCrt = harpoon.Crt;
         SandcraftFrameDef = frame.Defense;
         SandcraftFrameMgr = frame.MagicDefense;
         HasRetailSandcraftParts = true;
