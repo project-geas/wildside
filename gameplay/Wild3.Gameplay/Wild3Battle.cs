@@ -760,6 +760,10 @@ public sealed class Wild3Battle
     // SCUS_972.03 0x001FF834..0x001FF968: per-enemy stolen item (-0x5B9C) & stolen Gella (-0x5BA0) returned on defeat if enemy did not flee.
     private readonly Dictionary<int, List<int>> _enemyStolenItems = [];
     private readonly Dictionary<int, int> _enemyStolenGella = [];
+    // SCUS_972.03 0x00576EA4 (0x0020F7C8 / 0x0021B810 / 0x0021BC28 / 0x00155E3C): round-scoped combo mark set by Flags1&0x02 (#248/#610/#720).
+    private int _comboMarkTargetMemberIndex = -1;
+    /// <summary>Retail <c>SCUS_972.03 0x00576EA4</c> combo-mark party target set by <c>Flags1 &amp; 0x02</c> (<c>#248 Gob Army</c>, <c>#610 Cannibal Carnival</c>, <c>#720 Premium Combination</c>) until EOR, or <c>-1</c>.</summary>
+    public int ComboMarkTargetMemberIndex => _comboMarkTargetMemberIndex;
     // SCUS_972.03 0x001FDDEC / 0x001FDEE4 (-0x5CE0 / -0x5CE2): once-per-round guards for #42 Restoration and #41 Regeneration, cleared at round start (0x15AB5C / 0x208878).
     private readonly HashSet<int> _restorationUsedThisRound = [];
     private readonly HashSet<int> _regenerationUsedThisRound = [];
@@ -4995,8 +4999,12 @@ public sealed class Wild3Battle
             _log.Add($"{target.Name} evaded {actor.Name}'s shot!");
             if (!isAccelerated) GainForcePoints(actor, 6);
             TryAutoReload(actor);
-            TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, GetAttachedElement(memberIndex), incomingActionId: 0, hitLanded: false);
-            Turn++;
+            // SCUS_972.03 0x0021C3C0 (lhu v1, 86(s5)): party Counterattack/SOS Support actions never trigger enemy counters or advance Turn.
+            if (!isCounterattack)
+            {
+                TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, GetAttachedElement(memberIndex), incomingActionId: 0, hitLanded: false);
+                Turn++;
+            }
             EvaluateOutcome();
             return 0;
         }
@@ -7072,6 +7080,11 @@ public sealed class Wild3Battle
                 }
                 if (allyTargets.Count == 0) allyTargets.Add(actor);
             }
+            else if (rec.SpecialFormula == 29 && actor.MonsterId == 294 && Enemies.Count >= 2 && !Enemies[1].AbsorbedByCombine && !_fledEnemies.Contains(1))
+            {
+                // SCUS_972.03 0x0021BE3C..0x0021BE6C: M#294 Sadas Jr. slot 1 (#442 Life is beautiful., SF=29) explicitly targets slot 5 (Enemies[1] Sadas) to revive & full-heal him.
+                allyTargets.Add(Enemies[1]);
+            }
             else if (rec.SpecialFormula == 29 && (FormationId is NegaFilgaiaMessengersFormationId or NegaFilgaiaFinalFormationId))
             {
                 // SF = 29 (SCUS_972.03 0x00211D60, #510/#521 Blessing of the Planet's Life Force): revives & full-heals all orbs/Messengers.
@@ -7268,9 +7281,43 @@ public sealed class Wild3Battle
             return 0;
         }
 
-        // Build target list: all living party members when TargetScope is AoE (3, 5, 0xF), else single target.
+        // SCUS_972.03 0x0021BCEC..0x0021BDF0: M#42 Rock Baboon slot 1 (#604 Drill Arm) targets living M#59 Hodac, and M#59 Hodac slot 1 (#650 Bite) targets living M#42 Rock Baboon.
+        if ((actor.MonsterId == 42 || actor.MonsterId == 59) && (resolvedRule?.SlotIndex ?? _lastEnemySlotIndex) == 1)
+        {
+            int rivalMonsterId = actor.MonsterId == 42 ? 59 : 42;
+            int rivalIdx = -1;
+            for (int ei = 0; ei < Enemies.Count; ei++)
+                if (ei != enemyIndex && Enemies[ei].Alive && Enemies[ei].MonsterId == rivalMonsterId) { rivalIdx = ei; break; }
+            if (rivalIdx >= 0)
+            {
+                Wild3Enemy rival = Enemies[rivalIdx];
+                LastAttackEvaded = false;
+                LastAttackBlocked = false;
+                LastAttackBlockedByArcana = false;
+                LastCounterDamage = 0;
+                LastReflectedDamage = 0;
+                LastEnemyAllyTargetIndex = rivalIdx;
+                int effAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
+                int atkMult = actor.Charged ? 2 : 1;
+                int effPow = Math.Max(1, (int)rec.Power);
+                int mShield = EnemyShieldMult(rival);
+                int raw = Math.Max(0, effAtk * atkMult * effPow * mShield / 16 - rival.EffectiveDefense) * (80 + _random.Next(40)) / 100;
+                int dealt = ApplyEnemyDamage(rival, raw, wakeSleep: true);
+                if (actor.Charged && actor.ChargedTurns <= 0) actor.Charged = false;
+                LastEnemyFriendlyFireDamage = dealt;
+                if (!rival.Alive) ProcessRetailOnEnemyDeathHooks();
+                _log.Add($"{actor.Name} attacks rival {rival.Name} with {(string.IsNullOrEmpty(LastEnemyActionName) ? $"Action #{LastEnemyActionId}" : LastEnemyActionName)} for {dealt}!");
+                Turn++;
+                EvaluateOutcome();
+                return dealt;
+            }
+        }
+
+        // SCUS_972.03 0x0021BDF0..0x0021BE3C: M#423 Raftina auto-extends all Kind == 1 Arcana to target ALL living party members.
+        bool effectiveTargetsAll = rec.TargetsAll || (actor.MonsterId == 423 && rec.Kind == 1);
+        // Build target list: all living party members when TargetScope is AoE (3, 5, 0xF) or Raftina Kind==1, else single target.
         var targets = new List<int>(World.Party.Count);
-        if (rec.TargetsAll)
+        if (effectiveTargetsAll)
         {
             for (int i = 0; i < World.Party.Count; i++)
                 if (World.Party[i].Hp > 0) targets.Add(i);
@@ -7728,8 +7775,6 @@ public sealed class Wild3Battle
                     effectivePower = rec.DrainsHp ? 2 : 0;
                 }
             }
-            if (rec.IsMultiEnemyCombo && effectivePower > 0)
-                effectivePower += Math.Min(3, Math.Max(0, LivingEnemyCount - 1));
             if (effectivePower > 0)
             {
                 bool wasCharged = actor.Charged;
@@ -7743,8 +7788,8 @@ public sealed class Wild3Battle
                     if (drainBlocked) continue;
                     int preHp = World.Party[t].Hp;
                     int dealt = isMagic
-                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9, allowInvisibleRedirect: !rec.TargetsAll)
-                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !rec.TargetsAll, isPhysicalKind: rec.Kind == 0, allowPhysicalReflex: rec.Kind == 0 && rec.NameId == 0);
+                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9, allowInvisibleRedirect: !effectiveTargetsAll)
+                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !effectiveTargetsAll, isPhysicalKind: rec.Kind == 0, allowPhysicalReflex: rec.Kind == 0 && rec.NameId == 0);
                     totalDamage += dealt;
                     if (rec.DrainsHp) totalDrainCap += Math.Min(dealt, preHp);
                 }
@@ -7794,12 +7839,25 @@ public sealed class Wild3Battle
                     LastEnemyFriendlyFireDamage = ffTotal;
                 }
             }
+            else
+            {
+                LastAttackEvaded = false;
+                LastAttackBlocked = false;
+                LastAttackBlockedByArcana = false;
+                LastCounterDamage = 0;
+                LastReflectedDamage = 0;
+            }
         }
 
-        // Retail Enemy Steal Item (SCUS_972.03 0x0020C8B0..0x0020CADC, Flags1 & 0x04: #345 Steal, #346 Steals and escapes.):
+        // SCUS_972.03 0x0020F7C8..0x0020F7F0: Flags1 & 0x02 (#248 Gob Army, #610 Cannibal Carnival, #720 Premium Combination)
+        // writes the target party slot to 0x576EA4 so Cond 40 allies pile onto that exact Drifter until EOR (0x00155E3C).
+        if (rec.IsMultiEnemyCombo && targets.Count > 0)
+            _comboMarkTargetMemberIndex = targets[0];
+
+        // Retail Enemy Steal Item (SCUS_972.03 0x0020F81C..0x0020F884 -> 0x0020C8B0..0x0020CADC, Flags1 & 0x04: #345 Steal, #346 Steals and escapes.):
         // 1 item cap per enemy (-0x5B9C == -1), hit check rand() % 500 < 450 + enemyAIM - targetEVA,
         // picks uniformly from consumable IDs 0..20 excluding #13 (Nectar) and #16 (Tiny Flower), failing if unowned.
-        if (rec.StealsItem && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing
+        if (rec.StealsItem && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing && !LastAttackEvaded && !LastAttackBlocked
             && (!_enemyStolenItems.TryGetValue(enemyIndex, out List<int>? existingStolen) || existingStolen.Count == 0))
         {
             int stealTgt = targets.Count > 0 ? targets[0] : (memberIndex >= 0 && memberIndex < World.Party.Count ? memberIndex : -1);
@@ -7827,9 +7885,9 @@ public sealed class Wild3Battle
             }
         }
 
-        // Retail Enemy Steal Gella (SCUS_972.03 0x0020CAF0..0x0020CC9C, Flags1 & 0x08: #496 Gella Eater, #698):
-        // 1 steal cap per enemy (-0x5BA0 == -1), steals exact World.Gella / 10 (fails when World.Gella < 10).
-        if ((rec.StealsGella || LastEnemyActionId == 698) && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing
+        // Retail Enemy Steal Gella (SCUS_972.03 0x0020F8B0..0x0020F8F0 -> 0x0020CAF0..0x0020CC9C, Flags1 & 0x08: #496 Gella Eater only):
+        // 1 steal cap per enemy (-0x5BA0 == -1), gated on !evaded && !blocked, steals exact World.Gella / 10 (fails when World.Gella < 10).
+        if (rec.StealsGella && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing && !LastAttackEvaded && !LastAttackBlocked
             && !_enemyStolenGella.ContainsKey(enemyIndex))
         {
             int stolen = World.Gella / 10;
@@ -8151,8 +8209,11 @@ public sealed class Wild3Battle
             PartyHasSpecialStatus: partyHasSpecial,
             // SCUS_972.03 0x0021B620..0x0021B680: Cond 27 checks enemy[+0x26FC] (ActiveBoostTurns50) || enemy[+0x26FD] (ActiveBoostTurns100).
             SelfHasStatusCondition: actor.ActiveBoostTurns50 > 0 || actor.ActiveBoostTurns100 > 0,
-            HasLastTarget: actor.LastTargetMemberIndex >= 0,
-            HasLastAttacker: actor.LastAttackerMemberIndex >= 0,
+            // SCUS_972.03 0x0021B810..0x0021B82C: Cond 40 checks global combo-mark 0x576EA4 != -1 (set by #248/#610/#720).
+            HasLastTarget: _comboMarkTargetMemberIndex >= 0,
+            // SCUS_972.03 0x0021B830..0x0021B868: Cond 41 checks whether this enemy holds a stolen item (+0x2A34 != -1) or stolen Gella (+0x2A30 != -1).
+            HasLastAttacker: (_enemyStolenItems.TryGetValue(enemyIndex, out List<int>? stItems) && stItems.Count > 0)
+                || (_enemyStolenGella.TryGetValue(enemyIndex, out int stGella) && stGella > 0),
             BattleFlagBit0Set: BattleFlagBit0Set,
             ReadBattleCounter: GetBattleCounter,
             SelfHasBuffId: id => EnemyHasSpecificBuffId(actor, id),
@@ -8633,6 +8694,8 @@ public sealed class Wild3Battle
                 }
             }
         }
+        // SCUS_972.03 0x00155E34..0x00155E3C: clear round-scoped combo-mark target (0x576EA4 = -1) at end of round.
+        _comboMarkTargetMemberIndex = -1;
         // 3. Retail end-of-round boss & monster state transitions (SCUS_972.03 0x0024A05C & 0x0024A360..0x0024A930).
         BattleRoundCount++;
         World.LastBattleRoundCount = BattleRoundCount;
@@ -9264,6 +9327,12 @@ public sealed class Wild3Battle
                 LastEnemyActionName = ResolveEnemySlotName(actor, rule.SlotIndex, rule.ActionId);
                 if (GetActionRecord(rule.ActionId) is { } rec)
                 {
+                    // SCUS_972.03 0x0021BC28..0x0021BC58: when 0x576EA4 combo mark is active, single-target enemy-to-party actions lock onto it.
+                    if (rec.TargetScope == 1 && _comboMarkTargetMemberIndex >= 0 && _comboMarkTargetMemberIndex < World.Party.Count && World.Party[_comboMarkTargetMemberIndex].Hp > 0)
+                    {
+                        memberIndex = _comboMarkTargetMemberIndex;
+                        actor.LastTargetMemberIndex = memberIndex;
+                    }
                     int dealt = ExecuteRetailEnemyAction(enemyIndex, memberIndex, rec, allyEnemyTargetOverride, rule);
                     AdvanceRetailBattleCountersAfterEnemyTurn(actor);
                     return dealt;
@@ -9903,6 +9972,7 @@ public sealed class Wild3Battle
         _fledEnemies.Clear();
         _enemyStolenItems.Clear();
         _enemyStolenGella.Clear();
+        _comboMarkTargetMemberIndex = -1;
         _restorationUsedThisRound.Clear();
         _regenerationUsedThisRound.Clear();
         _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
@@ -12061,6 +12131,7 @@ public sealed class Wild3Battle
         _fledEnemies.Clear();
         _enemyStolenItems.Clear();
         _enemyStolenGella.Clear();
+        _comboMarkTargetMemberIndex = -1;
         _restorationUsedThisRound.Clear();
         _regenerationUsedThisRound.Clear();
         _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
