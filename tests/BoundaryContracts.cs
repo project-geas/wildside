@@ -5521,15 +5521,18 @@ public partial class BoundaryContracts : Node
                 if (drainDmg != 40 || bMat.LastEnemyHealedHp != 40 || e1.Hp != 300)
                     throw new InvalidOperationException($"Enemy HP Robber (#353) did not drain HP: dmg={drainDmg} healed={bMat.LastEnemyHealedHp}");
                 wMat.Party[0].Fp = 50;
+                // SCUS_972.03 0x0020FB24 -> 0x001FE840: #204 (Flags0&0x04) is RFX-gated Turn Cancel, not FP drain.
                 bMat.ExecuteEnemyAction(0, 0, 204);
-                if (bMat.LastEnemyDrainedFp <= 0 || wMat.Party[0].Fp >= 50)
-                    throw new InvalidOperationException("Enemy FP drain (#204) did not drain FP.");
-                bMat.ExecuteEnemyAction(0, 0, 443);
-                if (bMat.LastEnemyDrainedExp <= 0 || wMat.Party[0].Experience >= 500)
-                    throw new InvalidOperationException("Enemy EXP drain (#443) did not drain EXP.");
+                if (!bMat.LastEnemyCanceledTurn || wMat.Party[0].Fp != 50)
+                    throw new InvalidOperationException($"Enemy Turn Cancel (#204) failed: canceled={bMat.LastEnemyCanceledTurn} fp={wMat.Party[0].Fp}");
                 bMat.ExecuteEnemyAction(0, 0, 781);
                 if (bMat.LastEnemyShiftedWeakness == Wild3Element.None || bMat.LastEnemyGainedResistance != Wild3Element.Fire || e1.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Resist || e1.WeakElement == Wild3Element.Fire)
                     throw new InvalidOperationException("Enemy weakness shift (#781) did not shift WeakElement and grant resistance to previous weakness.");
+                // SCUS_972.03 0x0021216C: #443 (Flags0&0x08) is single-enemy kamikaze self-destruct (deals actor.Hp, sets actor.Hp=0), not EXP drain.
+                wMat.Party[0].Hp = 400; e1.Hp = 120;
+                int sd443 = bMat.ExecuteEnemyAction(0, 0, 443);
+                if (sd443 != 120 || e1.Alive || wMat.Party[0].Hp != 280 || wMat.Party[0].Experience != 500)
+                    throw new InvalidOperationException($"Enemy Self-Destruct (#443) failed: dmg={sd443} alive={e1.Alive} hp={wMat.Party[0].Hp} exp={wMat.Party[0].Experience}");
 
                 // Gella Steal (#496) & Item Steal + Escape (#346)
                 bMat.ExecuteEnemyAction(1, 0, 496);
@@ -5567,8 +5570,14 @@ public partial class BoundaryContracts : Node
                 if (!resetZone.Succeeded || bZone.ActiveFieldZone != Wild3BattleFieldZone.None)
                     throw new InvalidOperationException("Reset Arcana did not clear ActiveFieldZone.");
                 bZone.ExecuteEnemyAction(0, 0, 366);
+                if (bZone.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone || bZone.FieldZoneTurnsRemaining != 4)
+                    throw new InvalidOperationException("Action #366 did not activate 4-turn FlamingZone.");
+                // SCUS_972.03 0x0020F72C: cannot overwrite an active zone; Reset clears it first.
+                bZone.ExecuteEnemyAction(0, 0, 497);
                 if (bZone.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone)
-                    throw new InvalidOperationException("Action #366 did not activate FlamingZone.");
+                    throw new InvalidOperationException("Action #497 must not overwrite active FlamingZone (0x0020F72C).");
+                wZone.Party[0].Fp = 100;
+                bZone.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Reset, "Reset", 100, Wild3Element.None, false), 0);
                 bZone.ExecuteEnemyAction(0, 0, 497);
                 // SCUS_972.03 0x001FD540..0x001FD660: DefenseField activates Zone 8 without granting Shield (DefenseBoosted).
                 if (bZone.ActiveFieldZone != Wild3BattleFieldZone.DefenseField || eZone.DefenseBoosted
@@ -5581,9 +5590,11 @@ public partial class BoundaryContracts : Node
                 bZone.ExecuteEnemyAction(0, 0, 418);
                 if (!bZone.LastFortressRestricted)
                     throw new InvalidOperationException("Action #418 below 25% HP did not set LastFortressRestricted.");
-                bZone.ExecuteEnemyAction(0, 0, 662);
-                if (!eZone.Charged)
-                    throw new InvalidOperationException("Action #662 Angry did not charge enemy.");
+                // SCUS_972.03 0x002121E4..0x00212424: #662 (Flags1&0x10) is same-species group kamikaze self-destruct.
+                wZone.Party[0].Hp = 400;
+                int sd662 = bZone.ExecuteEnemyAction(0, 0, 662);
+                if (sd662 != 50 || eZone.Alive || bZone.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"Action #662 group self-destruct failed: dmg={sd662} alive={eZone.Alive} outcome={bZone.Outcome}");
             }
 
             // Retail SCUS_972.03 SpecialFormula matrix (0x004DB580 / 0x0020F0B0), Flags0 & 0x40 telegraphs,
@@ -8311,6 +8322,8 @@ public partial class BoundaryContracts : Node
                 int defFieldMag = bDefZone.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.None);
                 if (defFieldPhys > basePhys / 3 || defFieldMag < baseMag * 6 / 10)
                     throw new InvalidOperationException($"Zone 8 DefenseField must divide physical by 5 only: basePhys={basePhys} defPhys={defFieldPhys} baseMag={baseMag} defMag={defFieldMag}.");
+                mZ.Fp = 100;
+                bDefZone.PartyResetArcana(0);
                 bDefZone.ExecuteEnemyAction(0, 0, 498);
                 mZ.Fp = 100;
                 int resFieldMag = bDefZone.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.None);
@@ -11253,9 +11266,14 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 37: F#313 Gespenst must open with Darkness (Zone 13) + BattleFlagBit0Set: zone={b37G.ActiveFieldZone}, flag={b37G.BattleFlagBit0Set}.");
                 if (b37G.PartyAttack(0, 0) != 0)
                     throw new InvalidOperationException("Wave 37: Gespenst shroud must block physical damage while Darkness Zone 13 is active.");
-                b37G.EnemyTakeTurn(0, 0); // switches to WaterZone
-                if (b37G.ActiveFieldZone != Wild3BattleFieldZone.WaterZone || b37G.PartyAttack(0, 0) <= 0)
-                    throw new InvalidOperationException($"Wave 37: Replacing Zone 13 Darkness must lift Gespenst shroud (0x15CD34): zone={b37G.ActiveFieldZone}, hp={gesp37.Hp}.");
+                // SCUS_972.03 0x0020F72C: active Zone 13 blocks WaterZone overwrite; Reset (#56) or Light lifts Darkness.
+                b37G.EnemyTakeTurn(0, 0);
+                if (b37G.ActiveFieldZone != Wild3BattleFieldZone.Darkness || b37G.FieldZoneTurnsRemaining != 10000)
+                    throw new InvalidOperationException($"Wave 37: Zone 13 Darkness must block Flags1&0x20 overwrite (0x20F72C): zone={b37G.ActiveFieldZone}, rem={b37G.FieldZoneTurnsRemaining}.");
+                w37G.Party[0].Fp = 100;
+                b37G.PartyResetArcana(0);
+                if (b37G.ActiveFieldZone != Wild3BattleFieldZone.None || b37G.PartyAttack(0, 0) <= 0)
+                    throw new InvalidOperationException($"Wave 37: Resetting Zone 13 Darkness must lift Gespenst shroud (0x15CD34): zone={b37G.ActiveFieldZone}, hp={gesp37.Hp}.");
 
                 // 5) PartyMystic KizimFire (#180) & AndroSeal (#183) (Kind==4): bypass IsMagicImmune & Zone 9 ResistanceField, set LastAttackerMemberIndex, & clear Invisible
                 var w37My = new Wild3World(32);
@@ -11501,12 +11519,86 @@ public partial class BoundaryContracts : Node
                 acts39[499] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 10);
                 if (b39P1.Enemies[0].MagicDefenseBoosted)
                     throw new InvalidOperationException("Wave 39: ResistanceField must not grant MagicDefenseBoosted (0x001FD540).");
+                m39P1.Fp = 100; b39P1.PartyResetArcana(0);
                 b39P1.ExecuteEnemyAction(0, 0, 497);
                 if (b39P1.ActiveFieldZone != Wild3BattleFieldZone.DefenseField || b39P1.Enemies[0].DefenseBoosted)
                     throw new InvalidOperationException("Wave 39: DefenseField must not grant DefenseBoosted (0x001FD540).");
+                m39P1.Fp = 100; b39P1.PartyResetArcana(0);
                 b39P1.ExecuteEnemyAction(0, 0, 499);
                 if (b39P1.ActiveFieldZone != Wild3BattleFieldZone.HasteField || b39P1.Enemies[0].SpeedBoosted)
                     throw new InvalidOperationException("Wave 39: HasteField must not grant SpeedBoosted (0x001FD540).");
+            }
+
+            // Wave 40: SCUS_972.03 parity for Field Zone 4-turn EOR expiry & non-overwrite (0x1FD540/0x205220/0x20F72C),
+            // Flags0&0x08 (#443) & Flags1&0x10 (#444/#662) kamikaze self-destruct (0x21216C..0x212424),
+            // Flags0&0x04 (#204) RFX-gated Turn Cancel (0x20FB24->0x1FE840), and Glass/Bronze Sleep gating on copied EP.
+            {
+                var acts40 = new Wild3ActionRecord[700];
+                acts40[204] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x04, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1); // Laughing Gas (Turn Cancel)
+                acts40[366] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 0); // FlamingZone
+                acts40[443] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x08, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1); // Don't forget me!
+                acts40[444] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0x10, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1); // Don't forget us!
+                acts40[497] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 8); // DefenseField
+                acts40[310] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1, StatusBits: 0x0080); // Sleep
+
+                // 1) Field Zone 4-turn EOR expiration, exact Active100=4 sync, & non-overwrite guard (0x1FD540/0x205220/0x20F72C)
+                var w40Z = new Wild3World(64);
+                w40Z.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20));
+                var e40Act = new Wild3Enemy("FireAct40", 5000, 10, 10, 10, 10, affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Active100));
+                var b40Z = new Wild3Battle(0, w40Z, [e40Act], randomSeed: 4001, actions: acts40);
+                b40Z.ExecuteEnemyAction(0, 0, 366);
+                if (b40Z.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone || b40Z.FieldZoneTurnsRemaining != 4 || e40Act.ActiveBoostTurns100 != 4)
+                    throw new InvalidOperationException($"Wave 40: ActivateFieldZone must set 4-turn zone & Active100=4 (0x1FD590/0x1FD600): zone={b40Z.ActiveFieldZone}, rem={b40Z.FieldZoneTurnsRemaining}, act100={e40Act.ActiveBoostTurns100}.");
+                b40Z.ExecuteEnemyAction(0, 0, 497);
+                if (b40Z.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone || b40Z.LastEnemyActivatedZone != Wild3BattleFieldZone.None)
+                    throw new InvalidOperationException($"Wave 40: Active zone must block overwrite (0x20F72C): zone={b40Z.ActiveFieldZone}, last={b40Z.LastEnemyActivatedZone}.");
+                for (int t = 0; t < 3; t++) b40Z.TickEndOfRoundStatusDurations();
+                if (b40Z.ActiveFieldZone != Wild3BattleFieldZone.FlamingZone || b40Z.FieldZoneTurnsRemaining != 1)
+                    throw new InvalidOperationException($"Wave 40: Field zone should still have 1 turn after 3 EOR ticks: zone={b40Z.ActiveFieldZone}, rem={b40Z.FieldZoneTurnsRemaining}.");
+                b40Z.TickEndOfRoundStatusDurations();
+                if (b40Z.ActiveFieldZone != Wild3BattleFieldZone.None || b40Z.BattleFlagBit0Set || b40Z.FieldZoneTurnsRemaining != 0)
+                    throw new InvalidOperationException($"Wave 40: Field zone must expire on 4th EOR tick (0x205220): zone={b40Z.ActiveFieldZone}, flag={b40Z.BattleFlagBit0Set}, rem={b40Z.FieldZoneTurnsRemaining}.");
+
+                // 2) Flags1&0x10 (#444 Don't forget us!): sums & zeroes ONLY same-species enemies' HP (0x2121E4..0x212424)
+                var w40K = new Wild3World(64);
+                w40K.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 50, 999, 20) { Hp = 5000 });
+                var bmb1 = new Wild3Enemy("BombA", 300, 10, 10, 10, 10, monsterId: 77);
+                var bmb2 = new Wild3Enemy("BombB", 450, 10, 10, 10, 10, monsterId: 77);
+                var oth = new Wild3Enemy("Other", 600, 10, 10, 10, 10, monsterId: 88);
+                var b40K = new Wild3Battle(0, w40K, [bmb1, bmb2, oth], randomSeed: 4002, actions: acts40);
+                int grpDmg = b40K.ExecuteEnemyAction(0, 0, 444);
+                if (grpDmg != 750 || bmb1.Alive || bmb2.Alive || !oth.Alive || oth.Hp != 600 || w40K.Party[0].Hp != 4250)
+                    throw new InvalidOperationException($"Wave 40: Flags1&0x10 must sum & KO same-species HP only (0x2121E4): dmg={grpDmg}, alive=({bmb1.Alive},{bmb2.Alive},{oth.Alive}), partyHp={w40K.Party[0].Hp}.");
+
+                // 3) Flags0&0x04 (#204): RFX-gated Turn Cancel in ExecuteQueuedRound (0x20FB24 -> 0x1FE840), no FP drain
+                var w40C = new Wild3World(64);
+                w40C.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 100, 20, 20, 6) { Rfx = 10, Fp = 50, Bullets = 6 });
+                var fastLaugh = new Wild3Enemy("FastJester", 5000, 10, 10, 10, 10, reflex: 80)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 204, 100, Wild3MonsterAiCondition.BattleTurnAtLeast, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var b40C = new Wild3Battle(0, w40C, [fastLaugh], randomSeed: 4003, actions: acts40);
+                w40C.Party[0].Fp = 50;
+                var cancelLog = b40C.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Attack, 0)]);
+                if (w40C.Party[0].Bullets != 6 || w40C.Party[0].Fp != 50 || fastLaugh.Hp != 5000 || !cancelLog.Any(l => l.Contains("canceled", StringComparison.OrdinalIgnoreCase)))
+                    throw new InvalidOperationException($"Wave 40: Fast #204 must cancel slower Drifter's queued turn without draining FP: bullets={w40C.Party[0].Bullets}, fp={w40C.Party[0].Fp}, foeHp={fastLaugh.Hp}.");
+                // Slower enemy (RFX < target RFX) must fail the RFX check and NOT cancel
+                var slowLaugh = new Wild3Enemy("SlowJester", 5000, 10, 10, 10, 10, reflex: 5);
+                var b40CSlow = new Wild3Battle(0, w40C, [slowLaugh], randomSeed: 4004, actions: acts40);
+                b40CSlow.ExecuteEnemyAction(0, 0, 204);
+                if (b40CSlow.LastEnemyCanceledTurn)
+                    throw new InvalidOperationException("Wave 40: Slower attacker (RFX < target RFX) must not trigger Flags0&0x04 turn cancel (0x20FB9C).");
+
+                // 4) Copied Enemy Power Sleep must be blocked under Glass / Full Bronze (0x20F9C0..0x20FA9C)
+                var w40Sl = new Wild3World(64);
+                var m40Sl = new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20) { Fp = 100 };
+                m40Sl.SetCopiedEnemyPowers([310]);
+                w40Sl.Party.Add(m40Sl);
+                var glassFoe = new Wild3Enemy("GlassSleepFoe", 5000, 10, 10, 10, 10) { SleepRate = 100, Status = Wild3Status.Glass, GlassTurns = 2 };
+                var b40Sl = new Wild3Battle(0, w40Sl, [glassFoe], randomSeed: 4005, actions: acts40);
+                b40Sl.PartyUseCopiedEnemyPower(0, 310, 0);
+                if (glassFoe.Asleep)
+                    throw new InvalidOperationException("Wave 40: Glass must block Sleep via copied Enemy Power (0x20FA38).");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

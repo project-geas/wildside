@@ -1333,6 +1333,15 @@ public sealed class Wild3Battle
             e.TickTimedBuffsAndDebuffs();
         }
 
+        // SCUS_972.03 0x00156378 -> 0x00205220..0x00205360: active field zone counts down 0x58E8B4 at EOR and clears when <= 0.
+        if (ActiveFieldZone != Wild3BattleFieldZone.None && FieldZoneTurnsRemaining > 0 && --FieldZoneTurnsRemaining <= 0)
+        {
+            ActiveFieldZone = Wild3BattleFieldZone.None;
+            BattleFlagBit0Set = false;
+            FieldZoneTurnsRemaining = 0;
+            events.Add("The field zone faded away.");
+        }
+
         EvaluateOutcome();
         return events;
     }
@@ -1768,8 +1777,12 @@ public sealed class Wild3Battle
     public int LastEnemyStolenGella { get; private set; }
     /// <summary>EXP drained from the party on the most recent enemy turn (<c>Flags0 &amp; 0x08</c>).</summary>
     public int LastEnemyDrainedExp { get; private set; }
-    /// <summary>FP drained from the party on the most recent enemy turn (<c>Flags0 &amp; 0x04</c>).</summary>
+    /// <summary>FP drained from the party on the most recent enemy turn (retained for compatibility; retail <c>Flags0 &amp; 0x04</c> is turn cancel).</summary>
     public int LastEnemyDrainedFp { get; private set; }
+    /// <summary>True when the most recent enemy action canceled a target's queued turn via <c>Flags0 &amp; 0x04</c> (<c>SCUS_972.03 0x0020FB24 -> 0x001FE840</c>).</summary>
+    public bool LastEnemyCanceledTurn { get; private set; }
+    private readonly HashSet<int> _canceledPartyTurnsThisRound = [];
+    private readonly HashSet<int> _canceledEnemyTurnsThisRound = [];
     /// <summary>Total HP healed by the enemy on the most recent enemy turn.</summary>
     public int LastEnemyHealedHp { get; private set; }
     /// <summary>Enemy index targeted by the last single-ally enemy heal/buff (e.g. Humpty -> Dumpty or Blue Book -> Spartoi), or -1.</summary>
@@ -1788,6 +1801,8 @@ public sealed class Wild3Battle
     public Wild3Element LastEnemyGainedResistance { get; private set; }
     /// <summary>Active battle-wide field zone (<c>Flags1 &amp; 0x20</c>), cleared by <c>Reset</c> Arcana.</summary>
     public Wild3BattleFieldZone ActiveFieldZone { get; private set; }
+    /// <summary>Remaining retail EOR turns for <see cref="ActiveFieldZone"/> (<c>SCUS_972.03 0x0058E8B4</c>: 4 on activation, 10000 for Gespenst Darkness).</summary>
+    public int FieldZoneTurnsRemaining { get; private set; }
     /// <summary>Field zone newly activated on the most recent enemy turn, or <see cref="Wild3BattleFieldZone.None"/>.</summary>
     public Wild3BattleFieldZone LastEnemyActivatedZone { get; private set; }
     /// <summary>Nega Filgaia dual-element resonance group (<c>0..3</c>: Fire/Wind, Light/Thunder, Ice/Earth, Dark/Water) from Action #504, or -1.</summary>
@@ -2009,9 +2024,11 @@ public sealed class Wild3Battle
 
     private void ActivateFieldZone(Wild3BattleFieldZone zone)
     {
-        if (zone == Wild3BattleFieldZone.None) return;
+        // SCUS_972.03 0x0020F72C..0x0020F79C: if a field zone is already active (0x58E8B0 & 1), new Flags1&0x20 zone activation fails.
+        if (zone == Wild3BattleFieldZone.None || ActiveFieldZone != Wild3BattleFieldZone.None) return;
         ActiveFieldZone = zone;
         BattleFlagBit0Set = true;
+        FieldZoneTurnsRemaining = 4; // SCUS_972.03 0x001FD580..0x001FD590: 0x58E8B4 = 4
         LastEnemyActivatedZone = zone;
         Wild3Element zoneElem = zone switch
         {
@@ -2022,15 +2039,15 @@ public sealed class Wild3Battle
             _ => Wild3Element.None,
         };
         // SCUS_972.03 0x001FD540..0x001FD660: ActivateFieldZone only triggers enemy Active50/Active100 boosts
-        // for elemental zones (zoneId < 8); DefenseField/ResistanceField/HasteField do NOT grant Shield/Protect/Quicken.
+        // for elemental zones (zoneId < 8), copying 0x58E8B4 (4 turns) directly into Active50/Active100 timers.
         if (zoneElem != Wild3Element.None)
         {
             foreach (Wild3Enemy ally in Enemies)
             {
                 if (!ally.Alive) continue;
                 Wild3Affinity aff = ally.AffinityOf(zoneElem);
-                if (aff == Wild3Affinity.Active100) ally.ActiveBoostTurns100 = RollRetailActiveBoostTurns();
-                else if (aff == Wild3Affinity.Active50) ally.ActiveBoostTurns50 = RollRetailActiveBoostTurns();
+                if (aff == Wild3Affinity.Active100) ally.ActiveBoostTurns100 = FieldZoneTurnsRemaining;
+                else if (aff == Wild3Affinity.Active50) ally.ActiveBoostTurns50 = FieldZoneTurnsRemaining;
             }
         }
     }
@@ -2042,6 +2059,7 @@ public sealed class Wild3Battle
         LastEnemyStolenGella = 0;
         LastEnemyDrainedExp = 0;
         LastEnemyDrainedFp = 0;
+        LastEnemyCanceledTurn = false;
         LastEnemyHealedHp = 0;
         LastEnemyAllyTargetIndex = -1;
         LastEnemyAppliedBuffBits = 0;
@@ -2278,6 +2296,7 @@ public sealed class Wild3Battle
         {
             BattleFlagBit0Set = true;
             ActiveFieldZone = Wild3BattleFieldZone.Darkness;
+            FieldZoneTurnsRemaining = 10000; // SCUS_972.03 0x00242088..0x002420A8
         }
         EvaluateOutcome();
     }
@@ -2317,6 +2336,8 @@ public sealed class Wild3Battle
         }
 
         LastReplayEchoCount = 0;
+        _canceledPartyTurnsThisRound.Clear();
+        _canceledEnemyTurnsThisRound.Clear();
         IReadOnlyList<Wild3TurnActor> order = GetTurnOrder();
         bool chronosStartedThisRound = false;
         foreach (Wild3TurnActor turnActor in order)
@@ -2326,6 +2347,11 @@ public sealed class Wild3Battle
             if (turnActor.IsParty)
             {
                 if (!TryResolvePartyMember(turnActor.Index, out Wild3PartyMember actor)) continue;
+                if (_canceledPartyTurnsThisRound.Remove(turnActor.Index))
+                {
+                    roundLog.Add($"{actor.Name}'s action was canceled!");
+                    continue;
+                }
                 // SCUS_972.03 0x00154650..0x00154754: Sleep, Paralysis, Glass, and full Bronze (stage 5) skip the turn.
                 if (!CanPartyMemberAct(turnActor.Index))
                 {
@@ -2732,6 +2758,11 @@ public sealed class Wild3Battle
             else
             {
                 if (!TryResolveEnemy(turnActor.Index, out Wild3Enemy enemy)) continue;
+                if (_canceledEnemyTurnsThisRound.Remove(turnActor.Index))
+                {
+                    roundLog.Add($"{enemy.Name}'s action was canceled!");
+                    continue;
+                }
                 int targetAlly = FirstLivingPartyIndex();
                 if (targetAlly < 0) break;
                 string victimName = World.Party[targetAlly].Name;
@@ -2875,6 +2906,20 @@ public sealed class Wild3Battle
         return -1;
     }
 
+    /// <summary>Computes a party member's effective combat RFX (<c>SCUS_972.03 0x00208640</c>, <c>+0x26E4</c>).</summary>
+    private int EffectivePartyReflex(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
+        if (GetPartyBronzeStage(memberIndex) >= 1) return 0; // SCUS_972.03 0x00208640..0x00208658: Bronze >= 1 zeroes RFX.
+        Wild3PartyMember m = World.Party[memberIndex];
+        int rfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + LombardiaRfxBonus();
+        if (IsHorsebackBattle) rfx = RetailHorsebackStat(rfx); // SCUS_972.03 0x00207B44..0x00207BD4
+        if (IsInBattleSos(m) && SkillRank(m, Wild3PersonalSkill.SosRfxBoost) > 0) rfx = RetailSosRfx(rfx, SkillRank(m, Wild3PersonalSkill.SosRfxBoost));
+        if (_hasted.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaSpeedTurns > 0) || (IsSandcraftBattle && _sandcraftSpeedTurns.ContainsKey(memberIndex))) rfx = rfx * 3 / 2;
+        if (_partySlowed.ContainsKey(memberIndex)) rfx = Math.Max(1, rfx / 2);
+        return rfx;
+    }
+
     /// <summary>Returns all living combatants sorted by Reflex (<c>RFX</c>) descending, matching Wild Arms 3 turn order.</summary>
     public IReadOnlyList<Wild3TurnActor> GetTurnOrder()
     {
@@ -2891,19 +2936,9 @@ public sealed class Wild3Battle
                     // SCUS_972.03 0x001509F0..0x00150A44: Zone 10 Haste Field replaces every combatant's turn-order RFX with rand() % 100.
                     baseRfx = _random.Next(100);
                 }
-                else if (GetPartyBronzeStage(i) >= 1)
-                {
-                    // SCUS_972.03 0x00208640..0x00208658: Bronze stage >= 1 zeroes combatant RFX (0x26E4 = 0).
-                    baseRfx = 0;
-                }
                 else
                 {
-                    baseRfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + LombardiaRfxBonus();
-                    // SCUS_972.03 0x00207B44..0x00207BD4: Horseback battle multiplies DEF and RFX by 1.25f
-                    if (IsHorsebackBattle) baseRfx = RetailHorsebackStat(baseRfx);
-                    if (IsInBattleSos(m) && SkillRank(m, Wild3PersonalSkill.SosRfxBoost) > 0) baseRfx = RetailSosRfx(baseRfx, SkillRank(m, Wild3PersonalSkill.SosRfxBoost));
-                    if (_hasted.ContainsKey(i) || (IsLombardiaBattle && LombardiaSpeedTurns > 0) || (IsSandcraftBattle && _sandcraftSpeedTurns.ContainsKey(i))) baseRfx = baseRfx * 3 / 2;
-                    if (_partySlowed.ContainsKey(i)) baseRfx = Math.Max(1, baseRfx / 2);
+                    baseRfx = EffectivePartyReflex(i);
                 }
                 order.Add(new Wild3TurnActor(true, i, m.Name, baseRfx));
             }
@@ -4107,6 +4142,7 @@ public sealed class Wild3Battle
             {
                 BattleFlagBit0Set = false;
                 ActiveFieldZone = Wild3BattleFieldZone.None;
+                FieldZoneTurnsRemaining = 0;
                 RecordBossGimmick(enemyIdx, $"{target.Name}'s darkness dissipated!");
             }
         }
@@ -4303,6 +4339,7 @@ public sealed class Wild3Battle
             case 313 when enemyIdx == 0 && element == Wild3Element.Light:
                 BattleFlagBit0Set = false;
                 ActiveFieldZone = Wild3BattleFieldZone.None;
+                FieldZoneTurnsRemaining = 0;
                 RecordBossGimmick(enemyIdx, $"{target.Name}'s darkness dissipated!");
                 break;
 
@@ -6576,7 +6613,7 @@ public sealed class Wild3Battle
         Wild3Status inflictMask = rec.InflictStatusMask;
 
         // Non-damaging telegraph / idle / mode-shift actions (Flags0 & 0x40, 32 retail actions).
-        if (rec.IsMessageOnly && !rec.IsHeal && rec.BuffBits == 0 && rec.DebuffBits == 0 && inflictMask == Wild3Status.None && !rec.IsBattleFieldZone && !rec.EscapesBattle && !rec.DrainsFp && !rec.DrainsExp && !rec.StealsItem && !rec.StealsGella)
+        if (rec.IsMessageOnly && !rec.IsHeal && rec.BuffBits == 0 && rec.DebuffBits == 0 && inflictMask == Wild3Status.None && !rec.IsBattleFieldZone && !rec.EscapesBattle && !rec.CancelsTargetTurn && !rec.IsSelfDestruct && !rec.IsGroupSelfDestruct && !rec.StealsItem && !rec.StealsGella)
         {
             LastAttackEvaded = false;
             LastAttackBlocked = false;
@@ -7186,6 +7223,77 @@ public sealed class Wild3Battle
             handledSpecialFormula = false;
         }
 
+        // SCUS_972.03 0x0021216C..0x002121B8 (Flags0 & 0x08, #443 Don't forget me!): single-enemy kamikaze self-destruct
+        // dealing exact actor.Hp damage directly (jumps to 0x214D40) and setting actor.Hp = 0.
+        // SCUS_972.03 0x002121E4..0x00212424 (Flags1 & 0x10, #444 Don't forget us!, #662 Angry): sums & zeroes all living
+        // same-species enemies' HP and deals that summed damage directly.
+        if (!handledSpecialFormula && (rec.IsSelfDestruct || rec.IsGroupSelfDestruct))
+        {
+            handledSpecialFormula = true;
+            LastAttackEvaded = false;
+            LastAttackBlocked = false;
+            LastAttackBlockedByArcana = false;
+            LastCounterDamage = 0;
+            LastReflectedDamage = 0;
+            int blastDmg = 0;
+            if (rec.IsSelfDestruct)
+            {
+                blastDmg = actor.Hp;
+                actor.Hp = 0;
+            }
+            else
+            {
+                foreach (Wild3Enemy ally in Enemies)
+                {
+                    if (!ally.Alive) continue;
+                    bool sameSpecies = actor.MonsterId > 0
+                        ? ally.MonsterId == actor.MonsterId
+                        : string.Equals(ally.Name, actor.Name, StringComparison.Ordinal);
+                    if (!sameSpecies) continue;
+                    blastDmg += ally.Hp;
+                    ally.Hp = 0;
+                }
+            }
+            ProcessRetailOnEnemyDeathHooks();
+            foreach (int t in targets)
+            {
+                if (Outcome != Wild3BattleOutcome.Ongoing || t < 0 || t >= World.Party.Count) break;
+                Wild3PartyMember pm = World.Party[t];
+                if (pm.Hp <= 0 || IsPartyFullyBronzed(t)) continue;
+                int dealt = blastDmg;
+                if (pm.Status.HasFlag(Wild3Status.Glass))
+                {
+                    if (isMagic) continue;
+                    dealt = pm.Hp;
+                    pm.Status &= ~Wild3Status.Glass;
+                    _partyStatusTurns.Remove((t, Wild3Status.Glass));
+                }
+                else if (dealt > 0 && _barrierHp.TryGetValue(t, out int barHp) && barHp > 0)
+                {
+                    int absorbed = Math.Min(barHp, dealt);
+                    dealt -= absorbed;
+                    if (barHp - absorbed <= 0) _barrierHp.Remove(t);
+                    else _barrierHp[t] = barHp - absorbed;
+                }
+                if (dealt <= 0) continue;
+                int preHp = pm.Hp;
+                bool wasInSos = IsInBattleSos(pm);
+                int actual = Math.Min(preHp, dealt);
+                pm.Hp = Math.Max(0, preHp - dealt);
+                TotalDamageTaken += actual;
+                totalDamage += dealt;
+                if (pm.Hp <= 0)
+                {
+                    ApplyPartyKoCleanup(t, pm);
+                }
+                else
+                {
+                    GainForcePoints(pm, RetailDamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
+                    CheckSosEntryTriggers(t, pm, wasInSos);
+                }
+            }
+        }
+
         if (!handledSpecialFormula && LastEnemyActionId == 515 && !actor.Status.HasFlag(Wild3Status.Amnesia))
         {
             // Retail M#383 Nega Filgaia Form 6 #515 Arcana Disaster (ActionSubKind=6, Kind=1, Pow=4):
@@ -7347,15 +7455,21 @@ public sealed class Wild3Battle
             }
         }
 
-        // Enemy FP Drain (Flags0 & 0x04: #204 Laughing Gas, #372 Weasel Size, #378 Black Rage, #408 Power Smash).
-        if (rec.DrainsFp && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        // Retail Turn Cancel (SCUS_972.03 0x0020FB24..0x0020FC9C -> 0x001FE840, Flags0 & 0x04: #204/#372/#378/#408):
+        // when the hit lands and attacker.RFX >= target.RFX, cancels the target's remaining queued turn this round.
+        if (rec.CancelsTargetTurn && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing && !LastAttackEvaded && !LastAttackBlocked)
         {
+            int actorRfx = actor.EffectiveReflex;
             foreach (int t in targets)
             {
-                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
-                int drain = Math.Min(World.Party[t].Fp, 25);
-                World.Party[t].Fp -= drain;
-                LastEnemyDrainedFp += drain;
+                if (t < 0 || t >= World.Party.Count) continue;
+                Wild3PartyMember pm = World.Party[t];
+                if (pm.Hp <= 0 || pm.Status.HasFlag(Wild3Status.Glass) || IsPartyFullyBronzed(t)) continue;
+                if (actorRfx >= EffectivePartyReflex(t))
+                {
+                    _canceledPartyTurnsThisRound.Add(t);
+                    LastEnemyCanceledTurn = true;
+                }
             }
         }
 
@@ -7375,40 +7489,6 @@ public sealed class Wild3Battle
                 2 => Wild3Element.Fire,
                 _ => Wild3Element.Light,
             };
-        }
-
-        // Enrage (#662 Angry) or party-wide EXP drain (#444 Don't forget us!) via Flags1 & 0x10.
-        if (rec.IsEnrageOrPartyDrain && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
-        {
-            if (LastEnemyActionId == 444)
-            {
-                for (int pi = 0; pi < World.Party.Count; pi++)
-                {
-                    Wild3PartyMember pm = World.Party[pi];
-                    if (pm.Hp <= 0) continue;
-                    int drain = Math.Min(pm.Experience, Math.Max(10, pm.Experience / 20));
-                    pm.Experience -= drain;
-                    LastEnemyDrainedExp += drain;
-                }
-            }
-            else
-            {
-                actor.Charged = true;
-                LastEnemyAppliedBuffBits |= 0x0001;
-            }
-        }
-
-        // Enemy EXP Drain (Flags0 & 0x08: #443 Don't forget me!).
-        if (rec.DrainsExp && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
-        {
-            foreach (int t in targets)
-            {
-                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
-                Wild3PartyMember pm = World.Party[t];
-                int drain = Math.Min(pm.Experience, Math.Max(10, pm.Experience / 20));
-                pm.Experience -= drain;
-                LastEnemyDrainedExp += drain;
-            }
         }
 
         // Enemy Eraser (#772 Eraser, sub=7) dispels active party Arcana buffs.
@@ -9383,6 +9463,7 @@ public sealed class Wild3Battle
         _regenerationUsedThisRound.Clear();
         _burningAfroEnemies.Clear();
         ActiveFieldZone = Wild3BattleFieldZone.None;
+        FieldZoneTurnsRemaining = 0;
         BattleFlagBit0Set = false;
         ClearLastEnemyTurnEffects();
         LastPartyArcanaReflectedDamage = 0;
@@ -11261,6 +11342,10 @@ public sealed class Wild3Battle
                 e.Status &= ~rCure.CureStatusMask;
             if (rec is { } rInf && rInf.InflictStatusMask != Wild3Status.None && e.Alive)
                 ApplyStatusMaskToEnemy(ei, rInf.InflictStatusMask);
+            // SCUS_972.03 0x0020FB24..0x0020FC9C -> 0x001FE840: Flags0 & 0x04 cancels enemy's queued turn if caster RFX >= enemy RFX.
+            if (rec is { CancelsTargetTurn: true } && e.Alive && !e.Status.HasFlag(Wild3Status.Glass) && !e.IsFullyBronzed
+                && !(e.MonsterId == 405 && ei == 1) && EffectivePartyReflex(memberIndex) >= e.EffectiveReflex)
+                _canceledEnemyTurnsThisRound.Add(ei);
             ApplyRetailBossPerHitOnEnemy(ei, e, hit, isMagic: isMagicEp, elem);
             if (!e.Alive && elem != Wild3Element.None)
             {
@@ -11292,7 +11377,7 @@ public sealed class Wild3Battle
             if (!mask.HasFlag(bit) || !e.Alive) continue;
             if (bit == Wild3Status.Sleep)
             {
-                if (IsHorsebackBattle) continue;
+                if (IsHorsebackBattle || e.Asleep || e.Status.HasFlag(Wild3Status.Glass) || e.IsFullyBronzed) continue;
                 if (e.StatusLocked) { LastEnemyStatusBlockedByLock = true; continue; }
                 int rate = e.EffectiveVulnerability(e.SleepRate);
                 if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
@@ -11410,6 +11495,7 @@ public sealed class Wild3Battle
         LastExploderBlastDamage = 0;
         _burningAfroEnemies.Clear();
         ActiveFieldZone = Wild3BattleFieldZone.None;
+        FieldZoneTurnsRemaining = 0;
         BattleFlagBit0Set = false;
         foreach (Wild3Enemy e in Enemies)
         {
