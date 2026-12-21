@@ -12618,6 +12618,136 @@ public partial class BoundaryContracts : Node
                 if (Wild3Battle.RollEncounterInitiative(0, 0, 0, 100, w54I.Party, new Random(1), w54I, isOverworld: true) != Wild3EncounterInitiative.Normal)
                     throw new InvalidOperationException("Wave 54: Overworld encounter must still cancel Ambush via #53 Eagle Eye (0x001F7628).");
             }
+            // Wave 55 SCUS_972.03 parity:
+            // (1) Kind==2 enemy physical specials bypass normal AIM/EVA & 97% roll (while still evaded at EVA>=999 with 0 FP),
+            //     bypass #25 Defender, #24 ATT Blocker, #23 Counterattack, and Zone 8 DefenseField, and scale with Mighty Might instead of Hyper.
+            // (2) Kind==0 ranged VFX attacks (NameId != 0) skip #25 Defender, #24 ATT Blocker, and #23 Counterattack while keeping AIM/EVA & DefenseField.
+            // (3) #25 Defender is suppressed on AoE (TargetsAll), Ambush, Surrounded, and linear corridor battles (0x58E340 & 0x1).
+            // (4) Confused ally friendly-fire Arcana & Shoot skip #44 Arcana Blocker (0x00203E98) and #24 ATT Blocker (0x00204764).
+            {
+                var w55Acts = new Wild3ActionRecord[500];
+                w55Acts[368] = new Wild3ActionRecord(ElementBits: 0, FpMin: 0, FpMax: 0, Power: 3, Flags0: 0, Flags1: 0, Kind: 2, NameId: 100, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                w55Acts[227] = new Wild3ActionRecord(ElementBits: 0, FpMin: 0, FpMax: 0, Power: 2, Flags0: 0, Flags1: 0, Kind: 0, NameId: 170, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                w55Acts[220] = new Wild3ActionRecord(ElementBits: 0, FpMin: 0, FpMax: 0, Power: 2, Flags0: 0, Flags1: 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 2);
+                w55Acts[209] = new Wild3ActionRecord(ElementBits: 0, FpMin: 0, FpMax: 0, Power: 2, Flags0: 0, Flags1: 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                w55Acts[497] = new Wild3ActionRecord(ElementBits: 0, FpMin: 0, FpMax: 0, Power: 0, Flags0: 0, Flags1: 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 6, ZoneId: 8);
+
+                // (1a) Kind==2 physical special bypasses AIM/EVA (even AIM=1 vs EVA=500), #25 Defender, #24 ATT Blocker, #23 Counterattack, and DefenseField
+                var wK2 = new Wild3World(16);
+                wK2.Party.Add(new Wild3PartyMember("Virginia", 20, 9000, 40, 20, 20, maxBullets: 8) { Eva = 500, AttBlockerRank = 4, CounterRank = 4, Luck = Wild3Luck.Best });
+                wK2.Party.Add(new Wild3PartyMember("Jet", 20, 9000, 40, 20, 20, maxBullets: 6) { DefenderRank = 4, Luck = Wild3Luck.Best });
+                var eK2 = new Wild3Enemy("BossK2", 5000, 100, 20, 10, 10, aim: 1);
+                var bK2 = new Wild3Battle(0, wK2, [eK2], actions: w55Acts, randomSeed: 7);
+                wK2.Party[0].Fp = 0; wK2.Party[1].Fp = 0;
+                int k2NormalSum = 0;
+                for (int trial = 0; trial < 20; trial++)
+                {
+                    wK2.Party[0].Hp = 9000; wK2.Party[1].Hp = 9000; wK2.Party[0].Bullets = 8; wK2.Party[0].Fp = 0;
+                    int d = bK2.ExecuteEnemyAction(0, 0, 368);
+                    if (d <= 0 || bK2.LastAttackEvaded || bK2.LastAttackBlocked || bK2.LastDefenderCoverIndex != -1 || bK2.LastCounterDamage != 0)
+                        throw new InvalidOperationException($"Wave 55 Kind==2 physical special must bypass EVA/Defender/AttBlocker/Counter: d={d}, eva={bK2.LastAttackEvaded}, blk={bK2.LastAttackBlocked}, def={bK2.LastDefenderCoverIndex}, ctr={bK2.LastCounterDamage}.");
+                    k2NormalSum += d;
+                }
+                // DefenseField must NOT divide Kind==2 physical special by 5
+                bK2.ExecuteEnemyAction(0, 0, 497);
+                if (bK2.ActiveFieldZone != Wild3BattleFieldZone.DefenseField)
+                    throw new InvalidOperationException("Wave 55 Action #497 did not activate DefenseField.");
+                int k2DefFieldSum = 0;
+                for (int trial = 0; trial < 20; trial++)
+                {
+                    wK2.Party[0].Hp = 9000; wK2.Party[0].Fp = 0;
+                    k2DefFieldSum += bK2.ExecuteEnemyAction(0, 0, 368);
+                }
+                if (k2DefFieldSum < k2NormalSum * 70 / 100)
+                    throw new InvalidOperationException($"Wave 55 Zone 8 DefenseField must not divide Kind==2 physical special by 5: normal={k2NormalSum}, defField={k2DefFieldSum}.");
+                wK2.Party[0].Fp = 100;
+                bK2.PartyResetArcana(0);
+                // Kind==2 physical special scales with Mighty Might (MagicBoosted +100%), NOT Hyper (Charged)
+                eK2.Charged = true; eK2.ChargedTurns = 5;
+                int k2HyperSum = 0;
+                for (int trial = 0; trial < 20; trial++) { wK2.Party[0].Hp = 9000; wK2.Party[0].Fp = 0; k2HyperSum += bK2.ExecuteEnemyAction(0, 0, 368); }
+                eK2.Charged = false; eK2.ChargedTurns = 0;
+                eK2.MagicBoosted = true; eK2.MagicBoostedTurns = 5;
+                int k2MightySum = 0;
+                for (int trial = 0; trial < 20; trial++) { wK2.Party[0].Hp = 9000; wK2.Party[0].Fp = 0; k2MightySum += bK2.ExecuteEnemyAction(0, 0, 368); }
+                if (k2HyperSum > k2NormalSum * 130 / 100 || k2MightySum < k2NormalSum * 165 / 100)
+                    throw new InvalidOperationException($"Wave 55 Kind==2 physical special must scale with Mighty Might (+100%) and ignore Hyper: norm={k2NormalSum}, hyper={k2HyperSum}, mighty={k2MightySum}.");
+                // EVA >= 999 STILL evades Kind==2 physical special, with 0 FP gain (0x00204418 + 0x00214A18)
+                var wEva999 = new Wild3World(16);
+                wEva999.Party.Add(new Wild3PartyMember("Virginia", 20, 9000, 40, 20, 20) { Eva = 999 });
+                var bEva999 = new Wild3Battle(0, wEva999, [new Wild3Enemy("BossK2", 5000, 100, 20, 10, 10, aim: 200)], actions: w55Acts, randomSeed: 3);
+                wEva999.Party[0].Fp = 10;
+                int d999 = bEva999.ExecuteEnemyAction(0, 0, 368);
+                if (d999 != 0 || !bEva999.LastAttackEvaded || wEva999.Party[0].Fp != 10)
+                    throw new InvalidOperationException($"Wave 55 EVA>=999 must auto-evade Kind==2 physical special with 0 FP gain: d={d999}, eva={bEva999.LastAttackEvaded}, fp={wEva999.Party[0].Fp}.");
+
+                // (2) Kind==0 NameId!=0 (#227) skips #25 Defender, #24 ATT Blocker, and #23 Counterattack, while still affected by DefenseField
+                var wVfx = new Wild3World(16);
+                wVfx.Party.Add(new Wild3PartyMember("Virginia", 20, 9000, 40, 20, 20, maxBullets: 8) { Eva = 1, AttBlockerRank = 4, CounterRank = 4, Luck = Wild3Luck.Best });
+                wVfx.Party.Add(new Wild3PartyMember("Jet", 20, 9000, 40, 20, 20, maxBullets: 6) { DefenderRank = 4, Luck = Wild3Luck.Best });
+                var bVfx = new Wild3Battle(0, wVfx, [new Wild3Enemy("Gunner", 5000, 150, 20, 10, 10, aim: 500)], actions: w55Acts, randomSeed: 13);
+                int vfxHits = 0, vfxNormalSum = 0;
+                for (int trial = 0; trial < 20; trial++)
+                {
+                    wVfx.Party[0].Hp = 9000; wVfx.Party[1].Hp = 9000; wVfx.Party[0].Bullets = 8; wVfx.Party[0].Fp = 0;
+                    int d = bVfx.ExecuteEnemyAction(0, 0, 227);
+                    if (bVfx.LastAttackBlocked || bVfx.LastDefenderCoverIndex != -1 || bVfx.LastCounterDamage != 0)
+                        throw new InvalidOperationException($"Wave 55 Kind==0 NameId!=0 must skip Defender/AttBlocker/Counter: blk={bVfx.LastAttackBlocked}, def={bVfx.LastDefenderCoverIndex}, ctr={bVfx.LastCounterDamage}.");
+                    if (d > 0) { vfxHits++; vfxNormalSum += d; }
+                }
+                bVfx.ExecuteEnemyAction(0, 0, 497);
+                int vfxDefSum = 0;
+                for (int trial = 0; trial < 20; trial++) { wVfx.Party[0].Hp = 9000; wVfx.Party[0].Fp = 0; vfxDefSum += bVfx.ExecuteEnemyAction(0, 0, 227); }
+                if (vfxHits < 15 || vfxDefSum >= vfxNormalSum / 3)
+                    throw new InvalidOperationException($"Wave 55 Kind==0 NameId!=0 must hit and take DefenseField /5: hits={vfxHits}, norm={vfxNormalSum}, def={vfxDefSum}.");
+
+                // (3) #25 Defender suppressed on AoE (TargetsAll), Ambush, Surrounded, and linear corridor (0x58E340 & 0x1)
+                var wDefSupp = new Wild3World(16);
+                wDefSupp.Party.Add(new Wild3PartyMember("Virginia", 20, 9000, 40, 20, 20) { Eva = 1 });
+                wDefSupp.Party.Add(new Wild3PartyMember("Jet", 20, 9000, 40, 20, 20) { DefenderRank = 4, Luck = Wild3Luck.Best });
+                var bAoe = new Wild3Battle(0, wDefSupp, [new Wild3Enemy("Sweeper", 5000, 100, 20, 10, 10, aim: 500)], actions: w55Acts, randomSeed: 5);
+                var bAmb = new Wild3Battle(0, wDefSupp, [new Wild3Enemy("Ambusher", 5000, 100, 20, 10, 10, aim: 500)], actions: w55Acts, randomSeed: 5, initiative: Wild3EncounterInitiative.Ambush);
+                var bCor = new Wild3Battle(0, wDefSupp, [new Wild3Enemy("Corridor", 5000, 100, 20, 10, 10, aim: 500)], actions: w55Acts, randomSeed: 5, isLinearCorridorBattle: true);
+                for (int trial = 0; trial < 20; trial++)
+                {
+                    wDefSupp.Party[0].Hp = 9000; wDefSupp.Party[1].Hp = 9000;
+                    bAoe.ExecuteEnemyAction(0, 0, 220);
+                    if (bAoe.LastDefenderCoverIndex != -1) throw new InvalidOperationException("Wave 55 #25 Defender must not trigger on AoE physical attack.");
+                    bAmb.ExecuteEnemyAction(0, 0, 209);
+                    if (bAmb.LastDefenderCoverIndex != -1) throw new InvalidOperationException("Wave 55 #25 Defender must not trigger during Ambush (0x58E340 & 0x1).");
+                    bCor.ExecuteEnemyAction(0, 0, 209);
+                    if (bCor.LastDefenderCoverIndex != -1) throw new InvalidOperationException("Wave 55 #25 Defender must not trigger in linear corridor battle (0x58E340 & 0x1).");
+                }
+
+                // (4) Confused ally friendly-fire skips #44 Arcana Blocker (0x00203E98) and #24 ATT Blocker (0x00204764)
+                var wConf = new Wild3World(16);
+                wConf.Party.Add(new Wild3PartyMember("Virginia", 20, 9000, 120, 10, 20, maxBullets: 8) { Magic = 120, Status = Wild3Status.Confusion });
+                wConf.Party.Add(new Wild3PartyMember("Jet", 20, 9000, 40, 10, 20, maxBullets: 6) { ArcanaBlockerRank = 4, AttBlockerRank = 4, Luck = Wild3Luck.Best });
+                wConf.EquipMediumSlot(0, 0, 1); // Fiery Rage -> Red Nova
+                var bConf = new Wild3Battle(0, wConf, [new Wild3Enemy("Observer", 5000, 10, 10, 10, 10)], randomSeed: 17);
+                int allyArcanaHits = 0, allyPhysHits = 0;
+                for (int trial = 0; trial < 80; trial++)
+                {
+                    wConf.Party[0].Hp = 9000; wConf.Party[0].Fp = 100; wConf.Party[0].Bullets = 8; wConf.Party[0].Status = Wild3Status.Confusion;
+                    wConf.Party[1].Hp = 9000; wConf.Party[1].Fp = 100;
+                    Wild3ConfusedTurnResult res = bConf.ExecuteConfusedPartyTurn(0);
+                    if (res.TargetedAlly && res.TargetIndex == 1)
+                    {
+                        if (res.UsedArcana)
+                        {
+                            if (res.Amount <= 0) throw new InvalidOperationException($"Wave 55 Confused ally Arcana must skip #44 Arcana Blocker: {res}");
+                            allyArcanaHits++;
+                        }
+                        else if (res.ActionName == "Attack")
+                        {
+                            if (res.Amount <= 0) throw new InvalidOperationException($"Wave 55 Confused ally Shoot must skip #24 ATT Blocker: {res}");
+                            allyPhysHits++;
+                        }
+                    }
+                }
+                if (allyArcanaHits == 0 || allyPhysHits == 0)
+                    throw new InvalidOperationException($"Wave 55 Confused friendly-fire did not exercise both Arcana and Shoot: arc={allyArcanaHits}, phys={allyPhysHits}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
