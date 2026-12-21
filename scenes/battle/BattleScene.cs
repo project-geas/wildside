@@ -8932,7 +8932,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int t = 0; t < take; t++) names[t] = order[t].Name;
             eLines.Add($"Turn: {string.Join(" > ", names)}");
             string bonusTag = $"Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}";
-            string buffs = battle.FormatFieldZoneTag() + (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel} AMMO:{battle.SandcraftAmmo}/{battle.SandcraftMaxAmmo}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY{(battle.LombardiaOverheatTurns > 0 ? $" OVERHEAT:{battle.LombardiaOverheatTurns}" : "")}] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
+            string buffs = battle.FormatFieldZoneTag() + (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT HP:{battle.VehicleHp}/{battle.VehicleMaxHp} {battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel} AMMO:{battle.SandcraftAmmo}/{battle.SandcraftMaxAmmo}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA HP:{battle.VehicleHp}/{battle.VehicleMaxHp} Lv{battle.World.LombardiaLevel} SKY{(battle.LombardiaOverheatTurns > 0 ? $" OVERHEAT:{battle.LombardiaOverheatTurns}" : "")}] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
             eLines.Add(buffs.Length > 0 ? $"{bonusTag}  {buffs.TrimEnd()}" : bonusTag);
             if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
             {
@@ -8971,10 +8971,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             string rowTag = (active.BackRow ? " [BACK]" : "") + battle.FormatMemberBuffTags(_activeMember);
             string queueTag = RoundQueueMode ? $" [QUEUE {_queuedCommands.Count}]" : "";
             _activeHeaderLabel.Text = $"{active.Name}{rowTag}{queueTag} - {active.ArmName} [{chambers}]{meds}";
-            _hpBar.MaxValue = Math.Max(1, active.MaxHp);
-            _hpBar.Value = active.Hp;
-            float hpPct = (float)active.Hp / Math.Max(1, active.MaxHp);
-            Color hpCol = hpPct > 0.5f ? new Color(0.24f, 0.82f, 0.36f) : (hpPct > 0.25f ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.92f, 0.24f, 0.22f));
+            int hudHp = battle.IsVehicleBattle ? battle.VehicleHp : active.Hp;
+            int hudMaxHp = battle.IsVehicleBattle ? Math.Max(1, battle.VehicleMaxHp) : Math.Max(1, active.MaxHp);
+            _hpBar.MaxValue = hudMaxHp;
+            _hpBar.Value = hudHp;
+            float hpPct = (float)hudHp / hudMaxHp;
+            Color hpCol = battle.IsVehicleBattle
+                ? (hudHp * 100L < hudMaxHp * 20L ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.24f, 0.82f, 0.36f))
+                : (hpPct > 0.5f ? new Color(0.24f, 0.82f, 0.36f) : (hpPct > 0.25f ? new Color(0.95f, 0.82f, 0.20f) : new Color(0.92f, 0.24f, 0.22f)));
             SetBarFillColor(_hpBar, hpCol);
             _fpBar.Value = active.Fp;
             _fpBarTag.Text = $"FP L{active.Fp / 25}";

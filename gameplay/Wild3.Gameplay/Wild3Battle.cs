@@ -900,6 +900,34 @@ public sealed class Wild3Battle
         return World.HasRetailSandcraftParts ? World.ComputeSandcraftBattleBonus(memberIndex).Mgr + legacy : legacy;
     }
     public bool IsLombardiaBattle { get; }
+    /// <summary>True for Sandcraft (<c>0x58E340 &amp; 0x08</c>) or Lombardia (<c>0x58E340 &amp; 0x10</c>) shared-hull battles.</summary>
+    public bool IsVehicleBattle => IsSandcraftBattle || IsLombardiaBattle;
+    /// <summary>Shared battle hull HP for Slot 5 Sandcraft/Lombardia (<c>SCUS_972.03 0x0059E370</c>); 0 on Foot/Horseback.</summary>
+    public int VehicleHp { get; private set; }
+    /// <summary>Shared battle max hull HP for Slot 5 Sandcraft/Lombardia (<c>0x00664CB0</c>/<c>0x00664D60</c>); 0 on Foot/Horseback.</summary>
+    public int VehicleMaxHp { get; private set; }
+    private readonly int _initialVehicleHp;
+
+    private void SyncVehicleHpToWorld()
+    {
+        if (IsSandcraftBattle) World.SetSandcraftHp(VehicleHp);
+        else if (IsLombardiaBattle) World.SetLombardiaHp(VehicleHp);
+    }
+
+    private void ApplyVehicleBattleHitDamage(int memberIndex, Wild3PartyMember target, int damage)
+    {
+        int dealt = Math.Max(0, damage);
+        VehicleHp = Math.Max(0, VehicleHp - dealt);
+        TotalDamageTaken += dealt;
+        if (VehicleHp > 0 && dealt > 0)
+            GainForcePoints(target, DamageTakenFpGain(dealt, Math.Max(1, VehicleMaxHp)));
+    }
+
+    /// <summary>Retail <c>#56 Status Guard</c> (<c>SCUS_972.03 0x0020B09C..0x0020B118</c>): blocks statuses while Guarding unless target is the active System Chronos caster.</summary>
+    private bool CanStatusGuardBlock(int memberIndex, Wild3PartyMember member) =>
+        SkillRank(member, Wild3PersonalSkill.StatusLock) > 0
+        && _guarding.Contains(memberIndex)
+        && !(SystemChronosActive && SystemChronosCasterIndex == memberIndex);
 
     private int LombardiaAtpBonus() => !IsLombardiaBattle ? 0
         : (World.ResolveLombardiaStats() is { } row ? row.Atp / 2 + World.LombardiaLevel * 10 : 10 + World.LombardiaLevel * 10);
@@ -2440,6 +2468,18 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0016FA24..0x0016FA48: Lombardia battle missile capacity = EffectiveMigrantLevel (0x0018CEC0, 1..20).
         LombardiaMaxAmmo = Math.Clamp(world.EffectiveMigrantLevel, 1, Wild3World.MaxMigrantLevel);
         LombardiaAmmo = LombardiaMaxAmmo;
+        // SCUS_972.03 0x0016F970..0x0016FA18: Slot 5 shared vehicle combatant loads Sandcraft (0x664CA8/0x664CB0) or Lombardia (0x664D58/0x664D60) HP/MaxHP.
+        if (IsSandcraftBattle)
+        {
+            VehicleMaxHp = world.SandcraftMaxHp;
+            VehicleHp = world.SandcraftHp;
+        }
+        else if (IsLombardiaBattle)
+        {
+            VehicleMaxHp = world.LombardiaMaxHp;
+            VehicleHp = world.LombardiaHp;
+        }
+        _initialVehicleHp = VehicleHp;
         _initialPartyState = new (int, int, int, Wild3Status)[world.Party.Count];
         for (int i = 0; i < world.Party.Count; i++)
         {
@@ -4760,7 +4800,7 @@ public sealed class Wild3Battle
             || _fullGuarding.Contains(memberIndex)
             || _statusLockBuff.ContainsKey(memberIndex))
             return false;
-        if (SkillRank(attacker, Wild3PersonalSkill.StatusLock) > 0 && _guarding.Contains(memberIndex))
+        if (CanStatusGuardBlock(memberIndex, attacker))
         {
             RecordPersonalSkillActivation(memberIndex, 56);
             return false;
@@ -6429,30 +6469,27 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} assists piloting (Crew RFX UP)!");
             case 105:
             {
-                // SCUS_972.03 0x00215C64..0x00215D34: Sandcraft Repair heals MAG * 100 * (80 + rand() % 40) / 100.
+                // SCUS_972.03 0x00215C64..0x00215D34 & 0x0015CBEC..0x0015CC34: Sandcraft Repair heals shared Slot 5 VehicleHp by MAG * 100 * (80 + rand() % 40) / 100;
+                // Corpse Ring (#146) reverses heals from party casters (< 4), dropping Slot 5 VehicleHp to 1.
                 actor.Fp -= fpCost;
                 int totalHeal = 0;
                 int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
                 int rollPct = 80 + _random.Next(40);
                 int retailHeal = Math.Max(1, effMag * 100 * rollPct / 100);
                 bool corpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
-                for (int mi = 0; mi < World.Party.Count; mi++)
+                if (corpseRing)
                 {
-                    Wild3PartyMember m = World.Party[mi];
-                    if (m.Hp <= 0) continue;
-                    if (corpseRing)
-                    {
-                        ApplyCorpseRingDropToOneOnParty(mi, m);
-                        continue;
-                    }
-                    if (m.Status.HasFlag(Wild3Status.Disease)) continue;
-                    int before = m.Hp;
-                    m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + retailHeal);
-                    totalHeal += m.Hp - before;
+                    if (VehicleHp > 1) VehicleHp = 1;
+                }
+                else
+                {
+                    int before = VehicleHp;
+                    VehicleHp = Math.Min(VehicleMaxHp, VehicleHp + retailHeal);
+                    totalHeal = VehicleHp - before;
                 }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false,
-                    corpseRing ? $"Corpse Ring reversed {actor.Name}'s repair (party dropped to 1 HP)!" : $"{actor.Name} repairs the Sandcraft (+{totalHeal} HP)!");
+                    corpseRing ? $"Corpse Ring reversed {actor.Name}'s repair (Sandcraft dropped to 1 HP)!" : $"{actor.Name} repairs the Sandcraft (+{totalHeal} HP)!");
             }
             // Lombardia Aerial Actions (110..119): SCUS_972.03 0x00216DE0..0x002181B0
             case 110:
@@ -6512,30 +6549,27 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia roars {name} (Overdrive: +200% DMG & 2x FP)!");
             case 116:
             {
-                // SCUS_972.03 0x002172E4..0x002173D0: Lombardia Heal restores MAG * 100 * (80 + rand() % 40) / 100.
+                // SCUS_972.03 0x002172E4..0x002173D0 & 0x0015CBEC..0x0015CC34: Lombardia Heal restores shared Slot 5 VehicleHp by MAG * 100 * (80 + rand() % 40) / 100;
+                // Corpse Ring (#146) reverses heals from party casters (< 4), dropping Slot 5 VehicleHp to 1.
                 actor.Fp -= fpCost;
                 int totalHeal = 0;
                 int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
                 int rollPct = 80 + _random.Next(40);
                 int retailHeal = Math.Max(1, effMag * 100 * rollPct / 100);
                 bool corpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
-                for (int mi = 0; mi < World.Party.Count; mi++)
+                if (corpseRing)
                 {
-                    Wild3PartyMember m = World.Party[mi];
-                    if (m.Hp <= 0) continue;
-                    if (corpseRing)
-                    {
-                        ApplyCorpseRingDropToOneOnParty(mi, m);
-                        continue;
-                    }
-                    if (m.Status.HasFlag(Wild3Status.Disease)) continue;
-                    int before = m.Hp;
-                    m.Hp = Math.Min(EffectiveBattleMaxHp(m), m.Hp + retailHeal);
-                    totalHeal += m.Hp - before;
+                    if (VehicleHp > 1) VehicleHp = 1;
+                }
+                else
+                {
+                    int before = VehicleHp;
+                    VehicleHp = Math.Min(VehicleMaxHp, VehicleHp + retailHeal);
+                    totalHeal = VehicleHp - before;
                 }
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, totalHeal, true, false,
-                    corpseRing ? $"Corpse Ring reversed Lombardia's {name} (party dropped to 1 HP)!" : $"Lombardia casts {name} (+{totalHeal} HP)!");
+                    corpseRing ? $"Corpse Ring reversed Lombardia's {name} (Lombardia dropped to 1 HP)!" : $"Lombardia casts {name} (+{totalHeal} HP)!");
             }
             case 117:
             {
@@ -6966,32 +7000,39 @@ public sealed class Wild3Battle
         if (damage > 0 && isPhysicalKind && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) damage /= 5;
         damage = ApplyBossEnemyDamageModifiers(enemyIndex, target, damage);
         damage = AbsorbWithBarrier(memberIndex, damage);
-        bool wasInSos = IsInBattleSos(target);
-        target.Hp = Math.Max(0, target.Hp - damage);
-        TotalDamageTaken += damage;
-        if (target.Hp <= 0)
+        if (isVehicle)
         {
-            ApplyPartyKoCleanup(memberIndex, target);
+            ApplyVehicleBattleHitDamage(memberIndex, target, damage);
         }
         else
         {
-            target.Status &= ~Wild3Status.Sleep;
-            _partyStatusTurns.Remove((memberIndex, Wild3Status.Sleep));
-            GainForcePoints(target, DamageTakenFpGain(damage, EffectiveBattleMaxHp(target)));
-            CheckSosEntryTriggers(memberIndex, target, wasInSos);
-            int targetLuckTier = LuckTierOf(target);
-            // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze==5 and Sandcraft/Lombardia battles.
-            bool counterIncapacitated = IsPartyIncapacitatedForReflexSkill(memberIndex, target);
-            bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(SkillRank(target, Wild3PersonalSkill.Counter), targetLuckTier);
-            // SCUS_972.03 0x00214178..0x0021419C & 0x00214540..0x00214594: #23 Counterattack requires Kind==0 && NameId==0 (allowPhysicalReflex)
-            // and queues a standard ARM Shoot (actionId=0, category=0x0A, targetCount=1); rank scales proc chance only, not damage.
-            if (allowPhysicalReflex && !SystemChronosActive && SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
+            bool wasInSos = IsInBattleSos(target);
+            target.Hp = Math.Max(0, target.Hp - damage);
+            TotalDamageTaken += damage;
+            if (target.Hp <= 0)
             {
-                RecordPersonalSkillActivation(memberIndex, 23);
-                int counterDmg = PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: true, isCounterattack: true);
-                LastCounterDamage = counterDmg;
-                if (counterDmg > 0)
-                    _log.Add($"{target.Name} counter-fires at {actor.Name} for {counterDmg}!");
+                ApplyPartyKoCleanup(memberIndex, target);
+            }
+            else
+            {
+                target.Status &= ~Wild3Status.Sleep;
+                _partyStatusTurns.Remove((memberIndex, Wild3Status.Sleep));
+                GainForcePoints(target, DamageTakenFpGain(damage, EffectiveBattleMaxHp(target)));
+                CheckSosEntryTriggers(memberIndex, target, wasInSos);
+                int targetLuckTier = LuckTierOf(target);
+                // SCUS_972.03 0x0021431C..0x00214474: #23 Counter is blocked by Paralysis/Glass/Sleep/Confusion/Bronze==5 and Sandcraft/Lombardia battles.
+                bool counterIncapacitated = IsPartyIncapacitatedForReflexSkill(memberIndex, target);
+                bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(SkillRank(target, Wild3PersonalSkill.Counter), targetLuckTier);
+                // SCUS_972.03 0x00214178..0x0021419C & 0x00214540..0x00214594: #23 Counterattack requires Kind==0 && NameId==0 (allowPhysicalReflex)
+                // and queues a standard ARM Shoot (actionId=0, category=0x0A, targetCount=1); rank scales proc chance only, not damage.
+                if (allowPhysicalReflex && !SystemChronosActive && SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
+                {
+                    RecordPersonalSkillActivation(memberIndex, 23);
+                    int counterDmg = PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: true, isCounterattack: true);
+                    LastCounterDamage = counterDmg;
+                    if (counterDmg > 0)
+                        _log.Add($"{target.Name} counter-fires at {actor.Name} for {counterDmg}!");
+                }
             }
         }
         Turn++;
@@ -7100,15 +7141,22 @@ public sealed class Wild3Battle
         if (damage > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && isArcanaKind) damage /= 5;
         damage = ApplyBossEnemyDamageModifiers(enemyIndex, target, damage);
         damage = AbsorbWithBarrier(memberIndex, damage);
-        bool wasInSos = IsInBattleSos(target);
-        target.Hp = Math.Max(0, target.Hp - damage);
-        TotalDamageTaken += damage;
-        if (target.Hp <= 0)
-            ApplyPartyKoCleanup(memberIndex, target);
+        if (isVehicle)
+        {
+            ApplyVehicleBattleHitDamage(memberIndex, target, damage);
+        }
         else
         {
-            GainForcePoints(target, DamageTakenFpGain(damage, EffectiveBattleMaxHp(target)));
-            CheckSosEntryTriggers(memberIndex, target, wasInSos);
+            bool wasInSos = IsInBattleSos(target);
+            target.Hp = Math.Max(0, target.Hp - damage);
+            TotalDamageTaken += damage;
+            if (target.Hp <= 0)
+                ApplyPartyKoCleanup(memberIndex, target);
+            else
+            {
+                GainForcePoints(target, DamageTakenFpGain(damage, EffectiveBattleMaxHp(target)));
+                CheckSosEntryTriggers(memberIndex, target, wasInSos);
+            }
         }
         Turn++;
         EvaluateOutcome();
@@ -7420,6 +7468,7 @@ public sealed class Wild3Battle
             LastCounterDamage = 0;
             LastReflectedDamage = 0;
             LastEnemyEjectedParty = true;
+            SyncVehicleHpToWorld();
             Outcome = Wild3BattleOutcome.Escaped;
             _log.Add($"{actor.Name} casts {(string.IsNullOrEmpty(LastEnemyActionName) ? "Eject" : LastEnemyActionName)}! The party is ejected from battle!");
             Turn++;
@@ -7460,9 +7509,17 @@ public sealed class Wild3Battle
 
         // SCUS_972.03 0x0021BDF0..0x0021BE3C: M#423 Raftina auto-extends all Kind == 1 Arcana to target ALL living party members.
         bool effectiveTargetsAll = rec.TargetsAll || (actor.MonsterId == 423 && rec.Kind == 1);
-        // Build target list: all living party members when TargetScope is AoE (3, 5, 0xF) or Raftina Kind==1, else single target.
+        // Build target list: Sandcraft/Lombardia battles have ONE shared Slot 5 target (SCUS_972.03 0x0016F970), so AoE hits the vehicle ONCE;
+        // Foot/Horseback AoE (TargetScope 3, 5, 0xF or Raftina Kind==1) targets all living on-field Drifters.
         var targets = new List<int>(World.Party.Count);
-        if (effectiveTargetsAll)
+        if (IsVehicleBattle)
+        {
+            int vehTarget = (memberIndex >= 0 && memberIndex < World.Party.Count && IsPartyMemberOnField(memberIndex) && World.Party[memberIndex].Hp > 0)
+                ? memberIndex
+                : FirstLivingPartyIndex();
+            if (vehTarget >= 0) targets.Add(vehTarget);
+        }
+        else if (effectiveTargetsAll)
         {
             for (int i = 0; i < World.Party.Count; i++)
                 if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0) targets.Add(i);
@@ -7508,11 +7565,13 @@ public sealed class Wild3Battle
                     RecordPersonalSkillActivation(t, 44);
                     continue;
                 }
+                int sfCurHp = IsVehicleBattle ? VehicleHp : pm.Hp;
+                int sfMaxHp = IsVehicleBattle ? VehicleMaxHp : EffectiveBattleMaxHp(pm);
                 int raw = rec.SpecialFormula switch
                 {
-                    3 => RetailGravDamage(pm.Hp, actor.EffectiveMagic),
-                    7 => RetailMercilessQueenDamage(EffectiveBattleMaxHp(pm), 25, actor.EffectiveMagic),
-                    _ => pm.Hp / 2,
+                    3 => RetailGravDamage(sfCurHp, actor.EffectiveMagic),
+                    7 => RetailMercilessQueenDamage(sfMaxHp, 25, actor.EffectiveMagic),
+                    _ => sfCurHp / 2,
                 };
                 // SCUS_972.03 0x00213210..0x0021322C: Flags1 & 0x01 (#14/#44/#401/#417/#423/#451/#569/#576/#773) forces s5 = 4,
                 // bypassing target FP damage reduction (0x213274), Elemental Zones (0x213704), and attacker MagicBoosted (0x213BC0),
@@ -7551,16 +7610,23 @@ public sealed class Wild3Battle
                 if (raw > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && (rec.Kind == 1 || rec.Kind == 3))
                     raw /= 5;
                 int gravDmg = raw > 0 ? AbsorbWithBarrier(t, raw) : 0;
-                bool wasInSos = IsInBattleSos(pm);
-                pm.Hp = Math.Max(0, pm.Hp - gravDmg);
-                TotalDamageTaken += gravDmg;
                 totalDamage += gravDmg;
-                if (pm.Hp == 0)
-                    ApplyPartyKoCleanup(t, pm);
+                if (IsVehicleBattle)
+                {
+                    ApplyVehicleBattleHitDamage(t, pm, gravDmg);
+                }
                 else
                 {
-                    GainForcePoints(pm, DamageTakenFpGain(gravDmg, EffectiveBattleMaxHp(pm)));
-                    CheckSosEntryTriggers(t, pm, wasInSos);
+                    bool wasInSos = IsInBattleSos(pm);
+                    pm.Hp = Math.Max(0, pm.Hp - gravDmg);
+                    TotalDamageTaken += gravDmg;
+                    if (pm.Hp == 0)
+                        ApplyPartyKoCleanup(t, pm);
+                    else
+                    {
+                        GainForcePoints(pm, DamageTakenFpGain(gravDmg, EffectiveBattleMaxHp(pm)));
+                        CheckSosEntryTriggers(t, pm, wasInSos);
+                    }
                 }
             }
         }
@@ -7635,17 +7701,25 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x0015CC34..0x0015CC44: #146 Corpse Ring zeroes any HP-draining hit (result_kind == 2).
                 if (rec.DrainsHp && World.GetItemCount(Wild3ItemIds.CorpseRing) > 0) continue;
                 int dealt = rawDmg;
-                if (rec.SpecialFormula == 20 && dealt >= pm.Hp) dealt = Math.Max(0, pm.Hp - 1);
-                bool wasInSos = IsInBattleSos(pm);
-                pm.Hp = Math.Max(0, pm.Hp - dealt);
-                TotalDamageTaken += dealt;
+                int sf20CapHp = IsVehicleBattle ? VehicleHp : pm.Hp;
+                if (rec.SpecialFormula == 20 && dealt >= sf20CapHp) dealt = Math.Max(0, sf20CapHp - 1);
                 totalDamage += dealt;
-                if (pm.Hp == 0)
-                    ApplyPartyKoCleanup(t, pm);
-                else if (dealt > 0)
+                if (IsVehicleBattle)
                 {
-                    GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
-                    CheckSosEntryTriggers(t, pm, wasInSos);
+                    ApplyVehicleBattleHitDamage(t, pm, dealt);
+                }
+                else
+                {
+                    bool wasInSos = IsInBattleSos(pm);
+                    pm.Hp = Math.Max(0, pm.Hp - dealt);
+                    TotalDamageTaken += dealt;
+                    if (pm.Hp == 0)
+                        ApplyPartyKoCleanup(t, pm);
+                    else if (dealt > 0)
+                    {
+                        GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
+                        CheckSosEntryTriggers(t, pm, wasInSos);
+                    }
                 }
             }
             if (rec.DrainsHp && totalDamage > 0 && actor.Alive && !actor.Status.HasFlag(Wild3Status.Disease))
@@ -7735,25 +7809,32 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x00213E9C (caster Disease) & 0x0015CC34 (#146 Corpse Ring) zero HP-draining damage and heal.
                 if (rec.DrainsHp && (actor.Status.HasFlag(Wild3Status.Disease) || World.GetItemCount(Wild3ItemIds.CorpseRing) > 0))
                     raw = 0;
-                int preHp = pm.Hp;
+                int preHp = IsVehicleBattle ? VehicleHp : pm.Hp;
                 int dealt = raw > 0 ? AbsorbWithBarrier(t, raw) : 0;
-                bool wasInSos = IsInBattleSos(pm);
-                pm.Hp = Math.Max(0, pm.Hp - dealt);
-                TotalDamageTaken += dealt;
                 totalDamage += dealt;
                 // SCUS_972.03 0x00213E70..0x00213E98: non-Undead HP drain caps at target's pre-hit HP.
                 totalDrainCap += Math.Min(dealt, preHp);
-                if (pm.Hp == 0)
-                    ApplyPartyKoCleanup(t, pm);
+                if (IsVehicleBattle)
+                {
+                    ApplyVehicleBattleHitDamage(t, pm, dealt);
+                }
                 else
                 {
-                    if (isPhysicalSf)
+                    bool wasInSos = IsInBattleSos(pm);
+                    pm.Hp = Math.Max(0, pm.Hp - dealt);
+                    TotalDamageTaken += dealt;
+                    if (pm.Hp == 0)
+                        ApplyPartyKoCleanup(t, pm);
+                    else
                     {
-                        pm.Status &= ~Wild3Status.Sleep;
-                        _partyStatusTurns.Remove((t, Wild3Status.Sleep));
+                        if (isPhysicalSf)
+                        {
+                            pm.Status &= ~Wild3Status.Sleep;
+                            _partyStatusTurns.Remove((t, Wild3Status.Sleep));
+                        }
+                        GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
+                        CheckSosEntryTriggers(t, pm, wasInSos);
                     }
-                    GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
-                    CheckSosEntryTriggers(t, pm, wasInSos);
                 }
             }
             if (rec.DrainsHp && totalDrainCap > 0 && actor.Alive && !actor.Status.HasFlag(Wild3Status.Disease))
@@ -7861,20 +7942,28 @@ public sealed class Wild3Battle
                     else _barrierHp[t] = barHp - absorbed;
                 }
                 if (dealt <= 0) continue;
-                int preHp = pm.Hp;
-                bool wasInSos = IsInBattleSos(pm);
-                int actual = Math.Min(preHp, dealt);
-                pm.Hp = Math.Max(0, preHp - dealt);
-                TotalDamageTaken += actual;
-                totalDamage += dealt;
-                if (pm.Hp <= 0)
+                if (IsVehicleBattle)
                 {
-                    ApplyPartyKoCleanup(t, pm);
+                    totalDamage += dealt;
+                    ApplyVehicleBattleHitDamage(t, pm, dealt);
                 }
                 else
                 {
-                    GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
-                    CheckSosEntryTriggers(t, pm, wasInSos);
+                    int preHp = pm.Hp;
+                    bool wasInSos = IsInBattleSos(pm);
+                    int actual = Math.Min(preHp, dealt);
+                    pm.Hp = Math.Max(0, preHp - dealt);
+                    TotalDamageTaken += actual;
+                    totalDamage += dealt;
+                    if (pm.Hp <= 0)
+                    {
+                        ApplyPartyKoCleanup(t, pm);
+                    }
+                    else
+                    {
+                        GainForcePoints(pm, DamageTakenFpGain(dealt, EffectiveBattleMaxHp(pm)));
+                        CheckSosEntryTriggers(t, pm, wasInSos);
+                    }
                 }
             }
         }
@@ -8148,7 +8237,7 @@ public sealed class Wild3Battle
                     // normal enemy Fallen rolls rand()%100 < target.FallenRate (0x20B98C..0x20B9C4) and falls through to remaining statuses if target survives.
                     bool fallenBlocked = IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass) || _fullGuarding.Contains(t)
                         || _statusLockBuff.ContainsKey(t) || Wild3World.ResolveGear(pm.EquippedGearId).Immunity.HasFlag(Wild3Status.Fallen);
-                    if (!fallenBlocked && SkillRank(pm, Wild3PersonalSkill.StatusLock) > 0 && _guarding.Contains(t))
+                    if (!fallenBlocked && CanStatusGuardBlock(t, pm))
                     {
                         RecordPersonalSkillActivation(t, 56);
                         fallenBlocked = true;
@@ -10077,7 +10166,15 @@ public sealed class Wild3Battle
             member.Mp = member.MaxMp;
             member.Bullets = member.MaxBullets;
             member.Status = Wild3Status.None;
-            member.Fp = Math.Clamp(member.Level + SkillRank(member, Wild3PersonalSkill.FpAdvance) * 5, 1, 100);
+            int retryFp = IsVehicleBattle ? World.EffectiveMigrantLevel * 5 : member.Level;
+            member.Fp = Math.Clamp(retryFp, 1, 100);
+        }
+        if (IsVehicleBattle)
+        {
+            VehicleHp = Math.Max(1, _initialVehicleHp);
+            SyncVehicleHpToWorld();
+            SandcraftAmmo = SandcraftMaxAmmo;
+            LombardiaAmmo = LombardiaMaxAmmo;
         }
         foreach (Wild3Enemy enemy in Enemies)
         {
@@ -10581,8 +10678,8 @@ public sealed class Wild3Battle
         if (Wild3World.ResolveGear(target.EquippedGearId).Immunity.HasFlag(status) || _fullGuarding.Contains(memberIndex)) return false;
         // SCUS_972.03 0x0020A880..0x0020A8B8: Action #59 Status Lock Arcana nullifies all non-KO status ailments
         if (_statusLockBuff.ContainsKey(memberIndex)) return false;
-        // SCUS_972.03 0x0020B7A4..0x0020BA38 & 0x0020B238: #56 Status Guard grants 100% status immunity while Guarding (+0x2798)
-        if (SkillRank(target, Wild3PersonalSkill.StatusLock) > 0 && _guarding.Contains(memberIndex))
+        // SCUS_972.03 0x0020B09C..0x0020B238 & 0x0020B7A4..0x0020BA38: #56 Status Guard grants 100% status immunity while Guarding (+0x2798) unless target is the System Chronos caster.
+        if (CanStatusGuardBlock(memberIndex, target))
         {
             RecordPersonalSkillActivation(memberIndex, 56);
             return false;
@@ -10696,6 +10793,12 @@ public sealed class Wild3Battle
             if (fullGuard) dmg = dmg / 2;
             if (dmg > 0 && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) dmg /= 5;
             dmg = AbsorbWithBarrier(i, dmg);
+            if (isVehicle)
+            {
+                ApplyVehicleBattleHitDamage(i, target, dmg);
+                totalDamage += dmg;
+                break; // SCUS_972.03: Slot 5 vehicle is a single target; AoE hits the vehicle once.
+            }
             bool wasInSos = IsInBattleSos(target);
             target.Hp = Math.Max(0, target.Hp - dmg);
             TotalDamageTaken += dmg;
@@ -12353,6 +12456,8 @@ public sealed class Wild3Battle
         SystemChronosCasterIndex = -1;
         SandcraftAmmo = SandcraftMaxAmmo;
         LombardiaAmmo = LombardiaMaxAmmo;
+        VehicleHp = _initialVehicleHp;
+        SyncVehicleHpToWorld();
         for (int i = 0; i < Math.Min(World.Party.Count, _initialPartyState.Length); i++)
         {
             Wild3PartyMember pm = World.Party[i];
@@ -13409,6 +13514,7 @@ public sealed class Wild3Battle
             if (!IsPartyMemberOnField(i) || World.Party[i].Hp <= 0) continue;
             if (wasCharged) a.Charged = true;
             total += EnemyMagicAttack(enemyIndex, i);
+            if (IsVehicleBattle) break; // SCUS_972.03: Slot 5 vehicle is a single target; AoE hits once.
         }
         if (wasCharged && a.ChargedTurns <= 0) a.Charged = false;
         Turn = startTurn + 1;
@@ -13554,7 +13660,8 @@ public sealed class Wild3Battle
     /// <summary>Removes a fleeing non-boss enemy from combat cleanly (fled enemies award no Gella, EXP, drops, or Bestiary entry).</summary>
     public bool EnemyFlee(int enemyIndex)
     {
-        if (IsBossBattle || !TryResolveEnemy(enemyIndex, out Wild3Enemy e)) return false;
+        // SCUS_972.03 0x0020E8A8..0x0020E8DC: System Chronos (0x58E340 & 0x2000) blocks Escape for everyone except the Chronos caster (0x5BECB0).
+        if (SystemChronosActive || IsBossBattle || !TryResolveEnemy(enemyIndex, out Wild3Enemy e)) return false;
         e.Hp = 0;
         e.ClearAllBuffs();
         _fledEnemies.Add(enemyIndex);
@@ -13608,6 +13715,8 @@ public sealed class Wild3Battle
     public bool PartyEscape(int memberIndex)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle) return false;
+        // SCUS_972.03 0x0020E8A8..0x0020E8DC: System Chronos (0x58E340 & 0x2000) allows only the Chronos caster (0x5BECB0) to escape.
+        if (SystemChronosActive && memberIndex != SystemChronosCasterIndex) return false;
         // SCUS_972.03 0x0020E908: Confusion (+0x2717) blocks Escape.
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor)
             || IsPartyIncapacitatedToAct(memberIndex, actor)
@@ -13634,6 +13743,7 @@ public sealed class Wild3Battle
     private void FinalizeEscapeOutcome()
     {
         Outcome = Wild3BattleOutcome.Escaped;
+        SyncVehicleHpToWorld();
         World.TotalEscapes++;
         _droppedItems.Clear();
         HasPendingBattleChest = false;
@@ -14241,6 +14351,8 @@ public sealed class Wild3Battle
                 if (World.CheckAndApplyMtcLevelUp(member) > 0) _mtcLeveledUpMembers.Add(member.Name);
             }
             LastGainedExp = leaderSlot >= 0 && leaderSlot < _lastGainedExpPerMember.Count ? _lastGainedExpPerMember[leaderSlot] : 0;
+            // SCUS_972.03 0x00234070..0x002340A8 runs before Level-Up MaxHP delta (0x0018E1E8), so sync post-battle VehicleHp first.
+            SyncVehicleHpToWorld();
             if (_leveledUpMembers.Count > 0) World.SyncVehicleMaxHp();
             // SCUS_972.03 0x00234A24..0x00234BC8: separate post-battle VIT recovery loop runs AFTER KO'd Drifters revive to 1 HP
             // (so revived Drifters recover from 1 HP up to their new -20% EffectiveMaxHp unless Diseased, Vit == 0, or #146 Corpse Ring is held).
@@ -14268,6 +14380,12 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x00233774..0x0023378C: Bosses (formation[1]&1) and Vehicle battles (battleFlags & 0x8018: Sandcraft/Lombardia) never spawn battle chests.
             if (!IsBossBattle && !IsLinearCorridorBattle && !IsSandcraftBattle && !IsLombardiaBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
                 HasPendingBattleChest = true;
+            return;
+        }
+        // SCUS_972.03 0x00200C08..0x00200C78: Sandcraft/Lombardia Defeat triggers immediately when Slot 5 VehicleHp reaches 0.
+        if (IsVehicleBattle)
+        {
+            if (VehicleHp <= 0) Outcome = Wild3BattleOutcome.Defeat;
             return;
         }
         // SCUS_972.03 0x00200990..0x00200A48 & 0x00205D1C..0x00205F58: Defeat when every party member is KO or fully Bronzed (stage 5).

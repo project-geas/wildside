@@ -684,7 +684,7 @@ public enum Wild3AutoBattleTactic : byte
 public sealed class Wild3World(int valueCount)
 {
     private const uint SaveMagic = 0x33415753; // "SWA3"
-    private const int SaveVersion = 37;
+    private const int SaveVersion = 38;
 
     /// <summary>Retail event-flag bit capacity in <c>SCUS_972.03</c> (<c>0x171970</c>/<c>0x171A60</c>: 8,192 flags, 4096..5447 story progress).</summary>
     public const int RetailFlagCount = 8192;
@@ -5294,6 +5294,8 @@ public sealed class Wild3World(int valueCount)
         ItemSortPriority = Wild3ItemCategory.Consumables;
         HasRetailSandcraftParts = false;
         SandcraftCannonSht = SandcraftCannonHit = SandcraftHarpoonSht = SandcraftHarpoonHit = SandcraftFrameDef = SandcraftFrameMgr = 0;
+        _sandcraftBaseMaxHp = _sandcraftMaxHp = _sandcraftHp = _sandcraftOverweightPenalty = 0;
+        _lombardiaMaxHp = _lombardiaHp = 0;
         CurrentTrainStation = -1;
         CurrentChapter = 0;
         CompletedPrologues = 0;
@@ -5577,6 +5579,11 @@ public sealed class Wild3World(int valueCount)
         writer.Write((ushort)_customItemOrder.Count);
         foreach (int id in _customItemOrder) writer.Write((ushort)Math.Clamp(id, 0, ushort.MaxValue));
         for (int i = 0; i < 4; i++) writer.Write((byte)_manualActionOrder[i]);
+        writer.Write(_sandcraftBaseMaxHp);
+        writer.Write(_sandcraftMaxHp);
+        writer.Write(_sandcraftHp);
+        writer.Write(_lombardiaMaxHp);
+        writer.Write(_lombardiaHp);
         writer.Flush();
         byte[] body = stream.ToArray();
         uint checksum = ComputeFnv1a(body);
@@ -5990,6 +5997,17 @@ public sealed class Wild3World(int valueCount)
             }
             if (valid)
                 for (int i = 0; i < 4; i++) _manualActionOrder[i] = savedOrder[i];
+        }
+        _sandcraftBaseMaxHp = _sandcraftMaxHp = _sandcraftHp = _sandcraftOverweightPenalty = 0;
+        _lombardiaMaxHp = _lombardiaHp = 0;
+        if (version >= 38 && stream.Position + 20 <= bodyEnd)
+        {
+            _sandcraftBaseMaxHp = Math.Clamp(reader.ReadInt32(), 0, 999_999);
+            _sandcraftMaxHp = Math.Clamp(reader.ReadInt32(), 0, 999_999);
+            _sandcraftOverweightPenalty = Math.Max(0, _sandcraftBaseMaxHp - _sandcraftMaxHp);
+            _sandcraftHp = Math.Clamp(reader.ReadInt32(), 0, Math.Max(0, _sandcraftMaxHp));
+            _lombardiaMaxHp = Math.Clamp(reader.ReadInt32(), 0, 999_999);
+            _lombardiaHp = Math.Clamp(reader.ReadInt32(), 0, Math.Max(0, _lombardiaMaxHp));
         }
     }
 

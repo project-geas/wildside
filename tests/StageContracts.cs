@@ -2505,6 +2505,7 @@ public partial class StageContracts : Node
                 foreach (Wild3PartyMember pm in vWorld.Party) { pm.Fp = 100; pm.Hp = Math.Max(1, pm.MaxHp / 2); }
                 vWorld.UnlockTransport(Wild3Transport.Sandcraft);
                 vWorld.SetTransport(Wild3Transport.Sandcraft);
+                vWorld.SetSandcraftHp(Math.Max(1, vWorld.SandcraftMaxHp / 2));
                 var scFoe = new Wild3Enemy("Sand Worm", 5000, 30, 10, 100, 100, level: 20);
                 var scBtl = new Wild3Battle(0, vWorld, [scFoe], actions: executable.Actions, catalog: arcCatalog);
                 foreach (Wild3PartyMember pm in vWorld.Party) pm.Fp = 100;
