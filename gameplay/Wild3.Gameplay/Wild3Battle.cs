@@ -1211,11 +1211,30 @@ public sealed class Wild3Battle
     /// Retail <c>#36 SOS Invisible</c> single-target redirect (<c>SCUS_972.03 0x0014F110..0x0014F180</c>):
     /// redirects single-target enemy physical, magic, and action attacks away from an Invisible Drifter whenever a visible living ally exists.
     /// </summary>
+    /// <summary>
+    /// Party index of the lone Drifter isolated on-field during a retail <see cref="Wild3EncounterInitiative.Surrounded"/>
+    /// battle (<c>SCUS_972.03 0x001F7030</c> + <c>0x0016DB40..0x0016DBC0</c>), or <c>-1</c> when the full party fights.
+    /// </summary>
+    public int SurroundedVictimIndex { get; }
+
+    /// <summary>True when this battle isolated a single Drifter under retail <see cref="Wild3EncounterInitiative.Surrounded"/> rules (<c>0x0016DB40</c>).</summary>
+    public bool IsSurroundedSoloBattle => SurroundedVictimIndex >= 0;
+
+    /// <summary>
+    /// True when <paramref name="memberIndex"/> is currently on the active battle field
+    /// (always true in normal battles; only <see cref="SurroundedVictimIndex"/> in <see cref="Wild3EncounterInitiative.Surrounded"/> battles).
+    /// </summary>
+    public bool IsPartyMemberOnField(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        return SurroundedVictimIndex < 0 || memberIndex == SurroundedVictimIndex;
+    }
+
     private int RedirectInvisibleSingleTarget(int memberIndex)
     {
         if (!_invisible.Contains(memberIndex)) return memberIndex;
         for (int vi = 0; vi < World.Party.Count; vi++)
-            if (vi != memberIndex && World.Party[vi].Hp > 0 && !_invisible.Contains(vi)) return vi;
+            if (vi != memberIndex && IsPartyMemberOnField(vi) && World.Party[vi].Hp > 0 && !_invisible.Contains(vi)) return vi;
         return memberIndex;
     }
 
@@ -1276,7 +1295,7 @@ public sealed class Wild3Battle
     /// </summary>
     public bool CanPartyMemberAct(int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        if (!IsPartyMemberOnField(memberIndex)) return false;
         // SCUS_972.03 0x0025B204 & 0x0025D1B0: Lombardia Overheat (0x5BE710 > 0) locks out all crew actions.
         if (IsLombardiaBattle && LombardiaOverheatTurns > 0) return false;
         Wild3PartyMember m = World.Party[memberIndex];
@@ -1522,7 +1541,7 @@ public sealed class Wild3Battle
 
         var livingAllies = new List<int>(World.Party.Count);
         for (int i = 0; i < World.Party.Count; i++)
-            if (World.Party[i].Hp > 0 && !IsPartyFullyBronzed(i)) livingAllies.Add(i);
+            if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !IsPartyFullyBronzed(i)) livingAllies.Add(i);
         var livingEnemies = new List<int>(Enemies.Count);
         for (int i = 0; i < Enemies.Count; i++)
             if (Enemies[i].Alive && !Enemies[i].IsFullyBronzed) livingEnemies.Add(i);
@@ -2441,6 +2460,24 @@ public sealed class Wild3Battle
         if (IsBossBattle || IsSandcraftBattle || IsLombardiaBattle || IsHorsebackBattle || FormationId is 1100 or 1101 or 1102)
             initiative = Wild3EncounterInitiative.Normal;
         Initiative = initiative;
+        // SCUS_972.03 0x001F7030..0x001F70F4 & 0x0016DB2C..0x0016DBC0: Surrounded (code 3) isolates ONE Drifter
+        // lacking PS #53 Eagle Eye onto the battlefield ([victim, -1, -1, -1]) and restores the 4-Drifter roster at battle end (0x00234F10).
+        int surroundedVictim = -1;
+        if (initiative == Wild3EncounterInitiative.Surrounded && world.Party.Count >= 2)
+        {
+            var vulnerable = new List<int>(world.Party.Count);
+            for (int i = 0; i < world.Party.Count; i++)
+                if (world.Party[i].Hp > 0 && world.GetEffectivePersonalSkillRank(world.Party[i], Wild3PersonalSkill.EagleEye) <= 0)
+                    vulnerable.Add(i);
+            if (vulnerable.Count > 0)
+                surroundedVictim = vulnerable[_random.Next(vulnerable.Count)];
+            else
+            {
+                for (int i = 0; i < world.Party.Count; i++)
+                    if (world.Party[i].Hp > 0) { surroundedVictim = i; break; }
+            }
+        }
+        SurroundedVictimIndex = surroundedVictim;
         foreach (Wild3PartyMember member in world.Party)
         {
             int startEffMax = EffectiveBattleMaxHp(member);
@@ -3065,6 +3102,7 @@ public sealed class Wild3Battle
         {
             for (int i = 0; i < World.Party.Count; i++)
             {
+                if (!IsPartyMemberOnField(i)) continue;
                 bool hasPoison = i < World.Party.Count
                     && World.Party[i].Status.HasFlag(Wild3Status.Poison)
                     && !Wild3World.ResolveGear(World.Party[i].EquippedGearId).Immunity.HasFlag(Wild3Status.Poison);
@@ -3092,7 +3130,7 @@ public sealed class Wild3Battle
             if (!SystemChronosActive && Outcome == Wild3BattleOutcome.Ongoing)
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0)
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0)
                         TickBuffDurations(i);
                 foreach (string stEvent in TickEndOfRoundStatusDurations())
                     roundLog.Add(stEvent);
@@ -3115,7 +3153,7 @@ public sealed class Wild3Battle
     private int FirstLivingPartyIndex()
     {
         for (int i = 0; i < World.Party.Count; i++)
-            if (World.Party[i].Hp > 0) return i;
+            if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0) return i;
         return -1;
     }
 
@@ -3140,6 +3178,7 @@ public sealed class Wild3Battle
         bool hasteField = ActiveFieldZone == Wild3BattleFieldZone.HasteField;
         for (int i = 0; i < World.Party.Count; i++)
         {
+            if (!IsPartyMemberOnField(i)) continue;
             Wild3PartyMember m = World.Party[i];
             if (m.Hp > 0)
             {
@@ -4975,7 +5014,7 @@ public sealed class Wild3Battle
     {
         actor = null!;
         if (fpCost < 0 || Outcome != Wild3BattleOutcome.Ongoing) return false;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        if (!IsPartyMemberOnField(memberIndex)) return false;
         Wild3PartyMember a = World.Party[memberIndex];
         if (a.Hp <= 0 || (fpCost > 0 && a.Fp < fpCost)) return false;
         actor = a;
@@ -6755,7 +6794,7 @@ public sealed class Wild3Battle
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
+        if (!IsPartyMemberOnField(memberIndex)) return 0;
         Wild3Enemy actor = Enemies[enemyIndex];
         LastAttackEvaded = false;
         LastAttackBlocked = false;
@@ -6962,7 +7001,7 @@ public sealed class Wild3Battle
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
+        if (!IsPartyMemberOnField(memberIndex)) return 0;
         Wild3Enemy actor = Enemies[enemyIndex];
         if (!actor.Alive || World.Party[memberIndex].Hp <= 0) return 0;
         // SCUS_972.03 0x0014F110..0x0014F180: #36 SOS Invisible redirects single-target enemy magic (NOT AoE) to a visible living ally when one exists.
@@ -7423,13 +7462,17 @@ public sealed class Wild3Battle
         if (effectiveTargetsAll)
         {
             for (int i = 0; i < World.Party.Count; i++)
-                if (World.Party[i].Hp > 0) targets.Add(i);
+                if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0) targets.Add(i);
         }
-        else if (memberIndex >= 0 && memberIndex < World.Party.Count && World.Party[memberIndex].Hp > 0)
+        else
         {
-            // SCUS_972.03 0x0014F110..0x0014F180: single-target enemy actions redirect away from Invisible Drifters when a visible ally exists.
-            memberIndex = RedirectInvisibleSingleTarget(memberIndex);
-            targets.Add(memberIndex);
+            if (!IsPartyMemberOnField(memberIndex)) memberIndex = FirstLivingPartyIndex();
+            if (memberIndex >= 0 && IsPartyMemberOnField(memberIndex) && World.Party[memberIndex].Hp > 0)
+            {
+                // SCUS_972.03 0x0014F110..0x0014F180: single-target enemy actions redirect away from Invisible Drifters when a visible ally exists.
+                memberIndex = RedirectInvisibleSingleTarget(memberIndex);
+                targets.Add(memberIndex);
+            }
         }
 
         int turnBefore = Turn;
@@ -8273,6 +8316,7 @@ public sealed class Wild3Battle
         var partyHpPcts = new List<int>(World.Party.Count);
         for (int i = 0; i < World.Party.Count; i++)
         {
+            if (!IsPartyMemberOnField(i)) continue;
             Wild3PartyMember pm = World.Party[i];
             if (pm.Hp <= 0) { koParty++; continue; }
             aliveParty++;
@@ -8327,13 +8371,13 @@ public sealed class Wild3Battle
             PartyHasBuffId: id =>
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasSpecificBuffId(i, id)) return true;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasSpecificBuffId(i, id)) return true;
                 return false;
             },
             PartyHasDebuffId: id =>
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasSpecificDebuffId(i, id)) return true;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasSpecificDebuffId(i, id)) return true;
                 return false;
             },
             SelfHasStatusId: id =>
@@ -8353,7 +8397,7 @@ public sealed class Wild3Battle
                 Wild3Status flag = RetailStatusIdToFlag(id);
                 if (flag == Wild3Status.None) return false;
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status.HasFlag(flag)) return true;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status.HasFlag(flag)) return true;
                 return false;
             },
             FindAllyInHpRange: (a, b) =>
@@ -8372,7 +8416,7 @@ public sealed class Wild3Battle
                 int lo = Math.Min(a, b), hi = Math.Max(a, b);
                 for (int i = 0; i < World.Party.Count; i++)
                 {
-                    if (World.Party[i].Hp <= 0 || _invisible.Contains(i)) continue;
+                    if (!IsPartyMemberOnField(i) || World.Party[i].Hp <= 0 || _invisible.Contains(i)) continue;
                     int pct = Math.Clamp(World.Party[i].Hp * 100 / Math.Max(1, EffectiveBattleMaxHp(World.Party[i])), 0, 100);
                     if (pct >= lo && pct <= hi) return i;
                 }
@@ -8413,31 +8457,31 @@ public sealed class Wild3Battle
             FindPartyWithBuff: () =>
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasBuff(i)) return i;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasBuff(i)) return i;
                 return -1;
             },
             FindPartyWithBuffId: id =>
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasSpecificBuffId(i, id)) return i;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasSpecificBuffId(i, id)) return i;
                 return -1;
             },
             FindPartyWithDebuff: () =>
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasDebuff(i)) return i;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasDebuff(i)) return i;
                 return -1;
             },
             FindPartyWithDebuffId: id =>
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasSpecificDebuffId(i, id)) return i;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && PartyMemberHasSpecificDebuffId(i, id)) return i;
                 return -1;
             },
             FindPartyWithSpecialStatus: () =>
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status != Wild3Status.None) return i;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status != Wild3Status.None) return i;
                 return -1;
             },
             FindPartyWithStatusId: id =>
@@ -8445,7 +8489,7 @@ public sealed class Wild3Battle
                 Wild3Status flag = RetailStatusIdToFlag(id);
                 if (flag == Wild3Status.None) return -1;
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status.HasFlag(flag)) return i;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status.HasFlag(flag)) return i;
                 return -1;
             },
             FindAllyLackingBuffId: id =>
@@ -8459,7 +8503,7 @@ public sealed class Wild3Battle
             FindPartyWithoutStatus: () =>
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status == Wild3Status.None) return i;
+                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && !_invisible.Contains(i) && World.Party[i].Status == Wild3Status.None) return i;
                 return -1;
             },
             IncapacitatedParty: incapacitatedParty,
@@ -9388,6 +9432,7 @@ public sealed class Wild3Battle
             EvaluateOutcome();
             return 0;
         }
+        if (!IsPartyMemberOnField(memberIndex)) memberIndex = FirstLivingPartyIndex();
         actor.LastTargetMemberIndex = memberIndex;
         LastEnemyActionId = -1;
         LastEnemyActionName = actor.Actions.Count > 0 ? actor.Actions[0] : "";
@@ -10616,6 +10661,7 @@ public sealed class Wild3Battle
         int totalDamage = 0;
         for (int i = 0; i < World.Party.Count; i++)
         {
+            if (!IsPartyMemberOnField(i)) continue;
             Wild3PartyMember target = World.Party[i];
             if (target.Hp <= 0 || IsPartyFullyBronzed(i)) continue;
             // SCUS_972.03 0x002048B4..0x00204A34 & 0x00214A5C: #24 ATT Blocker blocks physical hit & grants +1 FP.
@@ -13357,7 +13403,7 @@ public sealed class Wild3Battle
         int total = 0;
         for (int i = 0; i < World.Party.Count; i++)
         {
-            if (World.Party[i].Hp <= 0) continue;
+            if (!IsPartyMemberOnField(i) || World.Party[i].Hp <= 0) continue;
             if (wasCharged) a.Charged = true;
             total += EnemyMagicAttack(enemyIndex, i);
         }
@@ -13588,8 +13634,10 @@ public sealed class Wild3Battle
         World.TotalEscapes++;
         _droppedItems.Clear();
         HasPendingBattleChest = false;
-        foreach (Wild3PartyMember member in World.Party)
+        for (int mi = 0; mi < World.Party.Count; mi++)
         {
+            if (!IsPartyMemberOnField(mi)) continue;
+            Wild3PartyMember member = World.Party[mi];
             if (member.Hp <= 0)
             {
                 member.KoCount++;
@@ -14105,12 +14153,15 @@ public sealed class Wild3Battle
             if (GellaCardActive) _bonusTags.Add("Gella Card (2x Gella)");
             // SCUS_972.03 0x0023F7B0 -> 0x00185D70 -> 0x00233EE8..0x00234014: each Drifter's Bonus EXP tenths
             // starts at 0 (x 1.0 when no Personal Skills triggered, matching early longplay battles) and rises +0.1x per PS trigger.
-            int leaderBonusTenths = GetBonusTenths(0);
+            int leaderSlot = IsSurroundedSoloBattle ? SurroundedVictimIndex : 0;
+            int leaderBonusTenths = GetBonusTenths(leaderSlot);
             BonusMultiplier = Math.Min(99, 10 + leaderBonusTenths) / 10.0f;
             int gellaBoostHolders = 0, maxExpBoostRank = 0;
             bool anyKo = false;
-            foreach (Wild3PartyMember m in World.Party)
+            for (int mi = 0; mi < World.Party.Count; mi++)
             {
+                if (!IsPartyMemberOnField(mi)) continue;
+                Wild3PartyMember m = World.Party[mi];
                 // SCUS_972.03 0x0018EE10(50) -> 0x0018EE60..0x0018EEF8: party PS sum includes ALL active party slots (even KO'd members).
                 gellaBoostHolders += Math.Max(0, SkillRank(m, Wild3PersonalSkill.GellaBoost));
                 if (m.Hp <= 0) { anyKo = true; continue; }
@@ -14152,6 +14203,12 @@ public sealed class Wild3Battle
             foreach (Wild3PartyMember member in World.Party) _hpVitBeforeRecovery.Add((member.Hp, member.Vit));
             for (int mi = 0; mi < World.Party.Count; mi++)
             {
+                if (!IsPartyMemberOnField(mi))
+                {
+                    _lastGainedExpPerMember.Add(0);
+                    _lastBonusMultiplierPerMember.Add(0.0f);
+                    continue;
+                }
                 Wild3PartyMember member = World.Party[mi];
                 if (member.Hp <= 0)
                 {
@@ -14180,13 +14237,15 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x00234968 -> 0x0018E2E0: post-battle MTC level-up check
                 if (World.CheckAndApplyMtcLevelUp(member) > 0) _mtcLeveledUpMembers.Add(member.Name);
             }
-            LastGainedExp = _lastGainedExpPerMember.Count > 0 ? _lastGainedExpPerMember[0] : 0;
+            LastGainedExp = leaderSlot >= 0 && leaderSlot < _lastGainedExpPerMember.Count ? _lastGainedExpPerMember[leaderSlot] : 0;
+            if (_leveledUpMembers.Count > 0) World.SyncVehicleMaxHp();
             // SCUS_972.03 0x00234A24..0x00234BC8: separate post-battle VIT recovery loop runs AFTER KO'd Drifters revive to 1 HP
             // (so revived Drifters recover from 1 HP up to their new -20% EffectiveMaxHp unless Diseased, Vit == 0, or #146 Corpse Ring is held).
             if (!hasCorpseRingVictory)
             {
                 for (int mi = 0; mi < World.Party.Count; mi++)
                 {
+                    if (!IsPartyMemberOnField(mi)) continue;
                     Wild3PartyMember member = World.Party[mi];
                     int vitEffMax = EffectiveBattleMaxHp(member);
                     if (member.Hp < vitEffMax && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
@@ -14212,6 +14271,7 @@ public sealed class Wild3Battle
         bool anyPartyStanding = false;
         for (int i = 0; i < World.Party.Count; i++)
         {
+            if (!IsPartyMemberOnField(i)) continue;
             bool bronzedOut = World.Party[i].Status.HasFlag(Wild3Status.Bronze)
                 && _partyBronzeStage.TryGetValue(i, out int bst) && bst >= 5;
             if (World.Party[i].Hp > 0 && !bronzedOut) { anyPartyStanding = true; break; }

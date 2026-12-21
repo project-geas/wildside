@@ -1911,6 +1911,172 @@ public sealed class Wild3World(int valueCount)
         SandcraftFrameDef = frame.Defense;
         SandcraftFrameMgr = frame.MagicDefense;
         HasRetailSandcraftParts = true;
+        SyncVehicleMaxHp(executable);
+    }
+
+    private int _sandcraftBaseMaxHp;
+    private int _sandcraftMaxHp;
+    private int _sandcraftHp;
+    private int _sandcraftOverweightPenalty;
+    private int _lombardiaMaxHp;
+    private int _lombardiaHp;
+
+    /// <summary>
+    /// Retail party base Max HP sum across active Drifters (<c>SCUS_972.03 0x0012EEFC..0x0012EF8C</c>, <c>0x0012F07C..0x0012F10C</c>):
+    /// sums each Drifter's level-table base Max HP from <see cref="DrifterStatsByLevel"/> (falling back to <see cref="Wild3PartyMember.MaxHp"/>).
+    /// </summary>
+    public int RetailPartyBaseHpSum()
+    {
+        int sum = 0;
+        for (int i = 0; i < Party.Count; i++)
+        {
+            Wild3PartyMember m = Party[i];
+            IReadOnlyList<Wild3DrifterStats>? rows = StatsFor(m);
+            if (rows is not null && m.Level >= 1 && m.Level - 1 < rows.Count)
+                sum += rows[m.Level - 1].MaxHp;
+            else
+                sum += Math.Max(1, m.MaxHp);
+        }
+        return sum;
+    }
+
+    /// <summary>
+    /// Retail unpenalized Sandcraft base Max HP (<c>SCUS_972.03 0x0012EF88..0x0012EFC4</c>):
+    /// <c>min(999_999, RetailPartyBaseHpSum() * (EffectiveMigrantLevel + 35) + 20_000)</c>.
+    /// </summary>
+    public int RetailSandcraftBaseMaxHp()
+    {
+        long raw = (long)RetailPartyBaseHpSum() * (EffectiveMigrantLevel + 35) + 20_000;
+        return (int)Math.Clamp(raw, 1, 999_999);
+    }
+
+    /// <summary>
+    /// Retail effective Sandcraft Max HP (<c>SCUS_972.03 0x0012EEF0..0x0012F038</c>):
+    /// <see cref="RetailSandcraftBaseMaxHp"/> minus <see cref="SandcraftOverweightHpPenalty"/> (clamped &gt;= 1).
+    /// </summary>
+    public int RetailSandcraftMaxHp(Wild3Executable? executable = null)
+    {
+        int penalty = executable is not null ? SandcraftOverweightHpPenalty(executable) : _sandcraftOverweightPenalty;
+        return Math.Max(1, RetailSandcraftBaseMaxHp() - penalty);
+    }
+
+    /// <summary>
+    /// Retail Lombardia Max HP (<c>SCUS_972.03 0x0012F070..0x0012F138</c>):
+    /// <c>min(999_999, RetailPartyBaseHpSum() * (EffectiveMigrantLevel + 46))</c>.
+    /// </summary>
+    public int RetailLombardiaMaxHp()
+    {
+        long raw = (long)RetailPartyBaseHpSum() * (EffectiveMigrantLevel + 46);
+        return (int)Math.Clamp(raw, 1, 999_999);
+    }
+
+    /// <summary>Current Sandcraft hull HP (<c>SCUS_972.03 0x00664CA8</c>).</summary>
+    public int SandcraftHp
+    {
+        get { EnsureVehicleHpInitialized(); return _sandcraftHp; }
+    }
+
+    /// <summary>Current effective Sandcraft Max HP (<c>SCUS_972.03 0x00664CB0</c>).</summary>
+    public int SandcraftMaxHp
+    {
+        get { EnsureVehicleHpInitialized(); return _sandcraftMaxHp; }
+    }
+
+    /// <summary>Current Lombardia HP (<c>SCUS_972.03 0x00664D58</c>).</summary>
+    public int LombardiaHp
+    {
+        get { EnsureVehicleHpInitialized(); return _lombardiaHp; }
+    }
+
+    /// <summary>Current Lombardia Max HP (<c>SCUS_972.03 0x00664D60</c>).</summary>
+    public int LombardiaMaxHp
+    {
+        get { EnsureVehicleHpInitialized(); return _lombardiaMaxHp; }
+    }
+
+    private void EnsureVehicleHpInitialized(Wild3Executable? executable = null)
+    {
+        if (_sandcraftMaxHp <= 0 || _lombardiaMaxHp <= 0)
+            SyncVehicleMaxHp(executable);
+    }
+
+    /// <summary>Sets current Sandcraft hull HP, clamped to <c>0..SandcraftMaxHp</c>.</summary>
+    public void SetSandcraftHp(int hp, Wild3Executable? executable = null)
+    {
+        SyncVehicleMaxHp(executable);
+        _sandcraftHp = Math.Clamp(hp, 0, _sandcraftMaxHp);
+    }
+
+    /// <summary>Sets current Lombardia HP, clamped to <c>0..LombardiaMaxHp</c>.</summary>
+    public void SetLombardiaHp(int hp)
+    {
+        SyncVehicleMaxHp();
+        _lombardiaHp = Math.Clamp(hp, 0, _lombardiaMaxHp);
+    }
+
+    /// <summary>
+    /// Recomputes retail Sandcraft &amp; Lombardia Max HP (<c>SCUS_972.03 0x0012EEF0..0x0012F160</c>),
+    /// preserving the base Max HP delta on current HP and clamping Sandcraft HP to its overweight-adjusted cap.
+    /// Called on Level-Up (<c>0x0018E1E8</c>), Migrant Seal gain (<c>0x0018D43C</c>), and Sandcraft part equip (<c>0x00295990</c>).
+    /// </summary>
+    public void SyncVehicleMaxHp(Wild3Executable? executable = null)
+    {
+        if (executable is not null)
+            _sandcraftOverweightPenalty = SandcraftOverweightHpPenalty(executable);
+        int newScBase = RetailSandcraftBaseMaxHp();
+        int newScEff = Math.Max(1, newScBase - _sandcraftOverweightPenalty);
+        if (_sandcraftBaseMaxHp <= 0)
+            _sandcraftHp = newScEff;
+        else
+            _sandcraftHp = Math.Clamp(_sandcraftHp + (newScBase - _sandcraftBaseMaxHp), 0, newScEff);
+        _sandcraftBaseMaxHp = newScBase;
+        _sandcraftMaxHp = newScEff;
+
+        int newLombMax = RetailLombardiaMaxHp();
+        if (_lombardiaMaxHp <= 0)
+            _lombardiaHp = newLombMax;
+        else
+            _lombardiaHp = Math.Clamp(_lombardiaHp + (newLombMax - _lombardiaMaxHp), 0, newLombMax);
+        _lombardiaMaxHp = newLombMax;
+    }
+
+    /// <summary>
+    /// Retail Sandcraft Dock Repair Ship Gella cost (<c>SCUS_972.03 0x00295070..0x002951DC</c>):
+    /// <c>hpPct = SandcraftHp * 100 / SandcraftMaxHp</c>;
+    /// <c>&lt;20%: 300*M</c>, <c>&lt;40%: 250*M</c>, <c>&lt;60%: 200*M</c>, <c>&lt;80%: 150*M</c>, <c>&lt;100%: 100*M</c>, <c>100%: 0</c>,
+    /// where <c>M = EffectiveMigrantLevel</c>.
+    /// </summary>
+    public int SandcraftRepairCost(Wild3Executable? executable = null)
+    {
+        SyncVehicleMaxHp(executable);
+        if (_sandcraftHp >= _sandcraftMaxHp) return 0;
+        int hpPct = (int)((long)_sandcraftHp * 100 / Math.Max(1, _sandcraftMaxHp));
+        int mig = EffectiveMigrantLevel;
+        if (hpPct < 20) return 300 * mig;
+        if (hpPct < 40) return 250 * mig;
+        if (hpPct < 60) return 200 * mig;
+        if (hpPct < 80) return 150 * mig;
+        if (hpPct < 100) return 100 * mig;
+        return 0;
+    }
+
+    /// <summary>
+    /// Repairs the Sandcraft hull to 100% at the Jolly Roger Dock (<c>SCUS_972.03 0x002959E4..0x00295A30</c>),
+    /// charging <see cref="SandcraftRepairCost"/> Gella. Returns false if already at 100% HP or Gella is insufficient.
+    /// </summary>
+    public bool TryRepairSandcraftShip(out int gellaSpent, out int hpRestored, Wild3Executable? executable = null)
+    {
+        gellaSpent = 0;
+        hpRestored = 0;
+        SyncVehicleMaxHp(executable);
+        if (_sandcraftHp >= _sandcraftMaxHp) return false;
+        int cost = SandcraftRepairCost(executable);
+        if (Gella < cost) return false;
+        Gella -= cost;
+        gellaSpent = cost;
+        hpRestored = _sandcraftMaxHp - _sandcraftHp;
+        _sandcraftHp = _sandcraftMaxHp;
+        return true;
     }
 
     /// <summary>
@@ -2889,6 +3055,7 @@ public sealed class Wild3World(int valueCount)
     {
         MigrantLevel = Math.Min(MaxMigrantLevel, MigrantLevel + 1);
         EncounterGauge = EncounterGaugeLimit;
+        SyncVehicleMaxHp();
     }
 
     /// <summary>Recharges the Encounter Gauge (ECN) by <paramref name="amount"/>, clamped to 0..EncounterGaugeLimit.</summary>
@@ -4199,6 +4366,7 @@ public sealed class Wild3World(int valueCount)
         while (m.Level < Wild3PartyMember.MaxLevel && m.Level - 1 < ExperienceTable.Count && m.Experience >= ExperienceTable[m.Level - 1])
             m.ApplyLevelUp(StatsFor(m), hasCorpseRing, r, effectiveMaxHpResolver: p => EffectiveMaxHp(p));
         LastGrabBagLevelsGained = m.Level - beforeLevel;
+        if (LastGrabBagLevelsGained > 0) SyncVehicleMaxHp();
         return true;
     }
 
@@ -4270,6 +4438,7 @@ public sealed class Wild3World(int valueCount)
         m.ApplyLevelUp(StatsFor(m), hasCorpseRing, rng ?? Random.Shared, effectiveMaxHpResolver: p => EffectiveMaxHp(p));
         if (m.Level >= 2 && m.Level - 2 < ExperienceTable.Count)
             m.Experience = ExperienceTable[m.Level - 2];
+        SyncVehicleMaxHp();
         return true;
     }
 
@@ -5074,7 +5243,16 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>Sets the quantity held of retail item <paramref name="itemId"/>.</summary>
-    public void SetItemCount(int itemId, int count) { if (itemId >= 0 && itemId < _items.Length) _items[itemId] = Math.Clamp(count, 0, 99); }
+    public void SetItemCount(int itemId, int count)
+    {
+        if (itemId < 0 || itemId >= _items.Length) return;
+        int next = Math.Clamp(count, 0, 99);
+        int prev = _items[itemId];
+        _items[itemId] = next;
+        // SCUS_972.03 0x0018D430..0x0018D448: gaining/losing #95 Migrant Seal recomputes Sandcraft & Lombardia Max HP.
+        if (itemId == Wild3ItemIds.MigrantSeal && next != prev && (_sandcraftMaxHp > 0 || _lombardiaMaxHp > 0))
+            SyncVehicleMaxHp();
+    }
 
     /// <summary>The value of one of the campaign's values.</summary>
     public int this[int id]

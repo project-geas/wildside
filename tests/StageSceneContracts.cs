@@ -5005,15 +5005,18 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"OpSubsystem 0 V[1]=3 cancel should set ACC=1 (got {pwVm.Accumulator}).");
                 }
 
-                // Verify Sandcraft Dock (case 6) retail 0x002E4280 labels, Repair Ship [L1], & Select Crew [R1], plus Music Box Continuous/Random auto-advance.
-                rcVeh.World.Party[0].Hp = Math.Max(1, rcVeh.World.Party[0].MaxHp - 20);
+                // Verify Sandcraft Dock (case 6) retail 0x002E4280 labels, Repair Ship [L1] (SCUS_972.03 0x00295070..0x00295A30), & Select Crew [R1], plus Music Box Continuous/Random auto-advance.
+                rcVeh.World.SyncVehicleMaxHp(rcVeh.Executable);
+                rcVeh.World.SetSandcraftHp(Math.Max(1, rcVeh.World.SandcraftMaxHp / 2), rcVeh.Executable);
+                int scRepairCost = rcVeh.World.SandcraftRepairCost(rcVeh.Executable);
+                rcVeh.World.Gella = scRepairCost + 50;
                 exScene.OpenRetailSubsystem(6);
                 if (!exScene.SubsystemBodyText.Contains("PARTS RESEARCH", StringComparison.Ordinal)
                     || !exScene.SubsystemBodyText.Contains("Repair Ship", StringComparison.Ordinal)
                     || !exScene.SubsystemBodyText.Contains("Select Crew", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Sandcraft Dock missing retail 0x002E4280 labels: {exScene.SubsystemBodyText}");
-                if (!exScene.TertiarySubsystemAction(advanceCycle: false) || rcVeh.World.Party[0].Hp != rcVeh.World.Party[0].MaxHp)
-                    throw new InvalidOperationException("Sandcraft Dock Repair Ship [L1] did not restore hull HP to 100%.");
+                if (!exScene.TertiarySubsystemAction(advanceCycle: false) || rcVeh.World.SandcraftHp != rcVeh.World.SandcraftMaxHp || rcVeh.World.Gella != 50)
+                    throw new InvalidOperationException($"Sandcraft Dock Repair Ship [L1] did not restore hull HP to 100% or deduct {scRepairCost}G: hp={rcVeh.World.SandcraftHp}/{rcVeh.World.SandcraftMaxHp} gella={rcVeh.World.Gella}.");
                 if (exScene.TertiarySubsystemAction(advanceCycle: false))
                     throw new InvalidOperationException("Sandcraft Dock Repair Ship [L1] should reject when hull is already 100%.");
                 if (!exScene.TertiarySubsystemAction(advanceCycle: true) || !exScene.SubsystemStatus.Contains("Select Crew", StringComparison.Ordinal))

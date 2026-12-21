@@ -353,23 +353,22 @@ public partial class StageScene
                 return true;
             }
             string repairLbl = RetailSandcraftDockLabel(2, "Repair Ship");
-            int healed = 0;
-            foreach (Wild3PartyMember m in _content.World.Party)
-            {
-                if (m.Hp < m.MaxHp)
-                {
-                    healed += m.MaxHp - m.Hp;
-                    m.Hp = m.MaxHp;
-                }
-            }
-            if (healed <= 0)
+            int cost = _content.World.SandcraftRepairCost(_content.Executable);
+            if (_content.World.SandcraftHp >= _content.World.SandcraftMaxHp)
             {
                 _subsystemStatus = $"{repairLbl}: Sandcraft hull is already at 100%.";
                 PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
                 RefreshSubsystemOverlay();
                 return false;
             }
-            _subsystemStatus = $"{repairLbl}: Sandcraft repaired to 100% (+{healed} HP)!";
+            if (!_content.World.TryRepairSandcraftShip(out int gellaSpent, out int healed, _content.Executable))
+            {
+                _subsystemStatus = $"{repairLbl}: Need {cost} Gella to repair Sandcraft hull.";
+                PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+                RefreshSubsystemOverlay();
+                return false;
+            }
+            _subsystemStatus = $"{repairLbl}: Sandcraft repaired to 100% (+{healed} HP, -{gellaSpent} Gella)!";
             PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
             RefreshSubsystemOverlay();
             return true;
