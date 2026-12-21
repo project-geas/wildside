@@ -7731,11 +7731,18 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Expected [STATUS LOCK] HUD tag on StatusLocked enemy: {bJan.FormatEnemyStateTags(0)}");
                 if (bJan.TryInflictEnemyStatus(0, Wild3Status.Poison) || !bJan.LastEnemyStatusBlockedByLock || janus.Status.HasFlag(Wild3Status.Poison))
                     throw new InvalidOperationException("Enemy StatusLocked (+0xBA / Buff[9]) must block non-KO status ailments.");
-                if (bJan.PartySleepArcana(0, 0, 10) || !bJan.LastEnemyStatusBlockedByLock || janus.Asleep)
-                    throw new InvalidOperationException("Enemy StatusLocked must also block PartySleepArcana.");
-                // Eraser clears StatusLocked and all start buffs (except InnateReflect which Janus does not have).
-                sw.Party[0].Fp = 100;
-                if (!bJan.PartyDispelArcana(0, 0, 10) || janus.StatusLocked || janus.Reflecting || janus.DefenseBoosted)
+                // Sleep (Action #42, subkind=0x03) bounces off Janus's Reflect back onto Virginia (SCUS_972.03 0x14D8AC).
+                if (bJan.PartySleepArcana(0, 0, 10) || bJan.LastEnemyStatusBlockedByLock || janus.Asleep || !sw.Party[0].Status.HasFlag(Wild3Status.Sleep))
+                    throw new InvalidOperationException("PartySleepArcana (A#42) must bounce off Reflect back onto the caster (SCUS_972.03 0x14D8AC).");
+                // Without Reflect, Enemy StatusLocked blocks PartySleepArcana cleanly.
+                janus.Reflecting = false;
+                sw.Party[1].Fp = 100;
+                if (bJan.PartySleepArcana(1, 0, 10) || !bJan.LastEnemyStatusBlockedByLock || janus.Asleep)
+                    throw new InvalidOperationException("Enemy StatusLocked must also block PartySleepArcana when Reflect is not active.");
+                janus.Reflecting = true;
+                // Eraser (Action #43, subkind=0x07, non-reflectable) clears StatusLocked and all start buffs (except InnateReflect which Janus does not have).
+                sw.Party[1].Fp = 100;
+                if (!bJan.PartyDispelArcana(1, 0, 10) || janus.StatusLocked || janus.Reflecting || janus.DefenseBoosted)
                     throw new InvalidOperationException("Eraser must strip enemy StatusLocked and temporary StartBuffs.");
                 if (!bJan.TryInflictEnemyStatus(0, Wild3Status.Poison) || !janus.Status.HasFlag(Wild3Status.Poison))
                     throw new InvalidOperationException("Status infliction must succeed after Eraser removes StatusLocked.");
@@ -10281,6 +10288,66 @@ public partial class BoundaryContracts : Node
                 b25Cf.EnemyInflictStatus(0, 0, Wild3Status.Sleep);
                 if (!syncFoe.Asleep || syncFoe.SleepTurns < 3 || syncFoe.SleepTurns > 6)
                     throw new InvalidOperationException($"Wave 25: Synchronizer mirrored Sleep must set enemy SleepTurns 3..6, got asleep={syncFoe.Asleep} turns={syncFoe.SleepTurns}.");
+            }
+            // Wave 26 SCUS_972.03 parity:
+            // 1. PartyCancelCommand: Misery blocks Cancel unless #30 Power Cancel is learned (0x15584C..0x155914), and incapacitation always blocks Cancel.
+            {
+                var w26Pc = new Wild3World(16);
+                w26Pc.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 60, 40, 60, 6) { Fp = 50, Status = Wild3Status.Misery });
+                w26Pc.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 60, 40, 60, 6) { Fp = 0, PowerCancelRank = 1, Status = Wild3Status.Misery });
+                w26Pc.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 60, 40, 60, 6) { Fp = 50, PowerCancelRank = 1, Status = Wild3Status.Sleep });
+                var b26Pc = new Wild3Battle(0, w26Pc, [new Wild3Enemy("Gob", 100, 10, 0, 10, 10)], randomSeed: 1);
+                w26Pc.Party[0].Fp = 50; w26Pc.Party[1].Fp = 0; w26Pc.Party[2].Fp = 50;
+                if (b26Pc.PartyCancelCommand(0))
+                    throw new InvalidOperationException("Wave 26: Misery must block PartyCancelCommand without #30 Power Cancel (0x155894).");
+                if (!b26Pc.PartyCancelCommand(1) || w26Pc.Party[1].Fp != 0)
+                    throw new InvalidOperationException("Wave 26: #30 Power Cancel must allow 0-FP Cancel even under Misery (0x15585C).");
+                if (b26Pc.PartyCancelCommand(2))
+                    throw new InvalidOperationException("Wave 26: Incapacitated (Sleep) Drifter must not be able to PartyCancelCommand.");
+            }
+            // 2. Gatling per-shot Critical Hit (0x1495E0 / 0x2045C0) & per-shot damage application (wakes Sleep on shot 1).
+            {
+                var w26G = new Wild3World(16);
+                w26G.Party.Add(new Wild3PartyMember("Clive", 30, 1000, 100, 40, 40, 4) { Bullets = 4, Aim = 200, Luck = Wild3Luck.Best, CritLevel = 45, CriticalHitRank = 2 });
+                var sleepFoe = new Wild3Enemy("Sleeper", 99999, 10, 10, 10, 10, eva: 0) { Asleep = true };
+                var b26G = new Wild3Battle(0, w26G, [sleepFoe], randomSeed: 2);
+                w26G.Party[0].Fp = 100;
+                int gatDmg = b26G.PartyRetailGatling(0, 0, requestedShots: 2);
+                if (gatDmg <= 0 || !b26G.LastAttackCritical || sleepFoe.Asleep)
+                    throw new InvalidOperationException($"Wave 26: Gatling must roll per-shot Critical Hit (0x1495E0) and wake Sleep per shot: dmg={gatDmg} crit={b26G.LastAttackCritical} asleep={sleepFoe.Asleep}.");
+            }
+            // 3. Special offensive & debuff Arcana obey Reflect (0x14D8AC) & MagicImmune (#34 Devastate, #52 Familiar, #65 Arc Impulse, #71 Dark Luceid, #44 Grav, #35 Fragile, #42 Sleep, #72 Curse) + #45 Necronomicon PS activation on Devastate.
+            {
+                var w26R = new Wild3World(16);
+                w26R.Party.Add(new Wild3PartyMember("Gallows", 30, 2000, 60, 40, 150, 6) { NecronomiconRank = 2 });
+                var reflFoe = new Wild3Enemy("ReflFoe", 5000, 10, 10, 10, 10, magicDefense: 10) { Reflecting = true, ReflectTurns = 4 };
+                var immFoe = new Wild3Enemy("ImmFoe", 5000, 10, 10, 10, 10, magicDefense: 10) { TraitFlags = Wild3MonsterTraits.MagicImmune };
+                var b26R = new Wild3Battle(0, w26R, [reflFoe, immFoe], randomSeed: 3);
+                w26R.Party[0].Fp = 100;
+                int devRefl = b26R.PartyDevastateArcana(0, 0);
+                if (devRefl != 0 || b26R.LastPartyArcanaReflectedDamage <= 0 || b26R.GetBonusTenths(0) <= 0)
+                    throw new InvalidOperationException($"Wave 26: #34 Devastate must bounce off Reflect and record #45 Necronomicon activation: dmg={devRefl} refl={b26R.LastPartyArcanaReflectedDamage} bonus={b26R.GetBonusTenths(0)}.");
+                w26R.Party[0].Fp = 100;
+                int devImm = b26R.PartyDevastateArcana(0, 1);
+                if (devImm != 0 || !b26R.LastAttackNullifiedByTrait || immFoe.Hp != 5000)
+                    throw new InvalidOperationException($"Wave 26: #34 Devastate must nullify on MagicImmune: dmg={devImm} null={b26R.LastAttackNullifiedByTrait} hp={immFoe.Hp}.");
+                w26R.Party[0].Fp = 100;
+                int gravImm = b26R.PartyGravity(0, 1);
+                if (gravImm != 0 || !b26R.LastAttackNullifiedByTrait || immFoe.Hp != 5000)
+                    throw new InvalidOperationException($"Wave 26: #44 Grav must nullify on MagicImmune: dmg={gravImm} null={b26R.LastAttackNullifiedByTrait}.");
+                w26R.Party[0].Fp = 100;
+                if (b26R.PartyFragileArcana(0, 0) || reflFoe.DefenseHalved || !b26R.IsPartyFragile(0))
+                    throw new InvalidOperationException("Wave 26: #35 Fragile must bounce off enemy Reflect back onto casting Drifter.");
+                w26R.Party[0].Fp = 100;
+                if (b26R.PartyCurseArcana(0, 0) || reflFoe.Cursed || !b26R.IsPartyCursed(0))
+                    throw new InvalidOperationException("Wave 26: #72 Curse must bounce off enemy Reflect back onto casting Drifter (+0x2708).");
+            }
+            // 4. #55 Initiative does NOT add +10 RFX when learned (SCUS_972.03 0x001F7244: Preemptive rate only).
+            {
+                var w26I = new Wild3World(16);
+                w26I.Party.Add(new Wild3PartyMember("Jet", 10, 500, 40, 20, 20, 6) { Rfx = 45, PsPoints = 10 });
+                if (!w26I.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative) || w26I.Party[0].Rfx != 45)
+                    throw new InvalidOperationException($"Wave 26: #55 Initiative must NOT modify RFX (expected 45, got {w26I.Party[0].Rfx}).");
             }
 GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
