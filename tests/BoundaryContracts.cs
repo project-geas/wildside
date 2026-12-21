@@ -649,7 +649,7 @@ public partial class BoundaryContracts : Node
             worldI.SetItemCount(Wild3ItemIds.RelicCoin, 1);
             worldI.SetItemCount(Wild3ItemIds.ExodusOrb, 1);
             worldI.Party[0].Luck = Wild3Luck.Normal;
-            if (!worldI.UseLvlApple(0) || !worldI.UseTinyFlower(0) || !worldI.OpenLockedChest(200, Wild3ItemIds.HealBerry, 1) || !worldI.ExchangeRelicCoin() || !worldI.UseExodusOrb())
+            if (!worldI.UseTinyFlower(0) || !worldI.UseLvlApple(0, new Random(652)) || !worldI.OpenLockedChest(200, Wild3ItemIds.HealBerry, 1) || !worldI.ExchangeRelicCoin() || !worldI.UseExodusOrb())
                 throw new InvalidOperationException("Retail consumables (LvlApple/TinyFlower/Duplicator/RelicCoin/ExodusOrb) failed.");
             worldI.SetItemCount(Wild3ItemIds.HealBerry, 1);
             worldI.PlantBerry(1, Wild3ItemIds.HealBerry);
@@ -3746,7 +3746,7 @@ public partial class BoundaryContracts : Node
                 var wBoss = new Wild3World(64);
                 wBoss.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 0, 200, 10) { Bullets = 5 });
                 var bossDropFoe = new Wild3Enemy("Boss", 1, 10, 0, 10, 10, dropItemId: 0, dropRate: 100, rareDropItemId: 7, rareDropRate: 100);
-                var bBoss = new Wild3Battle(35, wBoss, [bossDropFoe], randomSeed: 1, isBossBattle: true);
+                var bBoss = new Wild3Battle(33, wBoss, [bossDropFoe], randomSeed: 1, isBossBattle: true);
                 bBoss.PartyAttack(0, 0);
                 if (bBoss.DroppedItems.Count != 1 || bBoss.DroppedItems[0] != 0)
                     throw new InvalidOperationException($"Boss drop (0x1FF3DC) expected normal drop [0] (skipping rare stage [7]), got [{string.Join(",", bBoss.DroppedItems)}].");
@@ -3997,20 +3997,20 @@ public partial class BoundaryContracts : Node
                 b28.EnemyAttack(0, 0);
                 if (b28.LastAttackEvaded || b28.LastCounterDamage != 0)
                     throw new InvalidOperationException("Bronze target must not evade (0x2041E0) and must not Counter (0x2143C0).");
-                // Sacred Blood (#18, 0x20A330) FP>=25 cures primary ailments; FP>=50 cures all 9 ailments
-                // (Cast by healthy ally Gallows since Fully Bronzed m28 cannot act per 0x00159E00.)
-                m28.Status = Wild3Status.Poison | Wild3Status.Disease | Wild3Status.Bronze;
+                // Sacred Blood (#18, 0x20A330) FP>=25 cures Poison/Disease/Amnesia/Misery; FP>=50 cures all 9 ailments (incl. Paralysis/Sleep/Confusion/Glass/Bronze).
+                // (Using Paralysis here; Full Bronze exclusive cure gating per 0x0020C220 is verified in Wave 62.)
+                m28.Status = Wild3Status.Poison | Wild3Status.Disease | Wild3Status.Paralysis;
                 m28.Hp = 500;
                 var m28Caster = new Wild3PartyMember("Gallows", 25, 1000, 40, 20, 60) { Mtc = 2, MaxMtc = 2, Fp = 30 };
                 w28.Party.Add(m28Caster);
                 w28.EquipMediumSlot(1, 0, 3); // Raftina -> #18 Sacred Blood
                 int sb25 = b28.PartySummonGuardian(1, 0);
-                if (sb25 <= 0 || m28.Status != Wild3Status.Bronze)
-                    throw new InvalidOperationException($"Sacred Blood at 30 FP must cure Poison/Disease and leave Bronze, got status={m28.Status}, heal={sb25}.");
+                if (sb25 <= 0 || m28.Status != Wild3Status.Paralysis)
+                    throw new InvalidOperationException($"Sacred Blood at 30 FP must cure Poison/Disease and leave Paralysis, got status={m28.Status}, heal={sb25}.");
                 m28Caster.Fp = 55;
                 b28.PartySummonGuardian(1, 0);
                 if (m28.Status != Wild3Status.None)
-                    throw new InvalidOperationException($"Sacred Blood at 55 FP must cure Bronze too, got status={m28.Status}.");
+                    throw new InvalidOperationException($"Sacred Blood at 55 FP must cure Paralysis too, got status={m28.Status}.");
                 // SaveVersion 24 round-trip of individual Ward PS ranks
                 var w28L = new Wild3World(32);
                 w28L.LoadFromBytes(w28.SaveToBytes());
@@ -6796,13 +6796,14 @@ public partial class BoundaryContracts : Node
                 var bMy = new Wild3Battle(Wild3Battle.ZavergaZeinFormationId, wMy, [new Wild3Enemy("Zaverga Zein", 5000, 80, 10, 80, 10, monsterId: 300)], randomSeed: 42);
 
                 // Reusable Ward Gears cure party ailments without consumption.
+                // Clear Full Bronze first (SCUS_972.03 0x0020C220 blocks non-Bronze cures while Full Bronze is active).
                 wMy.Party[0].Fp = 100;
-                if (bMy.PartyMystic(0, Wild3ItemIds.Moonstone) != 2 || wMy.GetItemCount(Wild3ItemIds.Moonstone) != 1
-                    || wMy.Party[0].Status.HasFlag(Wild3Status.Poison) || wMy.Party[1].Status.HasFlag(Wild3Status.Poison))
-                    throw new InvalidOperationException("Mystic #37 Moonstone must cure party Poison without consuming the Gear.");
                 if (bMy.PartyMystic(0, Wild3ItemIds.HolyAnkh) != 1 || wMy.GetItemCount(Wild3ItemIds.HolyAnkh) != 1
                     || wMy.Party[1].Status.HasFlag(Wild3Status.Bronze))
                     throw new InvalidOperationException("Mystic #45 Holy Ankh must cure party Bronze without consuming the Gear.");
+                if (bMy.PartyMystic(0, Wild3ItemIds.Moonstone) != 2 || wMy.GetItemCount(Wild3ItemIds.Moonstone) != 1
+                    || wMy.Party[0].Status.HasFlag(Wild3Status.Poison) || wMy.Party[1].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Mystic #37 Moonstone must cure party Poison without consuming the Gear.");
 
                 // Reusable Elemental Rings attach element to all living allies' ARMs (SCUS_972.03 0x0020EC34).
                 wMy.Party[0].Fp = 100;
@@ -13341,6 +13342,79 @@ public partial class BoundaryContracts : Node
                     expBagLuck = Wild3World.RetailRollLuckTransition(expBagLuck, 1, expBagRng);
                 if (wLv.Party[0].Luck != expBagLuck)
                     throw new InvalidOperationException($"Wave 61 OpenGrabBag Mode-1 Luck mismatch: luck={wLv.Party[0].Luck} exp={expBagLuck} gained={wLv.LastGrabBagLevelsGained}.");
+            }
+            // Wave 62 SCUS_972.03 parity:
+            // 1. Full Bronze (0x0020C220) & Glass (0x0020C4E0) block all buffs/debuffs/non-matching cures on party & enemies.
+            // 2. Prologue Boss scripted floors & finishers: F#34 Tatzelwurm (non-Gatling 1 HP floor / Gatling instant kill, 0x0024563C),
+            //    F#35 Hobgob Boss (non-magic 1 HP floor / magic 2x & instant kill, 0x00245734), F#36 Goldrake (>=238 cumulative damage -> c0=5 & HP=0, 0x0024581C).
+            {
+                var w62 = new Wild3World(32);
+                w62.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 100, 50, 20) { Fp = 100, Mtc = 5, MaxMtc = 5 });
+                w62.Party.Add(new Wild3PartyMember("Jet", 20, 500, 100, 50, 20) { Fp = 100, Status = Wild3Status.Glass | Wild3Status.Poison });
+                w62.Party[0].SetMediumSlot(0, 3); // Raftina (#18 Sacred Blood)
+                w62.SetItemCount(Wild3ItemIds.Antidote, 2);
+                w62.SetItemCount(Wild3ItemIds.HolyRoot, 2);
+                var e62 = new Wild3Enemy("BronzeFoe", 500, 30, 10, 10, 10) { Status = Wild3Status.Bronze, BronzeStage = 5, DefDownRate = 100, SleepRate = 100 };
+                var b62 = new Wild3Battle(1, w62, [e62], randomSeed: 6201);
+                // Glass blocks party buffs & non-Glass cures; Holy Root clears ONLY Glass leaving Poison intact
+                if (b62.PartyProtectArcana(0, 8, targetMember: 1) || b62.IsMemberProtected(1))
+                    throw new InvalidOperationException("Wave 62 Glass must block PartyProtectArcana.");
+                if (b62.PartyShieldArcana(0, 8, targetMember: 1) || b62.IsMemberShielded(1))
+                    throw new InvalidOperationException("Wave 62 Glass must block PartyShieldArcana.");
+                if (b62.PartyCureStatusItem(Wild3ItemIds.Antidote, 1) || !w62.Party[1].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 62 Glass must block Antidote curing Poison (0x0020C4E0).");
+                if (!b62.PartyCureStatusItem(Wild3ItemIds.HolyRoot, 1) || w62.Party[1].Status != Wild3Status.Poison)
+                    throw new InvalidOperationException($"Wave 62 HolyRoot on Glass+Poison must clear ONLY Glass: status={w62.Party[1].Status}.");
+                // Full Bronze blocks enemy debuffs & Sacred Blood below 50 FP cannot cure Full Bronze+Poison; >=50 FP clears ONLY Bronze
+                if (b62.PartyFragileArcana(0, 0) || e62.DefenseHalved)
+                    throw new InvalidOperationException("Wave 62 Full Bronze must block PartyFragileArcana.");
+                if (b62.PartyCurseArcana(0, 0) || e62.Cursed)
+                    throw new InvalidOperationException("Wave 62 Full Bronze must block PartyCurseArcana.");
+                if (b62.PartyVanishArcana(0, 0) || !e62.Alive)
+                    throw new InvalidOperationException("Wave 62 Full Bronze must block PartyVanishArcana.");
+                w62.Party[1].Status = Wild3Status.Bronze | Wild3Status.Poison;
+                w62.Party[0].Fp = 40; // 25..49 FP Sacred Blood cures Poison/Disease/Amnesia/Misery only -> blocked on Full Bronze!
+                b62.PartySummonGuardian(0, 0);
+                if (!w62.Party[1].Status.HasFlag(Wild3Status.Bronze) || !w62.Party[1].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException($"Wave 62 Sacred Blood at 40 FP must not cure Full Bronze or Poison underneath: status={w62.Party[1].Status}.");
+                w62.Party[0].Fp = 60; // >=50 FP Sacred Blood clears ONLY Bronze, leaving Poison intact!
+                b62.PartySummonGuardian(0, 0);
+                if (w62.Party[1].Status != Wild3Status.Poison)
+                    throw new InvalidOperationException($"Wave 62 Sacred Blood at 60 FP on Full Bronze+Poison must clear ONLY Bronze: status={w62.Party[1].Status}.");
+
+                // Prologue Bosses: F#34 Tatzelwurm (non-Gatling 1 HP floor / Gatling instant kill)
+                var w34 = new Wild3World(32);
+                w34.Party.Add(new Wild3PartyMember("Jet", 10, 500, 50, 200, 10) { ArmPower = 200, Aim = 200, Fp = 100, Bullets = 6, MaxBullets = 6 });
+                var e34 = new Wild3Enemy("Tatzelwurm", 150, 10, 0, 10, 10, eva: 0);
+                var b34 = new Wild3Battle(Wild3Battle.TatzelwurmFormationId, w34, [e34], randomSeed: 6202, isBossBattle: true);
+                b34.PartyAttack(0, 0);
+                if (e34.Hp != 1 || b34.GetBattleCounter(0) != 5)
+                    throw new InvalidOperationException($"Wave 62 F#34 non-Gatling hit must clamp HP to 1 and set c0=5 at >=128 dmg: hp={e34.Hp} c0={b34.GetBattleCounter(0)}.");
+                w34.Party[0].Fp = 100;
+                b34.PartyGatling(0, 0);
+                if (e34.Hp != 0)
+                    throw new InvalidOperationException($"Wave 62 F#34 Gatling must defeat Tatzelwurm (HP=0): hp={e34.Hp}.");
+
+                // F#35 Hobgob Boss (non-magic 1 HP floor / magic 2x & instant kill)
+                var w35 = new Wild3World(32);
+                w35.Party.Add(new Wild3PartyMember("Gallows", 10, 500, 50, 200, 10) { ArmPower = 200, Aim = 200, Magic = 50, Fp = 100, Bullets = 6, MaxBullets = 6 });
+                var e35 = new Wild3Enemy("Hobgob Boss", 150, 10, 0, 10, 10, eva: 0);
+                var b35 = new Wild3Battle(35, w35, [e35], randomSeed: 6203, isBossBattle: true);
+                b35.PartyAttack(0, 0);
+                if (e35.Hp != 1 || b35.GetBattleCounter(0) != 5)
+                    throw new InvalidOperationException($"Wave 62 F#35 non-magic hit must clamp HP to 1 and set c0=5 at >=108 dmg: hp={e35.Hp} c0={b35.GetBattleCounter(0)}.");
+                b35.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire, power: 2);
+                if (e35.Hp != 0)
+                    throw new InvalidOperationException($"Wave 62 F#35 magic hit must defeat Hobgob Boss (HP=0): hp={e35.Hp}.");
+
+                // F#36 Goldrake (>=238 cumulative damage sets c0=5 and drops HP=0)
+                var w36 = new Wild3World(32);
+                w36.Party.Add(new Wild3PartyMember("Clive", 10, 500, 50, 250, 10) { ArmPower = 250, Aim = 200, Fp = 100, Bullets = 6, MaxBullets = 6 });
+                var e36 = new Wild3Enemy("Goldrake", 1000, 10, 0, 10, 10, eva: 0);
+                var b36 = new Wild3Battle(Wild3Battle.GoldrakeFormationId, w36, [e36], randomSeed: 6204, isBossBattle: true);
+                b36.PartyAttack(0, 0);
+                if (e36.Hp != 0 || b36.GetBattleCounter(0) != 5)
+                    throw new InvalidOperationException($"Wave 62 F#36 >=238 cumulative damage must set c0=5 and HP=0: hp={e36.Hp} c0={b36.GetBattleCounter(0)} c6={b36.GetBattleCounter(6)}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
