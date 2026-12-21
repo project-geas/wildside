@@ -1296,6 +1296,8 @@ public sealed class Wild3Battle
     public bool CanPartyMemberAct(int memberIndex)
     {
         if (!IsPartyMemberOnField(memberIndex)) return false;
+        // SCUS_972.03 0x00150D6C..0x00150D9C: Ambush (code 2) skips all party actions on Round 1 (0x5BECE8 == 1).
+        if (BattleRoundCount == 0 && Initiative == Wild3EncounterInitiative.Ambush) return false;
         // SCUS_972.03 0x0025B204 & 0x0025D1B0: Lombardia Overheat (0x5BE710 > 0) locks out all crew actions.
         if (IsLombardiaBattle && LombardiaOverheatTurns > 0) return false;
         Wild3PartyMember m = World.Party[memberIndex];
@@ -2435,7 +2437,8 @@ public sealed class Wild3Battle
         }
         SandcraftMaxAmmo = world.HasRetailSandcraftParts && world.SandcraftCannonBlt > 0 ? world.SandcraftCannonBlt : Math.Max(2, 2 + Math.Max(0, world.SandcraftCannonLevel) + (world.EquippedSandcraftCannon > 0 ? 1 : 0));
         SandcraftAmmo = SandcraftMaxAmmo;
-        LombardiaMaxAmmo = Math.Max(2, 2 + Math.Max(0, world.LombardiaLevel));
+        // SCUS_972.03 0x0016FA24..0x0016FA48: Lombardia battle missile capacity = EffectiveMigrantLevel (0x0018CEC0, 1..20).
+        LombardiaMaxAmmo = Math.Clamp(world.EffectiveMigrantLevel, 1, Wild3World.MaxMigrantLevel);
         LombardiaAmmo = LombardiaMaxAmmo;
         _initialPartyState = new (int, int, int, Wild3Status)[world.Party.Count];
         for (int i = 0; i < world.Party.Count; i++)
@@ -2482,9 +2485,11 @@ public sealed class Wild3Battle
         {
             int startEffMax = EffectiveBattleMaxHp(member);
             if (member.Hp > startEffMax) member.Hp = startEffMax;
-            int startFp = member.Level + SkillRank(member, Wild3PersonalSkill.FpAdvance) * 5;
-            if (initiative == Wild3EncounterInitiative.Preemptive) startFp += 25;
-            else if (initiative is Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded) startFp /= 2;
+            // SCUS_972.03 0x0016F730..0x0016F754 (Foot/Horseback): starting FP = member.Level (no Preemptive/Ambush/FP Plus bonus).
+            // SCUS_972.03 0x0016F988..0x0016FA28 (Sandcraft/Lombardia): starting FP = EffectiveMigrantLevel * 5.
+            int startFp = (IsSandcraftBattle || IsLombardiaBattle)
+                ? world.EffectiveMigrantLevel * 5
+                : member.Level;
             member.Fp = Math.Clamp(startFp, 1, 100);
         }
         if (world.UnlockedExExtras.HasFlag(Wild3ExUnlock.MonsterEncyclopedia))
@@ -3176,6 +3181,11 @@ public sealed class Wild3Battle
     {
         var order = new List<Wild3TurnActor>(World.Party.Count + Enemies.Count);
         bool hasteField = ActiveFieldZone == Wild3BattleFieldZone.HasteField;
+        // SCUS_972.03 0x00150D6C..0x00150D9C: Ambush (2) skips all party actions on Round 1 (0x5BECE8 == 1).
+        bool skipPartyRound1 = BattleRoundCount == 0 && Initiative == Wild3EncounterInitiative.Ambush;
+        // SCUS_972.03 0x001513B0..0x001513E0: Preemptive (1) skips all enemy actions on Round 1 (0x5BECE8 == 1).
+        bool skipEnemyRound1 = BattleRoundCount == 0 && Initiative == Wild3EncounterInitiative.Preemptive;
+        if (!skipPartyRound1)
         for (int i = 0; i < World.Party.Count; i++)
         {
             if (!IsPartyMemberOnField(i)) continue;
@@ -3220,6 +3230,7 @@ public sealed class Wild3Battle
             if (order[idx].IsParty && _accelerated.Contains(order[idx].Index))
                 order[idx] = order[idx] with { Reflex = 10000 };
         }
+        if (!skipEnemyRound1)
         for (int i = 0; i < Enemies.Count; i++)
         {
             Wild3Enemy e = Enemies[i];
@@ -3228,15 +3239,7 @@ public sealed class Wild3Battle
             int eRfx = hasteField ? _random.Next(100) : (IsSandcraftBattle && SandcraftHarpoonState >= 1 ? e.EffectiveReflex / 2 : e.EffectiveReflex);
             order.Add(new Wild3TurnActor(false, i, e.Name, eRfx));
         }
-        order.Sort((a, b) =>
-        {
-            if (Turn == 0 && a.IsParty != b.IsParty)
-            {
-                if (Initiative == Wild3EncounterInitiative.Preemptive) return a.IsParty ? -1 : 1;
-                if (Initiative is Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded) return a.IsParty ? 1 : -1;
-            }
-            return b.Reflex.CompareTo(a.Reflex);
-        });
+        order.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
         return order;
     }
 

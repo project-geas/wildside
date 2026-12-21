@@ -490,13 +490,13 @@ public partial class BoundaryContracts : Node
             if (worldF.ExFileKeys != 2 || worldF.SandcraftCannonLevel != 1)
                 throw new InvalidOperationException("Wild3World v8 save/load did not preserve EX File Keys and Sandcraft upgrades.");
 
-            // Absorb heals enemy; Null deals 0; Preemptive grants +25 FP on foot (SCUS_972.03 0x16DAE4 suppresses Horseback/Vehicle/Boss); Lucky/Gella Cards double rewards; EnemyAttackAll hits all allies.
+            // Absorb heals enemy; Null deals 0; Preemptive skips all enemy turns on Round 1 (SCUS_972.03 0x001513B0..0x001513E0) with retail Level starting FP (0x0016F730); Lucky/Gella Cards double rewards; EnemyAttackAll hits all allies.
             worldF.SetTransport(Wild3Transport.Foot);
             var aff = new Wild3ElementAffinities(Light: Wild3Affinity.Absorb, Dark: Wild3Affinity.Null);
             var lep = new Wild3Enemy("Leprechaun", 200, 10, 5, 100, 100, level: 5, affinities: aff) { Hp = 100 };
             var cardBattle = new Wild3Battle(121, worldF, [lep], randomSeed: 7, initiative: Wild3EncounterInitiative.Preemptive);
-            if (worldF.Party[0].Fp < 25)
-                throw new InvalidOperationException("Preemptive initiative did not grant +25 FP.");
+            if (worldF.Party[0].Fp != worldF.Party[0].Level || cardBattle.GetTurnOrder().Any(t => !t.IsParty))
+                throw new InvalidOperationException($"Preemptive Round 1 must start at Level FP ({worldF.Party[0].Level}) and omit enemies from Round 1 turn order (fp={worldF.Party[0].Fp}).");
             worldF.Party[0].Fp = 50;
             int nullDmg = cardBattle.PartyArcana(0, 0, 25, Wild3Element.Dark);
             if (nullDmg != 0 || lep.Hp != 100)
@@ -7312,10 +7312,12 @@ public partial class BoundaryContracts : Node
                 var bLombPs = new Wild3Battle(99, fw, [new Wild3Enemy("SkyBoss", 200, 10, 5, 0, 0)], formationCombatMode: Wild3FormationCombatMode.Lombardia);
                 int lombFp = fw.Party[0].Fp;
                 if (bFootPs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.Attacker) != 3
+                    || bFootPs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.FpAdvance) != 4
                     || bHorsePs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.Counter) != 2
                     || bSandPs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.Attacker) != 0
+                    || bSandPs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.FpAdvance) != 0
                     || bLombPs.GetEffectiveBattleSkillRank(fw.Party[0], Wild3PersonalSkill.Counter) != 0
-                    || footFp != 30 || horseFp != 30 || sandFp != 10 || lombFp != 10)
+                    || footFp != 10 || horseFp != 10 || sandFp != 5 || lombFp != 5)
                     throw new InvalidOperationException($"Retail vehicle PS suppression mismatch: footFp={footFp} horseFp={horseFp} sandFp={sandFp} lombFp={lombFp}.");
 
                 // Linear-corridor battles (SCUS_972.03 0x0016561C / 0x00233624, e.g. F#32 Opening Train) must never spawn post-battle treasure chests.
@@ -9188,8 +9190,11 @@ public partial class BoundaryContracts : Node
                 foreach (var mode in new[] { Wild3FormationCombatMode.Sandcraft, Wild3FormationCombatMode.Lombardia, Wild3FormationCombatMode.Horseback })
                 {
                     var bVeh = new Wild3Battle(5, wAmb, [mobAmb], initiative: Wild3EncounterInitiative.Ambush, formationCombatMode: mode);
-                    if (bVeh.Initiative != Wild3EncounterInitiative.Normal || wAmb.Party[0].Fp != 10)
-                        throw new InvalidOperationException($"Wave 11: {mode} must suppress Ambush (0x16DAE4): init={bVeh.Initiative}, fp={wAmb.Party[0].Fp}.");
+                    int expectedStartFp = mode is Wild3FormationCombatMode.Sandcraft or Wild3FormationCombatMode.Lombardia
+                        ? Math.Clamp(wAmb.EffectiveMigrantLevel * 5, 1, 100)
+                        : wAmb.Party[0].Level;
+                    if (bVeh.Initiative != Wild3EncounterInitiative.Normal || wAmb.Party[0].Fp != expectedStartFp)
+                        throw new InvalidOperationException($"Wave 11: {mode} must suppress Ambush (0x16DAE4) and use retail start FP ({expectedStartFp}): init={bVeh.Initiative}, fp={wAmb.Party[0].Fp}.");
                 }
                 foreach (int fid in new[] { 1100, 1101, 1102 })
                 {
@@ -13877,6 +13882,65 @@ public partial class BoundaryContracts : Node
                 bSurKo.EnemyAttack(0, 2);
                 if (bSurKo.Outcome != Wild3BattleOutcome.Defeat || wSurKo.Party[0].Hp != 500)
                     throw new InvalidOperationException($"Wave 70: KO of solo Surrounded victim must cause Defeat immediately (outcome={bSurKo.Outcome}).");
+            }
+
+            // Wave 71 (SCUS_972.03 0x001B5398, 0x0016F730..0x0016FA48, 0x00150D6C..0x001513E8):
+            // (1) Inn Rest restores Lombardia HP to 100% (0x001B5398) while leaving Sandcraft HP damaged (Dock Repair only).
+            {
+                var w71Inn = new Wild3World(16);
+                w71Inn.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 10, 10, 10));
+                w71Inn.Gella = 500;
+                w71Inn.SetSandcraftHp(12_345);
+                w71Inn.SetLombardiaHp(10_000);
+                if (!w71Inn.RestAtInn(50, rng: new Random(1)) || w71Inn.LombardiaHp != w71Inn.LombardiaMaxHp || w71Inn.SandcraftHp != 12_345)
+                    throw new InvalidOperationException($"Wave 71: Inn Rest must heal Lombardia HP to 100% and leave Sandcraft HP untouched: lomb={w71Inn.LombardiaHp}/{w71Inn.LombardiaMaxHp} sc={w71Inn.SandcraftHp}.");
+            }
+            // (2) Starting battle FP (0x0016F730 Foot=Level without FP Plus/Preemptive/Ambush modifiers; 0x0016F988/0x0016FA14 Vehicle=Migrant*5)
+            //     and Lombardia Bio-Missile capacity = EffectiveMigrantLevel (0x0016FA24..0x0016FA48).
+            {
+                var w71Fp = new Wild3World(16);
+                w71Fp.Party.Add(new Wild3PartyMember("Virginia", 14, 500, 20, 10, 20) { FpAdvanceRank = 4 });
+                w71Fp.SetItemCount(Wild3ItemIds.MigrantSeal, 6); // EffectiveMigrantLevel = 7 -> vehicle FP = 35, Lombardia missiles = 7
+                var dummy71 = new Wild3Enemy("Dummy", 500, 10, 5, 10, 10);
+                _ = new Wild3Battle(0, w71Fp, [dummy71], initiative: Wild3EncounterInitiative.Normal);
+                if (w71Fp.Party[0].Fp != 14)
+                    throw new InvalidOperationException($"Wave 71: Foot starting FP must equal Level (14) without FP Plus +5/rank, got {w71Fp.Party[0].Fp}.");
+                _ = new Wild3Battle(0, w71Fp, [dummy71], initiative: Wild3EncounterInitiative.Preemptive);
+                if (w71Fp.Party[0].Fp != 14)
+                    throw new InvalidOperationException($"Wave 71: Preemptive must not add +25 starting FP, got {w71Fp.Party[0].Fp}.");
+                _ = new Wild3Battle(0, w71Fp, [dummy71], initiative: Wild3EncounterInitiative.Ambush);
+                if (w71Fp.Party[0].Fp != 14)
+                    throw new InvalidOperationException($"Wave 71: Ambush must not halve starting FP, got {w71Fp.Party[0].Fp}.");
+                _ = new Wild3Battle(0, w71Fp, [dummy71], formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                if (w71Fp.Party[0].Fp != 35)
+                    throw new InvalidOperationException($"Wave 71: Sandcraft starting FP must equal EffectiveMigrantLevel*5 (35), got {w71Fp.Party[0].Fp}.");
+                var bLomb71 = new Wild3Battle(0, w71Fp, [dummy71], formationCombatMode: Wild3FormationCombatMode.Lombardia);
+                if (w71Fp.Party[0].Fp != 35 || bLomb71.LombardiaMaxAmmo != 7 || bLomb71.LombardiaAmmo != 7)
+                    throw new InvalidOperationException($"Wave 71: Lombardia must start with FP=35 and missiles=EffectiveMigrantLevel(7): fp={w71Fp.Party[0].Fp} ammo={bLomb71.LombardiaAmmo}/{bLomb71.LombardiaMaxAmmo}.");
+            }
+            // (3) Round 1 Preemptive (0x001513C0) skips ALL enemy turns; Round 1 Ambush (0x00150D80) skips ALL party turns; Round 2 resumes normal order.
+            {
+                var wPre71 = new Wild3World(16);
+                wPre71.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 10, 5)); // slow RFX=5
+                var fastFoe71 = new Wild3Enemy("Cheetah", 500, 50, 5, 10, 10, reflex: 99, aim: 999);
+                var bPre71 = new Wild3Battle(0, wPre71, [fastFoe71], randomSeed: 7, initiative: Wild3EncounterInitiative.Preemptive);
+                bPre71.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Attack, 0)]);
+                if (wPre71.Party[0].Hp != 500)
+                    throw new InvalidOperationException($"Wave 71: Preemptive Round 1 must skip ALL enemy turns (hp={wPre71.Party[0].Hp}).");
+                if (bPre71.BattleRoundCount != 1 || !bPre71.GetTurnOrder().Any(t => !t.IsParty))
+                    throw new InvalidOperationException("Wave 71: Enemies must rejoin turn order on Round 2 after Preemptive Round 1.");
+
+                var wAmb71 = new Wild3World(16);
+                wAmb71.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 100, 10, 99) { Eva = 1 }); // fast RFX=99
+                var slowFoe71 = new Wild3Enemy("Turtle", 500, 200, 5, 10, 10, reflex: 5, aim: 999);
+                var bAmb71 = new Wild3Battle(0, wAmb71, [slowFoe71], randomSeed: 7, initiative: Wild3EncounterInitiative.Ambush);
+                if (bAmb71.CanPartyMemberAct(0) || bAmb71.GetTurnOrder().Any(t => t.IsParty))
+                    throw new InvalidOperationException("Wave 71: Ambush Round 1 must lock out party actions and omit party from Round 1 turn order.");
+                bAmb71.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Attack, 0)]);
+                if (slowFoe71.Hp != 500 || wAmb71.Party[0].Hp >= 500)
+                    throw new InvalidOperationException($"Wave 71: Ambush Round 1 must skip party attack and allow enemy strike (foeHp={slowFoe71.Hp} partyHp={wAmb71.Party[0].Hp}).");
+                if (!bAmb71.CanPartyMemberAct(0) || !bAmb71.GetTurnOrder().Any(t => t.IsParty))
+                    throw new InvalidOperationException("Wave 71: Party must regain actions on Round 2 after Ambush Round 1.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

@@ -2980,6 +2980,9 @@ public sealed class Wild3World(int valueCount)
             // SCUS_972.03 0x001B537C -> 0x0018C600(member, 1): Inn rest rolls retail Mode-1 Luck transition.
             m.Luck = RetailRollLuckTransition(m.Luck, 1, r);
         }
+        // SCUS_972.03 0x001B5398..0x001B53B0: Inn rest restores Lombardia HP to 100% (Sandcraft requires Dock Repair) and refills ECN Gauge.
+        SyncVehicleMaxHp();
+        _lombardiaHp = _lombardiaMaxHp;
         EncounterGauge = EncounterGaugeLimit;
     }
 
