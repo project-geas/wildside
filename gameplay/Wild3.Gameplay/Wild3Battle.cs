@@ -1135,6 +1135,31 @@ public sealed class Wild3Battle
     /// <summary>True when party member <paramref name="memberIndex"/> has reached full Bronze petrification (<c>+10009 == 5</c>).</summary>
     public bool IsPartyFullyBronzed(int memberIndex) => GetPartyBronzeStage(memberIndex) >= 5;
 
+    /// <summary>SCUS_972.03 0x0020F9C0..0x0020FA9C: Full Bronze (+0x2719==5 -> 0x0020C220) and Glass (+0x2716!=0 -> 0x0020C4E0) block all buffs, debuffs, and status inflictions.</summary>
+    private bool IsPartyBlockedByGlassOrFullBronze(int memberIndex) =>
+        memberIndex >= 0 && memberIndex < World.Party.Count && (IsPartyFullyBronzed(memberIndex) || World.Party[memberIndex].Status.HasFlag(Wild3Status.Glass));
+
+    /// <summary>SCUS_972.03 0x0020F9C0..0x0020FA9C: Full Bronze and Glass block all enemy buffs, debuffs, and status inflictions.</summary>
+    private static bool IsEnemyBlockedByGlassOrFullBronze(Wild3Enemy enemy) =>
+        enemy.IsFullyBronzed || enemy.Status.HasFlag(Wild3Status.Glass);
+
+    /// <summary>SCUS_972.03 0x0020C220 / 0x0020C4E0: Full Bronze permits curing ONLY Bronze; Glass permits curing ONLY Glass (other ailments remain until cleared).</summary>
+    private Wild3Status FilterRetailStatusCureMaskForParty(int memberIndex, Wild3Status cureMask)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return Wild3Status.None;
+        if (IsPartyFullyBronzed(memberIndex)) return cureMask & Wild3Status.Bronze;
+        if (World.Party[memberIndex].Status.HasFlag(Wild3Status.Glass)) return cureMask & Wild3Status.Glass;
+        return cureMask;
+    }
+
+    /// <summary>SCUS_972.03 0x0020C220 / 0x0020C4E0: Full Bronze permits curing ONLY Bronze; Glass permits curing ONLY Glass on enemies.</summary>
+    private static Wild3Status FilterRetailStatusCureMaskForEnemy(Wild3Enemy enemy, Wild3Status cureMask)
+    {
+        if (enemy.IsFullyBronzed) return cureMask & Wild3Status.Bronze;
+        if (enemy.Status.HasFlag(Wild3Status.Glass)) return cureMask & Wild3Status.Glass;
+        return cureMask;
+    }
+
     /// <summary>
     /// Retail party total physical ATT (<c>SCUS_972.03 0x002086A0..0x002086FC</c>):
     /// Bronze stage &gt;= 3 zeroes character base ATT (<c>0x26E6 = 0</c>) and resets total ATT (<c>0x26D8</c>)
@@ -3978,6 +4003,7 @@ public sealed class Wild3Battle
             int baseCost = GetActionRecord(actionId)?.FpMin ?? matched.Value.FpCost;
             int effCost = ResolveArcanaCost(memberIndex, baseCost);
             if (target.Fp < effCost) continue;
+            if (actionId != 46 && IsPartyBlockedByGlassOrFullBronze(memberIndex)) continue;
             switch (actionId)
             {
                 case 26: // Shield (+0x26F1, clears Fragile +0x2701)
@@ -3997,12 +4023,15 @@ public sealed class Wild3Battle
                     _partySlowed.Remove(memberIndex);
                     break;
                 case 46: // Clearance
-                    if (target.Status != Wild3Status.None)
+                {
+                    Wild3Status cleared = target.Status & FilterRetailStatusCureMaskForParty(memberIndex, ~Wild3Status.None);
+                    if (cleared != Wild3Status.None)
                     {
-                        target.Status = Wild3Status.None;
-                        ClearPartyStatusTracking(memberIndex, ~Wild3Status.None);
+                        target.Status &= ~cleared;
+                        ClearPartyStatusTracking(memberIndex, cleared);
                     }
                     break;
+                }
                 case 49: // Lucky / Hox Pox (+0x26F7, clears Luck Down +0x2707)
                     SetTimedBuff(_partyLuckUpTurns, memberIndex);
                     _partyLuckDownTurns.Remove(memberIndex);
@@ -4295,7 +4324,7 @@ public sealed class Wild3Battle
         return -1;
     }
 
-    private int ApplyEnemyDamage(Wild3Enemy target, int damage, bool wakeSleep = false, bool isMagic = false, Wild3Element element = Wild3Element.None, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false, bool bypassPhysicalImmune = false)
+    private int ApplyEnemyDamage(Wild3Enemy target, int damage, bool wakeSleep = false, bool isMagic = false, Wild3Element element = Wild3Element.None, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false, bool bypassPhysicalImmune = false, bool isGatling = false)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
@@ -4324,11 +4353,39 @@ public sealed class Wild3Battle
             if (damage > globalCap) damage = globalCap;
         }
         // SCUS_972.03 0x0015CA8C -> 0x00245370 boss damage modifiers run AFTER Zone /5 and Level*1000 cap:
+        bool scriptedBossInstantKill = false;
         if (damage > 0)
         {
-            // F#35 Hobgob Boss (0x002457A0): Arcana/magic attacks deal 2x damage.
-            if (FormationId == 35 && isMagic && enemyIdx == 0)
-                damage *= 2;
+            // SCUS_972.03 0x0024563C..0x00245730: F#34 Tatzelwurm (Jet prologue) accumulates damage (>=128 -> c0=5);
+            // Gatling finishes immediately (HP=0), while non-Gatling hits cannot reduce HP below 1.
+            if (FormationId == TatzelwurmFormationId)
+            {
+                int cum = GetBattleCounter(6) + damage;
+                SetBattleCounter(6, cum);
+                if (cum >= 128 && GetBattleCounter(0) == 0) SetBattleCounter(0, 5);
+                if (isGatling) scriptedBossInstantKill = true;
+            }
+            // SCUS_972.03 0x00245734..0x00245818: F#35 Hobgob Boss (Gallows prologue) accumulates damage (>=108 & !magic -> c0=5);
+            // Arcana/magic on slot 0 deals 2x damage & finishes immediately (HP=0), while non-magic hits cannot reduce HP below 1.
+            if (FormationId == 35)
+            {
+                int cum = GetBattleCounter(6) + damage;
+                SetBattleCounter(6, cum);
+                if (cum >= 108 && !isMagic && GetBattleCounter(0) == 0) SetBattleCounter(0, 5);
+                if (isMagic && enemyIdx == 0) { damage *= 2; scriptedBossInstantKill = true; }
+            }
+            // SCUS_972.03 0x0024581C..0x00245898: F#36 Goldrake (Clive prologue) accumulates damage;
+            // reaching >=238 while c0==0 sets c0=5 and drops HP=0 (shifting Form 0 -> Form 1 when applicable).
+            if (FormationId == GoldrakeFormationId)
+            {
+                int cum = GetBattleCounter(6) + damage;
+                SetBattleCounter(6, cum);
+                if (cum >= 238 && GetBattleCounter(0) == 0)
+                {
+                    SetBattleCounter(0, 5);
+                    scriptedBossInstantKill = true;
+                }
+            }
             // F#77 / F#97 / F#100 Melody & Melody Clone (0x002462E0 / 0x00246980 / 0x00246AC0): flat -350 damage shield.
             if ((FormationId == 77 && enemyIdx == 0) || ((FormationId is 97 or 100) && enemyIdx == 1))
             {
@@ -4378,14 +4435,16 @@ public sealed class Wild3Battle
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, shatterDmg, isMagic: false, element);
             return shatterDmg;
         }
-        // SCUS_972.03 0x00245DF0..0x00245E4C (F#66 Asgard+Melody Round 1) & 0x002463D0..0x00246438 (F#80 Prophets once one falls):
+        // SCUS_972.03 0x00245700 (F#34 non-Gatling), 0x002457E8 (F#35 non-magic), 0x00245DF0 (F#66 Round 1), 0x002463D0 (F#80):
         // target survives lethal damage at 1 HP.
-        bool clampEnemyNonLethal = target.Hp > 0 && (
-            (FormationId == AsgardMelodyFormationId && BattleRoundCount == 0)
+        bool clampEnemyNonLethal = !scriptedBossInstantKill && target.Hp > 0 && (
+            (FormationId == TatzelwurmFormationId && !isGatling)
+            || (FormationId == 35 && !isMagic)
+            || (FormationId == AsgardMelodyFormationId && BattleRoundCount == 0)
             || (FormationId == 80 && GetBattleCounter(1) != 0 && enemyIdx + 4 != GetBattleCounter(0)));
-        target.Hp = clampEnemyNonLethal
-            ? Math.Max(1, target.Hp - damage)
-            : Math.Max(0, target.Hp - damage);
+        target.Hp = scriptedBossInstantKill
+            ? 0
+            : (clampEnemyNonLethal ? Math.Max(1, target.Hp - damage) : Math.Max(0, target.Hp - damage));
         if (damage > 0)
         {
             target.HitsTakenCount++;
@@ -4810,7 +4869,7 @@ public sealed class Wild3Battle
         return baseDamage + bonus;
     }
 
-    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true, int casterMemberIndex = -1, bool skipElementalZone = false, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false)
+    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true, int casterMemberIndex = -1, bool skipElementalZone = false, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false, bool isGatling = false)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
@@ -4836,13 +4895,13 @@ public sealed class Wild3Battle
                     RecordPersonalSkillActivation(weakActor, 40);
                 int dmg = RetailWeaknessDamage(baseDamage, weaknessRank);
                 if (!skipElementalZone) dmg = ApplyElementalZoneMultiplier(dmg, element);
-                return ApplyEnemyDamage(target, dmg, wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty);
+                return ApplyEnemyDamage(target, dmg, wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling);
             }
             case Wild3Affinity.Resist:
             {
                 int dmg = baseDamage / 3;
                 if (!skipElementalZone) dmg = ApplyElementalZoneMultiplier(dmg, element);
-                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty);
+                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling);
             }
             case Wild3Affinity.Null:
                 ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
@@ -4879,7 +4938,7 @@ public sealed class Wild3Battle
             default:
             {
                 int dmg = !skipElementalZone ? ApplyElementalZoneMultiplier(baseDamage, element) : baseDamage;
-                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty);
+                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling);
             }
         }
     }
@@ -5158,14 +5217,14 @@ public sealed class Wild3Battle
         shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, IsInBattleSos(actor), valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
         if (attached != Wild3Element.None)
         {
-            shotDmg = ApplyElementalHit(shotDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
+            shotDmg = ApplyElementalHit(shotDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex, isGatling: true);
             if (!target.Alive)
             {
                 ushort killBits = ElementBitsOf(attached);
                 if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
             }
         }
-        else shotDmg = ApplyEnemyDamage(target, shotDmg, wakeSleep: true);
+        else shotDmg = ApplyEnemyDamage(target, shotDmg, wakeSleep: true, isGatling: true);
         return shotDmg;
     }
 
@@ -5725,7 +5784,11 @@ public sealed class Wild3Battle
         if (cureMask != Wild3Status.None)
         {
             int cured = 0;
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0 && (m.Status & cureMask) != Wild3Status.None) cured++;
+            for (int pi = 0; pi < World.Party.Count; pi++)
+            {
+                Wild3PartyMember m = World.Party[pi];
+                if (m.Hp > 0 && (m.Status & FilterRetailStatusCureMaskForParty(pi, cureMask)) != Wild3Status.None) cured++;
+            }
             if (cured == 0) return 0;
             actor.Fp -= fpCost;
             if (!reusableCure) World.SetItemCount(itemId, qty - 1);
@@ -5733,7 +5796,7 @@ public sealed class Wild3Battle
             {
                 Wild3PartyMember m = World.Party[pi];
                 if (m.Hp <= 0) continue;
-                Wild3Status removed = m.Status & cureMask;
+                Wild3Status removed = m.Status & FilterRetailStatusCureMaskForParty(pi, cureMask);
                 if (removed != Wild3Status.None)
                 {
                     m.Status &= ~removed;
@@ -5905,7 +5968,11 @@ public sealed class Wild3Battle
             {
                 Wild3PartyMember m = World.Party[mi];
                 bool fallen = m.Hp <= 0;
-                if (!fallen && cureMask != Wild3Status.None) { m.Status &= ~cureMask; ClearPartyStatusTracking(mi, cureMask); }
+                if (!fallen && cureMask != Wild3Status.None)
+                {
+                    Wild3Status allowedCure = FilterRetailStatusCureMaskForParty(mi, cureMask);
+                    if (allowedCure != Wild3Status.None) { m.Status &= ~allowedCure; ClearPartyStatusTracking(mi, allowedCure); }
+                }
                 if (!fallen && m.Status.HasFlag(Wild3Status.Disease)) continue;
                 int roll = 80 + _random.Next(40);
                 int sbMax = EffectiveBattleMaxHp(m);
@@ -7181,6 +7248,7 @@ public sealed class Wild3Battle
             {
                 foreach (Wild3Enemy ally in allyTargets)
                 {
+                    if (IsEnemyBlockedByGlassOrFullBronze(ally)) continue;
                     if ((rec.BuffBits & 0x0001) != 0) { if (!ally.Charged) ally.ChargedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.Charged = true; ally.AttackHalved = false; ally.AttackHalvedTurns = 0; }
                     if ((rec.BuffBits & 0x0002) != 0) { if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.DefenseBoosted = true; ally.DefenseHalved = false; ally.DefenseHalvedTurns = 0; }
                     if ((rec.BuffBits & 0x0004) != 0) { if (!ally.MagicBoosted) ally.MagicBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.MagicBoosted = true; ally.MagicHalved = false; ally.MagicHalvedTurns = 0; }
@@ -7222,6 +7290,7 @@ public sealed class Wild3Battle
             {
                 foreach (Wild3Enemy ally in allyTargets)
                 {
+                    if (IsEnemyBlockedByGlassOrFullBronze(ally)) continue;
                     if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom);
                     ally.DefenseBoosted = true;
                     ally.DefenseHalved = false;
@@ -7242,7 +7311,7 @@ public sealed class Wild3Battle
                     actor.Charged = false;
                     LastFortressRestricted = true;
                 }
-                else
+                else if (!IsEnemyBlockedByGlassOrFullBronze(actor))
                 {
                     actor.DefenseBoosted = true;
                     actor.MagicDefenseBoosted = true;
@@ -8042,7 +8111,7 @@ public sealed class Wild3Battle
         {
             foreach (int t in targets)
             {
-                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
+                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(t)) continue;
                 if ((statDebuffs & 0x0001) != 0 && !_partyAtkHalved.ContainsKey(t)) { SetTimedDebuff(_partyAtkHalved, t); _hyper.Remove(t); }
                 if ((statDebuffs & 0x0002) != 0 && !_partyFragile.ContainsKey(t)) { SetTimedDebuff(_partyFragile, t); _shielded.Remove(t); }
                 if ((statDebuffs & 0x0004) != 0 && !_partyMagHalved.ContainsKey(t)) { SetTimedDebuff(_partyMagHalved, t); _inspired.Remove(t); }
@@ -10258,6 +10327,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_protected.ContainsKey(tgt) || !TryResolvePartyPair(memberIndex, tgt, out Wild3PartyMember actor, out _, effCost) || !CanCastPartyArcana(actor)) return false;
         actor.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(tgt)) { Turn++; return false; }
         SetTimedBuff(_protected, tgt);
         _partyFeebleMind.Remove(tgt);
         SyncDrifterStateToBoundEnemies(tgt);
@@ -10286,6 +10356,7 @@ public sealed class Wild3Battle
                 if (isEnemy)
                 {
                     Wild3Enemy foe = Enemies[idx];
+                    if (IsEnemyBlockedByGlassOrFullBronze(foe)) return;
                     bool foeSynced = _synchronizedEnemyToAlly.ContainsKey(idx);
                     int dur = RetailDebuffDuration(2, _buffDurationRandom);
                     switch (debuffKind)
@@ -10321,7 +10392,7 @@ public sealed class Wild3Battle
         }
         LastReflectedTargetWasEnemy = false;
         LastReflectedTargetIndex = partyTarget;
-        if (partyTarget < 0 || partyTarget >= World.Party.Count || World.Party[partyTarget].Hp <= 0) return;
+        if (partyTarget < 0 || partyTarget >= World.Party.Count || World.Party[partyTarget].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(partyTarget)) return;
         Wild3PartyMember victim = World.Party[partyTarget];
         if (RetailArcanaBlockerTriggers(victim.Fp, SkillRank(victim, Wild3PersonalSkill.ArcanaBlocker)))
         {
@@ -10378,8 +10449,8 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (target.Reflecting) { ReflectPartyDebuffArcana(memberIndex, target, 1); Turn++; return false; }
         if (target.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        // SCUS_972.03 0x0020AF50: Synchronized enemy (+0x279C != -1) skips direct status/debuff application.
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        // SCUS_972.03 0x0020AF50 & 0x0020F9C0..0x0020FA9C: Synchronized, Glass, or Full Bronze skips debuff application.
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(target)) { Turn++; return false; }
         int rate = target.EffectiveVulnerability(target.DefDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         target.DefenseHalved = true;
@@ -10396,6 +10467,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_hasted.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost) || !CanCastPartyArcana(actor)) return false;
         actor.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
         SetTimedBuff(_hasted, targetMember);
         _partySlowed.Remove(targetMember);
         SyncDrifterStateToBoundEnemies(targetMember);
@@ -10642,7 +10714,9 @@ public sealed class Wild3Battle
         int tgt = targetMember ?? memberIndex;
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_shielded.ContainsKey(tgt) || !TryResolvePartyPair(memberIndex, tgt, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
-        a.Fp -= effCost; SetTimedBuff(_shielded, tgt); _partyFragile.Remove(tgt); SyncDrifterStateToBoundEnemies(tgt); Turn++; return true;
+        a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(tgt)) { Turn++; return false; }
+        SetTimedBuff(_shielded, tgt); _partyFragile.Remove(tgt); SyncDrifterStateToBoundEnemies(tgt); Turn++; return true;
     }
 
     public bool PartyFeebleMindArcana(int memberIndex, int enemyIndex, int fpCost = 16)
@@ -10654,7 +10728,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 3); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.MgrDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.MagicDefenseHalved = true; e.MagicDefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicDefenseBoosted = false; e.MagicDefenseBoostedTurns = 0; Turn++; return true;
@@ -10669,7 +10743,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 5); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.RfxDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.SpeedHalved = true; e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.SpeedBoosted = false; e.SpeedBoostedTurns = 0; Turn++; return true;
@@ -10685,7 +10759,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 0); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.AttDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.AttackHalved = true; e.AttackHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.Charged = false; e.ChargedTurns = 0; Turn++; return true;
@@ -10701,7 +10775,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 2); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.MagDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.MagicHalved = true; e.MagicHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicBoosted = false; e.MagicBoostedTurns = 0; Turn++; return true;
@@ -10717,7 +10791,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 6); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.AimDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.AimHalved = true; e.AimHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.AimBoosted = false; e.AimBoostedTurns = 0; Turn++; return true;
@@ -10733,7 +10807,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 4); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         int rate = e.EffectiveVulnerability(e.EvaDownRate);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.EvaHalved = true; e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.EvaBoosted = false; e.EvaBoostedTurns = 0; Turn++; return true;
@@ -10790,7 +10864,9 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_reflecting.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
-        a.Fp -= effCost; SetTimedBuff(_reflecting, targetMember); Turn++; return true;
+        a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
+        SetTimedBuff(_reflecting, targetMember); Turn++; return true;
     }
 
     /// <summary>Casts Valiant/Inspire Arcana (retail Action #48, 24 FP) on <paramref name="targetMember"/>, boosting ARM attack damage.</summary>
@@ -10798,7 +10874,9 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_inspired.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
-        a.Fp -= effCost; SetTimedBuff(_inspired, targetMember); _partyMagHalved.Remove(targetMember); SyncDrifterStateToBoundEnemies(targetMember); Turn++; return true;
+        a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
+        SetTimedBuff(_inspired, targetMember); _partyMagHalved.Remove(targetMember); SyncDrifterStateToBoundEnemies(targetMember); Turn++; return true;
     }
 
     /// <summary>
@@ -10810,6 +10888,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_valiantBuff.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
         // SCUS_972.03 0x0020AA3C..0x0020AA50: casting Valiant clears Hyper (0x26F0) and Element Attachment (0x2790).
         _hyper.Remove(targetMember);
         _attachedElement.Remove(targetMember);
@@ -10827,6 +10906,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_permanence.Contains(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
         _permanence.Add(targetMember);
         Turn++;
         return true;
@@ -10841,6 +10921,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_partyLuckUpTurns.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
         SetTimedBuff(_partyLuckUpTurns, targetMember);
         _partyLuckDownTurns.Remove(targetMember);
         Turn++;
@@ -10861,7 +10942,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 8); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         if (IsHorsebackBattle) { Turn++; return false; }
         if (e.StatusLocked)
         {
@@ -10984,7 +11065,9 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_turbulence.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
-        a.Fp -= effCost; SetTimedBuff(_turbulence, targetMember); _partyEvaHalved.Remove(targetMember); SyncDrifterStateToBoundEnemies(targetMember); Turn++; return true;
+        a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
+        SetTimedBuff(_turbulence, targetMember); _partyEvaHalved.Remove(targetMember); SyncDrifterStateToBoundEnemies(targetMember); Turn++; return true;
     }
 
     /// <summary>
@@ -10997,6 +11080,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember actor, out _, effCost) || !CanCastPartyArcana(actor)) return false;
         actor.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
         // SCUS_972.03 0x0020EDDC..0x0020EDE8: casting Element Attachment always clears Hyper (0x26F0) and Valiant (0x26FE).
         _hyper.Remove(targetMember);
         _valiantBuff.Remove(targetMember);
@@ -11127,6 +11211,7 @@ public sealed class Wild3Battle
             Turn++;
             return false;
         }
+        if (IsEnemyBlockedByGlassOrFullBronze(target)) { Turn++; return false; }
         int effRate = target.EffectiveVulnerability(target.ExploderRate);
         if (effRate <= 0 || (effRate < 100 && _random.Next(100) >= effRate))
         {
@@ -11246,6 +11331,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
         _barrierHp[targetMember] = Math.Max(1, EffectiveBattleMaxHp(t) / 4);
         Turn++;
         return true;
@@ -11261,6 +11347,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
         SetTimedBuff(_statusLockBuff, targetMember);
         Turn++;
         return true;
@@ -11292,6 +11379,7 @@ public sealed class Wild3Battle
             Turn++;
             return false;
         }
+        if (IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         // SCUS_972.03 0x0020DC4C..0x0020DC5C: fails if target is already Weak to the chosen element.
         if (e.AffinityOf(element) == Wild3Affinity.Weak)
         {
@@ -11335,6 +11423,7 @@ public sealed class Wild3Battle
             Turn++;
             return false;
         }
+        if (IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         int chance = RetailVanishChance(castFp, e, IsBossBattle, isSynchronized: _synchronizedEnemyToAlly.ContainsKey(enemyIndex), systemChronosActive: SystemChronosActive);
         bool vanished = chance > 0 && _random.Next(100) < chance;
         if (vanished) e.Hp = 0;
@@ -11390,7 +11479,7 @@ public sealed class Wild3Battle
         a.Fp -= effCost;
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 7); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
-        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex)) { Turn++; return false; }
+        if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         e.Cursed = true;
         e.CursedTurns = RetailDebuffDuration(2, _buffDurationRandom);
         Turn++;
@@ -11493,7 +11582,9 @@ public sealed class Wild3Battle
     {
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out Wild3PartyMember t, effCost) || !CanCastPartyArcana(a) || t.Status == Wild3Status.None) return false;
-        a.Fp -= effCost; t.Status = Wild3Status.None; ClearPartyStatusTracking(targetMember, ~Wild3Status.None); Turn++; return true;
+        Wild3Status cleared = t.Status & FilterRetailStatusCureMaskForParty(targetMember, ~Wild3Status.None);
+        if (cleared == Wild3Status.None) return false;
+        a.Fp -= effCost; t.Status &= ~cleared; ClearPartyStatusTracking(targetMember, cleared); Turn++; return true;
     }
 
     /// <summary>
@@ -11669,7 +11760,7 @@ public sealed class Wild3Battle
             int endIdx = (rec.Value.TargetsAllAllies || isShieldGroup) ? World.Party.Count - 1 : startIdx;
             for (int pi = startIdx; pi <= endIdx; pi++)
             {
-                if (World.Party[pi].Hp <= 0) continue;
+                if (World.Party[pi].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(pi)) continue;
                 if ((bb & 0x0002) != 0 || isShieldGroup) { SetTimedBuff(_shielded, pi); _partyFragile.Remove(pi); }
                 if ((bb & 0x0004) != 0) { SetTimedBuff(_inspired, pi); _partyMagHalved.Remove(pi); }
                 if ((bb & 0x0008) != 0) { SetTimedBuff(_protected, pi); _partyFeebleMind.Remove(pi); }
@@ -11943,7 +12034,11 @@ public sealed class Wild3Battle
                 }
             }
             if (rec is { } rCure && rCure.CureStatusMask != Wild3Status.None && e.Alive)
-                e.Status &= ~rCure.CureStatusMask;
+            {
+                Wild3Status ec = FilterRetailStatusCureMaskForEnemy(e, rCure.CureStatusMask);
+                e.Status &= ~ec;
+                if (ec.HasFlag(Wild3Status.Bronze)) e.BronzeStage = 0;
+            }
             if (rec is { } rInf && rInf.InflictStatusMask != Wild3Status.None && e.Alive)
                 ApplyStatusMaskToEnemy(ei, rInf.InflictStatusMask);
             // SCUS_972.03 0x0020FB24..0x0020FC9C -> 0x001FE840: Flags0 & 0x04 cancels enemy's queued turn if caster RFX >= enemy RFX.
@@ -12875,7 +12970,7 @@ public sealed class Wild3Battle
         if (Outcome != Wild3BattleOutcome.Ongoing || targetMember < 0 || targetMember >= World.Party.Count) return false;
         int qty = World.GetItemCount(itemId);
         if (qty <= 0) return false;
-        Wild3Status cured = Wild3World.ResolveStatusCureMask(itemId);
+        Wild3Status cured = FilterRetailStatusCureMaskForParty(targetMember, Wild3World.ResolveStatusCureMask(itemId));
         Wild3PartyMember target = World.Party[targetMember];
         if (cured == Wild3Status.None || target.Hp <= 0 || (target.Status & cured) == Wild3Status.None) return false;
         World.SetItemCount(itemId, qty - 1);
@@ -12912,6 +13007,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (_hyper.ContainsKey(targetMember) || !TryResolvePartyPair(memberIndex, targetMember, out Wild3PartyMember a, out _, effCost) || !CanCastPartyArcana(a)) return false;
         a.Fp -= effCost;
+        if (IsPartyBlockedByGlassOrFullBronze(targetMember)) { Turn++; return false; }
         // SCUS_972.03 0x0020EC18..0x0020EC28: casting Hyper clears Valiant (0x26FE) and Element Attachment (0x2790).
         _valiantBuff.Remove(targetMember);
         _attachedElement.Remove(targetMember);
