@@ -13552,6 +13552,97 @@ public partial class BoundaryContracts : Node
                 if (d46w.Alive)
                     throw new InvalidOperationException("Wave 65: F#46 Dario must be killable once V[46] != 0.");
             }
+            // Wave 66 (SCUS_972.03 0x00172820 / 0x001E057C / 0x001B7E00 / 0x00249FE0 / 0x00246E30 / 0x00246744):
+            // 1. Secret Garden +5 ticks per battle (Victory & Escape) and Event VM Hook 2131 unconditional V[1] ticks.
+            {
+                var w66sg = new Wild3World(64);
+                w66sg.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 40, 20, 20));
+                w66sg.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                if (!w66sg.SowRetailGardenCrop(0, 0))
+                    throw new InvalidOperationException("Wave 66: SowRetailGardenCrop(0, 0) failed.");
+                w66sg.AdvanceGardenGrowth();
+                if (w66sg.GetRetailGardenPlot(0).Progress != 5)
+                    throw new InvalidOperationException($"Wave 66: AdvanceGardenGrowth must advance retail Secret Garden by +5 ticks (0x001E057C), got {w66sg.GetRetailGardenPlot(0).Progress}.");
+                var b66esc = new Wild3Battle(1, w66sg, [new Wild3Enemy("Slime", 100, 10, 5, 5, 10)], randomSeed: 7);
+                if (!b66esc.Escape() || w66sg.GetRetailGardenPlot(0).Progress != 10)
+                    throw new InvalidOperationException($"Wave 66: Escape must advance retail Secret Garden by +5 ticks (0x001E057C), got {w66sg.GetRetailGardenPlot(0).Progress}.");
+
+                // Hook 2131 (0x001B7E00 -> 0x00172820(V[1])) unconditionally advances retail Secret Garden by V[1] even with flag 0x740==0.
+                var host66 = new FlagMapHost();
+                var vm66 = new Wild3EventVm(w66sg, randomSeed: 1);
+                var m66 = vm66.Create(host66, variableCount: 256);
+                m66.Variables[1] = 7;
+                m66.Start(new ScriptProgram(Wild3EventVm.Name, "w66_2131", 0, new byte[] { 0x0E, 0x53, 0x08, 0x00 }, [0], 0), 0);
+                m66.Run();
+                if (w66sg.GetRetailGardenPlot(0).Progress != 17)
+                    throw new InvalidOperationException($"Wave 66: Hook 2131 must unconditionally advance retail Secret Garden by V[1]=7 ticks (0x001728C0), got {w66sg.GetRetailGardenPlot(0).Progress}.");
+            }
+            // 2. System Chronos (0x00249FE0..0x0024A028) suppresses EOR Balazs shell lower, F#121 #508 core exposure, & F#119 Count Counter.
+            {
+                var w66sc = new Wild3World(64);
+                var scMember = new Wild3PartyMember("Virginia", 30, 1000, 60, 40, 40) { Fp = 25, Mtc = 10 };
+                scMember.SetMediumSlot(0, 9); // Medium 6 = Dan Dairam (#17 System Chronos)
+                w66sc.Party.Add(scMember);
+                var balazs = new Wild3Enemy("Balazs", 2000, 50, 40, 20, 100)
+                {
+                    TraitFlags = Wild3MonsterTraits.PhysicalImmune | Wild3MonsterTraits.MagicImmune,
+                };
+                var b66bal = new Wild3Battle(75, w66sc, [balazs], randomSeed: 11, isBossBattle: true);
+                b66bal.PartySummonGuardian(0, mediumSlot: 0);
+                if (!b66bal.SystemChronosActive)
+                    throw new InvalidOperationException("Wave 66: Medium 6 (Dan Dairam) failed to activate System Chronos.");
+                b66bal.ExecuteEndOfRoundMonsterMechanics();
+                if (!balazs.IsPhysicalImmune || !balazs.IsMagicImmune)
+                    throw new InvalidOperationException("Wave 66: System Chronos must suppress F#75 Balazs EOR shell lowering (0x0024A018).");
+                scMember.Fp = 0;
+                b66bal.ConsumeSystemChronosTurn(); // expires System Chronos
+                b66bal.ExecuteEndOfRoundMonsterMechanics();
+                if (balazs.IsPhysicalImmune || balazs.IsMagicImmune)
+                    throw new InvalidOperationException("Wave 66: F#75 Balazs must lower shell once System Chronos expires.");
+            }
+            // 3. F#121 Nega Filgaia Core #508 (0x0024A05C + 0x00246E30) shifts Enemy 0 Form 0 -> Form 1 preserving HP (and is skipped by System Chronos).
+            {
+                var w66c = new Wild3World(64);
+                var cMember = new Wild3PartyMember("Virginia", 40, 1200, 80, 40, 40) { Fp = 25, Mtc = 10 };
+                cMember.SetMediumSlot(0, 9);
+                w66c.Party.Add(cMember);
+                var form0 = new Wild3MonsterStats(Wild3Battle.NegaFilgaiaCoreMonsterId, 1000, 10, 10, Level: 50, Atp: 50, Dfp: 40, Mag: 50, Mgr: 40, Aim: 90, Eva: 10, Rfx: 20, Actions: [], FormIndex: 0);
+                var form1 = new Wild3MonsterStats(Wild3Battle.NegaFilgaiaCoreMonsterId, 2000, 10, 10, Level: 50, Atp: 70, Dfp: 10, Mag: 70, Mgr: 10, Aim: 90, Eva: 10, Rfx: 25, Actions: [], FormIndex: 1);
+                var core = new Wild3Enemy("Nega Filgaia", 1000, 50, 40, 20, 100, monsterId: Wild3Battle.NegaFilgaiaCoreMonsterId)
+                {
+                    Forms = [form0, form1],
+                    Hp = 650,
+                };
+                var b66core = new Wild3Battle(Wild3Battle.NegaFilgaiaCoreFormationId, w66c, [core], randomSeed: 13, isBossBattle: true);
+                b66core.PartySummonGuardian(0, mediumSlot: 0);
+                var evChronos = b66core.ExecuteEndOfRoundMonsterMechanics();
+                if (evChronos.Count != 0 || core.CurrentFormIndex != 0)
+                    throw new InvalidOperationException($"Wave 66: System Chronos must suppress F#121 #508 core exposure, events={evChronos.Count}, form={core.CurrentFormIndex}.");
+                cMember.Fp = 0;
+                b66core.ConsumeSystemChronosTurn();
+                var evExposed = b66core.ExecuteEndOfRoundMonsterMechanics();
+                if (evExposed.Count == 0 || core.CurrentFormIndex != 1 || core.Hp != 650)
+                    throw new InvalidOperationException($"Wave 66: F#121 #508 must shift Enemy 0 to Form 1 preserving HP=650 (0x00246E30), form={core.CurrentFormIndex}, hp={core.Hp}.");
+            }
+            // 4. F#91/92/93 Zein (0x00246744..0x00246830): ANY Kind == 2 Enemy Power disarms Slot 1 intercept counter.
+            {
+                var w66z = new Wild3World(64);
+                w66z.Party.Add(new Wild3PartyMember("Virginia", 40, 1500, 80, 40, 40));
+                var zeinActions = new Wild3ActionRecord[310];
+                zeinActions[300] = new Wild3ActionRecord(300, 0, 0, 0, 0, 0, 2, 10, 0, 0, 0, 0, 1); // Kind == 2 Enemy Power != #501
+                var zein = new Wild3Enemy("Ephrem Zein", 2000, 40, 30, 20, 100)
+                {
+                    ActionIds = [300],
+                    AiRules = [new Wild3MonsterAiRule(0, 300, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var b66z = new Wild3Battle(Wild3Battle.EphremZeinFormationId, w66z, [zein], randomSeed: 17, isBossBattle: true, actions: zeinActions);
+                b66z.ExecuteRoundStartBossMechanics();
+                if (zein.Slot1CounterDisarmed || !zein.Countering)
+                    throw new InvalidOperationException("Wave 66: F#91 Zein must arm Slot 1 intercept at round start.");
+                b66z.EnemyTakeTurn(0, 0);
+                if (!zein.Slot1CounterDisarmed || zein.Countering)
+                    throw new InvalidOperationException("Wave 66: F#91 Zein executing any Kind==2 Enemy Power must disarm Slot 1 intercept (0x00246754).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

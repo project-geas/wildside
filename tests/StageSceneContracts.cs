@@ -1647,9 +1647,10 @@ public partial class StageSceneContracts : Node
             if (!scene.SubsystemOverlayOpen || scene.ActiveSubsystemId != 5 || !scene.ConfirmSubsystemEntry()
                 || overlayContent.World.Party[0].ShotLevel != shotBefore + 1)
                 throw new InvalidOperationException("ARM Meister Subsystem 5 SHT upgrade failed.");
-            scene.SecondarySubsystemAction(); // Refund
-            if (overlayContent.World.Party[0].ShotLevel != 0)
-                throw new InvalidOperationException("ARM Meister Subsystem 5 Refund failed.");
+            int gellaAfterArmTune = overlayContent.World.Gella;
+            scene.SecondarySubsystemAction(); // Retail Initialize Upgrade (0x00292938: single-stat reset, 0G refunded)
+            if (overlayContent.World.Party[0].ShotLevel != 0 || overlayContent.World.Gella != gellaAfterArmTune)
+                throw new InvalidOperationException($"ARM Meister Subsystem 5 Initialize Upgrade failed: shot={overlayContent.World.Party[0].ShotLevel}, gella={overlayContent.World.Gella}/{gellaAfterArmTune}.");
             scene.CloseRetailSubsystem(cancelled: true);
 
             // Subsystem 4 (Music Box) & Subsystem 10 (EX File) + 4-way mutual exclusion with Camp/Shop/WorldMap.
