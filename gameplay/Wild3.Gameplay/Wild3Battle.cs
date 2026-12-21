@@ -3348,17 +3348,19 @@ public sealed class Wild3Battle
     /// <c>power = livingPartyCount * 3</c> (3/6/9/12), dealing
     /// <c>max(0, (MAG * power - (mgrNullified ? 0 : MGR)) * 3 / 4) * roll80To119 / 100</c>.
     /// </summary>
-    public static int RetailArcImpulseDamage(int casterMag, int targetMgr, int livingPartyCount, int roll80To119 = 100, bool mgrNullified = false, int protectMult = 16)
+    public static int RetailArcImpulseDamage(int casterMag, int targetMgr, int livingPartyCount, int roll80To119 = 100, bool mgrNullified = false)
     {
+        // SCUS_972.03 0x00209E10..0x00209EA0: #65 Arc Impulse uses raw MAG * (participants * 3) - MGR * defNullMult (bypasses Protect).
         int power = Math.Max(1, livingPartyCount) * 3;
-        int raw = Math.Max(0, (Math.Max(0, casterMag) * power * protectMult / 16 - (mgrNullified ? 0 : Math.Max(0, targetMgr))) * 3 / 4);
+        int raw = Math.Max(0, (Math.Max(0, casterMag) * power - (mgrNullified ? 0 : Math.Max(0, targetMgr))) * 3 / 4);
         return raw * Math.Clamp(roll80To119, 80, 119) / 100;
     }
 
     /// <summary>
     /// Retail <c>Dark Luceid</c> elemental affinity score (<c>SCUS_972.03</c> Action #71, 32 FP, Case 6
-    /// <c>0x00209460..0x00209608</c>): sums across the target's elemental affinities (+3 Absorb, +3 Null,
-    /// +2 Resist, -1 Weak).
+    /// <c>0x00209460..0x00209608</c>): sums across all 8 elements using exact retail bit weights
+    /// (<c>0x20 Active100: +3</c>, <c>0x10 Active50: +3</c>, <c>0x04 Null: +2</c>, <c>0x08 Absorb: +1</c>,
+    /// <c>0x02 Resist: +1</c>, <c>0x01 Weak: -1</c>).
     /// </summary>
     public static int RetailDarkLuceidScore(Wild3Enemy target)
     {
@@ -3368,11 +3370,11 @@ public sealed class Wild3Battle
         {
             score += target.AffinityOf(e) switch
             {
-                Wild3Affinity.Active100 => 4,
+                Wild3Affinity.Active100 => 3,
                 Wild3Affinity.Active50 => 3,
-                Wild3Affinity.Absorb => 3,
-                Wild3Affinity.Null => 3,
-                Wild3Affinity.Resist => 2,
+                Wild3Affinity.Null => 2,
+                Wild3Affinity.Absorb => 1,
+                Wild3Affinity.Resist => 1,
                 Wild3Affinity.Weak => -1,
                 _ => 0,
             };
@@ -3381,12 +3383,12 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
-    /// Retail <c>Dark Luceid</c> formula (<c>SCUS_972.03</c> Action #71, Case 6 <c>0x0020960C..0x002096C8</c>):
-    /// <c>max(0, (MAG * affinityScore - (mgrNullified ? 0 : MGR)) * 3 / 4) * roll80To119 / 100</c>.
+    /// Retail <c>Dark Luceid</c> formula (<c>SCUS_972.03</c> Action #71, Case 6 <c>0x0020960C..0x00209774</c>):
+    /// <c>max(0, (MAG * affinityScore - (mgrNullified ? 0 : MGR)) * 3 / 4) * roll80To119 / 100</c> (bypasses Protect).
     /// </summary>
-    public static int RetailDarkLuceidDamage(int casterMag, int targetMgr, int affinityScore, int roll80To119 = 100, bool mgrNullified = false, int protectMult = 16)
+    public static int RetailDarkLuceidDamage(int casterMag, int targetMgr, int affinityScore, int roll80To119 = 100, bool mgrNullified = false)
     {
-        int raw = Math.Max(0, (Math.Max(0, casterMag) * affinityScore * protectMult / 16 - (mgrNullified ? 0 : Math.Max(0, targetMgr))) * 3 / 4);
+        int raw = Math.Max(0, (Math.Max(0, casterMag) * affinityScore - (mgrNullified ? 0 : Math.Max(0, targetMgr))) * 3 / 4);
         return raw * Math.Clamp(roll80To119, 80, 119) / 100;
     }
 
@@ -3406,30 +3408,16 @@ public sealed class Wild3Battle
         _synchronizedEnemyToAlly.TryGetValue(enemyIndex, out int ally) ? ally : -1;
 
     /// <summary>
-    /// Retail <c>Vanish</c> instant-banish chance (<c>SCUS_972.03</c> Action #53, 48 FP, <c>0x002097A0..0x00209C18</c>):
-    /// returns <c>0</c> on bosses (<c>FormationEscapeBlocked</c>); otherwise starts from <c>casterFp</c> (<c>+9942</c>),
-    /// adds <c>+10</c> per elemental weakness and subtracts <c>-5</c> per resist/null/absorb affinity.
+    /// Retail <c>Vanish</c> instant-banish chance (<c>SCUS_972.03</c> Action #53, 48 FP, <c>0x002092D0..0x00209458</c>):
+    /// returns <c>0</c> on bosses (<c>0x58E340 &amp; 0x2000</c>), <c>Glass</c> (<c>+10006</c>), full <c>Bronze</c> (<c>+10009 == 5</c>),
+    /// or <c>Synchronized</c> targets (<c>+10140 != -1</c>); otherwise rolls <c>rand() % 100 &lt; target.FallenRate</c> (<c>+10094</c>)
+    /// directly without FP or elemental-affinity scaling.
     /// </summary>
-    public static int RetailVanishChance(int casterFp, Wild3Enemy target, bool isBoss = false)
+    public static int RetailVanishChance(int casterFp, Wild3Enemy target, bool isBoss = false, bool isSynchronized = false)
     {
-        int fallenRate = target.EffectiveVulnerability(target.FallenRate);
-        if (isBoss || fallenRate <= 0) return 0;
-        int chance = Math.Clamp(casterFp, 0, 100);
-        ReadOnlySpan<Wild3Element> elems = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
-        foreach (Wild3Element e in elems)
-        {
-            switch (target.AffinityOf(e))
-            {
-                case Wild3Affinity.Weak: chance += 10; break;
-                case Wild3Affinity.Resist:
-                case Wild3Affinity.Null:
-                case Wild3Affinity.Active50:
-                case Wild3Affinity.Active100:
-                case Wild3Affinity.Absorb: chance -= 5; break;
-            }
-        }
-        int baseChance = Math.Clamp(chance, 0, 100);
-        return fallenRate >= 100 ? baseChance : Math.Clamp(baseChance * fallenRate / 100, 0, 100);
+        _ = casterFp;
+        if (isBoss || isSynchronized || target.Status.HasFlag(Wild3Status.Glass) || target.IsFullyBronzed) return 0;
+        return Math.Clamp(target.EffectiveVulnerability(target.FallenRate), 0, 100);
     }
 
     /// <summary>
@@ -5490,7 +5478,17 @@ public sealed class Wild3Battle
             if (cured == 0) return 0;
             actor.Fp -= fpCost;
             if (!reusableCure) World.SetItemCount(itemId, qty - 1);
-            foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) m.Status &= ~cureMask;
+            for (int pi = 0; pi < World.Party.Count; pi++)
+            {
+                Wild3PartyMember m = World.Party[pi];
+                if (m.Hp <= 0) continue;
+                Wild3Status removed = m.Status & cureMask;
+                if (removed != Wild3Status.None)
+                {
+                    m.Status &= ~removed;
+                    ClearPartyStatusTracking(pi, removed);
+                }
+            }
             Turn++; return cured;
         }
         int gtMysticRank = SkillRank(actor, Wild3PersonalSkill.GreenThumb);
@@ -7527,6 +7525,7 @@ public sealed class Wild3Battle
                 if (hitCured != Wild3Status.None)
                 {
                     pm.Status &= ~hitCured;
+                    ClearPartyStatusTracking(t, hitCured);
                     curedAny |= hitCured;
                 }
             }
@@ -8998,7 +8997,7 @@ public sealed class Wild3Battle
         return bounced;
     }
 
-    public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None, int? power = null, bool allowBossIntercept = true, bool skipFpScaling = false, bool forceNonElemental = false)
+    public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None, int? power = null, bool allowBossIntercept = true, bool skipFpScaling = false, bool forceNonElemental = false, bool bypassProtect = false, bool skipNecronomicon = false)
     {
         ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
@@ -9019,12 +9018,13 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x00210558..0x00210580 & 0x00212B9C: #28 DEF Null also zeroes target MGR on magic
         if (TryRollDefNull(actor)) effMDef = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
-        // SCUS_972.03 0x0020CE30 / 0x0020D868: #45 Necronomicon adds +rank directly to magic action Power
-        int necroRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
+        // SCUS_972.03 0x0020CE30 / 0x0020D868: #45 Necronomicon adds +rank directly to magic action Power (overwritten by SF=5 #61 Magnarize at 0x0021087C)
+        int necroRank = skipNecronomicon ? 0 : Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
         if (necroRank > 0) RecordPersonalSkillActivation(memberIndex, 45);
         int arcanaPower = (power is > 0 ? power.Value : ArcanaPower) + necroRank;
-        // the executable's spell damage (0x212458/0x212B48): (MAG x power x mMag/16 - MGR) x 3/4, at least 0, then 80 to 119 percent
-        int baseDmg = Math.Max(0, (effMag * arcanaPower * EnemyProtectMult(target) / 16 - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
+        // the executable's spell damage (0x212458/0x212B48): (MAG x power x mMag/16 - MGR) x 3/4, at least 0, then 80 to 119 percent (SF=5 #61 Magnarize at 0x00210880 bypasses Protect)
+        int protectMult = bypassProtect ? 16 : EnemyProtectMult(target);
+        int baseDmg = Math.Max(0, (effMag * arcanaPower * protectMult / 16 - effMDef) * 3 / 4) * (80 + _random.Next(40)) / 100;
         baseDmg = ApplyRetailMagicDamageModifiers(memberIndex, actor, baseDmg, overrideFp: castFp, skipFpScaling: skipFpScaling);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) baseDmg = baseDmg * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         // SCUS_972.03 0x0014D8AC..0x0014DC20: Reflect redirects Kind==1 Arcana BEFORE 0x0020D5D8 checks IsMagicImmune.
@@ -9726,14 +9726,14 @@ public sealed class Wild3Battle
                         case 10: if (weakenElement != Wild3Element.None && foe.AffinityOf(weakenElement) != Wild3Affinity.Weak) foe.SetElementAffinity(weakenElement, Wild3Affinity.Weak); break;
                         case 11:
                         {
-                            int chance = RetailVanishChance(casterFp, foe, IsBossBattle);
+                            int chance = RetailVanishChance(casterFp, foe, IsBossBattle, isSynchronized: _synchronizedEnemyToAlly.ContainsKey(idx));
                             if (!foe.IsMagicImmune && chance > 0 && _random.Next(100) < chance) foe.Hp = 0;
                             break;
                         }
                         case 12:
                         {
                             int uRate = foe.EffectiveVulnerability(foe.UndeadRate);
-                            if (!foe.IsMagicImmune && uRate > 0 && (uRate >= 100 || _random.Next(100) < uRate)) foe.Hp = 0;
+                            if (!foe.IsMagicImmune && !foe.Status.HasFlag(Wild3Status.Glass) && !foe.IsFullyBronzed && uRate > 0 && (uRate >= 100 || _random.Next(100) < uRate)) foe.Hp = 0;
                             break;
                         }
                     }
@@ -9773,11 +9773,10 @@ public sealed class Wild3Battle
                 }
                 break;
             case 11:
-                // SCUS_972.03 Act#53 Vanish reflected onto a party member: Fallen instant KO (blocked by Glass/Full-Bronze/StatusLock/Fallen Ward/Gear).
-                if (!IsPartyFullyBronzed(partyTarget)
+                // SCUS_972.03 0x002092D0..0x00209458: Act#53 Vanish reflected onto a party member checks Boss/Glass/Full-Bronze + Fallen susceptibility (no casterFp gate).
+                if (!IsBossBattle
+                    && !IsPartyFullyBronzed(partyTarget)
                     && !victim.Status.HasFlag(Wild3Status.Glass)
-                    && casterFp > 0
-                    && (casterFp >= 100 || _random.Next(100) < casterFp)
                     && TryApplyContactStatusToParty(partyTarget, Wild3Status.Fallen))
                 {
                     victim.Hp = 0;
@@ -10348,14 +10347,15 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         LastPartyArcanaReflectedDamage = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
+        // SCUS_972.03 0x00209190..0x002092C8: #52 Familiar reads MAG*2 - target.MGR directly (bypasses Protect and #28 DEF Null).
         int effMDef = target.EffectiveMagicDefense;
-        if (TryRollDefNull(actor)) effMDef = 0;
         int hits = RetailFamiliarHitCount(LuckTierOf(memberIndex, actor), _random);
         LastFamiliarHits = hits;
-        int perHitBase = Math.Max(0, (effMag * 2 * EnemyProtectMult(target) / 16 - effMDef) / 8);
+        int perHitBase = ((effMag * 2 - effMDef) / 2) / 4;
         int totalDamage = 0;
         for (int h = 0; h < hits; h++)
             totalDamage += perHitBase * (80 + _random.Next(40)) / 100;
+        if (totalDamage < 0) totalDamage = 0;
         totalDamage = ApplyRetailMagicDamageModifiers(memberIndex, actor, totalDamage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) totalDamage = totalDamage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         if (target.Reflecting)
@@ -10434,7 +10434,7 @@ public sealed class Wild3Battle
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
         bool defNull = TryRollDefNull(actor);
-        int damage = RetailArcImpulseDamage(effMag, effMDef, guardParticipants, 80 + _random.Next(40), defNull, EnemyProtectMult(target));
+        int damage = RetailArcImpulseDamage(effMag, effMDef, guardParticipants, 80 + _random.Next(40), defNull);
         damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         if (target.Reflecting)
@@ -10474,7 +10474,7 @@ public sealed class Wild3Battle
         int effMDef = target.EffectiveMagicDefense;
         bool defNull = TryRollDefNull(actor);
         int score = RetailDarkLuceidScore(target);
-        int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), defNull, EnemyProtectMult(target));
+        int damage = RetailDarkLuceidDamage(effMag, effMDef, score, 80 + _random.Next(40), defNull);
         damage = ApplyRetailMagicDamageModifiers(memberIndex, actor, damage, overrideFp: castFp);
         if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) damage = damage * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
         if (target.Reflecting)
@@ -10729,7 +10729,7 @@ public sealed class Wild3Battle
             Turn++;
             return false;
         }
-        int chance = RetailVanishChance(castFp, e, IsBossBattle);
+        int chance = RetailVanishChance(castFp, e, IsBossBattle, isSynchronized: _synchronizedEnemyToAlly.ContainsKey(enemyIndex));
         bool vanished = chance > 0 && _random.Next(100) < chance;
         if (vanished) e.Hp = 0;
         Turn++;
@@ -10810,7 +10810,8 @@ public sealed class Wild3Battle
             Turn++;
             return false;
         }
-        int effRate = e.EffectiveVulnerability(e.UndeadRate);
+        // SCUS_972.03 0x0020B738..0x0020B924: Glass (+10006) and Full Bronze (+10009 == 5) block #60 Requiem.
+        int effRate = (e.Status.HasFlag(Wild3Status.Glass) || e.IsFullyBronzed) ? 0 : e.EffectiveVulnerability(e.UndeadRate);
         bool slain = effRate > 0 && (effRate >= 100 || _random.Next(100) < effRate);
         if (slain) e.Hp = 0;
         Turn++;
@@ -10925,7 +10926,7 @@ public sealed class Wild3Battle
     {
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
         int power = RetailMagnarizePower(World.Party[memberIndex].Fp);
-        return PartyArcana(memberIndex, enemyIndex, fpCost, Wild3Element.None, power, skipFpScaling: true, forceNonElemental: true);
+        return PartyArcana(memberIndex, enemyIndex, fpCost, Wild3Element.None, power, skipFpScaling: true, forceNonElemental: true, bypassProtect: true, skipNecronomicon: true);
     }
 
     /// <summary>
