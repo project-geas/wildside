@@ -5083,7 +5083,7 @@ public sealed class Wild3Battle
         if (!isCounterattack && target.Alive)
         {
             if (target.AiRules.Count > 0 || target.MonsterId == NegaFilgaiaFinalMonsterId)
-                TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: true);
+                TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 0, hitLanded: damage > 0);
             else if (target.Countering)
                 EnemyAttack(enemyIndex, memberIndex);
         }
@@ -5482,6 +5482,14 @@ public sealed class Wild3Battle
                 totalDamage += dmg;
             }
             TotalDamageDealt += totalDamage;
+            ClearLastEnemyCounter();
+            for (int i = 0; i < Enemies.Count; i++)
+            {
+                if (!Enemies[i].Alive) continue;
+                // SCUS_972.03 0x0021C190: Elemental Gems have Kind==4 (trigger OnElementBit/Weakness/Any/NonWeakness, NOT OnPhysical/OnMagic).
+                if (TryTriggerEnemyCounter(i, memberIndex, incomingCategory: 4, gemElem, incomingActionId: 0, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+                    break;
+            }
             Turn++;
             EvaluateOutcome();
             return totalDamage;
@@ -5627,6 +5635,13 @@ public sealed class Wild3Battle
                 totalDamage += dmg;
             }
             TotalDamageDealt += totalDamage;
+            ClearLastEnemyCounter();
+            for (int i = 0; i < Enemies.Count; i++)
+            {
+                if (!Enemies[i].Alive) continue;
+                if (TryTriggerEnemyCounter(i, memberIndex, incomingCategory: 4, keyElem, incomingActionId: 0, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+                    break;
+            }
             Turn++;
             EvaluateOutcome();
             return totalDamage;
@@ -5956,7 +5971,8 @@ public sealed class Wild3Battle
             if (!Enemies[ei].Alive) continue;
             Enemies[ei].LastAttackerMemberIndex = memberIndex;
             Wild3Element counterElem = summonActionId is 10 or 11 or 12 or 13 or 15 or 21 ? elem : Wild3Element.None;
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, counterElem, incomingActionId: summonActionId, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+            // SCUS_972.03 0x0021C548: Guardian Summons have Kind==3, so CounterKind 65 (OnMagic, Kind==1) does not fire.
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 3, counterElem, incomingActionId: summonActionId, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
@@ -6519,11 +6535,12 @@ public sealed class Wild3Battle
                 GainForcePoints(actor, 6);
         }
         ClearLastEnemyCounter();
+        int vehicleCounterKind = actionId is 97 or 100 or 102 or 110 or 118 ? 0 : 2;
         for (int ei = 0; ei < _enemies.Count; ei++)
         {
             if (!_enemies[ei].Alive) continue;
             if (!allEnemies && ei != targetIdx) continue;
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 0, element, incomingActionId: actionId, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: vehicleCounterKind, element, incomingActionId: actionId, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
@@ -6559,7 +6576,8 @@ public sealed class Wild3Battle
         {
             if (!_enemies[ei].Alive) continue;
             _enemies[ei].LastAttackerMemberIndex = memberIndex;
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, Wild3Element.None, incomingActionId: 117, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
+            // SCUS_972.03 0x0021C548: #117 Draconic Gunblaze has Kind==2, so CounterKind 65 (OnMagic, Kind==1) does not fire.
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 2, Wild3Element.None, incomingActionId: 117, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
@@ -8788,6 +8806,8 @@ public sealed class Wild3Battle
     private int TryTriggerEnemyCounter(int enemyIndex, int attackerMemberIndex, int incomingCategory, Wild3Element element, int incomingActionId, bool hitLanded)
     {
         if (_inEnemyCounter || Outcome != Wild3BattleOutcome.Ongoing) return 0;
+        // SCUS_972.03 0x0021C220..0x0021C238: damage <= 0 (evaded/nullified/0-dmg) skips ALL enemy counters except F#71 Asgard.
+        if (!hitLanded && FormationId != 71) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
         Wild3Enemy enemy = Enemies[enemyIndex];
         // SCUS_972.03 0x0021C30C..0x0021C3BC: Sleep (+4051), Paralysis (+4053), Confusion (+4054), Glass (+4055), Bronze stage 5 (+4057),
@@ -8835,8 +8855,8 @@ public sealed class Wild3Battle
         else
         {
             if (enemy.AiRules.Count == 0) return 0;
-            // SCUS_972.03 0x0021C228: F#71 Asgard evaluates counters even when damage <= 0.
-            bool effHitLanded = hitLanded || FormationId == 71;
+            // SCUS_972.03 0x002145D8 -> 0x0021C4F8 / 0x0021C898: a2 (670(sp)) carries elemental affinity result (1 == Weak).
+            bool wasWeaknessHit = element != Wild3Element.None && enemy.AffinityOf(element) == Wild3Affinity.Weak;
             IReadOnlyList<Wild3MonsterAiRule> evalRules = enemy.AiRules;
             if (enemy.Slot1CounterDisarmed)
             {
@@ -8853,10 +8873,11 @@ public sealed class Wild3Battle
                 incomingCategory,
                 (byte)ElementBitsOf(element),
                 incomingActionId,
-                effHitLanded,
+                hitLanded,
                 // SCUS_972.03 0x0021C7FC..0x0021C858: CounterKind 70 checks enemy[+0x26FC] (ActiveBoostTurns50) || enemy[+0x26FD] (ActiveBoostTurns100).
                 enemy.ActiveBoostTurns50 > 0 || enemy.ActiveBoostTurns100 > 0,
-                _random.Next);
+                _random.Next,
+                incomingWasWeaknessHit: wasWeaknessHit);
             if (ruleIdx < 0 || ruleIdx >= evalRules.Count) return 0;
             Wild3MonsterAiRule rule = evalRules[ruleIdx];
             counterActionId = rule.ActionId;
@@ -10132,6 +10153,9 @@ public sealed class Wild3Battle
             if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
         }
         TotalDamageDealt += damage;
+        ClearLastEnemyCounter();
+        if (target.Alive)
+            TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 4, elem, incomingActionId: 0, hitLanded: damage > 0);
         Turn++;
         EvaluateOutcome();
         return damage;
