@@ -1276,6 +1276,8 @@ public sealed class Wild3Battle
     public bool CanPartyMemberAct(int memberIndex)
     {
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        // SCUS_972.03 0x0025B204 & 0x0025D1B0: Lombardia Overheat (0x5BE710 > 0) locks out all crew actions.
+        if (IsLombardiaBattle && LombardiaOverheatTurns > 0) return false;
         Wild3PartyMember m = World.Party[memberIndex];
         if (m.Hp <= 0 || m.Status.HasFlag(Wild3Status.Fallen)) return false;
         if ((m.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None) return false;
@@ -2539,7 +2541,8 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x00154650..0x00154754: Sleep, Paralysis, Glass, and full Bronze (stage 5) skip the turn.
                 if (!CanPartyMemberAct(turnActor.Index))
                 {
-                    string reason = IsPartyFullyBronzed(turnActor.Index) ? "turned to bronze"
+                    string reason = (IsLombardiaBattle && LombardiaOverheatTurns > 0) ? "overheated"
+                        : IsPartyFullyBronzed(turnActor.Index) ? "turned to bronze"
                         : actor.Status.HasFlag(Wild3Status.Glass) ? "turned to glass"
                         : actor.Status.HasFlag(Wild3Status.Paralysis) ? "paralyzed"
                         : "asleep";

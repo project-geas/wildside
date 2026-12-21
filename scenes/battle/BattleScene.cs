@@ -6462,7 +6462,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     Wild3PartyMember skipped = _content.World.Party[next.ActorIndex];
                     Vector3 sPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(skipped), 0, _cfPartyPos.Length - 1)];
-                    string tag = battle.IsPartyFullyBronzed(next.ActorIndex) ? "BRONZE!"
+                    string tag = (battle.IsLombardiaBattle && battle.LombardiaOverheatTurns > 0) ? "OVERHEATED!"
+                        : battle.IsPartyFullyBronzed(next.ActorIndex) ? "BRONZE!"
                         : skipped.Status.HasFlag(Wild3Status.Glass) ? "GLASS!"
                         : skipped.Status.HasFlag(Wild3Status.Paralysis) ? "PARALYZED!"
                         : "ASLEEP!";
@@ -7401,12 +7402,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     break;
                 case Wild3BattleCommandKind.Guard:
                 {
+                    int fpBeforeGuard = actor.Fp;
                     battle.PartyGuard(step.ActorIndex);
+                    int fpGained = actor.Fp - fpBeforeGuard;
                     Vector3 gPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
-                    ShowProjectedPopup(battle.IsSandcraftBattle || battle.IsLombardiaBattle ? "GUARD +20 FP" : "DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f), gPos);
+                    // SCUS_972.03 0x00151764 / 0x002157A8 / 0x00217B84: Guard has 0 base FP; only #51 Force Charge grants +25 FP on foot.
+                    string guardPopup = (battle.IsSandcraftBattle || battle.IsLombardiaBattle)
+                        ? "GUARD"
+                        : (fpGained > 0 ? $"DEFEND +{fpGained} FP" : "DEFEND +RELOAD");
+                    ShowProjectedPopup(guardPopup, new Color(0.55f, 0.88f, 1f), gPos);
                     TriggerGuardShieldFx(gPos);
                     PlayBattleSfx(0);
-                    _logLabel.Text = $"{actor.Name} defends and raises Force Points!";
+                    _logLabel.Text = fpGained > 0 ? $"{actor.Name} defends and charges +{fpGained} FP!" : $"{actor.Name} takes a defensive stance!";
                     break;
                 }
                 case Wild3BattleCommandKind.Item:
@@ -8903,7 +8910,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             for (int t = 0; t < take; t++) names[t] = order[t].Name;
             eLines.Add($"Turn: {string.Join(" > ", names)}");
             string bonusTag = $"Bonus x{battle.BonusMultiplier.ToString("0.0", CultureInfo.InvariantCulture)}";
-            string buffs = battle.FormatFieldZoneTag() + (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel} AMMO:{battle.SandcraftAmmo}/{battle.SandcraftMaxAmmo}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
+            string buffs = battle.FormatFieldZoneTag() + (battle.IsHorsebackBattle ? (battle.World.HorseStaminaLevel > 0 ? $"[HORSEBACK Lv{battle.World.HorseStaminaLevel}] " : "[HORSEBACK] ") : "") + (battle.IsSandcraftBattle ? $"[SANDCRAFT:{battle.World.SandcraftWeapon} C{battle.World.SandcraftCannonLevel}/H{battle.World.SandcraftHullLevel} AMMO:{battle.SandcraftAmmo}/{battle.SandcraftMaxAmmo}{(battle.SandcraftLoadedElement != Wild3Element.None ? $" SHELL:{battle.SandcraftLoadedElement}" : "")}] " : "") + (battle.IsLombardiaBattle ? $"[LOMBARDIA Lv{battle.World.LombardiaLevel} SKY{(battle.LombardiaOverheatTurns > 0 ? $" OVERHEAT:{battle.LombardiaOverheatTurns}" : "")}] " : "") + (battle.PartyProtected ? "[PROTECT] " : "") + (battle.PartyShielded ? "[SHIELD]" : "");
             eLines.Add(buffs.Length > 0 ? $"{bonusTag}  {buffs.TrimEnd()}" : bonusTag);
             if (_selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count)
             {
