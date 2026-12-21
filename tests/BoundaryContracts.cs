@@ -12265,6 +12265,103 @@ public partial class BoundaryContracts : Node
                 if (aoeCharged < 158 || aoeCharged > 240 || (aoeCharged % 2) != 0)
                     throw new InvalidOperationException($"Wave 49: EnemyAttackAll must apply RetailFpDamageReduction before Charged +100% (0x21327C -> 0x213B78): got {aoeCharged}.");
             }
+            {
+                // Wave 50 (SCUS_972.03 0x0021B620..0x0021B680, 0x0021C7FC..0x0021C858, 0x00219A60, 0x00219F80, 0x00205718..0x002058D8, 0x0023410C..0x002341EC):
+                // 1) Monster AI Cond 27 & CounterKind 70 check ActiveBoostTurns50/100 (+0x26FC/+0x26FD), NOT Poison/Debuff.
+                var w50 = new Wild3World(16);
+                w50.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 80, 20, maxBullets: 6) { Aim = 200 });
+                var acts50 = new Wild3ActionRecord[300];
+                acts50[10] = new Wild3ActionRecord(0x00, 0, 2, 0, 0x00, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                acts50[20] = new Wild3ActionRecord(0x00, 0, 4, 0, 0x00, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                var foe50 = new Wild3Enemy("ActiveBoss", 5000, 50, 10, 10, 10, eva: 0)
+                {
+                    Status = Wild3Status.Poison,
+                    AiRules =
+                    [
+                        new(0, 10, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new(1, 20, 100, Wild3MonsterAiCondition.SelfHasStatusConditionChance, 100, 0, Wild3MonsterCounterKind.OnStatused, 100, 0),
+                    ],
+                };
+                var b50 = new Wild3Battle(0, w50, [foe50], randomSeed: 5001, actions: acts50);
+                // Poisoned without ActiveBoost -> must NOT fire Cond 27 or CounterKind 70!
+                b50.PartyAttack(0, 0);
+                if (b50.LastEnemyCounterActionId >= 0)
+                    throw new InvalidOperationException($"Wave 50: CounterKind 70 must NOT fire on Poison without Active50/100 (0x21C7FC): got {b50.LastEnemyCounterActionId}.");
+                b50.EnemyTakeTurn(0, 0);
+                if (b50.LastEnemyActionId != 10)
+                    throw new InvalidOperationException($"Wave 50: AI Cond 27 must NOT fire on Poison without Active50/100 (0x21B620): got {b50.LastEnemyActionId}.");
+                // With ActiveBoostTurns50 > 0 -> BOTH Cond 27 AND CounterKind 70 fire!
+                foe50.ActiveBoostTurns50 = 3;
+                b50.PartyAttack(0, 0);
+                if (b50.LastEnemyCounterActionId != 20)
+                    throw new InvalidOperationException($"Wave 50: CounterKind 70 must fire when ActiveBoostTurns50 > 0 (0x21C810): got {b50.LastEnemyCounterActionId}.");
+                b50.EnemyTakeTurn(0, 0);
+                if (b50.LastEnemyActionId != 20)
+                    throw new InvalidOperationException($"Wave 50: AI Cond 27 must fire when ActiveBoostTurns50 > 0 (0x21B634): got {b50.LastEnemyActionId}.");
+
+                // 2) AI Cond 45 (Ally Lacks Buff p1) & Cond 46 (Self Lacks Buff p1) via 0x00219A60, plus exact buff IDs 10..14 (Permanence/Replay/Active50/Active100/Valiant).
+                var w50B = new Wild3World(16);
+                w50B.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 80, 20, maxBullets: 6));
+                w50B.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 30, 80, 20, maxBullets: 6) { Status = Wild3Status.Poison });
+                var acts50B = new Wild3ActionRecord[300];
+                acts50B[10] = new Wild3ActionRecord(0x00, 0, 2, 0, 0x00, 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                acts50B[26] = new Wild3ActionRecord(0x00, 0, 0, 0, 0x00, 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 0, BuffBits: 0x0002); // Shield
+                var drake = new Wild3Enemy("Armordrake", 2000, 40, 10, 10, 10)
+                {
+                    AiRules =
+                    [
+                        new(0, 26, 100, Wild3MonsterAiCondition.AllyHasStatusId, 1, 0, Wild3MonsterCounterKind.None, 0, 0), // Cond 45: ally lacks Shield (buffId=1)
+                        new(1, 10, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var selfBuff = new Wild3Enemy("SelfBuffer", 2000, 40, 10, 10, 10)
+                {
+                    AiRules =
+                    [
+                        new(0, 26, 100, Wild3MonsterAiCondition.PartyHasStatusId, 1, 0, Wild3MonsterCounterKind.None, 0, 0), // Cond 46: self lacks Shield (buffId=1)
+                        new(1, 10, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var b50B = new Wild3Battle(0, w50B, [drake, selfBuff], randomSeed: 5010, actions: acts50B);
+                // Cond 45: drake lacks Shield -> casts #26 Shield on ally lacking Shield; once both have Shield, falls back to #10!
+                b50B.EnemyTakeTurn(0, 0);
+                if (b50B.LastEnemyActionId != 26 || !drake.DefenseBoosted)
+                    throw new InvalidOperationException($"Wave 50: Cond 45 (0x219A60) must cast #26 Shield when ally lacks buffId=1: act={b50B.LastEnemyActionId}, defUp={drake.DefenseBoosted}.");
+                selfBuff.DefenseBoosted = true;
+                b50B.EnemyTakeTurn(0, 0);
+                if (b50B.LastEnemyActionId != 10)
+                    throw new InvalidOperationException($"Wave 50: Cond 45 must stop once all allies have buffId=1: act={b50B.LastEnemyActionId}.");
+                // Cond 46: selfBuff already has Shield -> falls back to #10; remove Shield -> casts #26!
+                b50B.EnemyTakeTurn(1, 0);
+                if (b50B.LastEnemyActionId != 10)
+                    throw new InvalidOperationException($"Wave 50: Cond 46 (0x219A60 self) must skip when self already has buffId=1: act={b50B.LastEnemyActionId}.");
+                selfBuff.DefenseBoosted = false;
+                b50B.EnemyTakeTurn(1, 0);
+                if (b50B.LastEnemyActionId != 26 || !selfBuff.DefenseBoosted)
+                    throw new InvalidOperationException($"Wave 50: Cond 46 (0x219A60 self) must cast #26 when self lacks buffId=1: act={b50B.LastEnemyActionId}.");
+                // Cond 42 (0x219F80): Virginia (0) has no status while Jet (1) has Poison -> must still match & target Virginia (0)!
+                var ctx50 = b50B.BuildMonsterAiContext(0);
+                if (ctx50.FindPartyWithoutStatus?.Invoke() != 0)
+                    throw new InvalidOperationException($"Wave 50: Cond 42 (0x219F80) must find status-free party member 0 even when member 1 is Poisoned: got {ctx50.FindPartyWithoutStatus?.Invoke()}.");
+                // Exact buff slot IDs 10..14: Permanence=10, Valiant=14 (NOT 0!)
+                w50B.Party[0].Fp = 100;
+                b50B.PartyPermanenceArcana(0, 0);
+                b50B.PartyValiantBuffArcana(0, 0);
+                ctx50 = b50B.BuildMonsterAiContext(0);
+                if (ctx50.PartyHasBuffId?.Invoke(10) != true || ctx50.PartyHasBuffId?.Invoke(14) != true || ctx50.PartyHasBuffId?.Invoke(0) != false)
+                    throw new InvalidOperationException("Wave 50: Party buff array IDs must map Permanence=10, Valiant=14 (not 0/Hyper) per 0x205718 & 0x219BB4.");
+
+                // 3) Vehicle battle suppresses post-battle Lucky Card EXP bonus (0x0023410C..0x002341EC).
+                var w50V = new Wild3World(16);
+                w50V.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 500, 20, maxBullets: 6) { Aim = 200 });
+                w50V.SetItemCount(Wild3ItemIds.LuckyCard, 1);
+                var foe50V = new Wild3Enemy("SandWorm", 50, 10, 0, 10, 100, eva: 0);
+                var b50V = new Wild3Battle(0, w50V, [foe50V], randomSeed: 5020, formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                b50V.PartyUseLuckyCard(0, 0);
+                b50V.PartyAttack(0, 0);
+                if (b50V.Outcome != Wild3BattleOutcome.Victory || b50V.LastGainedExp != 100)
+                    throw new InvalidOperationException($"Wave 50: Sandcraft battle must suppress post-battle Lucky Card +1.0x EXP (0x23410C): got {b50V.LastGainedExp}.");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
