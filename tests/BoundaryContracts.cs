@@ -11843,6 +11843,71 @@ public partial class BoundaryContracts : Node
                 if (gbHiMag <= gbLowMag)
                     throw new InvalidOperationException($"Wave 43: #117 Draconic Gunblaze must scale from pilot MAG (0x2173D8), not ATT: hiMag={gbHiMag}, lowMag={gbLowMag}.");
             }
+
+            // Wave 44: SCUS_972.03 parity for #146 Corpse Ring party battle-heal drop-to-1-HP (0x15CBF0),
+            // Enemy Fallen single susceptibility roll & multi-status fallthrough (0x20B790..0x20BA04),
+            // #31 SOS Guard incapacitation gates (0x219258), and PartyCancelCommand once-per-round limit (0x155834).
+            {
+                // 1) #146 Corpse Ring rewrites party-to-party Heal Arcana & Heal Berry into HP -> 1
+                var w44Cr = new Wild3World(64);
+                w44Cr.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { Hp = 500, Magic = 50, Fp = 100 });
+                w44Cr.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 20, 20) { Hp = 600, Fp = 100 });
+                w44Cr.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                w44Cr.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                var b44Cr = new Wild3Battle(0, w44Cr, [new Wild3Enemy("DummyCr", 5000, 10, 10, 10, 10)], randomSeed: 4401);
+                w44Cr.Party[0].Hp = 500; w44Cr.Party[1].Hp = 600; w44Cr.Party[0].Fp = 100;
+                int crHeal = b44Cr.PartyHealArcana(0, 0, 12);
+                if (crHeal != -499 || w44Cr.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"Wave 44: Corpse Ring PartyHealArcana must drop HP 500 -> 1 (ret -499): ret={crHeal}, hp={w44Cr.Party[0].Hp}.");
+                int crBerry = b44Cr.PartyUseItem(Wild3ItemIds.HealBerry, 1, userMember: 0);
+                if (crBerry != -599 || w44Cr.Party[1].Hp != 1)
+                    throw new InvalidOperationException($"Wave 44: Corpse Ring PartyUseItem(HealBerry) must drop HP 600 -> 1 (ret -599): ret={crBerry}, hp={w44Cr.Party[1].Hp}.");
+                w44Cr.SetItemCount(Wild3ItemIds.Ambrosia, 3);
+                w44Cr.SetItemCount(Wild3ItemIds.ReviveFruit, 3);
+                w44Cr.Party[0].Hp = 400; w44Cr.Party[0].Status = Wild3Status.Poison;
+                int crAmbLiving = b44Cr.PartyUseItem(Wild3ItemIds.Ambrosia, 0, userMember: 0);
+                if (crAmbLiving != -399 || w44Cr.Party[0].Hp != 1 || w44Cr.Party[0].Status != Wild3Status.None)
+                    throw new InvalidOperationException($"Wave 44: Corpse Ring Ambrosia on living ally must cure status and drop HP 400 -> 1: ret={crAmbLiving}, hp={w44Cr.Party[0].Hp}, st={w44Cr.Party[0].Status}.");
+                w44Cr.Party[1].Hp = 0; w44Cr.Party[1].Status = Wild3Status.Fallen;
+                int crRfFallen = b44Cr.PartyUseItem(Wild3ItemIds.ReviveFruit, 1, userMember: 0);
+                if (crRfFallen != 1 || w44Cr.Party[1].Hp != 1)
+                    throw new InvalidOperationException($"Wave 44: Corpse Ring ReviveFruit on fallen ally must revive to 1 HP: ret={crRfFallen}, hp={w44Cr.Party[1].Hp}.");
+
+                // 2) Enemy Fallen single susceptibility roll (low-Magic enemy still lands 100% Fallen when unwarded) + multi-status fallthrough when Fallen blocked
+                var acts44 = new Wild3ActionRecord[300];
+                acts44[250] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, StatusBits: 0x0020, SpecialStatusBits: 0x0002, TargetScope: 1);
+                var w44F = new Wild3World(64);
+                w44F.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 50, 20, 20));
+                w44F.Party.Add(new Wild3PartyMember("Jet", 20, 2000, 50, 20, 20) { FallenWardRank = 4 });
+                var e44F = new Wild3Enemy("GrimReaper", 5000, 10, 10, 10, 10, magic: 0);
+                var b44F = new Wild3Battle(0, w44F, [e44F], randomSeed: 4402, actions: acts44);
+                b44F.ExecuteEnemyAction(0, 0, 250);
+                if (w44F.Party[0].Hp != 0)
+                    throw new InvalidOperationException($"Wave 44: Unwarded enemy Fallen (0x20B98C) must KO regardless of 0 enemy MAG: hp={w44F.Party[0].Hp}.");
+                b44F.ExecuteEnemyAction(0, 1, 250);
+                if (w44F.Party[1].Hp <= 0 || !w44F.Party[1].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException($"Wave 44: Blocked Fallen must fall through to remaining statuses (Poison): hp={w44F.Party[1].Hp}, st={w44F.Party[1].Status}.");
+
+                // 3) #31 SOS Guard must NOT activate when incapacitated by Sleep or Paralysis (0x219258)
+                var w44Sg = new Wild3World(64);
+                w44Sg.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { Hp = 260, SosGuardRank = 1, Status = Wild3Status.Paralysis });
+                var b44Sg = new Wild3Battle(0, w44Sg, [new Wild3Enemy("Tap", 5000, 30, 10, 10, 10)], randomSeed: 4404);
+                w44Sg.Party[0].Hp = 260;
+                b44Sg.EnemyAttack(0, 0);
+                if (w44Sg.Party[0].Hp <= 250 && b44Sg.IsMemberGuarding(0))
+                    throw new InvalidOperationException("Wave 44: #31 SOS Guard must not activate while Paralyzed (0x219270).");
+
+                // 4) PartyCancelCommand once-per-round limit (0x155834 / 0x156A78 / 0x208A58)
+                var w44C = new Wild3World(64);
+                w44C.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { PowerCancelRank = 1 });
+                var b44C = new Wild3Battle(0, w44C, [new Wild3Enemy("DummyC", 5000, 10, 10, 10, 10)], randomSeed: 4405);
+                w44C.Party[0].Fp = 100;
+                if (!b44C.PartyCancelCommand(0) || b44C.PartyCancelCommand(0))
+                    throw new InvalidOperationException("Wave 44: PartyCancelCommand must succeed once per round and reject a second Cancel in the same round (0x155834).");
+                b44C.TickEndOfRoundStatusDurations();
+                if (!b44C.PartyCancelCommand(0))
+                    throw new InvalidOperationException("Wave 44: PartyCancelCommand must re-enable after EOR reset (0x208A58).");
+            }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
