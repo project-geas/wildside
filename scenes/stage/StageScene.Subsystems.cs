@@ -580,21 +580,22 @@ public partial class StageScene
             RefreshSubsystemOverlay();
             return true;
         }
-        bool equipped = _content.World.EquipSandcraftPart(exe, part.Id, rejectOverweight: true);
+        // SCUS_972.03 0x00294A70 & 0x00295948..0x002959A4: Sandcraft Dock permits overweight equips and applies the overweight HP penalty (0x0012EEF0).
+        bool equipped = _content.World.EquipSandcraftPart(exe, part.Id, rejectOverweight: false);
         if (equipped)
         {
-            _content.World.SyncSandcraftPartStats(exe);
-            _subsystemStatus = $"Equipped {part.Name} ({part.Category})!";
+            var (w, eng, over) = _content.World.ComputeSandcraftLoad(exe);
+            int penalty = _content.World.SandcraftOverweightHpPenalty(exe);
+            _subsystemStatus = over
+                ? $"Equipped {part.Name} ({part.Category})! [OVERWEIGHT {w}/{eng}, -{penalty} Max HP]"
+                : $"Equipped {part.Name} ({part.Category})!";
             PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         }
         else
         {
-            var (w, eng, over) = _content.World.ComputeSandcraftLoad(exe, part.Id);
             _subsystemStatus = _content.World.GetSandcraftPartCount(part.Id) <= 0
                 ? $"{part.Name} is not yet developed (switch to Parts Research)."
-                : over
-                    ? $"Overweight! Load {w}/{eng} exceeds Engine Output."
-                    : $"Cannot equip {part.Name}.";
+                : $"Cannot equip {part.Name}.";
             PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
         }
         RefreshSubsystemOverlay();
@@ -950,10 +951,11 @@ public partial class StageScene
                 string devLbl = RetailSandcraftDockLabel(8, "Developed");
                 string modeLabel = _subsystemMode == 0 ? researchLbl.ToUpperInvariant() : $"{settingLbl.ToUpperInvariant()} ({equipLbl})";
                 int fossils = _content.World.GetItemCount(Wild3ItemIds.DragonFossil);
-                int curHp = 0, maxHp = 0;
-                foreach (Wild3PartyMember pm in _content.World.Party) { curHp += pm.Hp; maxHp += pm.MaxHp; }
+                if (_content.Executable is { } scExe) _content.World.SyncVehicleMaxHp(scExe);
+                int curHp = _content.World.SandcraftHp;
+                int maxHp = _content.World.SandcraftMaxHp;
                 int hullPct = maxHp > 0 ? Math.Clamp(curHp * 100 / maxHp, 0, 100) : 100;
-                lines.Add($"=== SANDCRAFT: {modeLabel} ===   Dragon Fossils: {fossils}   Hull: {hullPct}%");
+                lines.Add($"=== SANDCRAFT: {modeLabel} ===   Dragon Fossils: {fossils}   Hull: {curHp}/{maxHp} ({hullPct}%)");
                 if (_content.Executable is { } exe)
                 {
                     var (weight, engOut, overweight) = _content.World.ComputeSandcraftLoad(exe);

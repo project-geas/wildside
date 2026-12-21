@@ -5167,7 +5167,11 @@ public partial class StageScene : Node3D
     {
         if (!_content.World.IsCampItemUsable(relicCoin ? Wild3ItemIds.RelicCoin : Wild3ItemIds.GimelCoin, InOverworld))
         {
-            _campStatus = "Cannot use save coins while mounted.";
+            _campStatus = _content.World.GetItemCount(Wild3ItemIds.CorpseRing) > 0
+                ? "Corpse Ring prevents using save coins."
+                : _content.World.ActiveTransport != Wild3Transport.Foot
+                    ? "Cannot use save coins while mounted."
+                    : "Cannot use save coins in this area.";
             PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;

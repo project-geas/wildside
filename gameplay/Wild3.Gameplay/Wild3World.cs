@@ -2152,6 +2152,32 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
+    /// Sells <paramref name="quantity"/> copies of an owned retail Sandcraft part (<paramref name="partId"/> <c>0..39</c>)
+    /// at the Sandcraft Dock (<c>SCUS_972.03 0x00294940..0x00294A68</c>, <c>0x002956D0..0x00295730</c>):
+    /// pays <c>(DragonFossilCost / 2) * quantity</c> Gella, blocks selling currently equipped unique parts (<c>0..31</c>),
+    /// and blocks sales that would reach <c>10,000,000</c> Gella (<c>0x989680</c>). Returns Gella gained, or <c>0</c> if rejected.
+    /// </summary>
+    public int SellSandcraftPart(Wild3Executable executable, int partId, int quantity = 1)
+    {
+        if (executable is null || partId < 0 || partId >= executable.SandcraftParts.Count || quantity <= 0)
+            return 0;
+        int owned = _sandcraftOwnedParts[partId];
+        if (owned < quantity) return 0;
+        if (partId < 32
+            && (EquippedSandcraftCannon == partId
+                || EquippedSandcraftHarpoon == partId
+                || EquippedSandcraftFrame == partId
+                || EquippedSandcraftEngine == partId))
+            return 0;
+        int unitGella = Math.Max(0, (int)executable.SandcraftParts[partId].DragonFossilCost / 2);
+        long totalGain = (long)unitGella * quantity;
+        if (Gella + totalGain >= 10_000_000L) return 0;
+        _sandcraftOwnedParts[partId] = (byte)(owned - quantity);
+        if (totalGain > 0) AddGella((int)totalGain);
+        return (int)totalGain;
+    }
+
+    /// <summary>
     /// Equips an owned retail Sandcraft part (<paramref name="partId"/> 0..31) into its category slot and refreshes
     /// cached battle stats (<c>SCUS_972.03 0x00294600</c>, <c>0x0018DB30</c>).
     /// </summary>
@@ -2260,8 +2286,14 @@ public sealed class Wild3World(int valueCount)
     public const int BlackBoxEnabledFlag = 659;
     /// <summary>Retail script register <c>V[106]</c> (<c>SCUS_972.03 0x0066B418</c>) counting Black Box encounters/defeats (<c>0..99</c>).</summary>
     public const int BlackBoxEncountersRegister = 106;
-    /// <summary>Retail script register <c>V[107]</c> (<c>SCUS_972.03 0x0066B41C</c>) storing <c>Party[0].Level</c> when Black Box was last encountered (<c>0x001B6FC0</c>).</summary>
-    public const int BlackBoxLastLevelRegister = 107;
+    /// <summary>Retail script register <c>V[107]</c> (<c>SCUS_972.03 0x0066B41C</c>) storing <see cref="StageModule"/> (<c>0x00664894</c>) where Black Box was last encountered (<c>0x001B6FC0</c>).</summary>
+    public const int BlackBoxLastStageRegister = 107;
+    /// <summary>Legacy alias for <see cref="BlackBoxLastStageRegister"/> (<c>V[107]</c>).</summary>
+    public const int BlackBoxLastLevelRegister = BlackBoxLastStageRegister;
+    /// <summary>Retail no-save event lockout flag (<c>SCUS_972.03 0x0018C994</c>: Flag <c>2022</c> / <c>0x7E6</c> disables <c>#24/#25</c> save coins).</summary>
+    public const int NoSaveEventFlag = 2022;
+    /// <summary>Retail no-save zone lockout flag (<c>SCUS_972.03 0x0018C9B0</c>: Flag <c>1962</c> / <c>0x7AA</c> disables <c>#24/#25</c> save coins).</summary>
+    public const int NoSaveZoneFlag = 1962;
     /// <summary>Retail Black Box dungeon encounter formation ID (<c>0x96 = 150</c>, <c>SCUS_972.03 0x001F73C0</c>).</summary>
     public const int BlackBoxFormationId = 150;
     public const int BattleCountRegister = 40;
@@ -2288,20 +2320,23 @@ public sealed class Wild3World(int valueCount)
 
     /// <summary>
     /// Returns true when retail dungeon encounter selection should append Black Box (<c>F#150</c>, <c>0x96</c>) to the active dungeon pool
-    /// (<c>SCUS_972.03 0x001F7370..0x001F73DC</c>): <c>Flag[659] != 0</c>, <c>V[106] &lt; 99</c>, and <c>V[107] != Party[0].Level</c>.
+    /// (<c>SCUS_972.03 0x001F7370..0x001F73DC</c>): <c>Flag[659] != 0</c>, <c>V[106] &lt; 99</c>, and <c>V[107] != StageModule</c> (<c>0x00664894</c>).
     /// </summary>
     public bool ShouldInjectBlackBoxEncounter() =>
         BlackBoxEnabledFlag < _values.Length && _values[BlackBoxEnabledFlag] != 0
         && BlackBoxEncountersRegister < ScriptRegisters.Count && ScriptRegisters[BlackBoxEncountersRegister] < 99
-        && BlackBoxLastLevelRegister < ScriptRegisters.Count && Party.Count > 0
-        && ScriptRegisters[BlackBoxLastLevelRegister] != Party[0].Level;
+        && BlackBoxLastStageRegister < ScriptRegisters.Count
+        && ScriptRegisters[BlackBoxLastStageRegister] != StageModule;
 
-    /// <summary>Records <c>V[107] = Party[0].Level</c> upon encountering Black Box (<c>SCUS_972.03 0x001B6FC0..0x001B6FD4</c>).</summary>
-    public void RecordBlackBoxEncounterLevel()
+    /// <summary>Records <c>V[107] = StageModule</c> (<c>0x00664894</c>) upon encountering Black Box (<c>SCUS_972.03 0x001B6FC0..0x001B6FD4</c>).</summary>
+    public void RecordBlackBoxEncounterStage()
     {
-        if (BlackBoxLastLevelRegister < ScriptRegisters.Count && Party.Count > 0)
-            ScriptRegisters[BlackBoxLastLevelRegister] = Party[0].Level;
+        if (BlackBoxLastStageRegister < ScriptRegisters.Count)
+            ScriptRegisters[BlackBoxLastStageRegister] = StageModule;
     }
+
+    /// <summary>Legacy alias for <see cref="RecordBlackBoxEncounterStage"/> (<c>SCUS_972.03 0x001B6FC0..0x001B6FD4</c>).</summary>
+    public void RecordBlackBoxEncounterLevel() => RecordBlackBoxEncounterStage();
 
     /// <summary>
     /// Writes the retail battle-end contract to game flags and script registers (<c>SCUS_972.03 0x233520..0x233558</c>,
@@ -4569,18 +4604,30 @@ public sealed class Wild3World(int valueCount)
     /// <see cref="Wild3ItemIds.GimelCoin"/> consumes 1 coin to save anywhere.
     /// </summary>
     /// <summary>
-    /// Retail Camp item context-usability gate (<c>SCUS_972.03 0x0018C9C4..0x0018CB00</c>):
-    /// enforces <c>#146 Corpse Ring</c> heal lockout (<c>#0/#1/#2/#13/#15</c>), mounted transport lockout
-    /// (<c>#24/#25/#28/#106</c>), Overworld lockout (<c>#27/#29</c>), and Dungeon/Town lockout (<c>#28/#32/#106</c>).
+    /// True when field save coins (<c>#24 Gimel Coin</c> / <c>#25 Relic Coin</c>) are blocked in Camp
+    /// (<c>SCUS_972.03 0x0018C994..0x0018CA08</c>): Flag <c>2022</c>, holding <c>#146 Corpse Ring</c>,
+    /// Flag <c>1962</c>, or mounted on Horse/Sandcraft/Lombardia.
+    /// </summary>
+    public bool IsFieldSaveCoinBlocked =>
+        (NoSaveEventFlag < _values.Length && _values[NoSaveEventFlag] != 0)
+        || GetItemCount(Wild3ItemIds.CorpseRing) > 0
+        || (NoSaveZoneFlag < _values.Length && _values[NoSaveZoneFlag] != 0)
+        || ActiveTransport != Wild3Transport.Foot;
+
+    /// <summary>
+    /// Retail Camp item context-usability gate (<c>SCUS_972.03 0x0018C988..0x0018CB00</c>):
+    /// enforces <c>#24/#25</c> save-coin lockouts (Flag <c>2022</c>, <c>#146 Corpse Ring</c>, Flag <c>1962</c>, mounted),
+    /// <c>#146 Corpse Ring</c> heal lockout (<c>#0/#1/#2/#13/#15</c>), mounted transport lockout (<c>#28/#106</c>),
+    /// Overworld lockout (<c>#27/#29</c>), and Dungeon/Town lockout (<c>#28/#32/#106</c>).
     /// </summary>
     public bool IsCampItemUsable(int itemId, bool inOverworld)
     {
-        bool mounted = ActiveTransport != Wild3Transport.Foot;
-        if (mounted && itemId is Wild3ItemIds.GimelCoin or Wild3ItemIds.RelicCoin)
+        if (IsFieldSaveCoinBlocked && itemId is Wild3ItemIds.GimelCoin or Wild3ItemIds.RelicCoin)
             return false;
         if (GetItemCount(Wild3ItemIds.CorpseRing) > 0
             && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.Nectar or Wild3ItemIds.Ambrosia)
             return false;
+        bool mounted = ActiveTransport != Wild3Transport.Foot;
         if (inOverworld)
         {
             if (mounted && itemId is Wild3ItemIds.TeleportOrb or Wild3ItemIds.WarpStar)
@@ -4596,10 +4643,19 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
+    /// <summary>
+    /// Retail Battle Item Menu usability gate (<c>SCUS_972.03 0x0018CB00..0x0018CB50</c>, mode <c>s4 == 2</c>):
+    /// holding <c>#146 Corpse Ring</c> disables <c>#0 Heal Berry</c>, <c>#1 Potion Berry</c>, <c>#2 Mega Berry</c>,
+    /// <c>#13 Nectar</c>, and <c>#15 Ambrosia</c> in the Battle Item Menu (Virginia's Mystic <c>s4 == 8</c> is unaffected).
+    /// </summary>
+    public bool IsBattleItemUsable(int itemId) =>
+        !(GetItemCount(Wild3ItemIds.CorpseRing) > 0
+          && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.Nectar or Wild3ItemIds.Ambrosia);
+
     public bool UseFieldSaveCoin(bool relicCoin)
     {
-        // SCUS_972.03 0x0018C9C4..0x0018CA08: Gimel Coin (#24) and Relic Coin (#25) are disabled while mounted on Horse/Sandcraft/Lombardia.
-        if (ActiveTransport != Wild3Transport.Foot) return false;
+        // SCUS_972.03 0x0018C994..0x0018CA08: Gimel Coin (#24) and Relic Coin (#25) are disabled by Flag 2022, #146 Corpse Ring, Flag 1962, or mounting.
+        if (IsFieldSaveCoinBlocked) return false;
         if (relicCoin) return GetItemCount(Wild3ItemIds.RelicCoin) > 0;
         return TryConsumeItem(Wild3ItemIds.GimelCoin);
     }
@@ -4677,12 +4733,12 @@ public sealed class Wild3World(int valueCount)
         }
     }
 
-    /// <summary>Revives a KO'd party member (<c>Hp == 0</c>) to retail 25% MaxHp (<c>SCUS_972.03</c> <c>0x210F78</c>) using a Revive Fruit (item 3).</summary>
+    /// <summary>Revives a KO'd party member (<c>Hp == 0</c>) to retail 25% EffectiveMaxHp (<c>SCUS_972.03</c> <c>0x210F78</c>) using a Revive Fruit (item 3).</summary>
     public bool ReviveMember(int memberIndex, int itemId = Wild3ItemIds.ReviveFruit)
     {
         if (itemId != Wild3ItemIds.ReviveFruit || !TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return false;
         if (m.Hp > 0 || !TryConsumeItem(itemId)) return false;
-        m.Hp = Wild3Battle.RetailReviveFruitHp(m.MaxHp);
+        m.Hp = Wild3Battle.RetailReviveFruitHp(EffectiveMaxHp(m));
         m.Status = Wild3Status.None;
         return true;
     }

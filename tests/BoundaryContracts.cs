@@ -10204,15 +10204,15 @@ public partial class BoundaryContracts : Node
                 if (!hitParty || !hitEnemy)
                     throw new InvalidOperationException($"Wave 24: M#186 Scarecrow Reflect must redirect randomly across party & enemies (0x14DA78): hitParty={hitParty} hitEnemy={hitEnemy}.");
 
-                // Dungeon Black Box F#150 encounter injection (0x1F7370..0x1F73DC) & V[107]=Party[0].Level recording (0x1B6FC0).
-                var wBb = new Wild3World(2000);
+                // Dungeon Black Box F#150 encounter injection (0x1F7370..0x1F73DC) & V[107]=StageModule recording (0x1B6FC0).
+                var wBb = new Wild3World(2000) { StageModule = 18 };
                 wBb.Party.Add(new Wild3PartyMember("Virginia", 18, 1000, 50, 20, 40));
                 var grpBb = new Wild3EncounterGroup(new Wild3EncounterOpenings(100, 0, 0, 0), 0, 0, 0, 0, [[11], [11], [11], [11], [11]]);
                 if (wBb.ShouldInjectBlackBoxEncounter())
                     throw new InvalidOperationException("Wave 24: Black Box must not inject when Flag[659] is 0.");
                 wBb[Wild3World.BlackBoxEnabledFlag] = 1;
                 if (!wBb.ShouldInjectBlackBoxEncounter())
-                    throw new InvalidOperationException("Wave 24: Black Box must inject when Flag[659]=1, V[106]<99, V[107]!=Party[0].Level.");
+                    throw new InvalidOperationException("Wave 24: Black Box must inject when Flag[659]=1, V[106]<99, V[107]!=StageModule.");
                 var rngBb = new Random(7);
                 bool saw150 = false, saw11 = false;
                 for (int k = 0; k < 30; k++)
@@ -10223,14 +10223,17 @@ public partial class BoundaryContracts : Node
                 }
                 if (!saw150 || !saw11)
                     throw new InvalidOperationException($"Wave 24: Dungeon DrawFormation must mix F#150 into pool (0x1F73C0): saw150={saw150} saw11={saw11}.");
-                // Starting F#150 battle records V[107] = Party[0].Level (0x1B6FC0), suppressing repeat injection until Virginia levels up!
+                // Starting F#150 battle records V[107] = StageModule (0x664894 -> 0x1B6FC0), suppressing repeat injection until StageModule changes!
                 var _ = new Wild3Battle(Wild3World.BlackBoxFormationId, wBb, [new Wild3Enemy("Black Box", 500, 20, 10, 10, 10, monsterId: 146)], randomSeed: 1);
-                if (wBb.ScriptRegisters[Wild3World.BlackBoxLastLevelRegister] != 18 || wBb.ShouldInjectBlackBoxEncounter())
-                    throw new InvalidOperationException($"Wave 24: Starting F#150 must record V[107]=Party[0].Level=18 (0x1B6FC0): v107={wBb.ScriptRegisters[Wild3World.BlackBoxLastLevelRegister]}.");
-                // V[106] == 99 permanently disables Black Box injection even after level-up.
+                if (wBb.ScriptRegisters[Wild3World.BlackBoxLastStageRegister] != 18 || wBb.ShouldInjectBlackBoxEncounter())
+                    throw new InvalidOperationException($"Wave 24: Starting F#150 must record V[107]=StageModule=18 (0x1B6FC0): v107={wBb.ScriptRegisters[Wild3World.BlackBoxLastStageRegister]}.");
+                // Leveling up in the same dungeon does NOT re-enable Black Box; moving to a different StageModule does (0x1F739C).
                 wBb.Party[0].Level = 19;
+                if (wBb.ShouldInjectBlackBoxEncounter())
+                    throw new InvalidOperationException("Wave 73: Leveling up in the same StageModule must not re-enable Black Box (0x1F739C).");
+                wBb.StageModule = 19;
                 if (!wBb.ShouldInjectBlackBoxEncounter())
-                    throw new InvalidOperationException("Wave 24: Black Box should re-enable after Party[0].Level changes.");
+                    throw new InvalidOperationException("Wave 73: Black Box should re-enable after StageModule changes (0x1F739C).");
                 wBb.ScriptRegisters[Wild3World.BlackBoxEncountersRegister] = 99;
                 if (wBb.ShouldInjectBlackBoxEncounter())
                     throw new InvalidOperationException("Wave 24: Black Box must stop injecting when V[106] >= 99 (0x1F7390).");
@@ -14043,6 +14046,47 @@ public partial class BoundaryContracts : Node
                 w72Ch.Party[0].Fp = 100;
                 if (!b72Ch.PartyEscape(0) || b72Ch.Outcome != Wild3BattleOutcome.Escaped)
                     throw new InvalidOperationException("Wave 72: System Chronos caster must still be permitted to Escape (0x0020E8D8).");
+            }
+
+            // Wave 73 SCUS_972.03 parity:
+            // 1. Camp #24/#25 Save Coin lockouts on Flag[2022], #146 Corpse Ring, & Flag[1962] (0x0018C994..0x0018CA08).
+            // 2. Battle Item Menu #146 Corpse Ring gating on #0/#1/#2/#13/#15 (0x0018CB00..0x0018CB50).
+            // 3. ReviveMember EffectiveMaxHp (KoCount & #146 Corpse Ring parity).
+            {
+                var w73 = new Wild3World(2100);
+                w73.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 40, 20) { Hp = 0, KoCount = 2 });
+                w73.SetItemCount(Wild3ItemIds.GimelCoin, 3);
+                w73.SetItemCount(Wild3ItemIds.RelicCoin, 1);
+                if (!w73.IsCampItemUsable(Wild3ItemIds.GimelCoin, false) || !w73.IsCampItemUsable(Wild3ItemIds.RelicCoin, true))
+                    throw new InvalidOperationException("Wave 73: Save coins must be usable on Foot when no lockout flag/item is set.");
+                w73[Wild3World.NoSaveEventFlag] = 1;
+                if (w73.IsCampItemUsable(Wild3ItemIds.GimelCoin, false) || w73.IsCampItemUsable(Wild3ItemIds.RelicCoin, false) || w73.UseFieldSaveCoin(false))
+                    throw new InvalidOperationException("Wave 73: Flag 2022 must disable Gimel/Relic Coin in Camp (0x0018C994).");
+                w73[Wild3World.NoSaveEventFlag] = 0;
+                w73[Wild3World.NoSaveZoneFlag] = 1;
+                if (w73.IsCampItemUsable(Wild3ItemIds.GimelCoin, false) || w73.IsCampItemUsable(Wild3ItemIds.RelicCoin, true) || w73.UseFieldSaveCoin(true))
+                    throw new InvalidOperationException("Wave 73: Flag 1962 must disable Gimel/Relic Coin in Camp (0x0018C9B0).");
+                w73[Wild3World.NoSaveZoneFlag] = 0;
+                w73.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                if (w73.IsCampItemUsable(Wild3ItemIds.GimelCoin, false) || w73.IsCampItemUsable(Wild3ItemIds.RelicCoin, false) || w73.UseFieldSaveCoin(false))
+                    throw new InvalidOperationException("Wave 73: #146 Corpse Ring must disable Gimel/Relic Coin in Camp (0x0018C9A0).");
+                // Battle Item Menu Corpse Ring gate (0x0018CB00..0x0018CB50): disables #0/#1/#2/#13/#15 only
+                if (w73.IsBattleItemUsable(Wild3ItemIds.HealBerry) || w73.IsBattleItemUsable(Wild3ItemIds.PotionBerry)
+                    || w73.IsBattleItemUsable(Wild3ItemIds.MegaBerry) || w73.IsBattleItemUsable(Wild3ItemIds.Nectar)
+                    || w73.IsBattleItemUsable(Wild3ItemIds.Ambrosia) || !w73.IsBattleItemUsable(Wild3ItemIds.ReviveFruit)
+                    || !w73.IsBattleItemUsable(Wild3ItemIds.Antidote))
+                    throw new InvalidOperationException("Wave 73: IsBattleItemUsable Corpse Ring gate mismatch (0x0018CB04).");
+                // ReviveMember honors EffectiveMaxHp (KoCount & Corpse Ring)
+                w73.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+                if (!w73.ReviveMember(0) || w73.Party[0].Hp != 1)
+                    throw new InvalidOperationException($"Wave 73: ReviveMember under Corpse Ring must revive to 1 HP, got {w73.Party[0].Hp}.");
+                w73.SetItemCount(Wild3ItemIds.CorpseRing, 0);
+                if (!w73.IsBattleItemUsable(Wild3ItemIds.HealBerry) || !w73.IsBattleItemUsable(Wild3ItemIds.Ambrosia))
+                    throw new InvalidOperationException("Wave 73: Without Corpse Ring, Battle Item Menu healing items must be enabled.");
+                w73.Party[0].Hp = 0;
+                // Base 1000 with KoCount=2 => EffectiveMaxHp = 640 => 25% = 160 HP
+                if (!w73.ReviveMember(0) || w73.Party[0].Hp != 160)
+                    throw new InvalidOperationException($"Wave 73: ReviveMember with KoCount=2 must revive to 25% EffectiveMaxHp (160), got {w73.Party[0].Hp}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
