@@ -1332,7 +1332,7 @@ public sealed class Wild3World(int valueCount)
                 break;
             }
             case Wild3ArmStat.Weight:
-                if (!hasTable) m.Rfx = Math.Max(1, m.Rfx - levels * 5);
+                // SCUS_972.03 0x0029280C / 0x0018DFB0: ARM Weight only governs Gatling FP/bullet cost, never RFX.
                 m.WeightLevel = 0;
                 break;
             case Wild3ArmStat.Critical:

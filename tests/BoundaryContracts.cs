@@ -4294,8 +4294,9 @@ public partial class BoundaryContracts : Node
                 Wild3ArcanaOutcome pickRes = b48.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(11)[1], 0);
                 if (!pickRes.Succeeded || w48.Party[0].Fp != 18 || b48.Turn != turnBeforePick + 1)
                     throw new InvalidOperationException($"Pickpocket (#50) mismatch: ok={pickRes.Succeeded}, fp={w48.Party[0].Fp}, turn={b48.Turn}.");
+                w48.Party[0].Fp = 100;
                 Wild3ArcanaOutcome escRes = b48.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(9)[2], 0);
-                if (!escRes.Succeeded || w48.Party[0].Fp != 13 || b48.Outcome != Wild3BattleOutcome.Escaped)
+                if (!escRes.Succeeded || w48.Party[0].Fp != 95 || b48.Outcome != Wild3BattleOutcome.Escaped)
                     throw new InvalidOperationException($"Escape (#55) mismatch: ok={escRes.Succeeded}, fp={w48.Party[0].Fp}, outcome={b48.Outcome}.");
             }
             // Retail Event VM text control codes (<05>D item name, <0A>D DualShock 2 button, <1E>NNNN chime SFX, <02>D zero preservation, <14> auto-continue)
@@ -5053,9 +5054,9 @@ public partial class BoundaryContracts : Node
                 var bCopy = new Wild3Battle(0, wCopy, [copyFoe], randomSeed: 7);
                 wCopy.Party[0].Fp = 100;
                 int beforeCopyHp = copyFoe.Hp;
-                int copyOnceDmg = bCopy.PartyCopyAbilityArcana(0, 0, fpCost: 16);
-                if (copyOnceDmg <= 0 || beforeCopyHp - copyFoe.Hp != copyOnceDmg)
-                    throw new InvalidOperationException($"PartyCopyAbilityArcana HP delta mismatch: dmg={copyOnceDmg}, delta={beforeCopyHp - copyFoe.Hp}.");
+                int copyCount = bCopy.PartyCopyAbilityArcana(0, 0, fpCost: 16);
+                if (copyCount != 1 || copyFoe.Hp != beforeCopyHp)
+                    throw new InvalidOperationException($"PartyCopyAbilityArcana retail 0-damage copy mismatch: copied={copyCount}, hp={copyFoe.Hp}/{beforeCopyHp}.");
                 int beforeEpHp = copyFoe.Hp;
                 int epOnceDmg = bCopy.PartyUseCopiedEnemyPower(0, 215, 0);
                 if (epOnceDmg <= 0 || beforeEpHp - copyFoe.Hp != epOnceDmg)
@@ -6628,11 +6629,13 @@ public partial class BoundaryContracts : Node
                 // 6. #54 Replay (buff=0x1000) echoes repeatable command in ExecuteQueuedRound; #56 Reset restarts battle to Round 1.
                 var wRep = new Wild3World(64);
                 wRep.Party.Add(new Wild3PartyMember("Virginia", 30, 2500, 120, 40, 60, 6) { Fp = 100, Bullets = 6 });
+                wRep.Party.Add(new Wild3PartyMember("Jet", 30, 2500, 120, 40, 60, 6) { Fp = 100, Bullets = 6 });
                 wRep.Party[0].SetMediumSlot(0, 9); // Dan Dairam (Vanish, Replay, Escape, Reset)
+                wRep.Party[1].SetMediumSlot(0, 9);
                 var repFoe = new Wild3Enemy("Boss", 10000, 10, 10, 10, 10);
                 var bRep = new Wild3Battle(3, wRep, [repFoe], randomSeed: 54);
-                wRep.Party[0].Fp = 100;
-                var repRes = bRep.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Replay, "Replay", 100, Wild3Element.None, true), 0, allyIndex: 0);
+                wRep.Party[1].Fp = 100;
+                var repRes = bRep.ExecuteArcanaSpell(1, new Wild3ArcanaSpell(Wild3ArcanaKind.Replay, "Replay", 100, Wild3Element.None, true), 0, allyIndex: 0);
                 if (!repRes.Succeeded || !bRep.IsReplaying(0))
                     throw new InvalidOperationException($"#54 Replay Arcana did not activate IsReplaying(0): ok={repRes.Succeeded}");
                 int bulletsBefore = wRep.Party[0].Bullets;
@@ -8473,7 +8476,9 @@ public partial class BoundaryContracts : Node
                 // 4. Multi-turn Hyper (0x26F0) persists across attacks and expires via ExecuteQueuedRound TickBuffDurations; Permanence freezes standard buffs while still clearing Replay (0x0b) & ticking 0x0c/0x0d.
                 var wBuf = new Wild3World(64);
                 var mBuf = new Wild3PartyMember("Clive", 20, 1000, 80, 20, 40, 6) { Drifter = 2, Aim = 100, Fp = 100, Luck = Wild3Luck.Normal };
+                var mBufAlly = new Wild3PartyMember("Jet", 20, 1000, 80, 20, 40, 6) { Drifter = 1, Aim = 100, Fp = 100, Luck = Wild3Luck.Normal };
                 wBuf.Party.Add(mBuf);
+                wBuf.Party.Add(mBufAlly);
                 var bBuf = new Wild3Battle(0, wBuf, [new Wild3Enemy("Dummy", 20000, 1, 0, 1, 0) { Asleep = true }], randomSeed: 505);
                 bBuf.PartyHyper(0, 0, 0);
                 int hTurns = bBuf.GetHyperTurns(0);
@@ -8490,7 +8495,8 @@ public partial class BoundaryContracts : Node
                 // Cast Permanence + Inspired + Replay + ElementAbsorbCounter: Permanence freezes Hyper & Inspired, but STILL clears Replay (0x0b) and decrements ElementAbsorb (0x0d).
                 mBuf.Fp = 100;
                 bBuf.PartyInspireArcana(0, 0, 0);
-                bBuf.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Replay, "Replay", 0, Wild3Element.None, true), 0, allyIndex: 0);
+                mBufAlly.Fp = 100;
+                bBuf.ExecuteArcanaSpell(1, new Wild3ArcanaSpell(Wild3ArcanaKind.Replay, "Replay", 0, Wild3Element.None, true), 0, allyIndex: 0);
                 bBuf.RecordElementalAbsorbCounter(0);
                 bBuf.PartyPermanenceArcana(0, 0, 0);
                 int hFrozen = bBuf.GetHyperTurns(0);
@@ -10453,6 +10459,120 @@ public partial class BoundaryContracts : Node
                 int cappedMagic = b27C.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 12);
                 if (cappedMagic != 3000)
                     throw new InvalidOperationException($"Wave 27: Level 3 party hit must cap at Level*1000 = 3000 (0x0015C9EC): got {cappedMagic}.");
+            }
+            // Wave 28 SCUS_972.03 parity:
+            // 1. PartyMagnarizeArcana (#61) stays strictly non-elemental even with elemental Mediums equipped (0x00468950[61]).
+            // 2. PartyArcana checks Reflect BEFORE IsMagicImmune (0x0014D8AC before 0x0020D5D8).
+            // 3. All enemy-targeting Kind=1 Arcana honor IsMagicImmune (0x0020D5D8) and Reflect (Vanish #53, Requiem #60, Synchronizer #62, Copy Ability #58).
+            // 4. Copy Ability (#58, 0x0020DCC4) deals 0 HP damage and returns copied count.
+            // 5. Escape (#55, 0x00208C20) requires CanCastPartyArcana and rolls rand()%100 < actor.Fp.
+            // 6. Replay (#54, 0x0020E6AC..0x0020E914) rejects self-target, incapacitated/Confused targets, and System Chronos non-caster; Eraser clears Replay.
+            // 7. ResetArmStat(Weight) does not decrement RFX (0x0029280C); Wild3ShopEntry preserves raw Price/2 sell price under item #154 discount & Black Market 50x markup (0x00298C18).
+            {
+                // 1 & 2. Magnarize non-elemental + PartyArcana Reflect before IsMagicImmune
+                var w28 = new Wild3World(64);
+                w28.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 100, 20, 30) { Magic = 120, MagicDefense = 10 });
+                w28.Party[0].SetMediumSlot(0, 1); // Fiery Rage (Fire)
+                var fireAbsorbFoe = new Wild3Enemy("Ifrit", 5000, 10, 10, 10, 10, magicDefense: 0);
+                fireAbsorbFoe.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Absorb);
+                var refImmFoe = new Wild3Enemy("ReflectImmune", 5000, 10, 10, 10, 10, magicDefense: 0) { TraitFlags = Wild3MonsterTraits.MagicImmune, Reflecting = true };
+                var b28 = new Wild3Battle(0, w28, [fireAbsorbFoe, refImmFoe], randomSeed: 2801);
+                w28.Party[0].Fp = 100;
+                int magDmg = b28.PartyMagnarizeArcana(0, 0, 32);
+                if (magDmg <= 0 || fireAbsorbFoe.Hp >= 5000)
+                    throw new InvalidOperationException($"Wave 28: Magnarize (#61) must remain non-elemental against Fire-Absorb foe even with Fire Medium equipped: dmg={magDmg}, hp={fireAbsorbFoe.Hp}.");
+                w28.Party[0].Fp = 100;
+                int hpBeforeBounce = w28.Party[0].Hp;
+                int refImmDmg = b28.PartyArcana(0, 1, 10, Wild3Element.Fire, power: 2);
+                if (refImmDmg != 0 || b28.LastPartyArcanaReflectedDamage <= 0 || w28.Party[0].Hp >= hpBeforeBounce || b28.LastAttackNullifiedByTrait)
+                    throw new InvalidOperationException($"Wave 28: PartyArcana must resolve Reflect BEFORE IsMagicImmune (0x0014D8AC): dmg={refImmDmg}, bounced={b28.LastPartyArcanaReflectedDamage}, nullified={b28.LastAttackNullifiedByTrait}.");
+
+                // 3 & 4. MagicImmune + Reflect on Vanish, Requiem, Synchronizer, Copy Ability, Debuffs, Eraser, Heal-on-enemy
+                var w28M = new Wild3World(64);
+                w28M.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 100, 20, 30) { Magic = 120 });
+                var immFoe = new Wild3Enemy("NullMage", 5000, 10, 10, 10, 10)
+                {
+                    TraitFlags = Wild3MonsterTraits.MagicImmune,
+                    DefDownRate = 100, MgrDownRate = 100, RfxDownRate = 100, AttDownRate = 100, MagDownRate = 100,
+                    AimDownRate = 100, EvaDownRate = 100, SleepRate = 100, EraserRate = 100, UndeadRate = 100,
+                    SynchronizerRate = 100, CopyAbilityRate = 100, ActionIds = [215], DefenseBoosted = true,
+                };
+                var refVanishFoe = new Wild3Enemy("ReflectVanish", 5000, 10, 10, 10, 10)
+                {
+                    Reflecting = true, UndeadRate = 100, SynchronizerRate = 100, CopyAbilityRate = 100, ActionIds = [215],
+                };
+                var b28M = new Wild3Battle(0, w28M, [immFoe, refVanishFoe], randomSeed: 2802);
+                w28M.Party[0].Fp = 100; if (b28M.PartyFragileArcana(0, 0) || !b28M.LastAttackNullifiedByTrait) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Fragile.");
+                w28M.Party[0].Fp = 100; if (b28M.PartyFeebleMindArcana(0, 0) || !b28M.LastAttackNullifiedByTrait) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Feeble Mind.");
+                w28M.Party[0].Fp = 100; if (b28M.PartySlowArcana(0, 0) || !b28M.LastAttackNullifiedByTrait) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Slow.");
+                w28M.Party[0].Fp = 100; if (b28M.PartySleepArcana(0, 0) || !b28M.LastAttackNullifiedByTrait) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Sleep.");
+                w28M.Party[0].Fp = 100; if (b28M.PartyCurseArcana(0, 0) || !b28M.LastAttackNullifiedByTrait) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Curse.");
+                w28M.Party[0].Fp = 100; if (b28M.PartyDispelArcana(0, 0) || !b28M.LastAttackNullifiedByTrait || !immFoe.DefenseBoosted) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Eraser.");
+                w28M.Party[0].Fp = 100; if (b28M.PartyVanishArcana(0, 0) || !b28M.LastAttackNullifiedByTrait || !immFoe.Alive) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Vanish.");
+                w28M.Party[0].Fp = 100; if (b28M.PartyRequiemArcana(0, 0) || !b28M.LastAttackNullifiedByTrait || !immFoe.Alive) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Requiem.");
+                w28M.Party[0].Fp = 100; if (b28M.PartySynchronizerArcana(0, 0) || !b28M.LastAttackNullifiedByTrait) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Synchronizer.");
+                w28M.Party[0].Fp = 100; if (b28M.PartyCopyAbilityArcana(0, 0) != 0 || !b28M.LastAttackNullifiedByTrait) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Copy Ability.");
+                w28M.Party[0].Fp = 100; if (b28M.PartyHealArcanaOnEnemy(0, 0) != 0 || !b28M.LastAttackNullifiedByTrait) throw new InvalidOperationException("Wave 28: IsMagicImmune must block Heal-on-enemy.");
+                // Reflected Copy Ability, Synchronizer, Requiem fail cleanly on caster; Reflected Vanish at 100 FP KOs unprotected caster
+                w28M.Party[0].Fp = 100; if (b28M.PartyCopyAbilityArcana(0, 1) != 0 || w28M.Party[0].HasCopiedEnemyPowers) throw new InvalidOperationException("Wave 28: Reflected Copy Ability must fail cleanly (0x0020DCDC).");
+                w28M.Party[0].Fp = 100; if (b28M.PartySynchronizerArcana(0, 1) || b28M.GetSynchronizedAlly(1) >= 0) throw new InvalidOperationException("Wave 28: Reflected Synchronizer must fail cleanly (0x0020E28C).");
+                w28M.Party[0].Fp = 100; if (b28M.PartyRequiemArcana(0, 1) || w28M.Party[0].Hp <= 0 || !refVanishFoe.Alive) throw new InvalidOperationException("Wave 28: Reflected Requiem must not KO living Drifter or enemy.");
+                w28M.Party[0].Fp = 100; if (b28M.PartyVanishArcana(0, 1) || w28M.Party[0].Hp != 0 || !refVanishFoe.Alive) throw new InvalidOperationException("Wave 28: Reflected Vanish at 100 FP must KO unprotected caster.");
+
+                // 5. Escape (#55): blocked by Amnesia (CanCastPartyArcana) and rolls rand()%100 < castFp (0x00208C20)
+                var w28Esc = new Wild3World(32);
+                w28Esc.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { Status = Wild3Status.Amnesia });
+                var b28Esc = new Wild3Battle(0, w28Esc, [new Wild3Enemy("Rat", 500, 10, 10, 10, 10)], randomSeed: 2803);
+                w28Esc.Party[0].Fp = 100;
+                var amnEsc = b28Esc.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Escape, "Escape", 5, Wild3Element.None, true), 0);
+                if (amnEsc.Succeeded || b28Esc.Outcome == Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException("Wave 28: Amnesia must block Escape Arcana (#55).");
+                w28Esc.Party[0].Status = Wild3Status.None;
+                int lowFpSuccesses = 0;
+                for (int trial = 0; trial < 20; trial++)
+                {
+                    var bTrial = new Wild3Battle(0, w28Esc, [new Wild3Enemy("Rat", 500, 10, 10, 10, 10)], randomSeed: 2900 + trial);
+                    w28Esc.Party[0].Fp = 5; // 5% retail escape chance
+                    if (bTrial.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Escape, "Escape", 5, Wild3Element.None, true), 0).Succeeded)
+                        lowFpSuccesses++;
+                }
+                if (lowFpSuccesses == 20)
+                    throw new InvalidOperationException("Wave 28: Escape Arcana (#55) at 5 FP must not succeed 100% of the time (0x00208C20 rand()%100 < FP).");
+
+                // 6. Replay (#54) self/status/System Chronos gates (0x0020E6AC..0x0020E914) + Eraser clears Replay
+                var w28Rep = new Wild3World(32);
+                w28Rep.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20));
+                w28Rep.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 20, 20));
+                var b28Rep = new Wild3Battle(0, w28Rep, [new Wild3Enemy("Dummy", 2000, 10, 10, 10, 10)], randomSeed: 2804);
+                w28Rep.Party[0].Fp = 100;
+                if (b28Rep.PartyReplayBuffArcana(0, 0, 100))
+                    throw new InvalidOperationException("Wave 28: Replay (#54) must reject self-target (0x0020E6AC).");
+                w28Rep.Party[1].Status = Wild3Status.Sleep;
+                if (b28Rep.PartyReplayBuffArcana(0, 1, 100))
+                    throw new InvalidOperationException("Wave 28: Replay (#54) must reject Sleeping target (0x0020E7E4).");
+                w28Rep.Party[1].Status = Wild3Status.Confusion;
+                if (b28Rep.PartyReplayBuffArcana(0, 1, 100))
+                    throw new InvalidOperationException("Wave 28: Replay (#54) must reject Confused target (0x0020E908).");
+                w28Rep.Party[1].Status = Wild3Status.None;
+                if (!b28Rep.PartyReplayBuffArcana(0, 1, 100) || !b28Rep.IsReplaying(1))
+                    throw new InvalidOperationException("Wave 28: Replay (#54) on healthy ally failed.");
+                w28Rep.Party[0].Fp = 100;
+                if (!b28Rep.PartyEraserAllyArcana(0, 1, 24) || b28Rep.IsReplaying(1))
+                    throw new InvalidOperationException("Wave 28: PartyEraserAllyArcana must clear Replay (+0x26FB at 0x0020DAD8).");
+
+                // 7. ResetArmStat(Weight) preserves RFX & Wild3ShopEntry preserves raw Price/2 sell price under item #154 discount
+                var w28Arm = new Wild3World(32) { Gella = 100000 };
+                w28Arm.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 42));
+                int rfxBeforeWgt = w28Arm.Party[0].Rfx;
+                if (w28Arm.UpgradeArmStat(0, Wild3ArmStat.Weight) <= 0 || w28Arm.UpgradeArmStat(0, Wild3ArmStat.Weight) <= 0)
+                    throw new InvalidOperationException("Wave 28: UpgradeArmStat(Weight) failed.");
+                if (!w28Arm.ResetArmStat(0, Wild3ArmStat.Weight) || w28Arm.Party[0].Rfx != rfxBeforeWgt)
+                    throw new InvalidOperationException($"Wave 28: ResetArmStat(Weight) corrupted RFX: got {w28Arm.Party[0].Rfx}, expected {rfxBeforeWgt}.");
+                var shopItems28 = new Wild3ItemRecord[10];
+                shopItems28[0] = new Wild3ItemRecord(0, 0, 0, 500, 0, 0);
+                var discShop28 = Wild3Shop.FromRetailItemIds([0], shopItems28, hasDiscountItem: true);
+                if (discShop28.Stock[0].BuyPrice != 250 || discShop28.Stock[0].SellPrice != 250)
+                    throw new InvalidOperationException($"Wave 28: Discounted shop must keep SellPrice=rawPrice/2 (250), got buy={discShop28.Stock[0].BuyPrice}, sell={discShop28.Stock[0].SellPrice}.");
             }
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);

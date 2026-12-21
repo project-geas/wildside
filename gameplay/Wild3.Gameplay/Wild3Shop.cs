@@ -7,10 +7,10 @@ namespace Wol.Games.Wild3;
 /// <summary>One retail shop listing resolved with its disc name and description from <see cref="Wild3Catalog"/>.</summary>
 public readonly record struct Wild3ShopListing(int ItemId, string Name, string Description, int BuyPrice, int SellPrice);
 
-public readonly record struct Wild3ShopEntry(int ItemId, int BuyPrice)
+public readonly record struct Wild3ShopEntry(int ItemId, int BuyPrice, int? FixedSellPrice = null)
 {
-    /// <summary>Retail sell value is half the buy price.</summary>
-    public int SellPrice => Math.Max(1, BuyPrice / 2);
+    /// <summary>Retail sell value (<c>SCUS_972.03 0x00298C18</c>): raw <c>Price / 2</c> unaffected by buy discounts or Black Market markup.</summary>
+    public int SellPrice => FixedSellPrice ?? Math.Max(1, BuyPrice / 2);
 }
 
 /// <summary>
@@ -44,7 +44,7 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         foreach (int id in itemIds)
         {
             if (id < 0 || id >= items.Count) continue;
-            entries.Add(new Wild3ShopEntry(id, Wild3Executable.EffectiveBuyPrice(items[id].Price, hasDiscountItem)));
+            entries.Add(new Wild3ShopEntry(id, Wild3Executable.EffectiveBuyPrice(items[id].Price, hasDiscountItem), RetailSellPrice(id, items)));
         }
         return new Wild3Shop(entries);
     }
@@ -127,7 +127,7 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         {
             if (id < 0 || id >= executable.ItemRecords.Count) continue;
             if (id == WorldScreenItemId && world.GetItemCount(id) > 0) continue;
-            entries.Add(new Wild3ShopEntry(id, Wild3Executable.EffectiveBuyPrice(executable.ItemRecords[id].Price, hasDiscount)));
+            entries.Add(new Wild3ShopEntry(id, Wild3Executable.EffectiveBuyPrice(executable.ItemRecords[id].Price, hasDiscount), RetailSellPrice(id, executable.ItemRecords)));
         }
         return new Wild3Shop(entries);
     }
@@ -151,7 +151,7 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
             if (id < 0 || id >= executable.ItemRecords.Count) continue;
             if (!IsRetailBlackMarketItemUnlocked(id, world, hasGameFlag, healBerryGardenCount, potionBerryGardenCount, reviveFruitGardenCount))
                 continue;
-            entries.Add(new Wild3ShopEntry(id, RetailBlackMarketPrice(executable.ItemRecords[id].Price, hasDiscount)));
+            entries.Add(new Wild3ShopEntry(id, RetailBlackMarketPrice(executable.ItemRecords[id].Price, hasDiscount), RetailSellPrice(id, executable.ItemRecords)));
         }
         return new Wild3Shop(entries);
     }
