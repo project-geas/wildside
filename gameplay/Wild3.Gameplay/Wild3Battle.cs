@@ -7367,12 +7367,17 @@ public sealed class Wild3Battle
                     7 => RetailMercilessQueenDamage(EffectiveBattleMaxHp(pm), 25, actor.EffectiveMagic),
                     _ => pm.Hp / 2,
                 };
-                // SCUS_972.03 0x0021327C: target FP damage reduction 100 / (100 + target.FP)
-                raw = RetailFpDamageReduction(raw, pm.Fp);
-                // SCUS_972.03 0x00213704..0x002138E4: Elemental Field Zones & Elemental Ward (#13..#21)
+                // SCUS_972.03 0x00213210..0x0021322C: Flags1 & 0x01 (#14/#44/#401/#417/#423/#451/#569/#576/#773) forces s5 = 4,
+                // bypassing target FP damage reduction (0x213274), Elemental Zones (0x213704), and attacker MagicBoosted (0x213BC0),
+                // while still running Elemental Ward (#13..#21, 0x213788), ResistanceField, Vehicle mitigation, and Barrier.
+                bool isFixedNoScale = (rec.Flags1 & 0x01) != 0;
+                if (!isFixedNoScale)
+                    raw = RetailFpDamageReduction(raw, pm.Fp);
+                // SCUS_972.03 0x00213704..0x002138E4: Elemental Field Zones (skipped when s5==4) & Elemental Ward (#13..#21)
                 if (elem != Wild3Element.None)
                 {
-                    raw = ApplyElementalZoneMultiplier(raw, elem);
+                    if (!isFixedNoScale)
+                        raw = ApplyElementalZoneMultiplier(raw, elem);
                     int specificWard = EffectiveElementWardRank(pm, elem);
                     int totalWard = specificWard + SkillRank(pm, Wild3PersonalSkill.ElementalWard);
                     if (totalWard > 0)
@@ -7389,8 +7394,8 @@ public sealed class Wild3Battle
                         }
                     }
                 }
-                // SCUS_972.03 0x00213B78: attacker MagicBoosted (+100%)
-                if (actor.MagicBoosted)
+                // SCUS_972.03 0x00213B9C..0x00213BD4: attacker MagicBoosted (+100%) applies only when s5 is 1 or 2 (skipped when s5==4).
+                if (!isFixedNoScale && actor.MagicBoosted && rec.Kind is 1 or 2)
                     raw += raw;
                 if (IsSandcraftBattle || IsLombardiaBattle)
                     raw = ApplyVehicleIncomingDamageReduction(t, raw);
@@ -9489,7 +9494,7 @@ public sealed class Wild3Battle
         return bounced;
     }
 
-    public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None, int? power = null, bool allowBossIntercept = true, bool skipFpScaling = false, bool forceNonElemental = false, bool bypassProtect = false, bool skipNecronomicon = false)
+    public int PartyArcana(int memberIndex, int enemyIndex, int fpCost = 25, Wild3Element element = Wild3Element.None, int? power = null, bool allowBossIntercept = true, bool skipFpScaling = false, bool forceNonElemental = false, bool bypassProtect = false, bool skipNecronomicon = false, int incomingActionId = 0)
     {
         ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
@@ -9546,7 +9551,7 @@ public sealed class Wild3Battle
         TotalDamageDealt += damage;
         target.LastAttackerMemberIndex = memberIndex;
         ClearLastEnemyCounter();
-        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 1, elem, incomingActionId: 0, hitLanded: damage > 0);
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 1, elem, incomingActionId: incomingActionId, hitLanded: damage > 0);
         Turn++;
         EvaluateOutcome();
         return damage;
@@ -10880,11 +10885,14 @@ public sealed class Wild3Battle
     /// Casts retail <c>Devastate</c> Arcana (<c>SCUS_972.03</c> Action #34, 20 FP, Power 4, non-elemental magic):
     /// deals <c>max(0, (MAG * (4 + NecronomiconRank) - MGR) * 3 / 4) * (80..119) / 100</c> with <c>#28 DEF Null</c> and <c>#37 SOS Power Boost</c>.
     /// </summary>
-    public int PartyDevastateArcana(int memberIndex, int enemyIndex, int fpCost = 20)
+    public int PartyDevastateArcana(int memberIndex, int enemyIndex, int fpCost = 20, bool allowBossIntercept = true)
     {
+        ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         _invisible.Remove(memberIndex);
+        target.LastAttackerMemberIndex = memberIndex;
         int castFp = actor.Fp;
         actor.Fp -= effCost;
         LastAttackDefNull = false;
@@ -10911,6 +10919,8 @@ public sealed class Wild3Battle
         }
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
+        ClearLastEnemyCounter();
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 1, Wild3Element.None, incomingActionId: 34, hitLanded: damage > 0);
         Turn++;
         EvaluateOutcome();
         return damage;
@@ -10921,9 +10931,11 @@ public sealed class Wild3Battle
     /// rolls <see cref="RetailFamiliarHitCount"/> hits based on Luck (<c>cap = 60 + luckTier * 10</c>), each dealing
     /// <c>max(0, (MAG * 2 - MGR) / 8) * (80..119) / 100</c>.
     /// </summary>
-    public int PartyFamiliarArcana(int memberIndex, int enemyIndex, int fpCost = 64)
+    public int PartyFamiliarArcana(int memberIndex, int enemyIndex, int fpCost = 64, bool allowBossIntercept = true)
     {
+        ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         _invisible.Remove(memberIndex);
         target.LastAttackerMemberIndex = memberIndex;
@@ -10957,6 +10969,8 @@ public sealed class Wild3Battle
         }
         totalDamage = ApplyEnemyDamage(target, totalDamage, isMagic: true);
         TotalDamageDealt += totalDamage;
+        ClearLastEnemyCounter();
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 1, Wild3Element.None, incomingActionId: 52, hitLanded: totalDamage > 0);
         Turn++;
         EvaluateOutcome();
         return totalDamage;
@@ -11001,9 +11015,11 @@ public sealed class Wild3Battle
     /// Casts Arc Impulse (retail Action #65, 32 FP, Case 9 <c>SCUS_972.03 0x00209C20..0x00209EC0</c>):
     /// power scales by <c>3 * (1 + guardingAllyCount)</c> (<c>*(slot + 0x2798) == 1</c>, yielding 3/6/9/12).
     /// </summary>
-    public int PartyArcImpulse(int memberIndex, int enemyIndex, int fpCost = 32)
+    public int PartyArcImpulse(int memberIndex, int enemyIndex, int fpCost = 32, bool allowBossIntercept = true)
     {
+        ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         _invisible.Remove(memberIndex);
         target.LastAttackerMemberIndex = memberIndex;
@@ -11035,6 +11051,8 @@ public sealed class Wild3Battle
         }
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
+        ClearLastEnemyCounter();
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 1, Wild3Element.None, incomingActionId: 65, hitLanded: damage > 0);
         Turn++;
         EvaluateOutcome();
         return damage;
@@ -11044,9 +11062,11 @@ public sealed class Wild3Battle
     /// Casts Dark Luceid (retail Action #71, 32 FP, Case 6 <c>SCUS_972.03 0x00209460..0x002096C8</c>):
     /// scales power by target's elemental resistance/immunity/absorb score.
     /// </summary>
-    public int PartyDarkLuceid(int memberIndex, int enemyIndex, int fpCost = 32)
+    public int PartyDarkLuceid(int memberIndex, int enemyIndex, int fpCost = 32, bool allowBossIntercept = true)
     {
+        ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         _invisible.Remove(memberIndex);
         target.LastAttackerMemberIndex = memberIndex;
@@ -11074,6 +11094,8 @@ public sealed class Wild3Battle
         }
         damage = ApplyEnemyDamage(target, damage, isMagic: true);
         TotalDamageDealt += damage;
+        ClearLastEnemyCounter();
+        if (target.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 1, Wild3Element.None, incomingActionId: 71, hitLanded: damage > 0);
         Turn++;
         EvaluateOutcome();
         return damage;
@@ -11492,11 +11514,11 @@ public sealed class Wild3Battle
     /// Casts retail <c>Magnarize</c> Arcana (<c>Action #61</c>, 32 FP, Case 5 <c>0x210824</c>): deals non-elemental
     /// magic damage with power <c>casterFp / 25 + 2</c> (excluding <c>+FP%</c> double-scaling per <c>0x213AB0</c>).
     /// </summary>
-    public int PartyMagnarizeArcana(int memberIndex, int enemyIndex, int fpCost = 32)
+    public int PartyMagnarizeArcana(int memberIndex, int enemyIndex, int fpCost = 32, bool allowBossIntercept = true)
     {
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
         int power = RetailMagnarizePower(World.Party[memberIndex].Fp);
-        return PartyArcana(memberIndex, enemyIndex, fpCost, Wild3Element.None, power, skipFpScaling: true, forceNonElemental: true, bypassProtect: true, skipNecronomicon: true);
+        return PartyArcana(memberIndex, enemyIndex, fpCost, Wild3Element.None, power, allowBossIntercept: allowBossIntercept, skipFpScaling: true, forceNonElemental: true, bypassProtect: true, skipNecronomicon: true, incomingActionId: 61);
     }
 
     /// <summary>
@@ -12795,13 +12817,13 @@ public sealed class Wild3Battle
                     if (!Enemies[ei].Alive || Outcome != Wild3BattleOutcome.Ongoing) continue;
                     int d = spell.Kind switch
                     {
-                        Wild3ArcanaKind.Devastate => PartyDevastateArcana(memberIndex, ei, fpCost: 0),
-                        Wild3ArcanaKind.Grav => PartyGravity(memberIndex, ei, fpCost: 0),
-                        Wild3ArcanaKind.Familiar => PartyFamiliarArcana(memberIndex, ei, fpCost: 0),
-                        Wild3ArcanaKind.Magnarize => PartyMagnarizeArcana(memberIndex, ei, fpCost: 0),
-                        Wild3ArcanaKind.ArcImpulse => PartyArcImpulse(memberIndex, ei, fpCost: 0),
-                        Wild3ArcanaKind.Lifedrain => PartyLifeDrain(memberIndex, ei, fpCost: 0),
-                        Wild3ArcanaKind.DarkLuceid => PartyDarkLuceid(memberIndex, ei, fpCost: 0),
+                        Wild3ArcanaKind.Devastate => PartyDevastateArcana(memberIndex, ei, fpCost: 0, allowBossIntercept: false),
+                        Wild3ArcanaKind.Grav => PartyGravity(memberIndex, ei, fpCost: 0, allowBossIntercept: false),
+                        Wild3ArcanaKind.Familiar => PartyFamiliarArcana(memberIndex, ei, fpCost: 0, allowBossIntercept: false),
+                        Wild3ArcanaKind.Magnarize => PartyMagnarizeArcana(memberIndex, ei, fpCost: 0, allowBossIntercept: false),
+                        Wild3ArcanaKind.ArcImpulse => PartyArcImpulse(memberIndex, ei, fpCost: 0, allowBossIntercept: false),
+                        Wild3ArcanaKind.Lifedrain => PartyLifeDrain(memberIndex, ei, fpCost: 0, allowBossIntercept: false),
+                        Wild3ArcanaKind.DarkLuceid => PartyDarkLuceid(memberIndex, ei, fpCost: 0, allowBossIntercept: false),
                         _ => 0,
                     };
                     if (d > 0 || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
@@ -12966,11 +12988,11 @@ public sealed class Wild3Battle
     /// to caster (zeroed by caster Disease or <c>#146 Corpse Ring</c>); against Undead (<c>+0xA8 &amp; 0x20</c>), reverses
     /// the drain to damage the caster and heal the Undead target.
     /// </summary>
-    public int PartyLifeDrain(int memberIndex, int enemyIndex, int fpCost = 16)
+    public int PartyLifeDrain(int memberIndex, int enemyIndex, int fpCost = 16, bool allowBossIntercept = true)
     {
         ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
+        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         _invisible.Remove(memberIndex);
         target.LastAttackerMemberIndex = memberIndex;
@@ -13055,9 +13077,11 @@ public sealed class Wild3Battle
     /// Casts retail <c>Grav</c> Arcana (<c>SCUS_972.03</c> Action #44, 16 FP, Case 3 <c>0x00210780..0x00210800</c>):
     /// deals <c>min(target.Hp / 2, caster.MAG * 20)</c> gated solely by <see cref="Wild3Enemy.GravRate"/> (<c>0x00208D20</c>, no <c>IsBossBattle</c> override).
     /// </summary>
-    public int PartyGravity(int memberIndex, int enemyIndex, int fpCost = 16)
+    public int PartyGravity(int memberIndex, int enemyIndex, int fpCost = 16, bool allowBossIntercept = true)
     {
+        ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
+        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember a, out Wild3Enemy e, effCost) || !CanCastPartyArcana(a)) return 0;
         _invisible.Remove(memberIndex);
         e.LastAttackerMemberIndex = memberIndex;
@@ -13085,7 +13109,10 @@ public sealed class Wild3Battle
         }
         int dmg = RetailGravDamage(e.Hp, effMag);
         dmg = ApplyEnemyDamage(e, dmg, isMagic: true);
-        TotalDamageDealt += dmg; Turn++; EvaluateOutcome(); return dmg;
+        TotalDamageDealt += dmg;
+        ClearLastEnemyCounter();
+        if (e.Alive) TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 1, Wild3Element.None, incomingActionId: 44, hitLanded: dmg > 0);
+        Turn++; EvaluateOutcome(); return dmg;
     }
 
     public bool PartyTransferFp(int fromMember, int toMember, int amount = 25)
