@@ -14431,13 +14431,15 @@ public sealed class Wild3Battle
             return left;
         }
 
+        // SCUS_972.03 0x002319F4..0x00231A30: chest opener & trap targets skip off-field (Surrounded) and KO'd allies.
         int opener = openerMemberIndex;
-        if (opener < 0 || opener >= World.Party.Count || World.Party[opener].Hp <= 0)
+        if (opener < 0 || opener >= World.Party.Count || !IsPartyMemberOnField(opener) || World.Party[opener].Hp <= 0)
         {
-            opener = 0;
+            opener = SurroundedVictimIndex >= 0 && SurroundedVictimIndex < World.Party.Count ? SurroundedVictimIndex : 0;
             int bestScore = -1;
             for (int i = 0; i < World.Party.Count; i++)
             {
+                if (!IsPartyMemberOnField(i)) continue;
                 Wild3PartyMember m = World.Party[i];
                 if (m.Hp <= 0) continue;
                 int score = Wild3World.RetailDisarmThreshold(SkillRank(m, Wild3PersonalSkill.Disarm), Math.Clamp((int)m.Luck + Math.Max(0, SkillRank(m, Wild3PersonalSkill.LuckBoost)), 0, 4));
@@ -14495,6 +14497,7 @@ public sealed class Wild3Battle
             for (int i = 0; i < World.Party.Count; i++)
             {
                 if (!partyWide && i != opener) continue;
+                if (!IsPartyMemberOnField(i)) continue;
                 Wild3PartyMember m = World.Party[i];
                 if (m.Hp <= 0) continue;
                 switch (ChestTrapId)
