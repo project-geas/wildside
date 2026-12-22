@@ -3776,6 +3776,11 @@ public sealed class Wild3World(int valueCount)
     /// deducts <c>max(1, hp * hpPercent / 100)</c> from each active party member with <c>hp &gt;= 2</c>
     /// (leaving 1 HP untouched and clamping negative values to 1 HP). Returns the active leader's damage taken.
     /// </summary>
+    /// <summary>Retail common-event flag fired on the first damaging field hazard (<c>SCUS_972.03 0x0023114C</c>).</summary>
+    public const int FieldHazardCommonEventFlag = 2014;
+    /// <summary>Retail one-shot tutorial guard flag set alongside <see cref="FieldHazardCommonEventFlag"/> (<c>SCUS_972.03 0x00231134..0x00231144</c>).</summary>
+    public const int FirstFieldHazardSeenFlag = 2019;
+
     public int ApplyRetailFieldHazardDamage(int hpPercent)
     {
         if (hpPercent <= 0) return 0;

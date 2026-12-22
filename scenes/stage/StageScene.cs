@@ -440,7 +440,16 @@ public partial class StageScene : Node3D
         if (_fieldHazardInvulnTimer > 0f && !forceReapply) return 0;
         int leaderDmg = 0;
         if (_fieldHazardInvulnTimer <= 0f && hpPercent > 0)
+        {
             leaderDmg = _content.World.ApplyRetailFieldHazardDamage(hpPercent);
+            // SCUS_972.03 0x0023111C..0x00231154: first damaging field hazard sets Flag[2019]=1 & fires common event 2014.
+            if (Wild3World.FirstFieldHazardSeenFlag < _content.World.ValueCount
+                && _content.World[Wild3World.FirstFieldHazardSeenFlag] == 0)
+            {
+                _content.World[Wild3World.FirstFieldHazardSeenFlag] = 1;
+                _content.World.TriggerRetailCommonEvent(Wild3World.FieldHazardCommonEventFlag, StageSlice);
+            }
+        }
         LastFieldHazardDamage = leaderDmg;
         _fieldHazardInvulnTimer = 16f / 60f;
         if (knockbackDir >= -1)
@@ -3617,7 +3626,8 @@ public partial class StageScene : Node3D
         {
             if (pt.Entry <= 0 || pt.Entry >= image.EventEntries.Count || pt.Entry >= image.ActorDefinitions.Count) continue;
             Wild3StageActorDef def = image.ActorDefinitions[pt.Entry];
-            if (def.StartsOnContact) continue;
+            // SCUS_972.03 0x00177E40..0x00177E6C: Steady Doll only interacts with (+0x14 & 0x0200) or (+0x12 & 0x0022).
+            if (def.StartsOnContact || !def.ReactsToSteadyDoll) continue;
             if (!pt.IsHitByRay(px, pz, fx, fz, 500f, 110f, out float distSq)) continue;
             if (distSq < bestDist) { bestDist = distSq; best = pt; }
         }
@@ -3750,8 +3760,10 @@ public partial class StageScene : Node3D
                 LastFieldToolHitEntry = target.Entry;
                 int sliceBefore = StageSlice;
                 RunEvent(target.Entry, dispatchAction);
-                // Grappling Hook (#8, EventFlags & 0x0010): zip player toward the struck anchor if the script did not warp rooms.
-                if (retailToolId == 8 && StageSlice == sliceBefore && _field is not null && _field.Actors.TryGetValue("0", out Node3D? grapPlayer))
+                // Grappling Hook (#8, SCUS_972.03 0x00230364..0x00230378): only zip player toward anchors with EventFlags & 0x0010.
+                bool isGrapplePost = _eventImage is { } grapImg && target.Entry >= 0 && target.Entry < grapImg.ActorDefinitions.Count
+                    && grapImg.ActorDefinitions[target.Entry].ReactsToGrapplePost;
+                if (retailToolId == 8 && isGrapplePost && StageSlice == sliceBefore && _field is not null && _field.Actors.TryGetValue("0", out Node3D? grapPlayer))
                 {
                     Vector3 anchor = new(target.X, grapPlayer.Position.Y, -target.Z);
                     if (_hasStaticRoomBounds) TryResolveRoomStep(grapPlayer.Position, anchor, out anchor);
