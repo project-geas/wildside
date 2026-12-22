@@ -211,6 +211,7 @@ public partial class RetailContent : Node
             World.ExperienceTable = Executable.ExperienceTable;
             World.PersonalSkillRecords = Executable.PersonalSkills;
             World.DrifterStatsByLevel = Executable.DrifterStatsByLevel;
+            World.MediumStatBonuses = Executable.MediumStatBonuses;
             World.DrifterStartLevels = Executable.DrifterStartLevels;
             World.DrifterArmLoads = Executable.DrifterArmLoads;
             World.DrifterArms = Executable.DrifterArms;

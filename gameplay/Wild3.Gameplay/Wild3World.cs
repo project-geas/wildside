@@ -698,6 +698,9 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Retail 60-entry Personal Skill table (<c>SCUS_972.03 0x004DDBF0</c>), synced from <c>Wild3Executable.PersonalSkills</c>.</summary>
     public IReadOnlyList<Wild3PersonalSkillRecord> PersonalSkillRecords { get; set; } = [];
 
+    /// <summary>Retail 26-entry Guardian Medium percentage stat table (<c>SCUS_972.03 0x002E20D0</c>), synced from <c>Wild3Executable.MediumStatBonuses</c> so Camp/Inn/Field/EventVM <see cref="EffectiveMaxHp"/> always honors Medium <c>+HP%</c>.</summary>
+    public IReadOnlyList<Wild3MediumStatPercent> MediumStatBonuses { get; set; } = [];
+
     /// <summary>Each Drifter's statistics at each level from 1, from the executable (<c>0x4DBCC0</c>); empty when not read.</summary>
     public IReadOnlyList<IReadOnlyList<Wild3DrifterStats>> DrifterStatsByLevel { get; set; } = [];
 
@@ -1847,7 +1850,7 @@ public sealed class Wild3World(int valueCount)
             var snap = _arenaPartyBackup[i];
             m.KoCount = Math.Max(0, snap.KoCount);
             int effMax = EffectiveMaxHp(m, mediumStatTable);
-            int hpCap = mediumStatTable is not null ? effMax : Math.Max(effMax, snap.Hp);
+            int hpCap = (mediumStatTable is not null || MediumStatBonuses.Count >= 12) ? effMax : Math.Max(effMax, snap.Hp);
             if (GetItemCount(Wild3ItemIds.CorpseRing) > 0) hpCap = Math.Min(hpCap, 1);
             m.Hp = Math.Clamp(snap.Hp, 0, hpCap);
             m.Fp = Math.Clamp(snap.Fp, 0, 100);
@@ -3475,6 +3478,47 @@ public sealed class Wild3World(int valueCount)
         return ReadFlagSafe(def.OverworldPrerequisiteFlag);
     }
 
+    /// <summary>Retail story flag (<c>SCUS_972.03 0x0018E23C / 0x0018EF38 / 0x001873D4</c>) unlocking MTC EXP gain, <c>#47 MTC Recovery</c>, and MTC HUD display.</summary>
+    public const int RetailMtcUnlockedFlag = 3002;
+
+    /// <summary>True when <see cref="RetailMtcUnlockedFlag"/> (<c>Flag[3002]</c>) is set.</summary>
+    public bool IsMtcSystemUnlocked => ReadFlagSafe(RetailMtcUnlockedFlag);
+
+    /// <summary>
+    /// Retail battle-entry special global event intercept (<c>SCUS_972.03 0x001E0218..0x001E0374</c>):
+    /// checks Black Box (<c>Flag[659] != 0 &amp;&amp; V[106] &lt; 99 &amp;&amp; F#150</c> -&gt; event <c>2025</c>),
+    /// first Overworld Sandcraft battle (<c>Flag[1956] == 0</c> -&gt; sets <c>Flag[1956]</c>, event <c>1955</c>),
+    /// and special Overworld encounters (<c>F#154 -&gt; 2028</c>, <c>F#157 -&gt; 2026</c>, <c>F#155 -&gt; 2027</c>,
+    /// <c>F#63 -&gt; 2029</c> setting <c>Flag[1970]</c> when <paramref name="flag1970Suppressed"/> is false).
+    /// Returns the global event ID, or <c>-1</c> when normal battle entry should proceed.
+    /// </summary>
+    public int ResolveRetailSpecialEncounterEvent(
+        int formationId,
+        bool isOverworld,
+        bool onSandcraft,
+        int blackBoxCountV106 = 0,
+        bool flag1970Suppressed = false)
+    {
+        if (ReadFlagSafe(659) && blackBoxCountV106 < 99 && formationId == 150)
+            return 2025;
+        if (!isOverworld)
+            return -1;
+        if (onSandcraft && !ReadFlagSafe(1956))
+        {
+            if (1956 < _values.Length) _values[1956] = 1;
+            return 1955;
+        }
+        if (formationId == 154) return 2028;
+        if (formationId == 157) return 2026;
+        if (formationId == 155) return 2027;
+        if (formationId == 63)
+        {
+            if (!flag1970Suppressed && 1970 < _values.Length) _values[1970] = 1;
+            return 2029;
+        }
+        return -1;
+    }
+
     public int AdvanceMtcRecoverySteps(int stepDelta)
     {
         if (stepDelta <= 0) return 0;
@@ -4589,9 +4633,13 @@ public sealed class Wild3World(int valueCount)
     /// iterative <c>-20%</c> KO penalties (minimum loss 1, floor 1 HP), and forces <c>1</c> when <see cref="Wild3ItemIds.CorpseRing"/>
     /// (<c>#146</c>) is held.
     /// </summary>
-    /// <summary>Live effective Max HP for <paramref name="member"/> (<c>SCUS_972.03 0x0018DD90..0x0018DEEC</c>), applying <c>KoCount</c> penalties and <c>#146 Corpse Ring</c>.</summary>
+    /// <summary>Live effective Max HP for <paramref name="member"/> (<c>SCUS_972.03 0x0018DD90..0x0018DEEC</c>), applying equipped Medium <c>+HP%</c> (<paramref name="statTable"/> or <see cref="MediumStatBonuses"/>), <c>KoCount</c> penalties, and <c>#146 Corpse Ring</c>.</summary>
     public int EffectiveMaxHp(Wild3PartyMember member, IReadOnlyList<Wild3MediumStatPercent>? statTable = null) =>
-        RetailEffectiveMaxHp(member, statTable, RetailAwakenedMediumMask, hasCorpseRing: GetItemCount(Wild3ItemIds.CorpseRing) > 0);
+        RetailEffectiveMaxHp(
+            member,
+            statTable ?? (MediumStatBonuses.Count >= 12 ? MediumStatBonuses : null),
+            RetailAwakenedMediumMask,
+            hasCorpseRing: GetItemCount(Wild3ItemIds.CorpseRing) > 0);
 
     public static int RetailEffectiveMaxHp(
         Wild3PartyMember member,
@@ -5744,7 +5792,7 @@ public sealed class Wild3World(int valueCount)
                 if (!hasMember) { outcome = "No Drifter available."; return false; }
                 if (ReviveMember(memberIndex, Wild3ItemIds.ReviveFruit))
                 {
-                    outcome = $"{who} revived with {m.Hp}/{m.MaxHp} HP!";
+                    outcome = $"{who} revived with {m.Hp}/{EffectiveMaxHp(m)} HP!";
                     return true;
                 }
                 outcome = $"{who} is not KO'd.";
@@ -5896,7 +5944,7 @@ public sealed class Wild3World(int valueCount)
                 if (skip) continue;
                 Wild3PartyMember m = _party[i];
                 if (m.Hp <= 0) continue;
-                int missing = m.MaxHp - m.Hp;
+                int missing = EffectiveMaxHp(m) - m.Hp;
                 if (missing > mostMissing) { mostMissing = missing; best = i; }
             }
             if (best < 0) break;

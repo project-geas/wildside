@@ -14712,6 +14712,83 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 83: RetailGardenInteractionTicks mismatch against 0x001781E4..0x0017821C.");
             }
 
+            // Wave 84 SCUS_972.03 parity:
+            // 1. Post-battle VIT recovery exact 100x fixed-point arithmetic (0x234A98..0x234DDC) & all-active-party Surrounded loop (0x234A34..0x234BC8).
+            // 2. World.MediumStatBonuses default binding for Camp Berries, Ambrosia, RestAtInn, HealBestPartyMemberOutOfBattle, & Wild3Battle (0x18DD90 / 0x225B90).
+            // 3. Retail Flag[3002] MTC unlock & special Overworld encounter event intercept table (0x1E0218..0x1E0374).
+            {
+                // Exact 100x fixed-point VIT recovery checks (0x234A98..0x234DDC)
+                var vitA = Wild3Battle.RetailVitRecovery(currentHp: 1, maxHp: 100, currentVit: 10, lifebringerRank: 1);
+                // s6 = 9999, vitCost = 99 / 2 = 49, hpStep100 = 9999 / 49 = 204, newHp = (100 + 2040)/100 = 21 -> +20 HP
+                if (vitA != (10, 20))
+                    throw new InvalidOperationException($"Wave 84: RetailVitRecovery(1,100,10,1) expected (10,20), got {vitA}.");
+                var vitB = Wild3Battle.RetailVitRecovery(currentHp: 39, maxHp: 40, currentVit: 1, lifebringerRank: 0);
+                // s6 = 199, vitCost = 199 / 40 = 4, hpStep100 = 199 / 4 = 49, newHp = (3900 + 49)/100 = 39 -> +0 HP (not forced +1!)
+                if (vitB != (1, 0))
+                    throw new InvalidOperationException($"Wave 84: RetailVitRecovery(39,40,1,0) expected (1,0), got {vitB}.");
+                var vitC = Wild3Battle.RetailVitRecovery(currentHp: 995, maxHp: 1000, currentVit: 1, lifebringerRank: 1);
+                // s6 = 599, vitCost = 0 -> vitCost=1, hpStep100 = ((1000*2)/100)*100 = 2000 -> full +5 HP
+                if (vitC != (1, 5))
+                    throw new InvalidOperationException($"Wave 84: RetailVitRecovery(995,1000,1,1) expected (1,5), got {vitC}.");
+
+                // Post-battle VIT recovery runs on ALL active party members even after Surrounded (0x234A34..0x234BC8)
+                var w84 = new Wild3World(Wild3World.RetailFlagCount) { Gella = 500 };
+                var st84 = new Wild3MediumStatPercent[13];
+                st84[10] = new Wild3MediumStatPercent(0, 50, 0, 0, 25, 0, 0, 50); // Zephyr #10: +50% HP
+                w84.MediumStatBonuses = st84;
+                var p0 = new Wild3PartyMember("Virginia", 20, 1000, 10, 500, 20) { Hp = 1000, Vit = 100 };
+                var p1 = new Wild3PartyMember("Jet", 20, 1000, 10, 50, 20) { Hp = 500, Vit = 100 };
+                w84.Party.Add(p0);
+                w84.Party.Add(p1);
+                w84.EquipMedium(0, 5); // Virginia has Zephyr -> EffectiveMaxHp = 1500
+                var e84 = new Wild3Enemy("Slime", 1, 1, 1, 1, 1, 1);
+                var b84 = new Wild3Battle(1, w84, [e84], initiative: Wild3EncounterInitiative.Surrounded, randomSeed: 7);
+                int offIdx = b84.SurroundedVictimIndex == 0 ? 1 : 0;
+                int onIdx = b84.SurroundedVictimIndex;
+                w84.Party[onIdx].Hp = w84.EffectiveMaxHp(w84.Party[onIdx]);
+                w84.Party[offIdx].Hp = 500;
+                w84.Party[offIdx].Vit = 100;
+                b84.PartyAttack(onIdx, 0); // Instant victory while offIdx sits off-field
+                if (b84.Outcome != Wild3BattleOutcome.Victory || w84.Party[offIdx].Hp <= 500 || w84.Party[offIdx].Vit >= 100)
+                    throw new InvalidOperationException($"Wave 84: Surrounded post-battle VIT recovery must heal injured off-field active party member (0x234A34), got HP={w84.Party[offIdx].Hp}, VIT={w84.Party[offIdx].Vit}.");
+
+                // World.MediumStatBonuses default binding: Camp Heal Berry, Ambrosia, HealBestPartyMemberOutOfBattle, & RestAtInn honor Zephyr +50% HP (1500)
+                p0.Hp = 1100; // Above base MaxHp=1000, below EffectiveMaxHp=1500!
+                p1.Hp = 1000;
+                w84.SetItemCount(Wild3ItemIds.HealBerry, 2);
+                w84.SetItemCount(Wild3ItemIds.Ambrosia, 1);
+                var bestHeal = w84.HealBestPartyMemberOutOfBattle();
+                if (bestHeal.MemberIndex != 0 || bestHeal.ItemId != Wild3ItemIds.HealBerry || p0.Hp != 1400)
+                    throw new InvalidOperationException($"Wave 84: HealBestPartyMemberOutOfBattle must heal Zephyr-boosted Drifter above base MaxHp (1100->1400), got {bestHeal}, HP={p0.Hp}.");
+                if (!w84.UseItemOutOfBattle(Wild3ItemIds.Ambrosia, 0, out _) || p0.Hp != 1500)
+                    throw new InvalidOperationException($"Wave 84: Camp Ambrosia must fill Zephyr EffectiveMaxHp=1500, got HP={p0.Hp}.");
+                p0.Hp = 600;
+                if (!w84.RestAtInn(50) || p0.Hp != 1500)
+                    throw new InvalidOperationException($"Wave 84: RestAtInn() without explicit table must fill World.MediumStatBonuses EffectiveMaxHp=1500, got HP={p0.Hp}.");
+
+                // Flag[3002] MTC unlock & special Overworld encounter intercepts (0x1E0218..0x1E0374)
+                if (w84.IsMtcSystemUnlocked)
+                    throw new InvalidOperationException("Wave 84: IsMtcSystemUnlocked must be false before Flag[3002].");
+                w84[Wild3World.RetailMtcUnlockedFlag] = 1;
+                if (!w84.IsMtcSystemUnlocked)
+                    throw new InvalidOperationException("Wave 84: IsMtcSystemUnlocked must be true when Flag[3002]=1.");
+                if (w84.ResolveRetailSpecialEncounterEvent(150, isOverworld: false, onSandcraft: false, blackBoxCountV106: 10) != -1)
+                    throw new InvalidOperationException("Wave 84: Black Box intercept must require Flag[659].");
+                w84[659] = 1;
+                if (w84.ResolveRetailSpecialEncounterEvent(150, isOverworld: false, onSandcraft: false, blackBoxCountV106: 98) != 2025
+                    || w84.ResolveRetailSpecialEncounterEvent(150, isOverworld: false, onSandcraft: false, blackBoxCountV106: 99) != -1)
+                    throw new InvalidOperationException("Wave 84: Black Box intercept mismatch (Flag[659] && V[106]<99 && F#150 -> 2025).");
+                if (w84.ResolveRetailSpecialEncounterEvent(1, isOverworld: true, onSandcraft: true) != 1955 || w84[1956] != 1
+                    || w84.ResolveRetailSpecialEncounterEvent(1, isOverworld: true, onSandcraft: true) != -1)
+                    throw new InvalidOperationException("Wave 84: First Sandcraft battle intercept mismatch (Flag[1956] -> 1955 once).");
+                if (w84.ResolveRetailSpecialEncounterEvent(154, isOverworld: true, onSandcraft: false) != 2028
+                    || w84.ResolveRetailSpecialEncounterEvent(157, isOverworld: true, onSandcraft: false) != 2026
+                    || w84.ResolveRetailSpecialEncounterEvent(155, isOverworld: true, onSandcraft: false) != 2027
+                    || w84.ResolveRetailSpecialEncounterEvent(63, isOverworld: true, onSandcraft: false) != 2029
+                    || w84[1970] != 1)
+                    throw new InvalidOperationException("Wave 84: Overworld special formation intercepts (154/157/155/63 -> 2028/2026/2027/2029 + Flag[1970]) mismatch.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
