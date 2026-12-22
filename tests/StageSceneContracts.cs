@@ -6166,6 +6166,43 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"StageScene.UseCampRelicOrGrabBag(GrabBag) must award +500 EXP: before={expBeforeGb}, after={mtcW.Party[0].Experience}.");
                 }
 
+                // Wave 110 live StageScene contracts:
+                // 1) ECN "!" warning cancellation on menu/event interruption (0x001F7CE0..0x001F7DA4) respects Flag[2012] & Flag[2017] guard.
+                if (rcVeh.World is { } w110Scene)
+                {
+                    int saved2012 = w110Scene[Wild3World.RetailEcnTutorialFlagA];
+                    int saved2017 = w110Scene[Wild3World.RetailEcnTutorialFlagB];
+                    int saved128 = w110Scene[128];
+                    int saved2474 = w110Scene[2474];
+                    int saved2043 = w110Scene[Wild3World.BattleStartedFlag];
+                    w110Scene[128] = 0;
+                    w110Scene[2474] = 0;
+                    w110Scene[Wild3World.RetailEcnTutorialFlagA] = 1;
+                    w110Scene[Wild3World.RetailEcnTutorialFlagB] = 1;
+                    exScene.Load("d01.bin", 9);
+                    w110Scene.SetActiveLeaderByDrifterId(3, requireInParty: false);
+                    w110Scene.SetActiveToolSlot(3, 2); // Kramer Dolls (#11)
+                    exScene.UseFieldTool();
+                    if (!exScene.EncounterWarningActive)
+                        throw new InvalidOperationException("Wave 110: expected active ECN '!' warning from Kramer Dolls on d01:9.");
+                    // With BOTH Flag[2012]=1 and Flag[2017]=1, opening Camp preserves the standing "!" (0x001F7D4C..0x001F7D64).
+                    exScene.OpenCampMenuOnPage(0);
+                    if (!exScene.EncounterWarningActive)
+                        throw new InvalidOperationException("Wave 110: Flag[2012]=1 & Flag[2017]=1 must preserve ECN '!' across menu interrupt (0x001F7D4C).");
+                    exScene.ToggleCampMenu();
+                    // With Flag[2017]=0, opening Camp cancels the standing "!" (0x001F7D6C -> 0x001F7BF0).
+                    w110Scene[Wild3World.RetailEcnTutorialFlagB] = 0;
+                    exScene.OpenCampMenuOnPage(0);
+                    if (exScene.EncounterWarningActive)
+                        throw new InvalidOperationException("Wave 110: opening Camp with Flag[2017]=0 must cancel standing ECN '!' (0x001F7D6C).");
+                    exScene.ToggleCampMenu();
+                    w110Scene[Wild3World.RetailEcnTutorialFlagA] = saved2012;
+                    w110Scene[Wild3World.RetailEcnTutorialFlagB] = saved2017;
+                    w110Scene[128] = saved128;
+                    w110Scene[2474] = saved2474;
+                    w110Scene[Wild3World.BattleStartedFlag] = saved2043;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

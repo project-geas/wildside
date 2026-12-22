@@ -4111,7 +4111,7 @@ public partial class BoundaryContracts : Node
                 var w29 = new Wild3World(8192);
                 w29.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 40, 20, 25) { Drifter = 0, Hp = 120, Bullets = 1, Vit = 30, Status = Wild3Status.Poison, Luck = Wild3Luck.Normal });
                 w29.Party.Add(new Wild3PartyMember("Jet", 10, 420, 45, 22, 30) { Drifter = 1, Luck = Wild3Luck.Good });
-                w29.Party.Add(new Wild3PartyMember("Clive", 10, 500, 55, 28, 15) { Drifter = 2, Luck = Wild3Luck.Bad });
+                w29.Party.Add(new Wild3PartyMember("Clive", 10, 500, 55, 28, 15) { Drifter = 2, Hp = 120, Bullets = 1, Vit = 30, Status = Wild3Status.Poison, Luck = Wild3Luck.Bad });
                 w29.Party.Add(new Wild3PartyMember("Gallows", 10, 440, 38, 24, 18) { Drifter = 3, Luck = Wild3Luck.Worst });
                 w29.StageModule = 12;
                 w29.MapSlice = 215;
@@ -4167,8 +4167,10 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Hook 2043/2118 slice/stage mismatch: V[1]={m29.Variables[1]}, V[107]={m29.Variables[107]}.");
                 if (m29.Variables[0] != 1)
                     throw new InvalidOperationException($"Hook 2125 expected 1 on Sandcraft, got {m29.Variables[0]}.");
-                if (w29.Party[0].Hp != w29.Party[0].MaxHp || w29.Party[0].Status != Wild3Status.None || w29.Party[0].Vit != 100 || w29.Party[0].Bullets != w29.Party[0].MaxBullets)
-                    throw new InvalidOperationException("Hook 2106 did not perform full party rest restoration.");
+                // SCUS_972.03 0x001B52F0..0x001B52FC: Hook 2106 restores active roster slots [2, 1, -1, -1] (Clive/Jet) and leaves inactive Virginia untouched.
+                if (w29.Party[2].Hp != w29.Party[2].MaxHp || w29.Party[2].Status != Wild3Status.None || w29.Party[2].Vit != 100 || w29.Party[2].Bullets != w29.Party[2].MaxBullets
+                    || w29.Party[0].Hp != 120 || w29.Party[0].Status != Wild3Status.Poison || w29.Party[0].Vit != 30)
+                    throw new InvalidOperationException("Hook 2106 did not perform active-slot retail party rest restoration (0x001B52C0).");
                 if (host29.BattlesStarted != 0 || vm29.LastScriptBattleAction != 389 || vm29.LastScriptActionCaster != 4 || vm29.LastScriptActionTargetCount != 1)
                     throw new InvalidOperationException($"Op 0x22/0x23 mismatch: battles={host29.BattlesStarted}, action={vm29.LastScriptBattleAction}, caster={vm29.LastScriptActionCaster}, targets={vm29.LastScriptActionTargetCount}.");
 
@@ -16808,6 +16810,105 @@ public partial class BoundaryContracts : Node
                     if (Wild3World.IsFieldToolBlockedInSlice(s) != expectedBlocked)
                         throw new InvalidOperationException($"Wave 109: IsFieldToolBlockedInSlice({s}) expected {expectedBlocked} (0x00138330).");
                 }
+            }
+
+            // Wave 110 SCUS_972.03 parity contracts:
+            // 1) Active party slot filtering (0x6648A0[0..3] >= 0) across RetailInnCost (0x00172040), RerollPartyLuck (0x0018C710),
+            //    RestorePartyAtRest / Hook 2106 (0x001B52C0), and CollectRetailFieldGem VIT (0x0018E420).
+            // 2) First Field Gem pickup dispatches Common Event 2011 once alongside Flag[2016]=1 (0x0022FD94..0x0022FDB4).
+            // 3) Camp #29 Tracker in non-Overworld disallowed stages dispatches Common Event 2030 (0x002254E8..0x00225530).
+            // 4) EvaluateRetailOverworldSearch sets Flag[1958] (<=45u), Flag[1937] (Lombardia Flag[1998], <=100u), Flag[1938] (Horse Flag[1996], <=100u) (0x00231250..0x002314CC).
+            // 5) ECN "!" interrupt cancellation guard ShouldPreserveEncounterWarningOnInterrupt requires BOTH Flag[2012] and Flag[2017] (0x001F7D4C..0x001F7D64).
+            {
+                var w110 = new Wild3World(4096);
+                w110.Party.Add(new Wild3PartyMember("Virginia", 200, 10, 10, 10, 10, 10) { Level = 10, Hp = 100, Vit = 50 });
+                w110.Party.Add(new Wild3PartyMember("Jet",      200, 10, 10, 10, 10, 10) { Level = 20, Hp = 100, Vit = 50 });
+                w110.Party.Add(new Wild3PartyMember("Clive",    200, 10, 10, 10, 10, 10) { Level = 30, Hp = 100, Vit = 50 });
+                w110.Party.Add(new Wild3PartyMember("Gallows",  200, 10, 10, 10, 10, 10) { Level = 40, Hp = 100, Vit = 50 });
+                // Full 4-Drifter party: 500G; with solo roster [0, -1, -1, -1]: only Virginia's 50G (0x00172040..0x001720A4)
+                if (w110.RetailInnCost() != 500)
+                    throw new InvalidOperationException($"Wave 110: Full-party RetailInnCost expected 500, got {w110.RetailInnCost()}.");
+                w110.SetScriptPartyRoster(0, -1, -1, -1);
+                if (w110.RetailInnCost() != 50)
+                    throw new InvalidOperationException($"Wave 110: Solo-prologue RetailInnCost expected 50 (0x00172040), got {w110.RetailInnCost()}.");
+                w110.SetItemCount(Wild3ItemIds.GoldLicense, 1);
+                if (w110.RetailInnCost() != 25)
+                    throw new InvalidOperationException($"Wave 110: Discounted solo RetailInnCost expected 25 (0x00172088), got {w110.RetailInnCost()}.");
+
+                // RerollPartyLuck (0x0018C710) & RestorePartyAtRest (0x001B52C0) must only affect active party slots
+                w110.Party[0].Luck = Wild3Luck.Normal;
+                w110.Party[1].Luck = Wild3Luck.Normal;
+                w110.Party[0].Hp = 1;
+                w110.Party[1].Hp = 1;
+                w110.Party[0].Vit = 10;
+                w110.Party[1].Vit = 10;
+                w110.RerollPartyLuck(mode: 2, rng: new Random(42));
+                if (w110.Party[0].Luck == Wild3Luck.Normal || w110.Party[1].Luck != Wild3Luck.Normal)
+                    throw new InvalidOperationException($"Wave 110: RerollPartyLuck(mode=2) must skip inactive Drifter slots (0x0018C710): p0={w110.Party[0].Luck} p1={w110.Party[1].Luck}.");
+                w110.FullRestoreAtScriptRest(rng: new Random(7));
+                if (w110.Party[0].Vit != 100 || w110.Party[1].Hp != 1 || w110.Party[1].Vit != 10)
+                    throw new InvalidOperationException($"Wave 110: FullRestoreAtScriptRest must only restore active party slots (0x001B52C0): p0Vit={w110.Party[0].Vit} p1Hp={w110.Party[1].Hp} p1Vit={w110.Party[1].Vit}.");
+
+                // CollectRetailFieldGem VIT (0x0018E420) skips inactive slots AND fires Common Event 2011 once on Flag[2016] 0->1 (0x0022FDB0)
+                w110.Party[0].Vit = 50;
+                w110.Party[1].Vit = 50;
+                int gemDelta = w110.CollectRetailFieldGem(202);
+                if (gemDelta != 5 || w110.Party[0].Vit != 55 || w110.Party[1].Vit != 50
+                    || w110[Wild3World.RetailFirstFieldGemFlag] != 1
+                    || w110[Wild3World.RetailFirstFieldGemEventId] != 1
+                    || w110.LastTriggeredCommonEventFlag != Wild3World.RetailFirstFieldGemEventId)
+                    throw new InvalidOperationException($"Wave 110: First Field Gem pickup parity failed (0x0018E420/0x0022FDB0): delta={gemDelta} p0Vit={w110.Party[0].Vit} p1Vit={w110.Party[1].Vit} f2016={w110[Wild3World.RetailFirstFieldGemFlag]} evt={w110.LastTriggeredCommonEventFlag}.");
+                w110[Wild3World.RetailFirstFieldGemEventId] = 0;
+                w110.CollectRetailFieldGem(205);
+                if (w110[Wild3World.RetailFirstFieldGemEventId] != 0)
+                    throw new InvalidOperationException("Wave 110: Second Field Gem pickup must NOT re-trigger Common Event 2011 once Flag[2016]=1.");
+
+                // TryToggleRetailTracker in disallowed non-Overworld stages (Town 1, d39 51, d40 52) dispatches Common Event 2030 (0x00225528)
+                w110.SetItemCount(Wild3ItemIds.Tracker, 1);
+                w110[2030] = 0;
+                if (w110.TryToggleRetailTracker(1) || w110[2030] != 1 || w110.LastTriggeredCommonEventFlag != 2030)
+                    throw new InvalidOperationException($"Wave 110: TryToggleRetailTracker(Town 1) must dispatch Common Event 2030 (0x00225528): f2030={w110[2030]} evt={w110.LastTriggeredCommonEventFlag}.");
+                w110[2030] = 0;
+                if (w110.TryToggleRetailTracker(0) || w110[2030] != 0)
+                    throw new InvalidOperationException("Wave 110: TryToggleRetailTracker(Overworld 0) must reject without Common Event 2030 (already greyed in Camp at 0x0018CAC0).");
+
+                // EvaluateRetailOverworldSearch (0x00231250..0x002314CC): Flag[1958] (<=45u), Flag[1937] (Lombardia Flag[1998] <=100u), Flag[1938] (Horse Flag[1996] <=100u)
+                var owDef = new Wild3StageActorDef(
+                    ActorId: 42, ModelSlot: 0, Flags: 0x0800, SubFlags: 0,
+                    Flag0: 700, Flag1: -1, ChestPayload: 701);
+                w110[701] = 1; // OverworldPrerequisiteFlag set; Flag0=700 undiscovered
+                w110[Wild3World.LombardiaUnlockedFlag] = 1;
+                w110[Wild3World.HorseUnlockedFlag] = 0; // Horse locked -> Flag[1938] must stay 0 even if near
+                int foundEntry = w110.EvaluateRetailOverworldSearch(
+                    playerWorldX: 1000f, playerWorldZ: 2000f,
+                    actors: [(owDef, 1020f, 2010f)], // dist ~22.4 <= 45u
+                    lombardiaPos: (1060f, 2010f),    // dist 40u <= 100u
+                    horsePos: (1030f, 2010f));       // dist 10u <= 100u but Horse locked
+                if (foundEntry != 42 || w110[Wild3World.RetailOverworldStepBackFlag] != 1
+                    || w110[Wild3World.RetailOverworldLombardiaRelocateFlag] != 1
+                    || w110[Wild3World.RetailOverworldHorseRelocateFlag] != 0)
+                    throw new InvalidOperationException($"Wave 110: EvaluateRetailOverworldSearch mismatch (0x00231250): entry={foundEntry} f1958={w110[1958]} f1937={w110[1937]} f1938={w110[1938]}.");
+                // Unlock Horse and move player outside 45u (within 315u) and Lombardia outside 100u: Flag[1958]=0, Flag[1937]=0, Flag[1938]=1
+                w110[Wild3World.HorseUnlockedFlag] = 1;
+                int foundEntry2 = w110.EvaluateRetailOverworldSearch(
+                    playerWorldX: 900f, playerWorldZ: 2000f, // dist ~120.4 > 45u, <= 315u
+                    actors: [(owDef, 1020f, 2010f)],
+                    lombardiaPos: (1300f, 2010f),            // dist 280u > 100u
+                    horsePos: (1080f, 2010f));               // dist 60u <= 100u
+                if (foundEntry2 != 42 || w110[Wild3World.RetailOverworldStepBackFlag] != 0
+                    || w110[Wild3World.RetailOverworldLombardiaRelocateFlag] != 0
+                    || w110[Wild3World.RetailOverworldHorseRelocateFlag] != 1)
+                    throw new InvalidOperationException($"Wave 110: EvaluateRetailOverworldSearch second-pass mismatch (0x00231250): entry={foundEntry2} f1958={w110[1958]} f1937={w110[1937]} f1938={w110[1938]}.");
+
+                // ECN warning interrupt guard (0x001F7D4C..0x001F7D64): requires BOTH Flag[2012] and Flag[2017]
+                if (w110.ShouldPreserveEncounterWarningOnInterrupt)
+                    throw new InvalidOperationException("Wave 110: ShouldPreserveEncounterWarningOnInterrupt must be false when Flag[2012]/Flag[2017] are 0.");
+                w110[Wild3World.RetailEcnTutorialFlagA] = 1;
+                if (w110.ShouldPreserveEncounterWarningOnInterrupt)
+                    throw new InvalidOperationException("Wave 110: ShouldPreserveEncounterWarningOnInterrupt must be false with only Flag[2012]=1.");
+                w110[Wild3World.RetailEcnTutorialFlagB] = 1;
+                if (!w110.ShouldPreserveEncounterWarningOnInterrupt)
+                    throw new InvalidOperationException("Wave 110: ShouldPreserveEncounterWarningOnInterrupt must be true when BOTH Flag[2012]=1 and Flag[2017]=1.");
             }
 
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
