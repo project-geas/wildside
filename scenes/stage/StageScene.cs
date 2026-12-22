@@ -1046,6 +1046,7 @@ public partial class StageScene : Node3D
     private static readonly string[] PrologueStages = ["d01.bin", "d04.bin", "d02.bin", "d03.bin"];
     private Vector3? _lastPlayerPos;
     private float _encounterWarningTimer;
+    private int _encounterCancelPresses;
     private int _campPage;
     private int _campStatusView; // 0=Character, 1=Sandcraft, 2=Lombardia (SCUS_972.03 0x002E34F8..0x002E3500)
     private int _campCharSubTab; // 0=Parameter, 1=Personal Skill, 2=Arcana, 3=ARM Specs (SCUS_972.03 0x002E3504..0x002E3510)
@@ -1103,6 +1104,10 @@ public partial class StageScene : Node3D
 
     /// <summary>True when a field random encounter warning (!) is active and can be cancelled with ECN.</summary>
     public bool EncounterWarningActive => _encounterWarningActive;
+    /// <summary>Remaining seconds on the active <c>[!]</c> encounter warning countdown (<c>SCUS_972.03 0x576E80</c>).</summary>
+    public float EncounterWarningTimer => _encounterWarningTimer;
+    /// <summary>Interactive Cancel press count during the active <c>[!]</c> warning (<c>SCUS_972.03 0x576E8A</c>: 1=armed 10-frame cancel, 2=double-press immediate battle).</summary>
+    public int EncounterCancelPresses => _encounterCancelPresses;
     private ScriptOpcodeScan? _cachedEventOpcodeScan;
     private Wild3EventVm? _eventVm;
     private ScriptMachine? _eventMachine;
@@ -3420,6 +3425,7 @@ public partial class StageScene : Node3D
         _encounterFormation = -1;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
+        _encounterCancelPresses = 0;
         // SCUS_972.03 0x001F82E4: cancelling an encounter resets the step-pass accumulator (28294(0x57) = 0).
         _encounterPasses = 0;
         _encounterCancelBannerTimer = 1.25f;
@@ -3437,6 +3443,31 @@ public partial class StageScene : Node3D
     /// (<c>SCUS_972.03 0x001F7CE0..0x001F7DA4</c>, calling <c>0x001F7BF0</c>), unless both tutorial flags
     /// <c>Flag[2012]</c> and <c>Flag[2017]</c> are set (<c>0x001F7D4C..0x001F7D64</c>).
     /// </summary>
+    /// <summary>
+    /// Handles an interactive Cancel press during an active <c>[!]</c> Migrant Encounter warning
+    /// (<c>SCUS_972.03 0x001F817C..0x001F82F8</c>): Red Forced ignores input; White/Green 1st press sets
+    /// the 10-frame (<c>0x0A</c>) cancel confirmation window (<c>0x576E8A = 1</c>); 2nd press (<c>0x576E8A &gt;= 2</c>)
+    /// aborts cancellation and immediately enters battle without spending ECN.
+    /// </summary>
+    public int HandleEncounterWarningCancelPress()
+    {
+        if (!_encounterWarningActive) return 0;
+        Wild3EncounterTier tier = _content.World.EvaluateEncounterTier(EncounterFormationLevel, _encounterInitiative);
+        if (tier == Wild3EncounterTier.RedForced) return 0;
+        if (_encounterCancelPresses == 0)
+        {
+            _encounterWarningTimer = 10f / 60f;
+            _encounterCancelPresses = 1;
+            return 1;
+        }
+        _encounterCancelPresses = 2;
+        _encounterWarningActive = false;
+        _encounterWarningTimer = 0f;
+        RefreshEcnHud();
+        StartRandomBattle();
+        return 2;
+    }
+
     public bool CancelEncounterWarningOnInterrupt()
     {
         if (!_encounterWarningActive) return false;
@@ -3444,6 +3475,7 @@ public partial class StageScene : Node3D
         _encounterWarningActive = false;
         _encounterFormation = -1;
         _encounterWarningTimer = 0f;
+        _encounterCancelPresses = 0;
         _encounterPasses = 0;
         _encounterGauge = 0;
         LastEncounterNotice = "";
@@ -3493,6 +3525,7 @@ public partial class StageScene : Node3D
                 // SCUS_972.03 0x001F7FE8 (90 frames = 1.5s for White/Green) & 0x001F80C0 (8 frames for Red Forced "!").
                 Wild3EncounterTier warnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel, rolledInit);
                 _encounterWarningTimer = warnTier == Wild3EncounterTier.RedForced ? (8f / 60f) : (90f / 60f);
+                _encounterCancelPresses = 0;
                 LastEncounterSfxId = Wild3Executable.EncounterWarningSfxId;
                 PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId));
                 RefreshEcnHud();
@@ -4287,7 +4320,8 @@ public partial class StageScene : Node3D
         _campStatusView = next;
         string viewName = next switch { 1 => "Sandcraft", 2 => "Lombardia", _ => "Character" };
         _campStatus = $"Status View: {viewName}.";
-        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        // SCUS_972.03 0x0024E9F4..0x0024EC98: Status page/view switches play retail SYS[12] SFX 0x8008.
+        PlayRetailUiSfx(Wild3Executable.StatusPageFlipSfxId);
         RefreshCampMenu();
         return _campStatusView;
     }
@@ -4301,7 +4335,8 @@ public partial class StageScene : Node3D
             ? _content.Executable.StatusSubTabLabels[_campCharSubTab]
             : _campCharSubTab switch { 1 => "Personal Skill", 2 => "Arcana", 3 => "ARM Specs", _ => "Parameter" };
         _campStatus = $"Character Status: {tabName}.";
-        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        // SCUS_972.03 0x0024E9F4..0x0024EA30: Character Status sub-tab switches play retail SYS[12] SFX 0x8008.
+        PlayRetailUiSfx(Wild3Executable.StatusPageFlipSfxId);
         RefreshCampMenu();
         return _campCharSubTab;
     }
@@ -5231,7 +5266,8 @@ public partial class StageScene : Node3D
             _toolFeedback = _campStatus;
             _toolFeedbackTimer = 2.0f;
             SpawnFieldToolEffect(Wild3Tool.Radar);
-            PlayRetailUiSfx(Wild3Executable.DiscoveryFanfareSfxId);
+            // SCUS_972.03 0x001B7D50..0x001B7DAC: Heal Berry (#0) has Flags1 & 0x40 == 0 -> plays ItemGetSfxId (0x800B).
+            PlayRetailUiSfx(_content.Executable?.ItemPickupSfxId(Wild3ItemIds.HealBerry) ?? Wild3Executable.ItemGetSfxId);
             RefreshEcnHud();
             return "Heal Berry";
         }
@@ -5671,7 +5707,8 @@ public partial class StageScene : Node3D
         _content.SaveCampaign(_campSaveSlot);
         string coinName = relicCoin ? "Relic Coin" : "Gimel Coin";
         _campStatus = $"{coinName}: Campaign saved to Slot {_campSaveSlot + 1}!";
-        PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
+        // SCUS_972.03 0x0028E0B0..0x0028E0D4 & 0x0028E130: Memory Card & Gimel Coin Save success plays 0x8009.
+        PlayRetailUiSfx(Wild3Executable.MemoryCardSaveSfxId);
         RefreshCampMenu();
         return true;
     }
@@ -6335,7 +6372,8 @@ public partial class StageScene : Node3D
         _content.World.MapSlice = StageSlice >= 0 ? StageSlice : _content.World.MapSlice;
         _content.SaveCampaign(_campSaveSlot);
         _campStatus = $"Campaign saved to Slot {_campSaveSlot + 1}.";
-        PlayRetailUiSfx(Wild3Executable.RecoverySaveSfxId);
+        // SCUS_972.03 0x0028E0B0..0x0028E0D4: Memory Card Save success plays retail SYS[12] SFX 0x8009.
+        PlayRetailUiSfx(Wild3Executable.MemoryCardSaveSfxId);
         RefreshCampMenu();
     }
 
@@ -8181,9 +8219,24 @@ public partial class StageScene : Node3D
             _encounterWarningTimer -= (float)delta;
             if (_encounterWarningTimer <= 0f)
             {
-                _encounterWarningActive = false;
-                RefreshEcnHud();
-                StartRandomBattle();
+                if (_encounterCancelPresses == 1)
+                {
+                    // SCUS_972.03 0x001F829C..0x001F8314: 10-frame cancel window elapsed without a 2nd press -> cancel encounter.
+                    if (!TryCancelEncounter())
+                    {
+                        _encounterWarningActive = false;
+                        _encounterCancelPresses = 0;
+                        RefreshEcnHud();
+                        StartRandomBattle();
+                    }
+                }
+                else
+                {
+                    _encounterWarningActive = false;
+                    _encounterCancelPresses = 0;
+                    RefreshEcnHud();
+                    StartRandomBattle();
+                }
             }
         }
         if (_encounterCancelBannerTimer > 0f)
@@ -8375,7 +8428,8 @@ public partial class StageScene : Node3D
                 {
                     bool ok = _content.World.TradeDragonFossilsForItem(2, Wild3ItemIds.Duplicator);
                     _shopStatus = ok ? "Traded 2 Dragon Fossils for 1 Duplicator!" : "Need 2 Dragon Fossils (and room for Duplicator).";
-                    PlayRetailUiSfx(ok ? Wild3Executable.ItemGetSfxId : Wild3Executable.UiErrorSfxId);
+                    // SCUS_972.03 0x001B7D50..0x001B7DAC: Duplicator (#26) has Flags1 & 0x40 != 0 -> plays 0x800C.
+                    PlayRetailUiSfx(ok ? (_content.Executable?.ItemPickupSfxId(Wild3ItemIds.Duplicator) ?? Wild3Executable.DiscoveryFanfareSfxId) : Wild3Executable.UiErrorSfxId);
                     RefreshShopOverlay();
                     GetViewport().SetInputAsHandled();
                     return;
@@ -8831,9 +8885,9 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (_encounterWarningActive && IsFieldActionPressed(@event, Wild3ControllerAction.Confirm))
+        if (_encounterWarningActive && (IsFieldActionPressed(@event, Wild3ControllerAction.Confirm) || IsFieldActionPressed(@event, Wild3ControllerAction.Cancel)))
         {
-            if (!TryCancelEncounter()) StartRandomBattle();
+            HandleEncounterWarningCancelPress();
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -9024,6 +9078,7 @@ public partial class StageScene : Node3D
     {
         // SCUS_972.03 0x001F815C / 0x001F8254: suppress random battle entry while field hazard knockback (0x00664590) is active.
         if (FieldKnockbackState != 0) return;
+        _encounterCancelPresses = 0;
         Wild3EncounterInitiative init = _encounterFormation >= 0 ? _encounterInitiative : RollEncounterInitiative();
         int[] monsters = StageEncounterFormation(out int formation, init);
         if (monsters.Length > 0)

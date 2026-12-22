@@ -17933,6 +17933,16 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 125: Normal PartyEscape at 100 FP on non-boss must succeed.");
             }
 
+            // Wave 126: SCUS_972.03 ItemRecord.IsSpecialFanfareItem (Flags1 & 0x40, 0x001B7D50..0x001B7DAC) & SFX constants (0x8008/0x8009/0x800A).
+            {
+                var normalRec = new Wild3ItemRecord(0x14, 0x03, 0, 100, 0, 0);
+                var specialRec = new Wild3ItemRecord(0x14, 0xC1, 0, 0, 0, 0);
+                if (normalRec.IsSpecialFanfareItem || !specialRec.IsSpecialFanfareItem)
+                    throw new InvalidOperationException("Wave 126: Wild3ItemRecord.IsSpecialFanfareItem must decode Flags1 & 0x40 (0x001B7D78).");
+                if (Wild3Executable.StatusPageFlipSfxId != 0x8008 || Wild3Executable.MemoryCardSaveSfxId != 0x8009 || Wild3Executable.MemoryCardLoadSfxId != 0x800A)
+                    throw new InvalidOperationException("Wave 126: Retail SYS[12] SFX IDs 0x8008/0x8009/0x800A mismatch.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

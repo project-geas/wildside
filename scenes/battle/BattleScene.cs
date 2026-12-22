@@ -1815,7 +1815,20 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         else if (!outcome.HadTrap || outcome.Disarmed)
         {
-            PlayBattleUiSfx(Wild3Executable.ItemGetSfxId);
+            // SCUS_972.03 0x001B7D50..0x001B7DAC: play 0x800C if any awarded item has Flags1 & 0x40, else 0x800B.
+            int chestSfx = Wild3Executable.ItemGetSfxId;
+            if (_content.Executable is { } chestExe)
+            {
+                foreach (int itemId in outcome.AwardedItems)
+                {
+                    if (chestExe.ItemPickupSfxId(itemId) == Wild3Executable.DiscoveryFanfareSfxId)
+                    {
+                        chestSfx = Wild3Executable.DiscoveryFanfareSfxId;
+                        break;
+                    }
+                }
+            }
+            PlayBattleUiSfx(chestSfx);
         }
         else
         {
