@@ -4217,7 +4217,8 @@ public partial class StageScene : Node3D
         if (_content.World.UseLvlApple(idx))
         {
             _campStatus = $"LVL Apple used: {m.Name} reached Lv{m.Level}!";
-            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            // SCUS_972.03 0x00226424..0x0022642C: LVL Apple plays 0x8010 (LevelUpFanfareSfxId).
+            PlayRetailUiSfx(Wild3Executable.LevelUpFanfareSfxId);
             RefreshCampMenu();
             return Wild3ItemIds.LvlApple;
         }
@@ -5632,7 +5633,14 @@ public partial class StageScene : Node3D
             return true;
         }
         _campStatus = msg;
-        PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+        // SCUS_972.03 0x00226298 / 0x00226378 / 0x00226428 / 0x002264B8: Camp LVL Apple, Growth Egg, and Grab Bag level-ups play 0x8010.
+        int campItemSfx = !ok
+            ? Wild3Executable.UiErrorSfxId
+            : (itemId is Wild3ItemIds.LvlApple or Wild3ItemIds.GrowthEgg
+                || (itemId is Wild3ItemIds.GrabBag or Wild3ItemIds.BigGrabBag && _content.World.LastGrabBagLevelsGained > 0))
+                ? Wild3Executable.LevelUpFanfareSfxId
+                : Wild3Executable.UiConfirmSfxId;
+        PlayRetailUiSfx(campItemSfx);
         RefreshCampMenu();
         return ok;
     }
