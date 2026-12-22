@@ -7953,6 +7953,56 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"Wave 142: Expected live retail Light pot and Heavy crate in disc dungeons (light={testedLightPot}, heavy={testedHeavyCrate}).");
                 }
 
+                // Wave 143: Retail Field Pit (0x4000), Water/Quicksand (0x2000), Ledge-Drop (0x4008/0x4020) & Common Event 2004 respawn (SCUS_972.03 0x00132C30..0x00133520)
+                {
+                    if (rcVeh.ResolveRetailSfxClip(Wild3Executable.FieldSlideSfxId) is null
+                        || rcVeh.ResolveRetailSfxClip(Wild3Executable.FieldFallSfxId) is null
+                        || rcVeh.ResolveRetailSfxClip(Wild3Executable.FieldLandSfxId) is null)
+                        throw new InvalidOperationException("Wave 143: Retail Field Slide/Fall/Land SFX (0x4007/0x4008/0x4020) failed to decode from STG/STGSE.BIN.");
+
+                    // 1) d01.bin slice 11: safe floor at (128.3, 245, -81.7) -> drop onto 0x4000 pit at (396.7, 35, -93.3) respawns to safe floor + SFX 0x4008 + Flag[2004]=1
+                    exScene.Load("d01.bin", overrideSlice: 11);
+                    var safePitFrom = new Vector3(128.3f, 245.0f, -81.7f);
+                    var pitTarget = new Vector3(396.7f, 245.0f, -93.3f);
+                    if (!exScene.TryResolveRoomStep(safePitFrom, safePitFrom, out Vector3 groundedSafe)
+                        || MathF.Abs(groundedSafe.Y - 245.0f) > 2f)
+                        throw new InvalidOperationException($"Wave 143: d01 slice 11 safe walkway check failed: {groundedSafe}.");
+                    rcVeh.World[Wild3World.RetailPitFallEventId] = 0;
+                    if (!exScene.TryResolveRoomStep(groundedSafe, pitTarget, out Vector3 afterPit)
+                        || exScene.LastFieldFallKind != 2
+                        || exScene.LastFieldFallSfxId != Wild3Executable.FieldFallSfxId
+                        || exScene.LastFieldFallRespawnCount != 1
+                        || afterPit.DistanceTo(groundedSafe) > 2f
+                        || rcVeh.World.LastTriggeredCommonEventFlag != Wild3World.RetailPitFallEventId
+                        || rcVeh.World[Wild3World.RetailPitFallEventId] != 1)
+                        throw new InvalidOperationException($"Wave 143: d01 slice 11 0x4000 pit fall respawn failed: kind={exScene.LastFieldFallKind} sfx=0x{exScene.LastFieldFallSfxId:X4} cnt={exScene.LastFieldFallRespawnCount} pos={afterPit} evt={rcVeh.World.LastTriggeredCommonEventFlag} f2004={rcVeh.World[Wild3World.RetailPitFallEventId]}.");
+
+                    // 2) Slice 27: safe floor at (478.3, 560, -233.3) -> 0x2000 water/quicksand sink at (635.8, 280, -513.3) respawns to safe floor + SFX 0x4008 + Flag[2004]=1
+                    exScene.Load("d01.bin", overrideSlice: 27);
+                    var safeWaterFrom = new Vector3(478.3f, 560.0f, -233.3f);
+                    var waterTarget = new Vector3(635.8f, 280.0f, -513.3f);
+                    if (!exScene.TryResolveRoomStep(safeWaterFrom, safeWaterFrom, out Vector3 groundedWaterSafe)
+                        || MathF.Abs(groundedWaterSafe.Y - 560.0f) > 2f)
+                        throw new InvalidOperationException($"Wave 143: Slice 27 safe floor check failed: {groundedWaterSafe}.");
+                    rcVeh.World[Wild3World.RetailPitFallEventId] = 0;
+                    if (!exScene.TryResolveRoomStep(groundedWaterSafe, waterTarget, out Vector3 afterWater)
+                        || exScene.LastFieldFallKind != 3
+                        || exScene.LastFieldFallSfxId != Wild3Executable.FieldFallSfxId
+                        || exScene.LastFieldFallRespawnCount != 1
+                        || afterWater.DistanceTo(groundedWaterSafe) > 2f
+                        || rcVeh.World.LastTriggeredCommonEventFlag != Wild3World.RetailPitFallEventId
+                        || rcVeh.World[Wild3World.RetailPitFallEventId] != 1)
+                        throw new InvalidOperationException($"Wave 143: Slice 27 0x2000 water sink respawn failed: kind={exScene.LastFieldFallKind} sfx=0x{exScene.LastFieldFallSfxId:X4} cnt={exScene.LastFieldFallRespawnCount} pos={afterWater} evt={rcVeh.World.LastTriggeredCommonEventFlag}.");
+
+                    // 3) Ledge drop onto lower walkable safe floor (0x00132C30 -> 0x00132E6C SFX 0x4020): drop from Y=350 onto safe walkway Y=245 in d01 slice 11
+                    exScene.Load("d01.bin", overrideSlice: 11);
+                    if (!exScene.TryResolveRoomStep(new Vector3(128.3f, 350.0f, -81.7f), new Vector3(128.3f, 350.0f, -81.7f), out Vector3 afterDrop)
+                        || exScene.LastFieldFallKind != 1
+                        || exScene.LastFieldFallSfxId != Wild3Executable.FieldLandSfxId
+                        || MathF.Abs(afterDrop.Y - 245.0f) > 2f)
+                        throw new InvalidOperationException($"Wave 143: Ledge drop to lower safe floor failed: kind={exScene.LastFieldFallKind} sfx=0x{exScene.LastFieldFallSfxId:X4} pos={afterDrop}.");
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

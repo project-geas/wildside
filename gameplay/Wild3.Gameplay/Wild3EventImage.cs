@@ -200,6 +200,15 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>True when this stage actor is a collectible dungeon Field Gem (<c>SCUS_972.03 0x0022FBF0..0x0022FC04</c>: <see cref="ModelSlot"/> <c>200..205</c>).</summary>
     public bool IsRetailFieldGem => ModelSlot is >= 200 and <= 205;
 
+    /// <summary>True when this stage actor builds a dynamic <c>0x4000</c> pit-fall quad (<c>SCUS_972.03 0x001D8D60</c>: <c>ContactFlags &amp; 0x0800 != 0</c>).</summary>
+    public bool IsRetailPitFallActor => (ContactFlags & 0x0800) != 0;
+
+    /// <summary>True when this stage actor builds a dynamic <c>0x2000</c> water/quicksand sink quad (<c>SCUS_972.03 0x001D8D68</c>: <c>ContactFlags &amp; 0x0400 != 0</c>).</summary>
+    public bool IsRetailWaterSinkActor => (ContactFlags & 0x0400) != 0;
+
+    /// <summary>True when this stage actor builds a dynamic <c>0x0800</c> walkable platform top (<c>SCUS_972.03 0x001D8D34</c>: <c>EventFlags &amp; 0x8000 != 0</c>).</summary>
+    public bool IsRetailWalkablePlatformActor => (EventFlags & unchecked((short)0x8000)) != 0;
+
     /// <summary>
     /// Retail Secret Garden growth ticks triggered upon interacting with this actor (<c>SCUS_972.03 0x001781E4..0x0017821C</c>):
     /// <c>0</c> when <c>TransitionFlags (+0x18) &amp; 0x02 == 0</c>, <c>+1</c> when <c>SubFlags (+0x1A) == 0</c>, and <c>+10</c> when <c>SubFlags != 0</c>.

@@ -1243,6 +1243,12 @@ public sealed class Wild3Executable
     public const int CrateLiftHeavySfxId = 0x403D;
     /// <summary>Retail light pot/crate shatter SFX (<c>SCUS_972.03 0x00131C5C</c>, <c>16389</c>).</summary>
     public const int CratePotShatterSfxId = 0x4005;
+    /// <summary>Retail field slide SFX (<c>SCUS_972.03 0x0013378C</c>, <c>16391</c>).</summary>
+    public const int FieldSlideSfxId = 0x4007;
+    /// <summary>Retail field ledge/pit/water fall start SFX (<c>SCUS_972.03 0x00132C54</c>, <c>16392</c>).</summary>
+    public const int FieldFallSfxId = 0x4008;
+    /// <summary>Retail field ledge-drop landing thud SFX (<c>SCUS_972.03 0x00132E6C</c>, <c>16416</c>).</summary>
+    public const int FieldLandSfxId = 0x4020;
     /// <summary>Retail dungeon Field Gem pickup chime SFX (<c>SCUS_972.03 0x0022FD68</c>, <c>16394</c>).</summary>
     public const int FieldGemPickupSfxId = 0x400A;
     /// <summary>Retail Grappling Hook anchor latch / solid bounce SFX (<c>SCUS_972.03 0x002303D4</c> / <c>0x00230450</c>, <c>16421</c>).</summary>
