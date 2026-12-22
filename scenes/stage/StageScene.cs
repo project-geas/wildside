@@ -3082,6 +3082,8 @@ public partial class StageScene : Node3D
     /// <summary>The level of the formation the "!" stands for, 0 with none.</summary>
     public int EncounterFormationLevel => _content.Executable?.FormationLevel(_encounterFormation) ?? 0;
     public Wild3EncounterInitiative EncounterInitiative => _encounterInitiative;
+    /// <summary>Most recent special global encounter event flag intercepted by <c>SCUS_972.03 0x001E01F0..0x001E0374</c>, or <c>-1</c>.</summary>
+    public int LastSpecialEncounterEventId { get; private set; } = -1;
 
     private const float OverworldStartPs2X = 13600f;
     private const float OverworldStartPs2Z = 8800f;
@@ -3573,13 +3575,17 @@ public partial class StageScene : Node3D
         return best;
     }
 
-    /// <summary>Triggers an immediate retail random encounter warning via Gallows's Kramer Dolls (<c>0x002D6478[11]</c>: "The band's boisterous performance attracts monsters.").</summary>
+    /// <summary>Triggers an immediate retail random encounter warning via Gallows's Kramer Dolls (<c>SCUS_972.03 0x00138188..0x001381D4</c> &amp; <c>0x001F7190..0x001F71EC</c>).</summary>
     private bool TriggerKramerDollsEncounter()
     {
         if (FieldEventRunning || _encounterWarningActive) return false;
+        if (!InOverworld && _content.World.AreDungeonEncountersSuppressed) return false;
         Wild3EncounterInitiative rolledInit = RollEncounterInitiative();
         int drawn = DrawEncounterFormation(rolledInit);
         if (drawn < 0) return false;
+        // SCUS_972.03 0x001381B4..0x001381D0: Kramer Dolls encounter resets encounter passes (28294=0) & step gauge (28292=26258).
+        _encounterPasses = 0;
+        _encounterGauge = EncounterGaugeRestart;
         _encounterInitiative = rolledInit;
         _encounterFormation = drawn;
         _encounterWarningActive = true;
@@ -8551,6 +8557,33 @@ public partial class StageScene : Node3D
         int[] monsters = StageEncounterFormation(out int formation, init);
         if (monsters.Length > 0)
         {
+            // SCUS_972.03 0x001E01F0..0x001E0374: special random encounters (Black Box F#150 -> 2025, first Sandcraft
+            // battle -> 1955, Overworld F#154/157/155/63 -> 2028/2026/2027/2029) intercept into common event 0x177650.
+            int blackBoxCount = Wild3World.BlackBoxEncountersRegister < _content.World.ScriptRegisters.Count
+                ? _content.World.ScriptRegisters[Wild3World.BlackBoxEncountersRegister]
+                : 0;
+            int specialEvent = _content.World.ResolveRetailSpecialEncounterEvent(
+                formation,
+                InOverworld,
+                onSandcraft: _content.World.ActiveTransport == Wild3Transport.Sandcraft,
+                blackBoxCountV106: blackBoxCount,
+                flag1970Suppressed: _content.World.ActiveTransport == Wild3Transport.Horse);
+            if (specialEvent >= 0)
+            {
+                _encounterWarningActive = false;
+                _encounterWarningTimer = 0f;
+                _encounterPasses = 0;
+                _encounterGauge = EncounterGaugeRestart;
+                _content.World.TriggerRetailCommonEvent(specialEvent, StageSlice);
+                LastSpecialEncounterEventId = specialEvent;
+                RefreshEcnHud();
+                return;
+            }
+            // SCUS_972.03 0x001E0388..0x001E03FC & 0x001F81B4..0x001F8290: clear V[45..59], set Flag[2043]=1, reset gauge.
+            _content.World.ClearBattleLocalRegisters();
+            if (Wild3World.BattleStartedFlag < _content.World.ValueCount)
+                _content.World[Wild3World.BattleStartedFlag] = 1;
+            _encounterGauge = EncounterGaugeRestart;
             // SCUS_972.03 0x001F817C..0x001F81D0 vs 0x001F8250..0x001F8294: only Red Forced "!" (0x10000000) calls 0x0018C710(0)
             // for a party-wide Mode-0 Luck shift; White/Green encounters launch without rolling Luck.
             int formLevel = _content.Executable?.FormationLevel(formation) ?? 0;

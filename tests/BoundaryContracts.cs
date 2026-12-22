@@ -16324,6 +16324,63 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 99: First-dash tutorial Flag[2015] / Event 2010 one-shot trigger mismatch (0x1392E8..0x139310).");
             }
 
+            // Wave 100: SCUS_972.03 Wild3EncounterGroup.SelectList slot mapping (0x001F7210..0x001F7358 & 0x001F7588..0x001F76A8),
+            // Clive Bomb (#6) actor gate (0x002306C8..0x002309D8), common-event trigger latch (0x00177650..0x00177718),
+            // & battle-entry V[45..59] cleanup (0x001E0388..0x001E03FC).
+            {
+                // 1) Wild3EncounterGroup.SelectList: 0=Normal->L4, 1=Preemptive->L1, 2=Ambush->L2, 3=Surrounded->L3
+                var grp100 = new Wild3EncounterGroup(
+                    new Wild3EncounterOpenings(70, 10, 10, 10),
+                    AltWeight0: 100, AltWeight1: 100, AltWeight2: 100, AltWeight3: 100,
+                    Lists: [[10], [11], [12], [13], [14]]);
+                var rng100 = new Random(100);
+                if (grp100.SelectList(Wild3EncounterInitiative.Normal, rng100)[0] != 14
+                    || grp100.SelectList(Wild3EncounterInitiative.Preemptive, rng100)[0] != 11
+                    || grp100.SelectList(Wild3EncounterInitiative.Ambush, rng100)[0] != 12
+                    || grp100.SelectList(Wild3EncounterInitiative.Surrounded, rng100)[0] != 13)
+                    throw new InvalidOperationException("Wave 100: Wild3EncounterGroup.SelectList opening slot mapping mismatch (0=L4, 1=Preemptive->L1, 2=Ambush->L2, 3=Surrounded->L3).");
+                var grp100Zero = new Wild3EncounterGroup(
+                    new Wild3EncounterOpenings(70, 10, 10, 10),
+                    AltWeight0: 0, AltWeight1: 0, AltWeight2: 100, AltWeight3: 0,
+                    Lists: [[10], [11], [12], [13], [14]]);
+                if (grp100Zero.SelectList(Wild3EncounterInitiative.Preemptive, rng100)[0] != 10
+                    || grp100Zero.SelectList(Wild3EncounterInitiative.Ambush, rng100)[0] != 12
+                    || grp100Zero.SelectList(Wild3EncounterInitiative.Surrounded, rng100)[0] != 10)
+                    throw new InvalidOperationException("Wave 100: Wild3EncounterGroup.SelectList per-slot AltWeight0..3 indexing mismatch.");
+
+                // 2) Clive Bomb (#6) actor gate (0x002306C8..0x002309D8): ContactFlags&0x8000==0 && EventFlags&0x0008!=0 && EventFlags&0x0002!=0
+                var bombValid = new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0, EventFlags: 0x000A);
+                var bombProjOnly = new Wild3StageActorDef(2, 0, 0, 0, ContactFlags: 0, EventFlags: 0x0002);
+                var bombNoProj = new Wild3StageActorDef(3, 0, 0, 0, ContactFlags: 0, EventFlags: 0x0008);
+                var bombDisabled = new Wild3StageActorDef(4, 0, 0, 0, ContactFlags: unchecked((short)0x8000), EventFlags: 0x000A);
+                if (!bombValid.ReactsToBomb || !bombValid.MatchesRetailTool(6)
+                    || bombProjOnly.ReactsToBomb || bombProjOnly.MatchesRetailTool(6) || !bombProjOnly.MatchesRetailTool(0)
+                    || bombNoProj.ReactsToBomb || bombNoProj.MatchesRetailTool(6)
+                    || bombDisabled.ReactsToBomb || bombDisabled.MatchesRetailTool(6))
+                    throw new InvalidOperationException("Wave 100: Clive Bomb (#6) ReactsToBomb / MatchesRetailTool(6) actor gate mismatch (0x002306C8..0x002309D8).");
+
+                // 3) Retail common-event trigger latch (0x00177650..0x00177718)
+                var w100 = new Wild3World(Wild3World.RetailFlagCount);
+                w100[2002] = 1; w100[2010] = 1; w100[2025] = 1; w100[2030] = 1; w100[1999] = 1;
+                w100.TriggerRetailCommonEvent(2028, currentStageSlice: 204);
+                if (w100[2002] != 0 || w100[2010] != 0 || w100[2025] != 0 || w100[2030] != 0
+                    || w100[1999] != 1 || w100[2028] != 1
+                    || w100.ScriptRegisters[Wild3World.CommonEventSliceRegister] != 204
+                    || w100.LastTriggeredCommonEventFlag != 2028)
+                    throw new InvalidOperationException("Wave 100: TriggerRetailCommonEvent (0x00177650..0x00177718) flag clear / set / V[121] mismatch.");
+
+                // 4) Retail battle-entry V[45..59] cleanup (0x001E0388..0x001E03FC)
+                w100.ScriptRegisters[44] = 77;
+                w100.ScriptRegisters[45] = 1;
+                w100.ScriptRegisters[52] = 99;
+                w100.ScriptRegisters[59] = 42;
+                w100.ScriptRegisters[60] = 88;
+                w100.ClearBattleLocalRegisters();
+                if (w100.ScriptRegisters[44] != 77 || w100.ScriptRegisters[60] != 88
+                    || w100.ScriptRegisters[45] != 0 || w100.ScriptRegisters[52] != 0 || w100.ScriptRegisters[59] != 0)
+                    throw new InvalidOperationException("Wave 100: ClearBattleLocalRegisters (0x001E0388..0x001E03FC) did not zero V[45..59] cleanly.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -629,13 +629,14 @@ public sealed record Wild3EncounterGroup(
     short AltWeight3,
     IReadOnlyList<int>[] Lists)
 {
-    /// <summary>Selects the formation list for <paramref name="initiative"/> per <c>SCUS_972.03 0x001F7650..0x001F76A8</c>.</summary>
+    /// <summary>Selects the formation list for <paramref name="initiative"/> per <c>SCUS_972.03 0x001F7210..0x001F7358</c> &amp; <c>0x001F7588..0x001F76A8</c> (0=Normal, 1=Preemptive, 2=Ambush, 3=Surrounded).</summary>
     public IReadOnlyList<int> SelectList(Wild3EncounterInitiative initiative, Random rng)
     {
         int openingSlot = initiative switch
         {
-            Wild3EncounterInitiative.Ambush => 1,
-            Wild3EncounterInitiative.Preemptive => 2,
+            Wild3EncounterInitiative.Preemptive => 1,
+            Wild3EncounterInitiative.Ambush => 2,
+            Wild3EncounterInitiative.Surrounded => 3,
             _ => 0,
         };
         int altWeight = openingSlot switch
@@ -659,7 +660,7 @@ public sealed record Wild3EncounterGroup(
         IReadOnlyList<int> pool = SelectList(initiative, rng);
         if (pool.Count == 0) return -1;
         // SCUS_972.03 0x001F7370..0x001F73DC: append Formation #150 (0x96, Black Box) to non-empty dungeon pool
-        // when Flag[659] != 0, V[106] < 99, and V[107] != Party[0].Level.
+        // when Flag[659] != 0, V[106] < 99, and V[107] != StageModule (0x00664894).
         if (world is not null && world.ShouldInjectBlackBoxEncounter())
         {
             int pick = rng.Next(pool.Count + 1);

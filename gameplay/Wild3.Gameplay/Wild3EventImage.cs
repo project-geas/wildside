@@ -67,6 +67,9 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>Key Item / Duplicator trigger (<c>+0x14</c> bit 2, <c>SCUS_972.03 0x2255E0</c>: Duplicator #26, Name Tag #35, Ark Scepter #128).</summary>
     public bool AcceptsKeyItem => (EventFlags & 0x0004) != 0;
 
+    /// <summary>Clive Bomb blast trigger (<c>SCUS_972.03 0x002306C8..0x002309D8</c>: <c>+0x12 &amp; 0x8000 == 0</c>, <c>+0x14 &amp; 0x0008 != 0</c>, and <c>+0x14 &amp; 0x0002 != 0</c>).</summary>
+    public bool ReactsToBomb => (ContactFlags & 0x8000) == 0 && (EventFlags & 0x0008) != 0 && ReactsToProjectileTool;
+
     /// <summary>Grappling Hook anchor post trigger (<c>+0x14</c> bit 4, <c>SCUS_972.03 0x230364</c>).</summary>
     public bool ReactsToGrapplePost => (EventFlags & 0x0010) != 0;
 
@@ -85,9 +88,10 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>True when retail Field Tool ID <paramref name="retailToolId"/> (<c>0..11</c> or <c>100</c> thrown crate) matches this actor's <c>+0x14</c> mask.</summary>
     public bool MatchesRetailTool(int retailToolId) => retailToolId switch
     {
-        0 or 1 or 3 or 6 or 9 or 100 => ReactsToProjectileTool,
+        0 or 1 or 3 or 9 or 100 => ReactsToProjectileTool,
         2 => ReactsToChangeCrest,
         5 => ReactsToRadicalSneakers,
+        6 => ReactsToBomb,
         7 => ReactsToMightyGloves || ReactsToProjectileTool,
         8 => ReactsToProjectileTool || ReactsToGrapplePost,
         11 => ReactsToKramerDolls,
