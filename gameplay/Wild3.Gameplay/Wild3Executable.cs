@@ -263,6 +263,18 @@ public enum Wild3SandcraftCategory
 /// <c>0x002D8020</c>. Read by <c>0x00294600</c> (weight/engine), <c>0x002947B0</c> (Dragon Fossil shop), and
 /// <c>0x0018DB30</c> (battle stat bonuses).
 /// </summary>
+/// <summary>
+/// One 8-byte Lombardia combat stat row from <c>SCUS_972.03 0x002E8DA8</c> (20 entries indexed by
+/// <c>EffectiveMigrantLevel - 1</c>, read by <c>0x0018DD08..0x0018DD4C</c>):
+/// <c>+2</c> replaces <c>DEF</c>, <c>+4</c> replaces <c>MGR</c>, and <c>+6</c> replaces <c>RFX</c> in Lombardia aerial battles.
+/// </summary>
+public readonly record struct Wild3LombardiaMigrantStatRow(
+    int MigrantLevel,
+    ushort Aux,
+    ushort Dfp,
+    ushort Mgr,
+    ushort Rfx);
+
 public readonly record struct Wild3SandcraftPartRecord(
     int Id,
     Wild3SandcraftCategory Category,
@@ -1414,6 +1426,10 @@ public sealed class Wild3Executable
     public const uint SandcraftDescTableAddress = 0x002D8020;
     public const int SandcraftPartCount = 40;
     public const int SandcraftPartBytes = 20;
+    /// <summary>Retail 20-row Lombardia combat stat override table (<c>SCUS_972.03 0x002E8DA8</c>, indexed by <c>EffectiveMigrantLevel - 1</c> at <c>0x0018DD08</c>).</summary>
+    public const uint LombardiaStatTableAddress = 0x002E8DA8;
+    public const int LombardiaStatRowCount = 20;
+    public const int LombardiaStatRowBytes = 8;
     public const uint FilgaiaLocationTableAddress = 0x002D7158;
     public const int FilgaiaLocationCount = 102;
     public const uint FieldToolNameTableAddress = 0x002D6478;
@@ -1441,6 +1457,9 @@ public sealed class Wild3Executable
     /// (<c>0x002D8020</c>): 0..7 Main Cannons, 8..15 Harpoons, 16..23 Armor Frames, 24..31 Engines, 32..39 Shells.
     /// </summary>
     public IReadOnlyList<Wild3SandcraftPartRecord> SandcraftParts { get; }
+
+    /// <summary>All 20 retail Lombardia combat stat rows decoded from <c>SCUS_972.03 0x002E8DA8</c> (Migrant Level 1..20: DEF 302..432, MGR 266..382, RFX 326..466).</summary>
+    public IReadOnlyList<Wild3LombardiaMigrantStatRow> LombardiaMigrantStats { get; }
 
     /// <summary>All 102 retail Filgaia location names decoded from the pointer table at <c>0x002D7158</c>.</summary>
     public IReadOnlyList<string> FilgaiaLocations { get; }
@@ -1805,6 +1824,7 @@ public sealed class Wild3Executable
         }
         MediumArcanaFpTable = medFpRows;
         SandcraftParts = ReadSandcraftParts(bytes);
+        LombardiaMigrantStats = ReadLombardiaMigrantStats(bytes);
         FilgaiaLocations = ReadPointerStringTable(bytes, FilgaiaLocationTableAddress, FilgaiaLocationCount, "Filgaia locations");
         FieldToolNames = ReadPointerStringTable(bytes, FieldToolNameTableAddress, FieldToolCount, "field tool names");
         FieldToolDescriptions = ReadPointerStringTable(bytes, FieldToolDescTableAddress, FieldToolCount, "field tool descriptions");
@@ -2277,6 +2297,25 @@ public sealed class Wild3Executable
             list[i] = Encoding.ASCII.GetString(bytes, off, end - off);
         }
         return list;
+    }
+
+    private static Wild3LombardiaMigrantStatRow[] ReadLombardiaMigrantStats(byte[] bytes)
+    {
+        int table = OffsetOf(LombardiaStatTableAddress);
+        if (table < 0 || table + LombardiaStatRowCount * LombardiaStatRowBytes > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the Lombardia Migrant stat table.");
+        var rows = new Wild3LombardiaMigrantStatRow[LombardiaStatRowCount];
+        for (int i = 0; i < LombardiaStatRowCount; i++)
+        {
+            ReadOnlySpan<byte> rec = bytes.AsSpan(table + i * LombardiaStatRowBytes, LombardiaStatRowBytes);
+            rows[i] = new Wild3LombardiaMigrantStatRow(
+                i + 1,
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[0..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[2..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[4..]),
+                BinaryPrimitives.ReadUInt16LittleEndian(rec[6..]));
+        }
+        return rows;
     }
 
     private static Wild3SandcraftPartRecord[] ReadSandcraftParts(byte[] bytes)

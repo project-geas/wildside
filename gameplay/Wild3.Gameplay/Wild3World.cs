@@ -2443,6 +2443,39 @@ public sealed class Wild3World(int valueCount)
         _ => (0, 0, 0, 0),
     };
 
+    /// <summary>
+    /// Retail game flag unlocking Guardian Medium stat/+HP% bonuses and Camp Personal Skill / Gear Equip menus
+    /// (<c>SCUS_972.03 0x0018D630</c>, <c>0x0018DDFC</c>, <c>0x0022B338</c>, <c>0x0022C54C</c>; set by Baskar Colony <c>t02.bin 0x2458FF</c>).
+    /// </summary>
+    public const int RetailMediumPowerUnlockedFlag = 1506;
+
+    /// <summary>
+    /// True when Guardian Medium stat/+HP% bonuses and Camp Personal Skill / Gear sub-menus are unlocked
+    /// (<c>Flag[1506] != 0</c>, <c>SCUS_972.03 0x0018D630 / 0x0018DDFC / 0x0022B338</c>).
+    /// Small synthetic test worlds with <see cref="ValueCount"/> &lt;= 1506 treat Medium powers as unlocked.
+    /// </summary>
+    public bool IsMediumPowerUnlocked =>
+        RetailMediumPowerUnlockedFlag >= _values.Length || _values[RetailMediumPowerUnlockedFlag] != 0;
+
+    /// <summary>
+    /// Exact 20-entry retail Lombardia combat stat table from <c>SCUS_972.03 0x002E8DA8</c>
+    /// (<c>0x0018DD08..0x0018DD4C</c>, indexed by <c>EffectiveMigrantLevel - 1</c>): replaces DEF, MGR, and RFX in Lombardia battles.
+    /// </summary>
+    public static readonly (int Dfp, int Mgr, int Rfx)[] RetailLombardiaMigrantStatTable =
+    [
+        (302, 266, 326), (310, 272, 332), (314, 278, 340), (322, 284, 346), (328, 292, 354),
+        (334, 298, 362), (342, 304, 370), (350, 310, 376), (356, 316, 384), (362, 322, 390),
+        (370, 328, 398), (378, 334, 406), (384, 340, 414), (390, 346, 422), (398, 352, 428),
+        (404, 358, 436), (410, 364, 442), (418, 370, 450), (424, 376, 458), (432, 382, 466),
+    ];
+
+    /// <summary>Resolves retail Lombardia battle DEF/MGR/RFX (<c>SCUS_972.03 0x0018DC50 / 0x002E8DA8</c>) for <paramref name="effectiveMigrantLevel"/> (1..20).</summary>
+    public static (int Dfp, int Mgr, int Rfx) ResolveRetailLombardiaCombatStats(int effectiveMigrantLevel)
+    {
+        int idx = Math.Clamp(effectiveMigrantLevel, 1, RetailLombardiaMigrantStatTable.Length) - 1;
+        return RetailLombardiaMigrantStatTable[idx];
+    }
+
     /// <summary>First retail game flag marking a Guardian Medium awakened to Gold (<c>SCUS_972.03 0x0029D7F4..0x0029D808</c> &amp; <c>0x0018D624</c>: flags <c>1976..1983</c>).</summary>
     public const int GoldenMediumFlagBase = 1976;
 
@@ -4656,8 +4689,10 @@ public sealed class Wild3World(int valueCount)
         _ => -1,
     };
 
-    public static Wild3MediumBonus TotalMediumBonus(Wild3PartyMember member, IReadOnlyList<Wild3MediumStatPercent>? statTable, int awakenedMediumMask = 0)
+    public static Wild3MediumBonus TotalMediumBonus(Wild3PartyMember member, IReadOnlyList<Wild3MediumStatPercent>? statTable, int awakenedMediumMask = 0, bool mediumPowerUnlocked = true)
     {
+        // SCUS_972.03 0x0018D630..0x0018D640: Medium percentage stat bonuses require Flag[1506] != 0.
+        if (!mediumPowerUnlocked) return default;
         if (statTable is null || statTable.Count < 12) return TotalMediumBonus(member);
         int atpPct = 0, dfpPct = 0, magPct = 0, mgrPct = 0, rfxPct = 0, aimPct = 0, evaPct = 0;
         int m0 = member.EquippedMediumId;
@@ -4700,17 +4735,20 @@ public sealed class Wild3World(int valueCount)
             member,
             statTable ?? (MediumStatBonuses.Count >= 12 ? MediumStatBonuses : null),
             RetailAwakenedMediumMask,
-            hasCorpseRing: GetItemCount(Wild3ItemIds.CorpseRing) > 0);
+            hasCorpseRing: GetItemCount(Wild3ItemIds.CorpseRing) > 0,
+            mediumPowerUnlocked: IsMediumPowerUnlocked);
 
     public static int RetailEffectiveMaxHp(
         Wild3PartyMember member,
         IReadOnlyList<Wild3MediumStatPercent>? statTable = null,
         int awakenedMediumMask = 0,
-        bool hasCorpseRing = false)
+        bool hasCorpseRing = false,
+        bool mediumPowerUnlocked = true)
     {
         if (hasCorpseRing) return 1;
         int hpPct = 100;
-        if (statTable is not null && statTable.Count >= 12)
+        // SCUS_972.03 0x0018DDF8..0x0018DE00: Medium +HP% bonus requires Flag[1506] != 0.
+        if (mediumPowerUnlocked && statTable is not null && statTable.Count >= 12)
         {
             int m0 = member.EquippedMediumId;
             int m1 = member.MediumSlot1 == m0 ? -1 : member.MediumSlot1;
