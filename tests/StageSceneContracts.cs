@@ -6724,6 +6724,8 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException("Wave 120: Manual 4-command round did not begin executing.");
                     if (!b119Scene.TryInertiaCancelNextPartyStep() || b119Scene.ActiveMemberIndex != 1)
                         throw new InvalidOperationException($"Wave 120: TryInertiaCancelNextPartyStep must skip non-cancellable Guard steps and cancel Member 1's Attack (0x00156970), got activeMember={b119Scene.ActiveMemberIndex}.");
+                    if (b119Scene.LastBattleCoreSfxId != Wild3Battle.RetailInertiaCancelSfxId)
+                        throw new InvalidOperationException($"Wave 136: Inertia Cancel must play Battle Core SFX 0x4020 (0x00251F84), got 0x{b119Scene.LastBattleCoreSfxId:X4}.");
                     b119Scene.RoundQueueMode = false;
 
                     // Wave 122 live BattleScene Sandcraft #104 single-crew ally targeting (SCUS_972.03 0x00215BAC..0x00215C5C):
@@ -7311,8 +7313,144 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException($"Wave 135: ExecuteLockOn must play 0x4007 (0x0023CEF4), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
                     }
 
+                    // Wave 136: Retail Battle Core SFX (0x4020..0x4023) decode from BTL/BTLSE.BIN & emit on live BattleScene
+                    foreach (int sfx136 in new[] { Wild3Battle.RetailInertiaCancelSfxId, Wild3Battle.RetailExploderDetonateSfxId, Wild3Battle.RetailReflectSfxId, Wild3Battle.RetailDistortionBarrierAbsorbSfxId })
+                    {
+                        if (rcVeh.ResolveRetailSfxClip(sfx136, inBattle: true) is not { Data.Length: > 0 })
+                            throw new InvalidOperationException($"Wave 136: Battle Core SFX 0x{sfx136:X4} failed to decode from BTL/BTLSE.BIN.");
+                    }
+
+                    // Live Reflect (0x4022), Distortion Barrier absorb (0x4023), and Enemy Exploder detonation (0x4021)
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, 1, [98]);
+                    b128Scene.RoundQueueMode = false;
+                    int savedDef136 = rcVeh.World.Party[0].Defense;
+                    int savedAttBlk136 = rcVeh.World.Party[0].AttBlockerRank;
+                    foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(1200, rcVeh.World.EffectiveMaxHp(pm)); pm.Fp = 100; pm.Bullets = Math.Max(1, pm.MaxBullets); pm.Status = Wild3Status.None; pm.Eva = 0; pm.Luck = Wild3Luck.Worst; }
+                    rcVeh.World.Party[0].Defense = 0;
+                    rcVeh.World.Party[0].AttBlockerRank = 0;
+                    if (b128Scene.Battle is { } b136Live)
+                    {
+                        b136Live.Enemies[0].Hp = 99999;
+                        b136Live.Enemies[0].AiRules = [];
+                        b136Live.Enemies[0].Charged = true; // boost enemy hit above DEF so Distortion Barrier deterministically absorbs > 0
+                        // Distortion barrier full/partial absorption on CounterAttack -> 0x4023
+                        b136Live.PartyDistortionArcana(0, 0);
+                        b128Scene.SelectCommand(6); // Reload -> triggers CounterAttack (without Guard SFX)
+                        b128Scene.ConfirmCommand();
+                        rcVeh.World.Party[0].Defense = savedDef136;
+                        rcVeh.World.Party[0].AttBlockerRank = savedAttBlk136;
+                        if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailDistortionBarrierAbsorbSfxId)
+                            throw new InvalidOperationException($"Wave 136: Distortion Barrier absorption must play 0x4023 (0x0023FCAC), got 0x{b128Scene.LastBattleCoreSfxId:X4} (absorbed={b136Live.LastDistortionBarrierAbsorbed}, evaded={b136Live.LastAttackEvaded}, blocked={b136Live.LastAttackBlocked}, barRem={b136Live.GetBarrierHp(0)}).");
+
+                        // Enemy Exploder detonation on CounterAttack -> 0x4021
+                        b136Live.Enemies[0].ExploderArmed = true;
+                        b128Scene.SelectCommand(6);
+                        b128Scene.ConfirmCommand();
+                        if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailExploderDetonateSfxId)
+                            throw new InvalidOperationException($"Wave 136: Enemy Exploder detonation must play 0x4021 (0x0023C184), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+                    }
+
+                    // Live Queued Party Exploder detonation (0x4021 + KO) & Enemy Reflect on party Arcana (0x4022)
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, 1, [98]);
+                    b128Scene.RoundQueueMode = true;
+                    for (int m = 0; m < rcVeh.World.Party.Count; m++)
+                    {
+                        Wild3PartyMember pm = rcVeh.World.Party[m];
+                        pm.Hp = 1000; pm.MaxHp = Math.Max(pm.MaxHp, 1000); pm.Fp = 100; pm.Bullets = 6; pm.MaxBullets = 6; pm.Status = Wild3Status.None;
+                    }
+                    if (b128Scene.Battle is { } b136Q)
+                    {
+                        b136Q.Enemies[0].Hp = 99999;
+                        b136Q.Enemies[0].AiRules = [];
+                        b136Q.Enemies[0].Reflecting = true;
+                        b136Q.PartyExploder(0, 0); // Reflected -> arms Party[0]
+                        if (!b136Q.IsPartyExploderArmed(0))
+                            throw new InvalidOperationException("Wave 136: reflected PartyExploder failed to arm Party[0] in live battle.");
+                        b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Attack, 0, 0);
+                        for (int m = 1; m < rcVeh.World.Party.Count; m++)
+                            b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                        bool sawPartyExploderSfx = false;
+                        for (int f = 0; f < 420 && b128Scene.IsExecutingRound; f++)
+                        {
+                            b128Scene._Process(0.05);
+                            if (b128Scene.LastBattleCoreSfxId == Wild3Battle.RetailExploderDetonateSfxId) sawPartyExploderSfx = true;
+                        }
+                        if (rcVeh.World.Party[0].Hp != 0 || !sawPartyExploderSfx)
+                            throw new InvalidOperationException($"Wave 136: live queued party Exploder must KO Party[0] and play 0x4021, got hp={rcVeh.World.Party[0].Hp}, sawSfx={sawPartyExploderSfx}, lastSfx=0x{b128Scene.LastBattleCoreSfxId:X4}.");
+
+                        // Live Reflected party Arcana (Moor Gault #34 Devastate) -> 0x4022
+                        // Restore Party[0] HP BEFORE StartEncounter so ActiveMemberIndex starts on Party[0] (not skipped as KO).
+                        for (int m = 0; m < rcVeh.World.Party.Count; m++) { rcVeh.World.Party[m].Hp = 1000; rcVeh.World.Party[m].Status = Wild3Status.None; }
+                        rcVeh.World.EquipMediumSlot(0, 0, 1); // Moor Gault: [0]=Cremate, [1]=Devastate
+                        rcVeh.World.EquipMediumSlot(0, 1, -1);
+                        rcVeh.World.EquipMediumSlot(0, 2, -1);
+                        b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, 1, [98]);
+                        b128Scene.RoundQueueMode = true;
+                        if (b128Scene.Battle is { } b136Ref)
+                        {
+                            b136Ref.Enemies[0].Hp = 99999;
+                            b136Ref.Enemies[0].AiRules = [];
+                            b136Ref.Enemies[0].Reflecting = true;
+                            int savedArcBlk136 = rcVeh.World.Party[0].ArcanaBlockerRank;
+                            rcVeh.World.Party[0].ArcanaBlockerRank = 0;
+                            rcVeh.World.Party[0].Magic = Math.Max(rcVeh.World.Party[0].Magic, 120);
+                            for (int m = 0; m < rcVeh.World.Party.Count; m++) { rcVeh.World.Party[m].Hp = 1000; rcVeh.World.Party[m].Fp = 100; rcVeh.World.Party[m].Status = Wild3Status.None; }
+                            b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.MediumArcana, 0, 1); // Devastate -> reflected
+                            for (int m = 1; m < rcVeh.World.Party.Count; m++)
+                                b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                            bool sawReflectSfx = false;
+                            for (int f = 0; f < 420 && b128Scene.IsExecutingRound; f++)
+                            {
+                                b128Scene._Process(0.05);
+                                if (b128Scene.LastBattleCoreSfxId == Wild3Battle.RetailReflectSfxId) sawReflectSfx = true;
+                            }
+                            rcVeh.World.Party[0].ArcanaBlockerRank = savedArcBlk136;
+                            if (b136Ref.LastPartyArcanaReflectedDamage <= 0 || !sawReflectSfx)
+                                throw new InvalidOperationException($"Wave 136: live reflected party Arcana must play 0x4022 (0x0024B670), got refDmg={b136Ref.LastPartyArcanaReflectedDamage}, sawSfx={sawReflectSfx}, lastSfx=0x{b128Scene.LastBattleCoreSfxId:X4}.");
+                        }
+                    }
+
                     RemoveChild(b128Scene);
                     b128Scene.Free();
+                }
+
+                // Wave 136: Retail Filgaia Overworld Select-button Map Mode Cycling (SCUS_972.03 0x00260A40..0x00260E24)
+                {
+                    exScene.EnterFilgaiaOverworld();
+                    Wild3World owW136 = rcVeh.World;
+                    owW136.SetItemCount(Wild3ItemIds.MapScope, 0);
+                    owW136.SetItemCount(Wild3ItemIds.WorldScreen, 0);
+                    // No items: stays in mode 0
+                    if (exScene.CycleOverworldMapMode() != 0 || exScene.WorldMapOpen)
+                        throw new InvalidOperationException($"Wave 136: Overworld map mode must stay 0 without #30/#31, got {exScene.OverworldMapMode}, open={exScene.WorldMapOpen}.");
+                    // #30 MapScope only: 0 -> 1 -> 0
+                    owW136.SetItemCount(Wild3ItemIds.MapScope, 1);
+                    if (exScene.CycleOverworldMapMode() != 1 || exScene.WorldMapOpen || !exScene.CompassHudText.Contains("[MAP:LOCAL]", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Wave 136: #30 MapScope must cycle 0->1 with [MAP:LOCAL], got mode={exScene.OverworldMapMode}, hud={exScene.CompassHudText}.");
+                    if (exScene.CycleOverworldMapMode() != 0)
+                        throw new InvalidOperationException($"Wave 136: #30 MapScope must wrap 1->0, got {exScene.OverworldMapMode}.");
+                    // #31 WorldScreen only: 0 -> 2 (opens WorldMap) -> 0 (closes WorldMap)
+                    owW136.SetItemCount(Wild3ItemIds.MapScope, 0);
+                    owW136.SetItemCount(Wild3ItemIds.WorldScreen, 1);
+                    if (exScene.CycleOverworldMapMode() != 2 || !exScene.WorldMapOpen)
+                        throw new InvalidOperationException($"Wave 136: #31 WorldScreen must cycle 0->2 and open WorldMap, got mode={exScene.OverworldMapMode}, open={exScene.WorldMapOpen}.");
+                    if (exScene.CycleOverworldMapMode() != 0 || exScene.WorldMapOpen)
+                        throw new InvalidOperationException($"Wave 136: #31 WorldScreen must wrap 2->0 and close WorldMap, got mode={exScene.OverworldMapMode}, open={exScene.WorldMapOpen}.");
+                    // Both #30 && #31: 0 -> 1 -> 2 (open) -> 3 (closed, [MAP:WORLD]) -> 0, plus Cancel from 2 -> 1
+                    owW136.SetItemCount(Wild3ItemIds.MapScope, 1);
+                    if (exScene.CycleOverworldMapMode() != 1
+                        || exScene.CycleOverworldMapMode() != 2 || !exScene.WorldMapOpen
+                        || exScene.CycleOverworldMapMode() != 3 || exScene.WorldMapOpen || !exScene.CompassHudText.Contains("[MAP:WORLD]", StringComparison.Ordinal)
+                        || exScene.CycleOverworldMapMode() != 0)
+                        throw new InvalidOperationException($"Wave 136: #30+#31 Overworld map mode cycle 0->1->2->3->0 failed (mode={exScene.OverworldMapMode}, open={exScene.WorldMapOpen}).");
+                    // Enter Mode 2 via ps_select input twice (0->1->2), then Cancel via ToggleWorldMap -> drops to Mode 1 when #30 held (0x00260AF8..0x00260B54)
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_select", Pressed = true });
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_select", Pressed = true });
+                    if (exScene.OverworldMapMode != 2 || !exScene.WorldMapOpen)
+                        throw new InvalidOperationException($"Wave 136: ps_select on Overworld must reach Mode 2, got mode={exScene.OverworldMapMode}, open={exScene.WorldMapOpen}.");
+                    exScene.ToggleWorldMap();
+                    if (exScene.WorldMapOpen || exScene.OverworldMapMode != 1)
+                        throw new InvalidOperationException($"Wave 136: closing WorldMap from Mode 2 with #30 MapScope must drop to Mode 1 (0x00260AF8..0x00260B54), got mode={exScene.OverworldMapMode}, open={exScene.WorldMapOpen}.");
                 }
 
                 RemoveChild(exScene);

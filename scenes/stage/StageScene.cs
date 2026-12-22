@@ -197,6 +197,13 @@ public partial class StageScene : Node3D
     private ProgressBar? _worldMapCompletionBar;
     private int _worldMapSelection;
     public bool WorldMapOpen => _worldMapPanel is { Visible: true };
+
+    /// <summary>
+    /// Retail Filgaia Overworld map display mode (<c>SCUS_972.03 0x00260A40..0x00260E24</c>):
+    /// <c>0</c> = Off/Compass, <c>1</c> = Local Map (<c>#30 MapScope</c>), <c>2</c> = World Map (<c>#31 WorldScreen</c>),
+    /// <c>3</c> = Transparent World Map (<c>#30 &amp;&amp; #31</c>).
+    /// </summary>
+    public int OverworldMapMode { get; private set; }
     public bool InOverworld { get; private set; }
     private Node3D? _overworldLandmarksRoot;
     private MeshInstance3D? _overworldTerrainNode;
@@ -1434,6 +1441,7 @@ public partial class StageScene : Node3D
         RefreshEcnHud();
         _lastPlayerPos = null;
         InOverworld = overrideSlice == 0;
+        if (!InOverworld) OverworldMapMode = 0;
         VisibleOverworldLandmarks = 0;
         if (_overworldLandmarksRoot is not null && GodotObject.IsInstanceValid(_overworldLandmarksRoot))
         {
@@ -4894,11 +4902,76 @@ public partial class StageScene : Node3D
             _campStatus = "";
             if (_chapterCard is not null) _chapterCard.Visible = false;
             _chapterCardTimer = 0f;
+            if (InOverworld) OverworldMapMode = 2;
+        }
+        else if (InOverworld && OverworldMapMode == 2)
+        {
+            // SCUS_972.03 0x00260AF8..0x00260B54: Cancel from World Map (mode 2) drops to mode 1 if #30 MapScope is held, else mode 0.
+            OverworldMapMode = _content.World.HasMapScope ? 1 : 0;
         }
         _worldMapPanel.Visible = open;
         PlayRetailUiSfx(open ? Wild3Executable.UiWindowOpenSfxId : Wild3Executable.UiCancelSfxId);
         if (open) RefreshWorldMapOverlay();
         SyncOverworldLandmarks3D();
+        UpdateCompassHud();
+    }
+
+    /// <summary>
+    /// Retail Filgaia Overworld <c>Select</c> (<c>DisplayMap</c>) cycle (<c>SCUS_972.03 0x00260A40..0x00260E24</c>):
+    /// advances <see cref="OverworldMapMode"/> through <c>0 -> 1 -> 2 -> 3 -> 0</c>, skipping modes not unlocked by
+    /// <c>#30 MapScope</c> / <c>#31 WorldScreen</c> (<see cref="Wild3World.IsOverworldMapModeUnlocked"/>).
+    /// </summary>
+    public int CycleOverworldMapMode()
+    {
+        if (!InOverworld) return OverworldMapMode;
+        int next = OverworldMapMode;
+        for (int step = 1; step <= 4; step++)
+        {
+            int cand = (OverworldMapMode + step) % 4;
+            if (_content.World.IsOverworldMapModeUnlocked(cand))
+            {
+                next = cand;
+                break;
+            }
+        }
+        if (next == OverworldMapMode) return OverworldMapMode;
+        int prev = OverworldMapMode;
+        OverworldMapMode = next;
+        if (next == 2)
+        {
+            if (_worldMapPanel is not null && !_worldMapPanel.Visible)
+            {
+                CancelEncounterWarningOnInterrupt();
+                if (_campPanel is { Visible: true })
+                {
+                    _campPanel.Visible = false;
+                    _audio?.FadeMusic(_content.EffectiveBgmVolumeLinear, ticks: 1);
+                    _audio?.AdvancePresentation();
+                }
+                EnsureMenuVisibleAboveFade(_worldMapPanel);
+                if (ShopOpen) CloseShop();
+                if (SubsystemOverlayOpen) CloseRetailSubsystem(cancelled: true);
+                _campStatus = "";
+                if (_chapterCard is not null) _chapterCard.Visible = false;
+                _chapterCardTimer = 0f;
+                _worldMapPanel.Visible = true;
+                RefreshWorldMapOverlay();
+                SyncOverworldLandmarks3D();
+            }
+            PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        }
+        else if (prev == 2 && _worldMapPanel is { Visible: true })
+        {
+            _worldMapPanel.Visible = false;
+            PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+            SyncOverworldLandmarks3D();
+        }
+        else
+        {
+            PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        }
+        UpdateCompassHud();
+        return OverworldMapMode;
     }
 
     public int SelectWorldMapLandmark(int delta)
@@ -8393,6 +8466,7 @@ public partial class StageScene : Node3D
         }
         if (_worldMapPanel is { Visible: true })
         {
+            if (InOverworld && (IsFieldActionPressed(@event, Wild3ControllerAction.DisplayMap) || @event.IsActionPressed("ps_select"))) { CycleOverworldMapMode(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_triangle") || @event.IsActionPressed("ps_r2")) { ToggleWorldMap(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_up")) { SelectWorldMapLandmark(-1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_down")) { SelectWorldMapLandmark(1); GetViewport().SetInputAsHandled(); return; }
@@ -8830,7 +8904,10 @@ public partial class StageScene : Node3D
         }
         if (IsFieldActionPressed(@event, Wild3ControllerAction.DisplayMap))
         {
-            StartRandomBattle();
+            if (InOverworld)
+                CycleOverworldMapMode();
+            else
+                ToggleWorldMap();
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -10079,7 +10156,8 @@ public partial class StageScene : Node3D
             string trackerTag = _content.World.HasTracker ? $"  Route:{_content.World.ExploredWorldMapCellCount}" : "";
             string itemScopeTag = _content.World.HasItemScope ? "  [ItemScope]" : "";
             string mountTag = _content.World.ActiveTransport != Wild3Transport.Foot ? $" ({_content.World.ActiveTransport})" : "";
-            _compassLabel.Text = $"[{heading}] FILGAIA{mountTag}  Landmarks {found}/{FilgaiaLandmarks.Length}{scopeTag}{trackerTag}{itemScopeTag}\nNearest: {nearest}{sonarLine}";
+            string mapModeTag = OverworldMapMode switch { 1 => "  [MAP:LOCAL]", 3 => "  [MAP:WORLD]", _ => "" };
+            _compassLabel.Text = $"[{heading}] FILGAIA{mountTag}  Landmarks {found}/{FilgaiaLandmarks.Length}{scopeTag}{trackerTag}{itemScopeTag}{mapModeTag}\nNearest: {nearest}{sonarLine}";
         }
         else
         {
