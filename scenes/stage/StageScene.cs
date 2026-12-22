@@ -3333,6 +3333,25 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>
+    /// Cancels a standing ECN <c>"!"</c> warning when an event, menu, or Lombardia takeoff interrupts field traversal
+    /// (<c>SCUS_972.03 0x001F7CE0..0x001F7DA4</c>, calling <c>0x001F7BF0</c>), unless both tutorial flags
+    /// <c>Flag[2012]</c> and <c>Flag[2017]</c> are set (<c>0x001F7D4C..0x001F7D64</c>).
+    /// </summary>
+    public bool CancelEncounterWarningOnInterrupt()
+    {
+        if (!_encounterWarningActive) return false;
+        if (_content.World.ShouldPreserveEncounterWarningOnInterrupt) return false;
+        _encounterWarningActive = false;
+        _encounterFormation = -1;
+        _encounterWarningTimer = 0f;
+        _encounterPasses = 0;
+        _encounterGauge = 0;
+        LastEncounterNotice = "";
+        RefreshEcnHud();
+        return true;
+    }
+
+    /// <summary>
     /// Counts one frame of the player's own movement towards a random battle, as the executable does (0x1F7E40 to
     /// 0x1F8030): a gauge fills by 10 a frame (the executable's amount for an actor whose movement state is 1, taken as
     /// the field's run), and each time it passes the slice's threshold it starts again at 90, one more pass is counted,
@@ -3862,6 +3881,7 @@ public partial class StageScene : Node3D
     {
         if (_campPanel is null || _campLabel is null) return;
         _campPanel.Visible = !_campPanel.Visible;
+        if (_campPanel.Visible) CancelEncounterWarningOnInterrupt();
         _audio?.FadeMusic(_campPanel.Visible ? _content.EffectiveBgmVolumeLinear * 0.5f : _content.EffectiveBgmVolumeLinear, ticks: 1);
         _audio?.AdvancePresentation();
         _campSystemSubMode = 0;
@@ -4222,6 +4242,7 @@ public partial class StageScene : Node3D
     public void OpenShopKind(int kind, Wild3Shop? shop = null, bool sellMode = false, bool captureScriptPrompts = false)
     {
         if (_shopPanel is null) return;
+        CancelEncounterWarningOnInterrupt();
         _shopKind = ((kind % 4) + 4) % 4;
         _shopSellMode = sellMode;
         _shopVoiceBuyPrompt = captureScriptPrompts ? ReadScriptVoiceString(60) : "";
@@ -4585,6 +4606,7 @@ public partial class StageScene : Node3D
         bool open = !_worldMapPanel.Visible;
         if (open)
         {
+            CancelEncounterWarningOnInterrupt();
             if (_campPanel is { Visible: true })
             {
                 _campPanel.Visible = false;
@@ -5291,11 +5313,15 @@ public partial class StageScene : Node3D
         if (itemId == Wild3ItemIds.Tracker)
         {
             // SCUS_972.03 0x002254E0..0x00225534 & 0x0025E9A0..0x0025E9DC: Tracker is allowed only in dungeons (rejects Overworld, Towns 1..13, d39.bin 51, d40.bin 52) and toggles Flag[2035].
+            bool campUsable = _content.World.IsCampItemUsable(Wild3ItemIds.Tracker, InOverworld);
             bool stageAllowed = Stage is { Index: >= 0 } st
                 ? Wild3World.CanUseTrackerInStage(st.Index)
-                : _content.World.IsCampItemUsable(Wild3ItemIds.Tracker, InOverworld);
-            if (!_content.World.IsCampItemUsable(Wild3ItemIds.Tracker, InOverworld) || !stageAllowed)
+                : campUsable;
+            if (!campUsable || !stageAllowed)
             {
+                // SCUS_972.03 0x00225528: when selectable in Camp (non-Overworld) but rejected by 0x0025E9A0, dispatch Common Event 2030.
+                if (campUsable && !stageAllowed)
+                    _content.World.TriggerRetailCommonEvent(2030, StageSlice);
                 _campStatus = "Tracker can only be used inside a dungeon.";
                 PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
                 RefreshCampMenu();
@@ -7540,6 +7566,7 @@ public partial class StageScene : Node3D
     public void RunEvent(int eventIndex, int triggerAction = -1, int triggerFlag = -1)
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
+        CancelEncounterWarningOnInterrupt();
         _eventHost = new Wild3Host(
             _content.World,
             _field,

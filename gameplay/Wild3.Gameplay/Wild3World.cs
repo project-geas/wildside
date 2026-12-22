@@ -1019,15 +1019,32 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
+    /// True when <paramref name="memberIndex"/> is present in the retail 4-slot active party roster (<c>0x6648A0..0x6648A3</c>).
+    /// When no explicit script roster override has been set, all members in <see cref="Party"/> are treated as active.
+    /// </summary>
+    public bool IsPartyMemberInActiveSlots(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= _party.Count) return false;
+        if (!_hasScriptPartySlots) return true;
+        int drifterId = ResolveDrifterSlot(_party[memberIndex], memberIndex);
+        for (int s = 0; s < 4; s++)
+            if (_scriptPartySlots[s] == drifterId) return true;
+        return false;
+    }
+
+    /// <summary>
     /// Retail Inn stay cost (<c>SCUS_972.03 0x172038..0x1720A8</c>, returned by event expression tag <c>0x22(1)</c>):
-    /// sums <c>EffectiveBuyPrice(member.Level * 5, hasDiscountItem: item 154 held)</c> across active party members.
+    /// sums <c>EffectiveBuyPrice(member.Level * 5, hasDiscountItem: item 154 held)</c> across active party slots (<c>0x6648A0[0..3] &gt;= 0</c>).
     /// </summary>
     public int RetailInnCost()
     {
         bool hasDiscount = GetItemCount(154) > 0;
         int total = 0;
         for (int i = 0; i < _party.Count; i++)
+        {
+            if (!IsPartyMemberInActiveSlots(i)) continue;
             total += Wild3Executable.EffectiveBuyPrice(Math.Max(0, _party[i].Level) * 5, hasDiscount);
+        }
         return total;
     }
 
@@ -3462,17 +3479,20 @@ public sealed class Wild3World(int valueCount)
         return (Wild3Luck)Math.Clamp(cur + delta, 0, 4);
     }
 
-    /// <summary>Re-rolls Luck for every active party member using <see cref="RetailRollLuckTransition"/> (<c>0x18C710</c>, Hook <c>2117</c>).</summary>
+    /// <summary>Re-rolls Luck for every active party member (<c>0x6648A0[0..3] &gt;= 0</c>) using <see cref="RetailRollLuckTransition"/> (<c>0x18C710</c>, Hook <c>2117</c>).</summary>
     public void RerollPartyLuck(int mode = 2, Random? rng = null)
     {
         Random r = rng ?? Random.Shared;
-        foreach (Wild3PartyMember m in _party)
-            m.Luck = RetailRollLuckTransition(m.Luck, mode, r);
+        for (int i = 0; i < _party.Count; i++)
+        {
+            if (!IsPartyMemberInActiveSlots(i)) continue;
+            _party[i].Luck = RetailRollLuckTransition(_party[i].Luck, mode, r);
+        }
     }
 
     /// <summary>
-    /// Performs retail Hook <c>2106</c> (<c>0x1B52C0..0x1B53B0</c>) full party restoration: clears ailments, refills HP/MP,
-    /// reloads ARM bullets, restores VIT to 100, rolls Luck (<c>0x18C600</c>), restores Lombardia HP (<c>0x1B5398</c>, leaving
+    /// Performs retail Hook <c>2106</c> (<c>0x1B52C0..0x1B53B0</c>) full party restoration across active party slots (<c>0x6648A0[0..3] &gt;= 0</c>):
+    /// clears ailments, refills HP/MP, reloads ARM bullets, restores VIT to 100, rolls Luck (<c>0x18C600</c>), restores Lombardia HP (<c>0x1B5398</c>, leaving
     /// Sandcraft damaged until Dock Repair), and refills ECN gauge (<c>0x18CE70</c>).
     /// </summary>
     public void FullRestoreAtScriptRest(Random? rng = null, IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null) =>
@@ -3481,8 +3501,10 @@ public sealed class Wild3World(int valueCount)
     private void RestorePartyAtRest(IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null, Random? rng = null)
     {
         Random r = rng ?? Random.Shared;
-        foreach (Wild3PartyMember m in _party)
+        for (int i = 0; i < _party.Count; i++)
         {
+            if (!IsPartyMemberInActiveSlots(i)) continue;
+            Wild3PartyMember m = _party[i];
             m.KoCount = 0; // SCUS_972.03 0x001B5320: Inn rest clears KO Max HP penalty counter
             m.Hp = EffectiveMaxHp(m, mediumStatTable); // SCUS_972.03 0x001B5338 -> 0x0018DD90: fills to EffectiveMaxHp (Medium HP% / Corpse Ring)
             m.Mp = m.MaxMp;
@@ -3581,12 +3603,25 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Retail first Field Gem pickup tutorial flag (<c>SCUS_972.03 0x0022FD94..0x0022FDB4</c>, sets Flag <c>2016</c> and triggers Event <c>2011</c>).</summary>
     public const int RetailFirstFieldGemFlag = 2016;
 
+    /// <summary>Retail first Field Gem pickup tutorial Common Event (<c>SCUS_972.03 0x0022FDB0: jal 0x177650(0, 2011)</c>).</summary>
+    public const int RetailFirstFieldGemEventId = 2011;
+
+    private void RecordFirstFieldGemTutorial()
+    {
+        // SCUS_972.03 0x0022FD94..0x0022FDB4: if Flag[2016] == 0, set Flag[2016] = 1 and dispatch Common Event 2011.
+        if (RetailFirstFieldGemFlag >= _values.Length) return;
+        if (_values[RetailFirstFieldGemFlag] != 0) return;
+        _values[RetailFirstFieldGemFlag] = 1;
+        TriggerRetailCommonEvent(RetailFirstFieldGemEventId, MapSlice);
+    }
+
     /// <summary>
     /// Applies a retail dungeon Field Gem pickup (<c>SCUS_972.03 0x001AD35C..0x001AD3D4</c>, <c>0x0022FCC0..0x0022FDB4</c>):
-    /// object <c>202</c> (Large Blue Gem) adds <c>+5</c> VIT and <c>205</c> (Small Blue Gem) adds <c>+1</c> VIT to all living party members
-    /// via <c>0x0018E420</c> (skipping KO'd members at <c>0x0018E464..0x0018E470</c>, capped at 100); object <c>200</c> (Large White Gem) adds
-    /// <c>10%</c> of <see cref="EncounterGaugeLimit"/> and <c>203</c> (Small White Gem) adds <c>1%</c> via <c>0x0018E4B0</c>;
-    /// object <c>201</c> (<c>0x0022FD40..0x0022FD64</c>) grants both <c>+5</c> VIT and <c>+10%</c> ECN. Also sets <see cref="RetailFirstFieldGemFlag"/>.
+    /// object <c>202</c> (Large Blue Gem) adds <c>+5</c> VIT and <c>205</c> (Small Blue Gem) adds <c>+1</c> VIT to living active party members
+    /// (<c>0x6648A0[0..3] &gt;= 0</c>) via <c>0x0018E420</c> (skipping KO'd members at <c>0x0018E464..0x0018E470</c>, capped at 100);
+    /// object <c>200</c> (Large White Gem) adds <c>10%</c> of <see cref="EncounterGaugeLimit"/> and <c>203</c> (Small White Gem) adds <c>1%</c> via <c>0x0018E4B0</c>;
+    /// object <c>201</c> (<c>0x0022FD40..0x0022FD64</c>) grants both <c>+5</c> VIT and <c>+10%</c> ECN. Sets <see cref="RetailFirstFieldGemFlag"/>
+    /// and dispatches Common Event <c>2011</c> on the first gem pickup (<c>0x0022FD94..0x0022FDB4</c>).
     /// Returns the applied VIT/ECN delta, or <c>-1</c> if <paramref name="gemObjectId"/> is not a retail Field Gem.
     /// </summary>
     public int CollectRetailFieldGem(int gemObjectId)
@@ -3597,12 +3632,14 @@ public sealed class Wild3World(int valueCount)
             case 205:
             {
                 int vitAdd = gemObjectId == 202 ? 5 : 1;
-                foreach (Wild3PartyMember m in _party)
+                for (int i = 0; i < _party.Count; i++)
                 {
+                    if (!IsPartyMemberInActiveSlots(i)) continue; // SCUS_972.03 0x0018E440: active party slots 0x6648A0[0..3] != -1
+                    Wild3PartyMember m = _party[i];
                     if (m.Hp <= 0) continue; // SCUS_972.03 0x0018E464..0x0018E470: skip KO'd party members
                     m.Vit = Math.Min(100, m.Vit + vitAdd);
                 }
-                if (RetailFirstFieldGemFlag < _values.Length) _values[RetailFirstFieldGemFlag] = 1;
+                RecordFirstFieldGemTutorial();
                 return vitAdd;
             }
             case 200:
@@ -3611,19 +3648,21 @@ public sealed class Wild3World(int valueCount)
                 int pct = gemObjectId == 200 ? 10 : 1;
                 int ecnAdd = EncounterGaugeLimit * pct / 100;
                 RechargeEncounterGauge(ecnAdd);
-                if (RetailFirstFieldGemFlag < _values.Length) _values[RetailFirstFieldGemFlag] = 1;
+                RecordFirstFieldGemTutorial();
                 return ecnAdd;
             }
             case 201:
             {
-                foreach (Wild3PartyMember m in _party)
+                for (int i = 0; i < _party.Count; i++)
                 {
+                    if (!IsPartyMemberInActiveSlots(i)) continue; // SCUS_972.03 0x0018E440: active party slots 0x6648A0[0..3] != -1
+                    Wild3PartyMember m = _party[i];
                     if (m.Hp <= 0) continue; // SCUS_972.03 0x0018E464..0x0018E470: skip KO'd party members
                     m.Vit = Math.Min(100, m.Vit + 5);
                 }
                 int ecnAdd = EncounterGaugeLimit * 10 / 100;
                 RechargeEncounterGauge(ecnAdd);
-                if (RetailFirstFieldGemFlag < _values.Length) _values[RetailFirstFieldGemFlag] = 1;
+                RecordFirstFieldGemTutorial();
                 return 5 + ecnAdd;
             }
             default:
@@ -3707,8 +3746,25 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Retail Overworld discovery step-back threshold (<c>SCUS_972.03 0x00231374</c>, <c>45.0f</c>) setting <c>Flag[1958]</c>.</summary>
     public const float RetailOverworldStepBackRadiusPs2 = 45f;
 
-    /// <summary>Retail Overworld discovery vehicle-relocation radius (<c>SCUS_972.03 0x002313F8/0x00231480</c>, <c>100.0f</c>) setting <c>Flag[1937]</c> (Sandcraft) / <c>Flag[1938]</c> (Horse).</summary>
+    /// <summary>Retail Overworld discovery vehicle-relocation radius (<c>SCUS_972.03 0x002313F8/0x00231480</c>, <c>100.0f</c>) setting <c>Flag[1937]</c> (Lombardia, <c>Flag[1998]</c>/Actor 100) / <c>Flag[1938]</c> (Horse, <c>Flag[1996]</c>/Actor 98).</summary>
     public const float RetailOverworldVehicleClearRadiusPs2 = 100f;
+
+    /// <summary>Retail Overworld Radar Search proximity step-back flag (<c>SCUS_972.03 0x00231264/0x00231390</c>).</summary>
+    public const int RetailOverworldStepBackFlag = 1958;
+
+    /// <summary>Retail Overworld Radar Search Lombardia relocation flag (<c>SCUS_972.03 0x00231274/0x00231398..0x00231414</c>, gated by <c>Flag[1998]</c>).</summary>
+    public const int RetailOverworldLombardiaRelocateFlag = 1937;
+
+    /// <summary>Retail Overworld Radar Search Horse relocation flag (<c>SCUS_972.03 0x0023127C/0x00231420..0x0023149C</c>, gated by <c>Flag[1996]</c>).</summary>
+    public const int RetailOverworldHorseRelocateFlag = 1938;
+
+    /// <summary>Retail ECN warning tutorial guard flags (<c>SCUS_972.03 0x001F7D4C..0x001F7D64</c>): only when BOTH <c>Flag[2012]</c> and <c>Flag[2017]</c> are set is an active <c>"!"</c> preserved across an interruption.</summary>
+    public const int RetailEcnTutorialFlagA = 2012;
+    public const int RetailEcnTutorialFlagB = 2017;
+
+    /// <summary>True when both <c>Flag[2012]</c> and <c>Flag[2017]</c> are non-zero, suppressing retail <c>0x001F7D4C..0x001F7D88</c> ECN warning cancellation on menu/event interruption.</summary>
+    public bool ShouldPreserveEncounterWarningOnInterrupt =>
+        ReadFlagSafe(RetailEcnTutorialFlagA) && ReadFlagSafe(RetailEcnTutorialFlagB);
 
     /// <summary>Returns true when an Overworld actor lies within retail <see cref="RetailOverworldSearchRadiusPs2"/> (<c>315.0f</c> PS2 Euclidean XZ units, <c>0x00231318..0x00231368</c>).</summary>
     public static bool IsWithinRetailOverworldSearchRadius(float playerWorldX, float playerWorldZ, float actorWorldX, float actorWorldZ)
@@ -3754,6 +3810,53 @@ public sealed class Wild3World(int valueCount)
         if (def.IsOverworldHiddenChest)
             return def.ChestPayload < 0 || ReadFlagSafe(608);
         return ReadFlagSafe(def.OverworldPrerequisiteFlag);
+    }
+
+    /// <summary>
+    /// Evaluates a retail Overworld <c>Square</c> Radar Search (<c>SCUS_972.03 0x00231250..0x002314CC</c>):
+    /// clears <c>Flag[1958]</c>, <c>Flag[1937]</c>, and <c>Flag[1938]</c>, finds the first searchable actor within
+    /// <see cref="RetailOverworldSearchRadiusPs2"/> (<c>315.0f</c>), sets <c>Flag[1958]</c> if player XZ distance &lt;= <c>45.0f</c>,
+    /// sets <c>Flag[1937]</c> if Lombardia (<c>Flag[1998]</c>) is within <c>100.0f</c>, and sets <c>Flag[1938]</c> if Horse
+    /// (<c>Flag[1996]</c>) is within <c>100.0f</c>. Returns the discovered actor's <see cref="Wild3StageActorDef.ActorId"/>, or <c>-1</c>.
+    /// </summary>
+    public int EvaluateRetailOverworldSearch(
+        float playerWorldX,
+        float playerWorldZ,
+        IEnumerable<(Wild3StageActorDef Def, float WorldX, float WorldZ)> actors,
+        (float WorldX, float WorldZ)? lombardiaPos = null,
+        (float WorldX, float WorldZ)? horsePos = null)
+    {
+        SetFlagSafe(RetailOverworldStepBackFlag, 0);
+        SetFlagSafe(RetailOverworldLombardiaRelocateFlag, 0);
+        SetFlagSafe(RetailOverworldHorseRelocateFlag, 0);
+        float stepBackSq = RetailOverworldStepBackRadiusPs2 * RetailOverworldStepBackRadiusPs2;
+        float vehClearSq = RetailOverworldVehicleClearRadiusPs2 * RetailOverworldVehicleClearRadiusPs2;
+        foreach ((Wild3StageActorDef def, float ax, float az) in actors)
+        {
+            if (!IsOverworldActorSearchable(def)) continue;
+            float dx = ax - playerWorldX;
+            float dz = az - playerWorldZ;
+            float distSq = dx * dx + dz * dz;
+            if (distSq > RetailOverworldSearchRadiusPs2 * RetailOverworldSearchRadiusPs2) continue;
+            if (distSq <= stepBackSq)
+                SetFlagSafe(RetailOverworldStepBackFlag, 1);
+            if (lombardiaPos is { } lomb && IsTransportUnlocked(Wild3Transport.Lombardia))
+            {
+                float ldx = ax - lomb.WorldX;
+                float ldz = az - lomb.WorldZ;
+                if (ldx * ldx + ldz * ldz <= vehClearSq)
+                    SetFlagSafe(RetailOverworldLombardiaRelocateFlag, 1);
+            }
+            if (horsePos is { } horse && IsTransportUnlocked(Wild3Transport.Horse))
+            {
+                float hdx = ax - horse.WorldX;
+                float hdz = az - horse.WorldZ;
+                if (hdx * hdx + hdz * hdz <= vehClearSq)
+                    SetFlagSafe(RetailOverworldHorseRelocateFlag, 1);
+            }
+            return def.ActorId;
+        }
+        return -1;
     }
 
     /// <summary>Retail Overworld landmark landing/disembark exclusion radius (<c>SCUS_972.03 0x002315B0..0x002315E8</c>): 420u for actor 41, 150u for actors 185..194, 80u otherwise.</summary>
@@ -5834,7 +5937,14 @@ public sealed class Wild3World(int valueCount)
     /// </summary>
     public bool TryToggleRetailTracker(int stageModule)
     {
-        if (!HasTracker || !CanUseTrackerInStage(stageModule)) return false;
+        if (!HasTracker) return false;
+        if (!CanUseTrackerInStage(stageModule))
+        {
+            // SCUS_972.03 0x002254E8..0x00225530: non-Overworld disallowed stages (Towns 1..13, d39 51, d40 52) dispatch Common Event 2030.
+            if (stageModule != 0)
+                TriggerRetailCommonEvent(2030, MapSlice);
+            return false;
+        }
         if (RetailTrackerActiveFlag < _values.Length)
             _values[RetailTrackerActiveFlag] = _values[RetailTrackerActiveFlag] != 0 ? 0 : 1;
         return true;
