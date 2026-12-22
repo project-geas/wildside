@@ -4017,6 +4017,100 @@ public sealed class Wild3World(int valueCount)
         return dx * dx + dz * dz < 100f * 100f && MathF.Abs(lombY - actor50Y) < 100f;
     }
 
+    /// <summary>Retail Lombardia Overworld homing shot lock-on &amp; impact constants (<c>SCUS_972.03 0x001EC990..0x001ECD40</c>).</summary>
+    public const float LombardiaShotMinLockRangePs2 = 700f;      // 0x442F0000 (0x1ECA84)
+    public const float LombardiaShotMaxLockRangePs2 = 3500f;     // 0x455AC000 (0x1ECA68)
+    public const float LombardiaShotMaxLockAngleRad = 0.5235988f; // 0x3F060A92 = 30 deg (0x1ECA38)
+    public const float LombardiaShotHitRadiusDefaultPs2 = 100f;  // 0x1ECC2C
+    public const float LombardiaShotHitRadiusActor50Ps2 = 40f;   // 0x1ECC34
+    public const float LombardiaShotHitMinDeltaYPs2 = -250f;     // 0x1ECC58
+    public const float LombardiaShotHitMaxDeltaYPs2 = 46f;       // 0x1ECC50
+
+    /// <summary>
+    /// Selects the nearest active Filgaia Overworld target for Lombardia's homing Dragon Cannon lock-on
+    /// (<c>SCUS_972.03 0x001EC990..0x001ECAE8</c>): matches active actors with <c>ActorId == 50</c>, <c>ActorId == 196</c>,
+    /// or <c>TransitionFlags &amp; 1 != 0</c> within <c>±30°</c> of Lombardia's heading and XZ distance in <c>(700u, 3500u)</c>.
+    /// Returns the locked actor's <see cref="Wild3StageActorDef.ActorId"/>, or <c>-1</c>.
+    /// </summary>
+    public static int FindRetailLombardiaShotTarget(
+        float lombPs2X,
+        float lombPs2Z,
+        float forwardPs2X,
+        float forwardPs2Z,
+        IEnumerable<(Wild3StageActorDef Def, float WorldX, float WorldZ, bool Active)> actors)
+    {
+        float fwdLen = MathF.Sqrt(forwardPs2X * forwardPs2X + forwardPs2Z * forwardPs2Z);
+        if (fwdLen <= 1e-6f) return -1;
+        float fx = forwardPs2X / fwdLen;
+        float fz = forwardPs2Z / fwdLen;
+        float cosLimit = MathF.Cos(LombardiaShotMaxLockAngleRad);
+        float bestDist = LombardiaShotMaxLockRangePs2;
+        int bestActorId = -1;
+        foreach (var (def, ax, az, active) in actors)
+        {
+            if (!active) continue;
+            if (def.ActorId != 50 && def.ActorId != 196 && !def.ReactsToLombardiaShot) continue;
+            float dx = ax - lombPs2X;
+            float dz = az - lombPs2Z;
+            float dist = MathF.Sqrt(dx * dx + dz * dz);
+            if (dist <= LombardiaShotMinLockRangePs2 || dist >= bestDist) continue;
+            float cosAng = (dx * fx + dz * fz) / dist;
+            if (cosAng < cosLimit) continue;
+            bestDist = dist;
+            bestActorId = def.ActorId;
+        }
+        return bestActorId;
+    }
+
+    /// <summary>
+    /// Evaluates Lombardia Overworld Dragon Cannon impact against active Overworld actors
+    /// (<c>SCUS_972.03 0x001ECAF0..0x001ECD40</c>): tests <c>TransitionFlags &amp; 1</c> actors within
+    /// <c>|dx| &lt; r &amp;&amp; |dz| &lt; r &amp;&amp; dy in [-250, 46)</c> (<c>r = 40u</c> for Actor 50, <c>100u</c> otherwise),
+    /// resolves the retail impact SFX (<c>8208</c> on Actor 50 or non-<c>0x8000</c> Actor 196, <c>8207</c> on visible Telepath Towers),
+    /// decides whether <c>StartEvent(actorId, 2031)</c> fires (Actor 50 gated by <c>Flag[1908] == 0</c>), and sets <c>Flag[def.Flag1] = 1</c>.
+    /// </summary>
+    public (int ActorId, int ImpactSfxId, bool TriggerEvent2031) EvaluateRetailLombardiaShotHit(
+        float shotPs2X,
+        float shotPs2Y,
+        float shotPs2Z,
+        IEnumerable<(Wild3StageActorDef Def, float WorldX, float WorldY, float WorldZ, bool Active)> actors)
+    {
+        foreach (var (def, ax, ay, az, active) in actors)
+        {
+            if (!active || !def.ReactsToLombardiaShot) continue;
+            float radius = def.ActorId == 50 ? LombardiaShotHitRadiusActor50Ps2 : LombardiaShotHitRadiusDefaultPs2;
+            float dx = MathF.Abs(ax - shotPs2X);
+            float dz = MathF.Abs(az - shotPs2Z);
+            float dy = ay - shotPs2Y;
+            if (dx >= radius || dz >= radius || dy < LombardiaShotHitMinDeltaYPs2 || dy >= LombardiaShotHitMaxDeltaYPs2)
+                continue;
+            bool visibleFlag = (def.Flags & unchecked((short)0x8000)) != 0;
+            int sfxId = -1;
+            bool triggerEvent = false;
+            if (visibleFlag)
+            {
+                if (def.ActorId == 50)
+                {
+                    sfxId = Wild3Executable.LombardiaShotHitSpecialSfxId; // 8208 (0x2010)
+                    triggerEvent = !ReadFlagSafe(AirborneActor50ClearedFlag);
+                }
+                else
+                {
+                    sfxId = Wild3Executable.LombardiaShotHitTowerSfxId; // 8207 (0x200F)
+                    triggerEvent = true;
+                }
+            }
+            else if (def.ActorId == 196)
+            {
+                sfxId = Wild3Executable.LombardiaShotHitSpecialSfxId; // 8208 (0x2010)
+                triggerEvent = true;
+            }
+            if (def.Flag1 >= 0) SetFlagSafe(def.Flag1, 1);
+            return (def.ActorId, sfxId, triggerEvent);
+        }
+        return (-1, -1, false);
+    }
+
     /// <summary>
     /// Retail field hazard / dungeon trap percentage HP damage (<c>SCUS_972.03 0x00230E88..0x00230F38</c>):
     /// deducts <c>max(1, hp * hpPercent / 100)</c> from each active party member with <c>hp &gt;= 2</c>

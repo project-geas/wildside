@@ -162,6 +162,9 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>Retail Overworld prerequisite flag (<c>+0x10</c>) for non-chest Sonar/Radar actors (<c>0x0025F07C</c>/<c>0x002312F4</c>).</summary>
     public int OverworldPrerequisiteFlag => ChestPayload;
 
+    /// <summary>True when this Overworld actor reacts to Lombardia's homing Dragon Cannon shot (<c>SCUS_972.03 0x001ECB2C..0x001ECB34</c>: <c>TransitionFlags (+0x18) &amp; 0x0001 != 0</c>, covering Actor 50, Telepath Towers 185..194, and Actor 196).</summary>
+    public bool ReactsToLombardiaShot => (TransitionFlags & 0x0001) != 0;
+
     /// <summary>
     /// Retail Secret Garden growth ticks triggered upon interacting with this actor (<c>SCUS_972.03 0x001781E4..0x0017821C</c>):
     /// <c>0</c> when <c>TransitionFlags (+0x18) &amp; 0x02 == 0</c>, <c>+1</c> when <c>SubFlags (+0x1A) == 0</c>, and <c>+10</c> when <c>SubFlags != 0</c>.

@@ -1194,6 +1194,15 @@ public sealed class Wild3Executable
     /// <summary>Retail Filgaia Overworld <c>Square</c> Radar Search pulse SFX ID (<c>SCUS_972.03 0x001EACAC</c>: <c>0x2000</c> / <c>8192</c>).</summary>
     public const int OverworldSearchSfxId = 0x2000;
 
+    /// <summary>Retail Filgaia Overworld Lombardia homing Dragon Cannon fire SFX ID (<c>SCUS_972.03 0x001ECE30</c>: <c>0x2011</c> / <c>8209</c>).</summary>
+    public const int LombardiaShotFireSfxId = 0x2011;
+
+    /// <summary>Retail Filgaia Overworld Lombardia shot impact SFX ID on Telepath Towers (<c>SCUS_972.03 0x001ECC74</c>: <c>0x200F</c> / <c>8207</c>).</summary>
+    public const int LombardiaShotHitTowerSfxId = 0x200F;
+
+    /// <summary>Retail Filgaia Overworld Lombardia shot impact SFX ID on Actor 50 / Actor 196 (<c>SCUS_972.03 0x001ECC7C / 0x001ECCE4</c>: <c>0x2010</c> / <c>8208</c>).</summary>
+    public const int LombardiaShotHitSpecialSfxId = 0x2010;
+
     /// <summary>
     /// Resolves the exact retail <c>SCUS_972.03 0x004D9EC0</c> (<c>0x00133E30..0x00138A14</c>) <c>STG/STGSE.BIN[104]</c>
     /// (<c>0x40xx</c>) or indirect stage (<c>0x00010144</c>) SFX ID for retail Field Tool <paramref name="retailToolId"/> (<c>0..11</c>).
