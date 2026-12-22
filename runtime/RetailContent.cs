@@ -442,18 +442,19 @@ public partial class RetailContent : Node
     public void SaveCampaign(int slot = 0)
     {
         Directory.CreateDirectory(GlobalRoot);
-        World.SaveCount++;
+        if (World.SaveCount < 999) World.SaveCount++;
         WriteAllBytesAtomic(SavePathForSlot(slot), World.SaveToBytes());
     }
 
-    /// <summary>Loads <see cref="World"/> from <paramref name="slot"/> when present; returns true if loaded.</summary>
-    public bool LoadCampaign(int slot = 0)
+    /// <summary>Loads <see cref="World"/> from <paramref name="slot"/> when present and runs retail post-load cleanup (<c>SCUS_972.03 0x0028C144..0x0028C1B0</c>); returns true if loaded.</summary>
+    public bool LoadCampaign(int slot = 0, bool isContinueAfterGameOver = false)
     {
         string path = SavePathForSlot(slot);
         if (!File.Exists(path)) return false;
         try
         {
             World.LoadFromBytes(File.ReadAllBytes(path));
+            World.ApplyRetailLoadGameCleanup(isContinueAfterGameOver);
             if (Executable is { } exe) { World.SyncRetailArmNames(exe); World.SyncSandcraftPartStats(exe); }
             return true;
         }
@@ -518,6 +519,7 @@ public partial class RetailContent : Node
         try
         {
             World.LoadFromBytes(File.ReadAllBytes(AutoSavePath));
+            World.ApplyRetailLoadGameCleanup(isContinueAfterGameOver: false);
             if (Executable is { } exe) { World.SyncRetailArmNames(exe); World.SyncSandcraftPartStats(exe); }
             return true;
         }

@@ -8402,6 +8402,57 @@ public partial class StageSceneContracts : Node
                     w149.SetTransport(Wild3Transport.Foot);
                 }
 
+                // Wave 150: Retail LoadCampaign post-load cleanup (0x0028C144..0x0028C1B0), SaveCount 999 cap, and EX File Subsystem 1/8/4/2 Key costs (0x002A7240).
+                {
+                    Wild3World w150 = rcVeh.World;
+                    int savedBaskar150 = w150[Wild3World.BaskarDiscoveredFlag];
+                    int savedCorpseFlag150 = w150[Wild3World.CorpseRingClearedFlag];
+                    int savedCorpseItem150 = w150.GetItemCount(Wild3ItemIds.CorpseRing);
+                    int savedExItem150 = w150.GetItemCount(Wild3ItemIds.ExFileKey);
+                    int savedSaveCnt150 = w150.SaveCount;
+                    int savedGoCnt150 = w150.GameOverCount;
+
+                    // 1) SaveCampaign caps SaveCount at 999 & LoadCampaign executes ApplyRetailLoadGameCleanup (Flag[3601]=1, Corpse Ring removal on Flag[637], GameOverCount on continue)
+                    w150[Wild3World.BaskarDiscoveredFlag] = 0;
+                    w150[Wild3World.CorpseRingClearedFlag] = 1;
+                    w150.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                    w150.SaveCount = 999;
+                    rcVeh.SaveCampaign(slot: 2);
+                    if (w150.SaveCount != 999)
+                        throw new InvalidOperationException($"Wave 150: SaveCount must cap at 999, got {w150.SaveCount}.");
+                    if (!rcVeh.LoadCampaign(slot: 2, isContinueAfterGameOver: true)
+                        || w150[Wild3World.BaskarDiscoveredFlag] != 1
+                        || w150.GetItemCount(Wild3ItemIds.CorpseRing) != 0
+                        || w150.GameOverCount != Math.Min(999, savedGoCnt150 + 1))
+                        throw new InvalidOperationException($"Wave 150: LoadCampaign must run ApplyRetailLoadGameCleanup (0x0028C144): f3601={w150[Wild3World.BaskarDiscoveredFlag]} corpse={w150.GetItemCount(Wild3ItemIds.CorpseRing)} go={w150.GameOverCount}.");
+                    rcVeh.DeleteSaveSlot(2);
+
+                    // 2) Live EX File Subsystem (OpSubsystem 10) renders retail 1/8/4/2 key costs and enforces Item #97 cost
+                    w150.SetItemCount(Wild3ItemIds.ExFileKey, 2);
+                    exScene.OpenRetailSubsystem(10);
+                    string exBody150 = exScene.SubsystemBodyText;
+                    if (!exBody150.Contains("EX File Keys:", StringComparison.Ordinal)
+                        || (!w150.UnlockedExExtras.HasFlag(Wild3ExUnlock.EventTheater) && !exBody150.Contains("[8 EX Keys]", StringComparison.Ordinal))
+                        || (!w150.UnlockedExExtras.HasFlag(Wild3ExUnlock.ArtGallery) && !exBody150.Contains("[4 EX Keys]", StringComparison.Ordinal)))
+                        throw new InvalidOperationException($"Wave 150: EX File subsystem must show retail 0x004DF3C0 costs (8/4/2 EX Keys): {exBody150}");
+                    if (!w150.UnlockedExExtras.HasFlag(Wild3ExUnlock.EventTheater))
+                    {
+                        for (int k = 0; k < 3; k++) exScene.SelectSubsystemEntry(1); // row 3 = EventTheater (8 keys)
+                        int totalBefore = w150.TotalExFileKeys;
+                        if (totalBefore < 8 && exScene.ConfirmSubsystemEntry())
+                            throw new InvalidOperationException($"Wave 150: EX File EventTheater (8 keys) must reject with only {totalBefore} keys.");
+                    }
+                    exScene.CloseRetailSubsystem(cancelled: true);
+
+                    // Restore world state
+                    w150[Wild3World.BaskarDiscoveredFlag] = savedBaskar150;
+                    w150[Wild3World.CorpseRingClearedFlag] = savedCorpseFlag150;
+                    w150.SetItemCount(Wild3ItemIds.CorpseRing, savedCorpseItem150);
+                    w150.SetItemCount(Wild3ItemIds.ExFileKey, savedExItem150);
+                    w150.SaveCount = savedSaveCnt150;
+                    w150.GameOverCount = savedGoCnt150;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

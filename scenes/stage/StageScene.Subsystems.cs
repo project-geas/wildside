@@ -784,10 +784,11 @@ public partial class StageScene
                     return true;
             }
         }
-        bool ok = _content.World.UnlockExExtra(extra);
+        int keyCost = Wild3World.RetailExFileKeyCost(extra);
+        bool ok = _content.World.TryUnlockRetailExExtra(extra);
         _subsystemStatus = ok
-            ? $"Unlocked EX File extra: {label}!"
-            : "Need at least 1 EX File Key to unlock.";
+            ? $"Unlocked EX File extra: {label} (-{keyCost} EX {(keyCost == 1 ? "Key" : "Keys")})!"
+            : $"Need {keyCost} EX File {(keyCost == 1 ? "Key" : "Keys")} to unlock {label} (have {_content.World.TotalExFileKeys}).";
         PlayRetailUiSfx(ok ? Wild3Executable.ItemGetSfxId : Wild3Executable.UiErrorSfxId);
         RefreshSubsystemOverlay();
         return ok;
@@ -1080,7 +1081,7 @@ public partial class StageScene
                 string svLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[3] : "Number of saves: ";
                 string ctLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[4] : "Number of continues: ";
                 string goLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[5] : "Number of game overs: ";
-                lines.Add($"=== {exTitle.ToUpperInvariant()} ===   EX File Keys: {_content.World.ExFileKeys}   Unlocked: {_content.World.UnlockedExCount}/8");
+                lines.Add($"=== {exTitle.ToUpperInvariant()} ===   EX File Keys: {_content.World.TotalExFileKeys}   Unlocked: {_content.World.UnlockedExCount}/8");
                 lines.Add($"Gella: {_content.World.Gella}G   Migrant Level: {_content.World.EffectiveMigrantLevel}/{Wild3World.MaxMigrantLevel}   Chests: {_content.World.OpenedChestCount}/318   Puzzles: {_content.World.SolvedPuzzleCount}/20");
                 lines.Add($"{svLbl}{_content.World.SaveCount}   {ctLbl}{_content.World.ContinueCount}   {goLbl}{_content.World.GameOverCount}");
                 lines.Add($"Bestiary: {_content.World.DefeatedMonsterCount}/{Wild3MonsterArchive.EntryCount}   Abyss Floor: {_content.World.AbyssFloorsCleared}/100");
@@ -1091,8 +1092,9 @@ public partial class StageScene
                     string mark = i == _subsystemSelection ? ">" : " ";
                     bool open = _content.World.UnlockedExExtras.HasFlag(extra);
                     string exLabel = FormatExExtraLabel(extra);
+                    int exCost = Wild3World.RetailExFileKeyCost(extra);
                     string state = !open
-                        ? "[1 EX Key]"
+                        ? $"[{exCost} EX {(exCost == 1 ? "Key" : "Keys")}]"
                         : (extra == Wild3ExUnlock.Costumes ? $"[ON/OFF: {(_content.World.AlternateCostumesActive ? "ON" : "OFF")}]" : "[OPEN]");
                     lines.Add($"{mark} {exLabel,-24} {state}");
                 }
