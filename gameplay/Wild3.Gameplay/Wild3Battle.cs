@@ -3004,7 +3004,7 @@ public sealed class Wild3Battle
                         break;
                     case Wild3BattleCommandKind.Wait:
                         if (PartyWait(turnActor.Index))
-                            roundLog.Add($"{actor.Name} waited to charge Force Points (+20 FP).");
+                            roundLog.Add($"{actor.Name} waited to charge Force Points (+12 FP).");
                         break;
                     case Wild3BattleCommandKind.Arcana:
                     {
@@ -3300,7 +3300,12 @@ public sealed class Wild3Battle
                     }
                     case Wild3BattleCommandKind.VehicleAction:
                     {
-                        Wild3VehicleActionOutcome vRes = ExecuteVehicleAction(turnActor.Index, cmd.Param, enemyTarget);
+                        int vTarget = cmd.Param == 104
+                            ? (cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count
+                                ? cmd.AllyTargetIndex
+                                : (cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index))
+                            : enemyTarget;
+                        Wild3VehicleActionOutcome vRes = ExecuteVehicleAction(turnActor.Index, cmd.Param, vTarget);
                         if (vRes.Succeeded) roundLog.Add(vRes.Summary);
                         break;
                     }
@@ -3330,9 +3335,14 @@ public sealed class Wild3Battle
                             if (rRes.Succeeded) { LastReplayEchoCount++; roundLog.Add($"[REPLAY] {rRes.Summary}"); }
                         }
                     }
-                    else if (cmd.Kind == Wild3BattleCommandKind.VehicleAction && echoTarget >= 0)
+                    else if (cmd.Kind == Wild3BattleCommandKind.VehicleAction && (cmd.Param == 104 || echoTarget >= 0))
                     {
-                        Wild3VehicleActionOutcome rv = ExecuteVehicleAction(turnActor.Index, cmd.Param, echoTarget);
+                        int vEchoTarget = cmd.Param == 104
+                            ? (cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count
+                                ? cmd.AllyTargetIndex
+                                : (cmd.TargetIndex >= 0 && cmd.TargetIndex < World.Party.Count ? cmd.TargetIndex : turnActor.Index))
+                            : echoTarget;
+                        Wild3VehicleActionOutcome rv = ExecuteVehicleAction(turnActor.Index, cmd.Param, vEchoTarget);
                         if (rv.Succeeded) { LastReplayEchoCount++; roundLog.Add($"[REPLAY] {rv.Summary}"); }
                     }
                 }
@@ -7062,12 +7072,13 @@ public sealed class Wild3Battle
             ? enemyIndex
             : FirstLivingEnemyIndex();
 
+        int sandcraftAssistTarget = actionId == 104
+            ? (enemyIndex >= 0 && enemyIndex < World.Party.Count && World.Party[enemyIndex].Hp > 0 ? enemyIndex : memberIndex)
+            : -1;
+
         // SCUS_972.03 0x00204E88..0x00204EF8: Sandcraft #104 crew speed timer (0x5BE698[crewIdx]) ticks down by 1 when that crew member acts.
-        if (isSandcraftAct && actionId != 104 && _sandcraftSpeedTurns.TryGetValue(memberIndex, out int scSpd))
-        {
-            if (scSpd <= 1) _sandcraftSpeedTurns.Remove(memberIndex);
-            else _sandcraftSpeedTurns[memberIndex] = scSpd - 1;
-        }
+        if (isSandcraftAct && (actionId != 104 || sandcraftAssistTarget != memberIndex))
+            TickSandcraftCrewSpeedAfterAction(memberIndex);
 
         switch (actionId)
         {
@@ -7100,7 +7111,8 @@ public sealed class Wild3Battle
                     }
                 }
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
+                // SCUS_972.03 0x0021583C..0x00215844: when Flash Bomb resist check fails, s3 stays 0 (no effect / fail).
+                return new Wild3VehicleActionOutcome(anyLowered, actionId, name, 0, false, anyLowered,
                     anyLowered ? $"{actor.Name} fires Flash Bomb — enemy EVA lowered!" : $"{actor.Name} fires Flash Bomb — no effect!");
             }
             case 96:
@@ -7219,17 +7231,18 @@ public sealed class Wild3Battle
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} reloads all Sandcraft ammunition ({SandcraftAmmo}/{SandcraftMaxAmmo})!");
             case 104:
-                // SCUS_972.03 0x00215BAC..0x00215C5C: sets dedicated Sandcraft RFX 3/2 timer (0x5BE698[crewIdx] = 3..6) only when inactive (no refresh).
+            {
+                // SCUS_972.03 0x00215BAC..0x00215C5C: single-crew target (10(v1)); fails (s3=0) if 0x5BE698[target] != 0;
+                // otherwise arms target-Luck-scaled 3..6 action timer (0x206A80) on that crew member only without clearing Slow.
                 SyncVehicleFp(actor.Fp - fpSpend);
-                for (int i = 0; i < World.Party.Count; i++)
-                {
-                    if (World.Party[i].Hp <= 0) continue;
-                    if (!_sandcraftSpeedTurns.ContainsKey(i))
-                        _sandcraftSpeedTurns[i] = RetailBuffDuration(LuckTierOf(i, World.Party[i]), _buffDurationRandom);
-                    _partySlowed.Remove(i);
-                }
+                int crewTarget = sandcraftAssistTarget;
+                Wild3PartyMember targetCrew = World.Party[crewTarget];
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} assists piloting (Crew RFX UP)!");
+                if (_sandcraftSpeedTurns.ContainsKey(crewTarget))
+                    return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{targetCrew.Name}: {name} had no effect!");
+                _sandcraftSpeedTurns[crewTarget] = RetailBuffDuration(LuckTierOf(crewTarget, targetCrew), _buffDurationRandom);
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} assists {targetCrew.Name}'s piloting (RFX UP)!");
+            }
             case 105:
             {
                 // SCUS_972.03 0x00215C64..0x00215D34 & 0x0015CBEC..0x0015CC34: Sandcraft Repair heals shared Slot 5 VehicleHp by MAG * 100 * (80 + rand() % 40) / 100;
@@ -7264,30 +7277,21 @@ public sealed class Wild3Battle
             case 111:
                 PartyGuard(memberIndex);
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, "Lombardia defends!");
-            // SCUS_972.03 0x002170C8..0x002173D0: dedicated non-refreshing Lombardia timers (#112 0x5BE70A, #113 0x5BE70C, #115 0x5BE70E) & #116 MAG*(80..119) heal.
+            // SCUS_972.03 0x002170C8..0x002173D0: dedicated non-refreshing Lombardia timers (#112 0x5BE70A, #113 0x5BE70C, #115 0x5BE70E)
+            // fail (s3=0, no effect) when already active and do NOT clear debuffs; #116 heals Slot 5 by MAG*(80..119).
             case 112:
                 SyncVehicleFp(actor.Fp - fpSpend);
-                if (LombardiaSpeedTurns <= 0)
-                    LombardiaSpeedTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
-                for (int i = 0; i < World.Party.Count; i++)
-                {
-                    if (World.Party[i].Hp <= 0) continue;
-                    _partySlowed.Remove(i);
-                    _partyEvaHalved.Remove(i);
-                }
                 Turn++;
+                if (LombardiaSpeedTurns > 0)
+                    return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"Lombardia: {name} had no effect!");
+                LombardiaSpeedTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (RFX + EVA UP)!");
             case 113:
                 SyncVehicleFp(actor.Fp - fpSpend);
-                if (LombardiaBarrierTurns <= 0)
-                    LombardiaBarrierTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
-                for (int i = 0; i < World.Party.Count; i++)
-                {
-                    if (World.Party[i].Hp <= 0) continue;
-                    _partyFragile.Remove(i);
-                    _partyFeebleMind.Remove(i);
-                }
                 Turn++;
+                if (LombardiaBarrierTurns > 0)
+                    return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"Lombardia: {name} had no effect!");
+                LombardiaBarrierTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (DEF + MGR UP)!");
             case 114:
             {
@@ -7300,15 +7304,10 @@ public sealed class Wild3Battle
             }
             case 115:
                 SyncVehicleFp(actor.Fp - fpSpend);
-                if (LombardiaOverdriveTurns <= 0)
-                    LombardiaOverdriveTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
-                for (int i = 0; i < World.Party.Count; i++)
-                {
-                    if (World.Party[i].Hp <= 0) continue;
-                    _partyAtkHalved.Remove(i);
-                    _partyMagHalved.Remove(i);
-                }
                 Turn++;
+                if (LombardiaOverdriveTurns > 0)
+                    return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"Lombardia: {name} had no effect!");
+                LombardiaOverdriveTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia roars {name} (Overdrive: +200% DMG & 2x FP)!");
             case 116:
             {
@@ -10851,7 +10850,19 @@ public sealed class Wild3Battle
                 actor.Hp = Math.Min(lcMax, actor.Hp + RetailLifeChargeHeal(lcMax, SkillRank(actor, Wild3PersonalSkill.LifeCharge)));
             }
         }
+        TickSandcraftCrewSpeedAfterAction(memberIndex);
         Turn++;
+    }
+
+    /// <summary>
+    /// Decrements retail Sandcraft <c>#104</c> crew RFX timer (<c>SCUS_972.03 0x00204E88..0x00204EF8</c>, <c>0x5BE698[crewIdx]</c>)
+    /// by 1 after the crew member executes any Sandcraft action (<c>#90 Guard</c>, <c>#91 Wait</c>, or <c>#94..#105</c>).
+    /// </summary>
+    private void TickSandcraftCrewSpeedAfterAction(int memberIndex)
+    {
+        if (!IsSandcraftBattle || !_sandcraftSpeedTurns.TryGetValue(memberIndex, out int scSpd)) return;
+        if (scSpd <= 1) _sandcraftSpeedTurns.Remove(memberIndex);
+        else _sandcraftSpeedTurns[memberIndex] = scSpd - 1;
     }
 
     /// <summary>Spends the turn to focus/charge Force Points (+35 FP) without firing the ARM.</summary>
@@ -10871,6 +10882,7 @@ public sealed class Wild3Battle
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return false;
         GainForcePoints(actor, 12);
+        TickSandcraftCrewSpeedAfterAction(memberIndex);
         Turn++;
         return true;
     }
