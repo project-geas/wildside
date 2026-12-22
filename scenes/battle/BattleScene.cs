@@ -1940,6 +1940,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         else
         {
+            // SCUS_972.03 0x00234734..0x00234788 (EXP/Gella tally 0x8011) & 0x00234BD0..0x00234C1C (post-battle VIT recovery 0x807E).
+            if (battle.LastGainedExp > 0 || battle.LastGainedGella > 0) PlayBattleUiSfx(Wild3Executable.BattleMenuTickSfxId);
+            if (battle.LastVitRecoveredHp > 0) PlayBattleUiSfx(Wild3Executable.BattleResultTallySfxId);
             float[] xs = [65f, 322f];
             float[] ys = [44f, 217f];
             for (int i = 0; i < 4; i++)
@@ -4274,7 +4277,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 else
                 {
-                    bool empty = _selectedEnemy >= 0 && _selectedEnemy < battle.Enemies.Count && (battle.Enemies[_selectedEnemy].Stolen || battle.Enemies[_selectedEnemy].StealItemId < 0);
+                    bool empty = battle.LastStealResultCode == -2;
                     ShowDamagePopup(empty ? "NOTHING TO STEAL" : "STEAL FAILED", new Color(0.70f, 0.76f, 0.88f));
                     CounterAttack(empty ? $"Nothing left to steal!" : $"{actor.Name} failed to steal!");
                 }
