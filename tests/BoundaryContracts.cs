@@ -664,6 +664,7 @@ public partial class BoundaryContracts : Node
             if (worldJ.Party[0].MediumSlot1 != 1 || worldJ.Party[0].MediumSlot2 != 2 || !worldJ.UnlockedExExtras.HasFlag(Wild3ExUnlock.SoundTest))
                 throw new InvalidOperationException("Wild3World v12 save/load did not preserve 3-Medium slots and EX File unlocks.");
 
+            worldJ.UnlockTransport(Wild3Transport.Horse);
             worldJ.SetTransport(Wild3Transport.Horse);
             var tacBattle = new Wild3Battle(60, worldJ, [new Wild3Enemy("Wyvern", 500, 20, 10, 50, 50)]);
             if (!tacBattle.IsHorsebackBattle)
@@ -16909,6 +16910,140 @@ public partial class BoundaryContracts : Node
                 w110[Wild3World.RetailEcnTutorialFlagB] = 1;
                 if (!w110.ShouldPreserveEncounterWarningOnInterrupt)
                     throw new InvalidOperationException("Wave 110: ShouldPreserveEncounterWarningOnInterrupt must be true when BOTH Flag[2012]=1 and Flag[2017]=1.");
+            }
+
+            // Wave 111 retail SCUS_972.03 parity contracts:
+            // 1) New Game EX / StartNewGamePlus (0x0012F170..0x0012FC20 & 0x0015F930..0x0015FA08):
+            //    wipes non-Sheriff-Star inventory, seeds #0 Heal Berry x10 + #24 Gimel Coin x10, preserves held + Medium-attached #91 Sheriff Stars (cap 99),
+            //    sets Flag[3975]=1 & Flag[3601]=1 alongside NewGameExFlags, resets MigrantLevel=1, EncounterGauge=10, UnlockedTransports=1 (Foot),
+            //    script party slots, auto-battle tactics, EquippedGearId=-1, ARM upgrades=0, and syncs Experience to ExperienceTable[Level - 1].
+            {
+                var ng = new Wild3World(4096)
+                {
+                    ExperienceTable = [0, 100, 350, 900, 1800],
+                    MigrantLevel = 12,
+                    EncounterGauge = 3,
+                };
+                ng.Party.Add(new Wild3PartyMember("Virginia", 400, 40, 60, 40, 50, 35)
+                {
+                    Level = 4,
+                    Experience = 1550,
+                    EquippedGearId = Wild3ItemIds.TinyFlower,
+                    ArmUpgradeLevel = 5,
+                    ShotLevel = 3,
+                    HitLevel = 2,
+                    BulletLevel = 2,
+                    WeightLevel = 1,
+                    CritLevel = 2,
+                });
+                ng.Party.Add(new Wild3PartyMember("Jet", 420, 30, 70, 45, 30, 40) { Level = 3, Experience = 800 });
+                ng.SetItemCount(Wild3ItemIds.Duplicator, 15);
+                ng.SetItemCount(Wild3ItemIds.MigrantSeal, 7);
+                ng.SetItemCount(Wild3ItemIds.Moonstone, 4);
+                ng.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                ng.SetItemCount(Wild3ItemIds.SheriffStar, 4); // 2 remain held after attaching 2 to Mediums
+                ng.AttachGearToMedium(0, Wild3ItemIds.SheriffStar, psId: 0, maxCopies: 1);
+                ng.AttachGearToMedium(1, Wild3ItemIds.SheriffStar, psId: 0, maxCopies: 1);
+                ng.UnlockTransport(Wild3Transport.Horse);
+                ng.UnlockTransport(Wild3Transport.Sandcraft);
+                ng.SetScriptPartyRoster(1, -1, -1, -1);
+                ng.SetAutoBattleTactic(0, Wild3AutoBattleTactic.HealSupport);
+
+                ng.StartNewGamePlus();
+
+                if (ng.GetItemCount(Wild3ItemIds.HealBerry) != 10
+                    || ng.GetItemCount(Wild3ItemIds.GimelCoin) != 10
+                    || ng.GetItemCount(Wild3ItemIds.SheriffStar) != 4
+                    || ng.GetItemCount(Wild3ItemIds.Duplicator) != 0
+                    || ng.GetItemCount(Wild3ItemIds.MigrantSeal) != 0
+                    || ng.GetItemCount(Wild3ItemIds.Moonstone) != 0)
+                    throw new InvalidOperationException($"Wave 111: StartNewGamePlus inventory reset mismatch (0x0012F2C0/0x0015F9F0): berry={ng.GetItemCount(Wild3ItemIds.HealBerry)} gimel={ng.GetItemCount(Wild3ItemIds.GimelCoin)} star={ng.GetItemCount(Wild3ItemIds.SheriffStar)} dup={ng.GetItemCount(Wild3ItemIds.Duplicator)}.");
+                if (ng[3975] != 1 || ng[3601] != 1)
+                    throw new InvalidOperationException($"Wave 111: StartNewGamePlus must apply New Game init flags 3975/3601 (0x0015F9F8): f3975={ng[3975]} f3601={ng[3601]}.");
+                foreach (int exFlag in Wild3World.NewGameExFlags)
+                    if (ng[exFlag] != 1)
+                        throw new InvalidOperationException($"Wave 111: StartNewGamePlus missing NewGameExFlag {exFlag}.");
+                if (ng.MigrantLevel != 1 || ng.EncounterGauge != ng.EncounterGaugeLimit || ng.EncounterGauge != 10
+                    || ng.UnlockedTransports != 1
+                    || !ng.IsPartyMemberInActiveSlots(0)
+                    || ng.GetAutoBattleTactic(0) != Wild3AutoBattleTactic.Shoot)
+                    throw new InvalidOperationException($"Wave 111: StartNewGamePlus world/tactics/transport reset mismatch: mig={ng.MigrantLevel} ecn={ng.EncounterGauge} trans={ng.UnlockedTransports} tactic={ng.GetAutoBattleTactic(0)}.");
+                Wild3PartyMember vNg = ng.Party[0];
+                if (vNg.Experience != 900 || vNg.EquippedGearId != -1
+                    || vNg.ArmUpgradeLevel != 0 || vNg.ShotLevel != 0 || vNg.HitLevel != 0
+                    || vNg.BulletLevel != 0 || vNg.WeightLevel != 0 || vNg.CritLevel != 0)
+                    throw new InvalidOperationException($"Wave 111: StartNewGamePlus Drifter EXP/Gear/ARM reset mismatch (0x0012F6DC/0x0012FA10): exp={vNg.Experience} gear={vNg.EquippedGearId} arm={vNg.ArmUpgradeLevel}/{vNg.ShotLevel}/{vNg.HitLevel}/{vNg.BulletLevel}/{vNg.WeightLevel}/{vNg.CritLevel}.");
+
+                // 2) #29 Tracker dungeon door marker classification (0x001C6E80..0x001C6F54):
+                var doorDef = new Wild3StageActorDef(ActorId: 10, ModelSlot: 0, Flags: 0x0001, SubFlags: 0, Flag0: 610, Flag1: -1, ChestPayload: 611);
+                ng[Wild3World.RetailTrackerActiveFlag] = 0;
+                ng[610] = 0;
+                ng[611] = 1;
+                if (ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 14) != Wild3TrackerDoorMarker.Hidden)
+                    throw new InvalidOperationException("Wave 111: ClassifyRetailTrackerDoor must return Hidden when Flag[2035]=0.");
+                ng[Wild3World.RetailTrackerActiveFlag] = 1;
+                if (ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 0) != Wild3TrackerDoorMarker.Hidden
+                    || ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 1) != Wild3TrackerDoorMarker.Hidden
+                    || ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 51) != Wild3TrackerDoorMarker.Hidden
+                    || ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 52) != Wild3TrackerDoorMarker.Hidden)
+                    throw new InvalidOperationException("Wave 111: ClassifyRetailTrackerDoor must return Hidden on disallowed stages 0/1/51/52.");
+                ng[611] = 0;
+                if (ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 14) != Wild3TrackerDoorMarker.Hidden)
+                    throw new InvalidOperationException("Wave 111: ClassifyRetailTrackerDoor must return Hidden when prerequisite ChestPayload flag is 0.");
+                ng[611] = 1;
+                if (ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 14) != Wild3TrackerDoorMarker.Unvisited)
+                    throw new InvalidOperationException("Wave 111: ClassifyRetailTrackerDoor must return Unvisited (8) when Flag[Flag0]==0.");
+                ng[610] = 1;
+                if (ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 14) != Wild3TrackerDoorMarker.Visited)
+                    throw new InvalidOperationException("Wave 111: ClassifyRetailTrackerDoor must return Visited (9) when Flag[Flag0]!=0.");
+                if (ng.ClassifyRetailTrackerDoor(doorDef, stageModule: 14, previousRoomFlag: 610) != Wild3TrackerDoorMarker.Backtrack)
+                    throw new InvalidOperationException("Wave 111: ClassifyRetailTrackerDoor must return Backtrack (10) when Flag0==previousRoomFlag.");
+
+                // 3) Field Projectile / Boomerang lock-on targeting (0x001D8F00..0x001D9190):
+                ng[720] = 1; // One-shot target already triggered
+                var lockActors = new (Wild3StageActorDef Def, float X, float Y, float Z, bool Active)[]
+                {
+                    (new Wild3StageActorDef(1, 0, 0x2000, 0, -1, -1, -1), 200f, 0f, 0f, false),        // inactive -> skip
+                    (new Wild3StageActorDef(2, 0, 0x0001, 0, -1, -1, -1), 120f, 0f, 0f, true),         // missing 0x2000 -> skip
+                    (new Wild3StageActorDef(3, 0, 0x2010, 0, Flag1: 720), 150f, 0f, 0f, true),        // one-shot 0x10 & Flag[720]=1 -> skip
+                    (new Wild3StageActorDef(4, 0, 0x2000, 0, -1, -1, -1), 40f, 0f, 0f, true),          // < 50u -> skip
+                    (new Wild3StageActorDef(5, 0, 0x2000, 0, -1, -1, -1), 570f, 0f, 0f, true),         // > 560u -> skip
+                    (new Wild3StageActorDef(6, 0, 0x2000, 0, -1, -1, -1), 100f, 600f, 0f, true),       // |dy| > 560u -> skip
+                    (new Wild3StageActorDef(7, 0, 0x2000, 0, -1, -1, -1), 300f, 0f, 0f, true),         // 3D dist = 300
+                    (new Wild3StageActorDef(8, 0, 0x2000, 0, -1, -1, -1), 100f, 200f, 0f, true),       // 3D dist = ~223.6
+                    (new Wild3StageActorDef(9, 0, 0x2010, 0, Flag1: 721), 120f, 0f, 0f, true),        // 3D dist = 120 (Flag[721]=0)
+                };
+                var locked = ng.ResolveRetailProjectileLockOnTargets(0f, 0f, 0f, lockActors);
+                if (locked.Count != 3 || locked[0] != 9 || locked[1] != 8 || locked[2] != 7)
+                    throw new InvalidOperationException($"Wave 111: ResolveRetailProjectileLockOnTargets mismatch (0x001D8F00): [{string.Join(",", locked)}].");
+
+                // 4) Unified actor-aware IsBattleItemUsable(itemId, memberIndex) (0x0018CB04..0x0018CCD8) & SelectBestMysticItem Corpse Ring routing:
+                ng.Party[0].EquippedMediumId = -1;
+                if (ng.IsBattleItemUsable(Wild3ItemIds.ArkScepter, 0))
+                    throw new InvalidOperationException("Wave 111: IsBattleItemUsable(ArkScepter, 0) must block when member 0 has 0 Mediums equipped.");
+                ng.Party[0].EquippedMediumId = 0;
+                if (!ng.IsBattleItemUsable(Wild3ItemIds.ArkScepter, 0))
+                    throw new InvalidOperationException("Wave 111: IsBattleItemUsable(ArkScepter, 0) must allow when member 0 has a Medium equipped.");
+                ng.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                if (ng.IsBattleItemUsable(Wild3ItemIds.HealBerry, 0)
+                    || ng.IsBattleItemUsable(Wild3ItemIds.Nectar, 0)
+                    || ng.IsBattleItemUsable(Wild3ItemIds.Ambrosia, 0)
+                    || !ng.IsBattleItemUsable(Wild3ItemIds.Teardrop, 0)
+                    || !ng.IsBattleItemUsable(Wild3ItemIds.ReviveFruit, 0))
+                    throw new InvalidOperationException("Wave 111: IsBattleItemUsable(itemId, memberIndex) Corpse Ring gate mismatch (0x0018CC7C).");
+
+                ng.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                ng.SetItemCount(Wild3ItemIds.Nectar, 2);
+                ng.Party[0].KoCount = 1;
+                var b111 = new Wild3Battle(0, ng, [new Wild3Enemy("Goblin", 50, 10, 5, 5, 5, 0, 0)]);
+                if (b111.SelectBestMysticItem() != -1)
+                    throw new InvalidOperationException($"Wave 111: SelectBestMysticItem under Corpse Ring must block Nectar (#13) via IsMysticItemUsable, got #{b111.SelectBestMysticItem()}.");
+                ng.SetItemCount(Wild3ItemIds.CorpseRing, 0);
+                if (b111.SelectBestMysticItem() != Wild3ItemIds.HealBerry)
+                    throw new InvalidOperationException($"Wave 111: SelectBestMysticItem without Corpse Ring (damaged) must choose HealBerry (#0), got #{b111.SelectBestMysticItem()}.");
+                foreach (Wild3PartyMember pm in ng.Party) pm.Hp = pm.MaxHp;
+                if (b111.SelectBestMysticItem() != Wild3ItemIds.Nectar)
+                    throw new InvalidOperationException($"Wave 111: SelectBestMysticItem without Corpse Ring (KoCount>0) must choose Nectar (#13), got #{b111.SelectBestMysticItem()}.");
             }
 
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
