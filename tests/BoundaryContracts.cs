@@ -18832,6 +18832,16 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 146: ComputeRetailLedgeBraceYaw(0.85) expected PI/4, got {snapped}.");
             }
 
+            // Wave 148: Retail STG/STGSE.BIN Field Skid (0x4003), Camp Open/Close (0x4039/0x403A), World Map Landmark (0x4042), & Battle Transition (0x4043) SFX IDs.
+            {
+                if (Wild3Executable.FieldSkidSfxId != 0x4003
+                    || Wild3Executable.CampMenuOpenSfxId != 0x4039
+                    || Wild3Executable.CampMenuCloseSfxId != 0x403A
+                    || Wild3Executable.WorldMapLandmarkSfxId != 0x4042
+                    || Wild3Executable.FieldBattleTransitionSfxId != 0x4043)
+                    throw new InvalidOperationException("Wave 148: Retail STG/STGSE.BIN SFX constants (0x4003/0x4039/0x403A/0x4042/0x4043) mismatch.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

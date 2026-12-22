@@ -5621,8 +5621,8 @@ public partial class StageSceneContracts : Node
                 exScene.CloseShop();
                 exScene.ToggleWorldMap();
                 exScene.SelectWorldMapLandmark(1);
-                if (exScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
-                    throw new InvalidOperationException($"SelectWorldMapLandmark did not play UiCursorSfxId (got 0x{exScene.LastUiSfxId:X4}).");
+                if (exScene.LastUiSfxId != Wild3Executable.WorldMapLandmarkSfxId)
+                    throw new InvalidOperationException($"SelectWorldMapLandmark did not play WorldMapLandmarkSfxId 0x4042 (got 0x{exScene.LastUiSfxId:X4}).");
                 string wmLabelText = exScene.FindChild("WorldMapLabel", true, false) is Label wml ? wml.Text : "";
                 if (wmLabelText.Contains("Map Slices:", StringComparison.Ordinal) || wmLabelText.Contains(".bin", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"World Map overlay leaked internal debug text: {wmLabelText}");
@@ -8267,6 +8267,54 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"Wave 147: Overworld ps_square (UseTools) while flying Lombardia must fire Lombardia shot (0x2011), got sfx=0x{exScene.LastLombardiaShotSfxId:X4}.");
                     w147.SetTransport(Wild3Transport.Foot);
                     w147.ControllerCustomize = savedCust147;
+                }
+
+                // Wave 148: Retail Field Skid (0x4003), Camp Open/Close (0x4039/0x403A), World Map Landmark (0x4042), Battle Transition (0x4043) SFX & Solo-Party Formation Gate (0x0018524C).
+                {
+                    foreach (int sfx148 in new[] { Wild3Executable.FieldSkidSfxId, Wild3Executable.CampMenuOpenSfxId, Wild3Executable.CampMenuCloseSfxId, Wild3Executable.WorldMapLandmarkSfxId, Wild3Executable.FieldBattleTransitionSfxId })
+                    {
+                        if (rcVeh.ResolveRetailSfxClip(sfx148) is null)
+                            throw new InvalidOperationException($"Wave 148: STG/STGSE.BIN track 0x{sfx148:X4} failed to decode non-null audio.");
+                    }
+
+                    Wild3World w148 = rcVeh.World;
+                    exScene.Load("d01.bin", overrideSlice: 11);
+                    exScene.ClearCarriedCrateState();
+                    w148.SetTransport(Wild3Transport.Foot);
+
+                    // 1) Camp Menu Open (0x4039) & Close (0x403A) SFX + Solo-Party Formation Gate (0x0018524C)
+                    if (exScene.CampMenuOpen) exScene.ToggleCampMenu();
+                    exScene.ToggleCampMenu();
+                    if (!exScene.CampMenuOpen || exScene.LastUiSfxId != Wild3Executable.CampMenuOpenSfxId)
+                        throw new InvalidOperationException($"Wave 148: Camp Menu open must emit 0x4039 (0x00185274), got open={exScene.CampMenuOpen} sfx=0x{exScene.LastUiSfxId:X4}.");
+                    w148.SetScriptPartyRoster(0, -1, -1, -1); // solo Drifter (< 2 active slots)
+                    exScene.OpenCampFormationManager();
+                    if (exScene.CampFormationOpen || exScene.LastUiSfxId != Wild3Executable.UiErrorSfxId)
+                        throw new InvalidOperationException($"Wave 148: Camp Formation must reject solo party (<2 slots, 0x0018524C) with UiErrorSfxId, got open={exScene.CampFormationOpen} sfx=0x{exScene.LastUiSfxId:X4}.");
+                    w148.SetScriptPartyRoster(0, 1, 2, 3);
+                    exScene.OpenCampFormationManager();
+                    if (!exScene.CampFormationOpen || exScene.LastUiSfxId != Wild3Executable.UiWindowOpenSfxId)
+                        throw new InvalidOperationException($"Wave 148: Camp Formation with 4 Drifters must open with UiWindowOpenSfxId, got open={exScene.CampFormationOpen} sfx=0x{exScene.LastUiSfxId:X4}.");
+                    exScene.ToggleCampMenu();
+                    if (exScene.CampMenuOpen || exScene.LastUiSfxId != Wild3Executable.CampMenuCloseSfxId)
+                        throw new InvalidOperationException($"Wave 148: Camp Menu close must emit 0x403A (0x00185540), got open={exScene.CampMenuOpen} sfx=0x{exScene.LastUiSfxId:X4}.");
+
+                    // 2) World Map landmark selection plays 0x4042 (0x0011A318 / 0x0011A7CC)
+                    exScene.ToggleWorldMap();
+                    exScene.SelectWorldMapLandmark(1);
+                    if (exScene.LastUiSfxId != Wild3Executable.WorldMapLandmarkSfxId)
+                        throw new InvalidOperationException($"Wave 148: SelectWorldMapLandmark must emit 0x4042, got 0x{exScene.LastUiSfxId:X4}.");
+                    exScene.ToggleWorldMap();
+
+                    // 3) Field Dash-to-Skid brake transition emits 0x4003 (0x0013947C)
+                    Node3D p148 = exScene.Field!.Actors["0"];
+                    p148.Position = new Vector3(128.3f, 245.0f, -81.7f);
+                    for (int f = 0; f < 17; f++)
+                        exScene.StepFieldMovementForTick(Vector3.Forward, dashPressed: true, fixFacing: false, 1f / 60f);
+                    exScene.StepFieldMovementForTick(Vector3.Zero, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (exScene.LastFieldSkidSfxId != Wild3Executable.FieldSkidSfxId)
+                        throw new InvalidOperationException($"Wave 148: Dash-to-Skid transition must emit 0x4003 (0x0013947C), got 0x{exScene.LastFieldSkidSfxId:X4}.");
+                    exScene.ResetFieldDashState();
                 }
 
                 RemoveChild(exScene);

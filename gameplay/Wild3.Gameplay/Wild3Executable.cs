@@ -1243,8 +1243,18 @@ public sealed class Wild3Executable
     public const int CrateLiftHeavySfxId = 0x403D;
     /// <summary>Retail light pot/crate shatter SFX (<c>SCUS_972.03 0x00131C5C</c>, <c>16389</c>).</summary>
     public const int CratePotShatterSfxId = 0x4005;
+    /// <summary>Retail field Dash-to-Skid brake SFX (<c>SCUS_972.03 0x00139464..0x00139480</c>, <c>16387</c>).</summary>
+    public const int FieldSkidSfxId = 0x4003;
     /// <summary>Retail field slide SFX (<c>SCUS_972.03 0x0013378C</c>, <c>16391</c>).</summary>
     public const int FieldSlideSfxId = 0x4007;
+    /// <summary>Retail Field Camp Menu open SFX (<c>SCUS_972.03 0x00185274</c>, <c>16441</c>).</summary>
+    public const int CampMenuOpenSfxId = 0x4039;
+    /// <summary>Retail Field Camp Menu close SFX (<c>SCUS_972.03 0x00185540</c>, <c>16442</c>).</summary>
+    public const int CampMenuCloseSfxId = 0x403A;
+    /// <summary>Retail Filgaia World Map landmark step SFX (<c>SCUS_972.03 0x0011A318 / 0x0011A7CC</c>, <c>16450</c>).</summary>
+    public const int WorldMapLandmarkSfxId = 0x4042;
+    /// <summary>Retail field-to-battle encounter transition whoosh SFX (<c>SCUS_972.03 0x00116E3C</c>, <c>16451</c>).</summary>
+    public const int FieldBattleTransitionSfxId = 0x4043;
     /// <summary>Retail field ledge/pit/water fall start SFX (<c>SCUS_972.03 0x00132C54</c>, <c>16392</c>).</summary>
     public const int FieldFallSfxId = 0x4008;
     /// <summary>Retail field ledge-drop landing thud SFX (<c>SCUS_972.03 0x00132E6C</c>, <c>16416</c>).</summary>

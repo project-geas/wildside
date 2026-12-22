@@ -433,6 +433,10 @@ public partial class StageScene : Node3D
     public int LastDashWallBonkCount { get; private set; }
     /// <summary>Retail Wall-Bonk recoil mode (<c>1</c>=knockback when 70u behind is clear, <c>2</c>=in-place stun at <c>0x00133CA8</c>).</summary>
     public int LastDashWallBonkMode { get; private set; }
+    /// <summary>Retail SFX ID emitted on the most recent Dash-to-Skid brake transition (<c>0x4003</c>, <c>SCUS_972.03 0x0013947C</c>).</summary>
+    public int LastFieldSkidSfxId { get; private set; }
+    /// <summary>Retail SFX ID emitted on the most recent field-to-battle encounter transition (<c>0x4043</c>, <c>SCUS_972.03 0x00116E3C</c>).</summary>
+    public int LastBattleTransitionSfxId { get; private set; }
 
     /// <summary>Resets retail on-foot Dash/Skid inertia (<c>SCUS_972.03 0x0012EB10</c>).</summary>
     public void ResetFieldDashState()
@@ -505,6 +509,7 @@ public partial class StageScene : Node3D
         _dashWallBonkFrames = 0f;
         LastDashWallBonkCount = 0;
         LastDashWallBonkMode = 0;
+        LastFieldSkidSfxId = 0;
     }
 
     private void BeginCarryCrate(Wild3EventPoint liftedPoint, int weightClass)
@@ -4567,9 +4572,9 @@ public partial class StageScene : Node3D
         _campItemMoveSource = -1;
         _campFormationOpen = false;
         _campForceToolsOpen = false;
-        if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.UiCancelSfxId); return; }
+        if (!_campPanel.Visible) { _campStatus = ""; PlayRetailUiSfx(Wild3Executable.CampMenuCloseSfxId); return; }
         ApplyFieldScreenOffset();
-        PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
+        PlayRetailUiSfx(Wild3Executable.CampMenuOpenSfxId);
         EnsureMenuVisibleAboveFade(_campPanel);
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
         if (ShopOpen) CloseShop();
@@ -5446,7 +5451,7 @@ public partial class StageScene : Node3D
         int n = FilgaiaLandmarks.Length;
         _worldMapSelection = ((_worldMapSelection + delta) % n + n) % n;
         _campStatus = "";
-        PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
+        PlayRetailUiSfx(Wild3Executable.WorldMapLandmarkSfxId);
         RefreshWorldMapOverlay();
         return _worldMapSelection;
     }
@@ -6265,6 +6270,15 @@ public partial class StageScene : Node3D
     {
         if (!CampMenuOpen) OpenCampMenuOnPage(0);
         else _campPage = 0;
+        // SCUS_972.03 0x0018524C..0x00185270: Camp Formation/Order is disabled while ActivePartySlotCount < 2 (solo prologue).
+        if (_content.World.ActivePartySlotCount < 2)
+        {
+            _campFormationOpen = false;
+            _campStatus = "Formation requires at least 2 active Drifters.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return;
+        }
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
         _campForceToolsOpen = false;
@@ -8906,9 +8920,15 @@ public partial class StageScene : Node3D
         LastFieldDashBlockedByHeavyCrate = dashPressed && !dashAllowedByCrate;
         bool canDash = _content.World.ActiveTransport == Wild3Transport.Foot && dashAllowedByCrate && !_isLedgeBracing;
         bool wasFullSpeedDash = IsFieldDashFullSpeed;
+        Wild3FieldDashState prevDashState = _fieldDashState;
         float dashMult = Wild3World.StepFieldDashPhysics(
             ref _fieldDashState, ref _fieldDashPhase, ref _fieldDashSpeedPs2,
             dashPressed, hasMoveInput, canDash, delta);
+        if (prevDashState == Wild3FieldDashState.Dashing && _fieldDashState == Wild3FieldDashState.Skidding)
+        {
+            LastFieldSkidSfxId = Wild3Executable.FieldSkidSfxId;
+            PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldSkidSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        }
 
         bool movingOrSkidding = hasMoveInput || (_fieldDashState == Wild3FieldDashState.Skidding && _fieldDashSpeedPs2 > 0f);
         if (!movingOrSkidding)
@@ -10443,6 +10463,8 @@ public partial class StageScene : Node3D
         Vector2 shatterFocus = GetViewport().GetVisibleRect().Size * 0.5f;
         if (_field.Camera is { } focusCamera && _field.Actors.TryGetValue("0", out Node3D? focusActor) && !focusCamera.IsPositionBehind(focusActor.GlobalPosition))
             shatterFocus = focusCamera.UnprojectPosition(focusActor.GlobalPosition + new Vector3(0f, 40f, 0f));
+        LastBattleTransitionSfxId = Wild3Executable.FieldBattleTransitionSfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldBattleTransitionSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
         var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
         _activeBattleOverlay = battle;
         AddChild(battle);
