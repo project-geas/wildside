@@ -266,7 +266,7 @@ public sealed class Wild3EventVm
     /// <summary>Controller input bitmask queried by global hooks <c>2001</c> (<c>0x00800000</c>) and <c>2109</c> (<c>0x0800</c>).</summary>
     public int FieldInputFlags { get; set; }
 
-    /// <summary>Most recent retail PSS movie register <c>V[0]</c> (81..97) requested by global hooks <c>2103</c>/<c>2114</c> (<c>0x001B40C0</c>/<c>0x001B4200</c>), or -1.</summary>
+    /// <summary>Most recent retail PSS movie register <c>V[0]</c> (82..98) requested by global hooks <c>2103</c>/<c>2114</c> (<c>0x001B40C0</c>/<c>0x001B4200</c>), or -1.</summary>
     public int LastRequestedMovieId { get; private set; } = -1;
 
     /// <summary>True when global hook <c>2114</c> (<c>0x001B4200</c>) armed scripted PSS movie playback (<c>0x20000000</c> flag).</summary>
@@ -1630,12 +1630,13 @@ public sealed class Wild3EventVm
                     context.Variables[r] = 0;
                 break;
             case 2114:
-                // SCUS_972.03 0x001b4200 (56 calls / 56 stages): arms/plays retail PSS anime movie indexed by V[0] - 81
-                // (81..97: open01..open12, stop01..04, end001) and sets movie active bit 0x20000000.
-                if (context.Variables.Count > 0 && context.Variables[0] >= Wild3Executable.ScriptMovieBaseIndex
-                    && context.Variables[0] < Wild3Executable.ScriptMovieBaseIndex + Wild3Executable.MovieTableCount)
+                // SCUS_972.03 0x001b4200 -> jal 0x0028d610 (56 calls / 56 stages): selects the chapter-appropriate
+                // "To Be Continued" movie (V[0] = 94..97: STOP01..STOP04.PSS) from story flags 124/118/91/108/105,
+                // writes it into V[0], and arms scripted PSS movie playback (0x20000000).
                 {
-                    LastRequestedMovieId = context.Variables[0];
+                    int selectedMovie = Wild3World.SelectRetailEndingMovieId(id => context.Host.GetGameValue(id), _random);
+                    if (context.Variables.Count > 0) context.Variables[0] = selectedMovie;
+                    LastRequestedMovieId = selectedMovie;
                     ScriptMovieActive = true;
                 }
                 break;
@@ -2433,7 +2434,7 @@ public sealed class Wild3EventVm
                 RadarActive = false;
                 break;
             case 2152:
-                // SCUS_972.03 0x001c0940 / 0x001c0ad0 (10 calls / 10 stages): timed actor Y-bounce/gravity drop.
+                // SCUS_972.03 0x001c0940 / 0x001c0ad0 (10 calls / 10 stages): timed actor Y-bounce/gravity drop, gating Flag 0x575 (1397).
                 {
                     int aid = ResolveHookActorSlot(v1);
                     if (aid < 0 || aid >= _actorPositions.Length) break;
@@ -2442,6 +2443,8 @@ public sealed class Wild3EventVm
                         if (context.Variables.Count > 0) context.Variables[0] = -3;
                         break;
                     }
+                    if (context.Host.GetGameValue(0x575) != 0) break;
+                    context.Host.SetGameValue(0x575, 1);
                     int frames = Math.Max(1, v2 > 0 ? v2 : 16);
                     _timedHooks.Add(new TimedHookTask
                     {
@@ -2455,7 +2458,7 @@ public sealed class Wild3EventVm
                 }
                 break;
             case 2154:
-                // SCUS_972.03 0x001c1200 / 0x001c1320 (12 calls / 12 stages): fade actor V[1] alpha out (-4/frame) and hide/despawn.
+                // SCUS_972.03 0x001c1200 / 0x001c1320 (12 calls / 12 stages): fade actor V[1] alpha out (-4/frame) and hide/despawn, gating Flag 0x575/0x576 (1397/1398).
                 {
                     int aid = ResolveHookActorSlot(v1);
                     if (aid < 0 || aid >= _actorAlphas.Length) break;
@@ -2464,6 +2467,8 @@ public sealed class Wild3EventVm
                         if (context.Variables.Count > 0) context.Variables[0] = -3;
                         break;
                     }
+                    if (context.Host.GetGameValue(0x575) != 0 || context.Host.GetGameValue(0x576) != 0) break;
+                    context.Host.SetGameValue(0x575, 1);
                     int startAlpha = Math.Clamp(_actorAlphas[aid], 4, 255);
                     _timedHooks.Add(new TimedHookTask
                     {
@@ -2776,9 +2781,7 @@ public sealed class Wild3EventVm
             case 2074:
             case 2075:
             case 2150:
-            case 2153:
-            case 2156:
-                // SCUS_972.03 0x001ac3b0 / 0x001acd60 / 0x001ad740 / 0x001bbf10 / 0x001c0c80 / 0x001c1680:
+                // SCUS_972.03 0x001ac3b0 / 0x001acd60 / 0x001ad740 / 0x001bbf10:
                 // dungeon puzzle/orbital/pushable/switch timed controllers on actor V[1].
                 _timedHooks.Add(new TimedHookTask
                 {
@@ -2789,6 +2792,31 @@ public sealed class Wild3EventVm
                     TotalFrames = Math.Max(1, v3 > 0 ? v3 : 16),
                     Value0 = v2,
                 });
+                break;
+            case 2153:
+            case 2156:
+                // SCUS_972.03 0x001c0c80..0x001c1180 & 0x001c1680..0x001c1d94:
+                // visible actor gate (-3 if hidden) + Flag[1397] (0x575) / Flag[1398] (0x576) mutual-exclusion gate.
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorVisible.Length) break;
+                    if (aid > 0 && !_actorVisible[aid])
+                    {
+                        if (context.Variables.Count > 0) context.Variables[0] = -3;
+                        break;
+                    }
+                    if (context.Host.GetGameValue(0x575) != 0 || context.Host.GetGameValue(0x576) != 0) break;
+                    context.Host.SetGameValue(0x575, 1);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.BackgroundVisualEffect,
+                        HookId = hook,
+                        ActorId = aid,
+                        RemainingFrames = Math.Max(1, v3 > 0 ? v3 : 16),
+                        TotalFrames = Math.Max(1, v3 > 0 ? v3 : 16),
+                        Value0 = v2,
+                    });
+                }
                 break;
             case 2072:
                 // SCUS_972.03 0x001ac7c0 (31 calls / 31 stages): write actor V[1]'s world position (X, Y, Z) into V[V[2..4]].
@@ -3630,7 +3658,11 @@ public sealed class Wild3EventVm
                     float ny = p.Y - dy;
                     _actorPositions[t.ActorId] = (p.X, ny, p.Z);
                     host.MoveActor(t.ActorId, new WildArmsMove((int)MathF.Round(p.X), (int)MathF.Round(p.Z), (int)MathF.Round(ny), 0, false));
-                    if (t.RemainingFrames <= 0) done = true;
+                    if (t.RemainingFrames <= 0)
+                    {
+                        host.SetGameValue(0x575, 0);
+                        done = true;
+                    }
                     break;
                 }
                 case TimedHookKind.ActorFadeDespawn:
@@ -3648,6 +3680,7 @@ public sealed class Wild3EventVm
                             _actorFlagWords[aid, 1] = unchecked((short)(unchecked((ushort)_actorFlagWords[aid, 1]) & ~0x40));
                         }
                         host.SetActorVisible(t.ActorId, false);
+                        host.SetGameValue(0x575, 0);
                         done = true;
                     }
                     break;
@@ -3778,7 +3811,12 @@ public sealed class Wild3EventVm
                     break;
                 }
                 case TimedHookKind.BackgroundVisualEffect:
-                    if (--t.RemainingFrames <= 0) done = true;
+                    if (--t.RemainingFrames <= 0)
+                    {
+                        if (t.HookId is 2153 or 2156)
+                            host.SetGameValue(0x575, 0);
+                        done = true;
+                    }
                     break;
             }
             if (done) _timedHooks.RemoveAt(i);

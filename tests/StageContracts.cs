@@ -1739,16 +1739,16 @@ public partial class StageContracts : Node
                 }
             }
 
-            // Retail Scripted PSS Movie Table (SCUS_972.03 0x002B498C, 17 entries indexed by Hook 2103 V[0]-81).
+            // Retail Scripted PSS Movie Table (SCUS_972.03 0x002B498C / 0x00146F54: V[0]=81 is WA3BGM.DAT; playable .PSS movies are V[0]=82..98).
             if (executable.ScriptMovies.Count != 17
-                || executable.ScriptMovieFileName(81) != "OPEN01.PSS"
-                || executable.ScriptMovieFileName(92) != "OPEN12.PSS"
-                || executable.ScriptMovieFileName(93) != "STOP01.PSS"
-                || executable.ScriptMovieFileName(96) != "STOP04.PSS"
-                || executable.ScriptMovieFileName(97) != "END001.PSS"
-                || executable.ScriptMovieFileName(80) is not null
-                || executable.ScriptMovieFileName(98) is not null)
-                throw new InvalidOperationException($"SCUS_972.03 0x002B498C ScriptMovies mismatch: count={executable.ScriptMovies.Count}, v81={executable.ScriptMovieFileName(81)}, v93={executable.ScriptMovieFileName(93)}, v97={executable.ScriptMovieFileName(97)}.");
+                || executable.ScriptMovieFileName(81) is not null
+                || executable.ScriptMovieFileName(82) != "OPEN01.PSS"
+                || executable.ScriptMovieFileName(93) != "OPEN12.PSS"
+                || executable.ScriptMovieFileName(94) != "STOP01.PSS"
+                || executable.ScriptMovieFileName(97) != "STOP04.PSS"
+                || executable.ScriptMovieFileName(98) != "END001.PSS"
+                || executable.ScriptMovieFileName(99) is not null)
+                throw new InvalidOperationException($"SCUS_972.03 0x002B498C ScriptMovies mismatch: count={executable.ScriptMovies.Count}, v82={executable.ScriptMovieFileName(82)}, v94={executable.ScriptMovieFileName(94)}, v98={executable.ScriptMovieFileName(98)}.");
 
             // Retail Field Tool Names (SCUS_972.03 0x002D6478, 12 entries) & Filgaia World Map Directory (0x002F0860, 88 entries).
             if (executable.FieldToolNames.Count != 12
@@ -1889,10 +1889,10 @@ public partial class StageContracts : Node
                     if (hookWorld.ScriptRegisters[r] != 0)
                         throw new InvalidOperationException($"Hook 2110 left V[{r}]={hookWorld.ScriptRegisters[r]}.");
 
-                // Hook 2114: scripted PSS movie V[0] - 81.
-                RunHook(2114, (0, 81));
-                if (hookVm.LastRequestedMovieId != 81 || !hookVm.ScriptMovieActive)
-                    throw new InvalidOperationException($"Hook 2114 expected movie 81 active, got id={hookVm.LastRequestedMovieId} active={hookVm.ScriptMovieActive}.");
+                // Hook 2114 (0x001B4200 -> 0x0028D610): selects chapter-aware STOP01..STOP04 movie into V[0] (94..97) and arms ScriptMovieActive.
+                RunHook(2114, (0, 0));
+                if (hookVm.LastRequestedMovieId != 95 || hookWorld.ScriptRegisters[0] != 95 || !hookVm.ScriptMovieActive)
+                    throw new InvalidOperationException($"Hook 2114 default chapter expected STOP02 (95) active, got id={hookVm.LastRequestedMovieId} V0={hookWorld.ScriptRegisters[0]} active={hookVm.ScriptMovieActive}.");
 
                 // Hook 2141: save return spawn point (explicit coords + PI/2048 rot, and V[5]==1 player snapshot).
                 RunHook(2141, (1, 777), (2, 22), (3, 888), (4, 1024), (5, 0));

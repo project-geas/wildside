@@ -16007,6 +16007,90 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 96: RetryWithGimelCoin must reset Slot 5 VehicleFp to EffectiveMigrantLevel*5 (30): outcome={bVeh96.Outcome} vfp={bVeh96.VehicleFp}.");
             }
 
+            // Wave 97: SCUS_972.03 dynamic Opening/Ending movie selectors (0x0028D510 / 0x0028D610),
+            // Hook 2114 chapter-ending movie dispatch (0x001B4200), Hooks 2152/2153/2154/2156 Flag[1397/1398]
+            // mutual-exclusion gates & completion clears (0x001C09C4..0x001C1D94), and New Game init flags (0x0015F9F8).
+            {
+                var w97 = new Wild3World(Wild3World.RetailFlagCount);
+                w97.ApplyRetailNewGameInit();
+                if (w97[Wild3World.NewGameInitFlag] != 1 || w97[Wild3World.BaskarDiscoveredFlag] != 1)
+                    throw new InvalidOperationException($"Wave 97: ApplyRetailNewGameInit must set Flag[3975] & Flag[3601] (0x0015F9F8): f3975={w97[3975]} f3601={w97[3601]}.");
+
+                // 0x0028D510 Opening & 0x0028D610 Ending movie ID progression across story flags 105/108/91/118/124
+                if (w97.SelectRetailOpeningMovieId() != 82 || w97.SelectRetailEndingMovieId() != 95)
+                    throw new InvalidOperationException("Wave 97: Default opening/ending movie must be 82 (OPEN01) / 95 (STOP02).");
+                w97[105] = 1;
+                if (w97.SelectRetailOpeningMovieId() != 83 || w97.SelectRetailEndingMovieId() != 94)
+                    throw new InvalidOperationException("Wave 97: Flag[105] opening/ending movie must be 83 (OPEN02) / 94 (STOP01).");
+                w97[108] = 1;
+                if (w97.SelectRetailOpeningMovieId() != 84 || w97.SelectRetailEndingMovieId() != 94)
+                    throw new InvalidOperationException("Wave 97: Flag[108] opening/ending movie must be 84 (OPEN03) / 94 (STOP01).");
+                w97[91] = 1;
+                if (w97.SelectRetailOpeningMovieId() != 86 || w97.SelectRetailEndingMovieId() != 94)
+                    throw new InvalidOperationException("Wave 97: Flag[91] opening/ending movie must be 86 (OPEN05) / 94 (STOP01).");
+                w97[118] = 1;
+                if (w97.SelectRetailOpeningMovieId() != 88 || w97.SelectRetailEndingMovieId() != 95)
+                    throw new InvalidOperationException("Wave 97: Flag[118] normal opening/ending movie must be 88 (OPEN07) / 95 (STOP02).");
+                w97[124] = 1;
+                if (w97.SelectRetailOpeningMovieId() != 91 || w97.SelectRetailEndingMovieId() != 96)
+                    throw new InvalidOperationException("Wave 97: Flag[124] normal opening/ending movie must be 91 (OPEN10) / 96 (STOP03).");
+
+                // Verify rare 1/16 roll (Next(16) == 7) yields 93/97 in Ch4 and 90/97 in Ch3
+                int rareSeed = -1;
+                for (int s = 0; s < 500; s++) if (new Random(s).Next(16) == 7) { rareSeed = s; break; }
+                if (rareSeed < 0 || w97.SelectRetailOpeningMovieId(new Random(rareSeed)) != 93 || w97.SelectRetailEndingMovieId(new Random(rareSeed)) != 97)
+                    throw new InvalidOperationException("Wave 97: Flag[124] rare 1/16 roll (rand%16==7) must select 93 (OPEN12) / 97 (STOP04).");
+                w97[124] = 0;
+                if (w97.SelectRetailOpeningMovieId(new Random(rareSeed)) != 90 || w97.SelectRetailEndingMovieId(new Random(rareSeed)) != 97)
+                    throw new InvalidOperationException("Wave 97: Flag[118] rare 1/16 roll (rand%16==7) must select 90 (OPEN09) / 97 (STOP04).");
+
+                // Hook 2114 (0x001B4200 -> 0x0028D610) & Hooks 2152/2153/2154/2156 Flag[1397/1398] gate & completion clear
+                var host97 = new FlagMapHost();
+                host97.SetGameValue(124, 1); // Chapter 4 -> STOP03 (96) or rare STOP04 (97)
+                var vm97 = new Wild3EventVm();
+                var m97 = vm97.Create(host97, 512, 64);
+                void ExecHook97(int hookId, params (int Reg, int Val)[] regs)
+                {
+                    foreach (var (r, v) in regs) m97.Variables[r] = v;
+                    byte[] hCode = [0x0E, (byte)(hookId & 0xFF), (byte)((hookId >> 8) & 0xFF), 0x00];
+                    var prog = new ScriptProgram(Wild3EventVm.Name, $"w97_h{hookId}", 0x00700000, hCode, [0], 0);
+                    m97.Start(prog, 0);
+                    m97.Run();
+                }
+                ExecHook97(2114, (0, 0));
+                if (!vm97.ScriptMovieActive || vm97.LastRequestedMovieId is not (96 or 97) || m97.Variables[0] != vm97.LastRequestedMovieId)
+                    throw new InvalidOperationException($"Wave 97: Hook 2114 under Flag[124] must select 96/97 into V[0]: id={vm97.LastRequestedMovieId} V0={m97.Variables[0]}.");
+
+                // Hook 2152 sets Flag[1397] (0x575), blocks concurrent 2153/2154/2156 while active, and clears 0x575 on completion
+                ExecHook97(2152, (1, 0), (2, 2));
+                if (host97.GetGameValue(0x575) != 1 || vm97.ActiveTimedHookCount != 1)
+                    throw new InvalidOperationException($"Wave 97: Hook 2152 must set Flag[1397]=1 (0x001C09E0): f={host97.GetGameValue(0x575)} hooks={vm97.ActiveTimedHookCount}.");
+                ExecHook97(2154, (1, 0));
+                ExecHook97(2153, (1, 0), (3, 2));
+                ExecHook97(2156, (1, 0), (3, 2));
+                if (vm97.ActiveTimedHookCount != 1)
+                    throw new InvalidOperationException($"Wave 97: Hooks 2153/2154/2156 must abort while Flag[1397]==1: hooks={vm97.ActiveTimedHookCount}.");
+                vm97.TickActiveHooks(host97);
+                vm97.TickActiveHooks(host97);
+                if (host97.GetGameValue(0x575) != 0 || vm97.ActiveTimedHookCount != 0)
+                    throw new InvalidOperationException($"Wave 97: Hook 2152 completion must clear Flag[1397] (0x001C0BF4): f={host97.GetGameValue(0x575)} hooks={vm97.ActiveTimedHookCount}.");
+
+                // Flag[1398] (0x576) blocks 2153/2154/2156, while 2152 still checks only Flag[1397] (0x001C09C4)
+                host97.SetGameValue(0x576, 1);
+                ExecHook97(2153, (1, 0), (3, 1));
+                ExecHook97(2154, (1, 0));
+                ExecHook97(2156, (1, 0), (3, 1));
+                if (vm97.ActiveTimedHookCount != 0 || host97.GetGameValue(0x575) != 0)
+                    throw new InvalidOperationException($"Wave 97: Flag[1398]==1 must block Hooks 2153/2154/2156: hooks={vm97.ActiveTimedHookCount} f1397={host97.GetGameValue(0x575)}.");
+                host97.SetGameValue(0x576, 0);
+                ExecHook97(2156, (1, 0), (3, 1));
+                if (host97.GetGameValue(0x575) != 1 || vm97.ActiveTimedHookCount != 1)
+                    throw new InvalidOperationException("Wave 97: Hook 2156 must start and set Flag[1397]=1 when 1397/1398 are clear.");
+                vm97.TickActiveHooks(host97);
+                if (host97.GetGameValue(0x575) != 0 || vm97.ActiveTimedHookCount != 0)
+                    throw new InvalidOperationException("Wave 97: Hook 2156 completion must clear Flag[1397] (0x001C1D94).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

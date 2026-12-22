@@ -1582,16 +1582,21 @@ public sealed class Wild3Executable
     public IReadOnlyList<int> DrifterStartLevels { get; }
 
     /// <summary>Where the table of experience is kept, and how many levels it reaches.</summary>
-    /// <summary>Retail scripted PSS movie name table (<c>SCUS_972.03 0x002B498C</c>, 17 entries x 12 bytes, indexed by Hook 2103 <c>V[0] - 81</c>).</summary>
+    /// <summary>
+    /// Retail scripted PSS movie name table (<c>SCUS_972.03 0x002B498C</c>, CD entries <c>19..35</c>: 17 entries x 12 bytes).
+    /// Entry <c>18</c> (<c>V[0] = 81</c>, <c>0x002B4980</c>) is <c>WA3BGM.DAT</c>; playable <c>.PSS</c> movies begin at
+    /// <c>V[0] = 82</c> (<c>OPEN01.PSS</c>) through <c>V[0] = 98</c> (<c>END001.PSS</c>), matching <c>0x00146F54</c>,
+    /// <c>0x001B40D8</c>, <c>0x0028D510</c>, and <c>0x0028D610</c>.
+    /// </summary>
     public const uint MovieTableAddress = 0x002B498C;
     public const int MovieTableCount = 17;
     public const int MovieTableStride = 12;
-    public const int ScriptMovieBaseIndex = 81;
+    public const int ScriptMovieBaseIndex = 82;
 
     /// <summary>All 17 retail PSS movie base names decoded from <c>0x002B498C</c> (<c>open01..open12</c>, <c>stop01..stop04</c>, <c>end001</c>).</summary>
     public IReadOnlyList<string> ScriptMovies { get; }
 
-    /// <summary>Returns the uppercase <c>.PSS</c> filename (e.g. <c>OPEN01.PSS</c>, <c>STOP01.PSS</c>, <c>END001.PSS</c>) for Hook 2103 <paramref name="hookV0"/> (81..97), or null.</summary>
+    /// <summary>Returns the uppercase <c>.PSS</c> filename (e.g. <c>OPEN01.PSS</c>, <c>STOP01.PSS</c>, <c>END001.PSS</c>) for Hook 2103/2114 <paramref name="hookV0"/> (82..98), or null.</summary>
     public string? ScriptMovieFileName(int hookV0)
     {
         int idx = hookV0 - ScriptMovieBaseIndex;
