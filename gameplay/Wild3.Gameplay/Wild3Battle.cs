@@ -10210,6 +10210,9 @@ public sealed class Wild3Battle
         World.SetItemCount(Wild3ItemIds.GimelCoin, coins - 1);
         // SCUS_972.03 0x00232E84..0x00232EA4: Gimel Coin continue counter caps at 999.
         if (World.ContinueCount < 999) World.ContinueCount++;
+        // SCUS_972.03 0x0018A05C..0x0018A068: consuming Gimel Coin sets Flag[1947] = 1.
+        if (Wild3World.GunnerArenaBossBgmFlag < World.ValueCount)
+            World[Wild3World.GunnerArenaBossBgmFlag] = 1;
         _partyBronzeStage.Clear();
         _partyStatusTurns.Clear();
         foreach (Wild3PartyMember member in World.Party)

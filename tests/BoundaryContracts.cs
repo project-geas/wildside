@@ -14923,6 +14923,52 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 86: First-ride Overworld tutorial flags/events (1992->1989, 1993->1990) mismatch.");
             }
 
+            // Wave 87: SCUS_972.03 Field Tool SFX IDs (0x135AD0/0x136868/0x1371E8), Gimel Coin Retry Flag[1947] (0x18A064),
+            // True Game Over Flag[2022]/V[101] clear & GameOverCount/V[41] 999 cap (0x18A074/0x28C190), & Load-Game cleanup Flag[3601]/Flag[637] (0x28C144).
+            {
+                // 1) Exact Field Tool SFX IDs for Radical Sneakers (#5 -> 0x401E), Grappling Hook (#8 -> 0x4024), Freeze Ray (#9 -> 0x4026).
+                if (Wild3Executable.ResolveFieldToolSfxId(5) != 0x401E
+                    || Wild3Executable.ResolveFieldToolSfxId(8) != 0x4024
+                    || Wild3Executable.ResolveFieldToolSfxId(9) != 0x4026
+                    || Wild3Executable.ResolveFieldToolSfxId(4) != 0x401C
+                    || Wild3Executable.ResolveFieldToolSfxId(10) != 0x4047)
+                    throw new InvalidOperationException("Wave 87: ResolveFieldToolSfxId did not match SCUS_972.03 (5=0x401E, 8=0x4024, 9=0x4026).");
+
+                // 2) Gimel Coin Retry sets Flag[1947] = 1 (0x0018A064).
+                var w87 = new Wild3World(Wild3World.RetailFlagCount);
+                w87.Party.Add(new Wild3PartyMember("Virginia", 10, 100, 0, 20, 10) { Hp = 1 });
+                w87.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                var b87 = new Wild3Battle(0, w87, [new Wild3Enemy("Gob", 50, 200, 5, 5, 10)]);
+                b87.EnemyAttack(0, 0);
+                if (b87.Outcome != Wild3BattleOutcome.Defeat || !b87.RetryWithGimelCoin()
+                    || w87[Wild3World.GunnerArenaBossBgmFlag] != 1)
+                    throw new InvalidOperationException($"Wave 87: RetryWithGimelCoin must set Flag[1947]=1 (0x18A064): out={b87.Outcome}, f1947={w87[Wild3World.GunnerArenaBossBgmFlag]}.");
+
+                // 3) True Game Over clears Flag[2022] & V[101] and caps GameOverCount / V[41] at 999 (0x18A074..0x18A088, 0x28C190..0x28C1B0).
+                w87[Wild3World.NoSaveEventFlag] = 1;
+                w87.ScriptRegisters[Wild3World.BattleTurnsRegister] = 3600;
+                w87.GameOverCount = 998;
+                w87.ApplyRetailGameOver();
+                if (w87[Wild3World.NoSaveEventFlag] != 0 || w87.ScriptRegisters[Wild3World.BattleTurnsRegister] != 0
+                    || w87.GameOverCount != 999 || w87.ScriptRegisters[Wild3World.GameOverCountRegister] != 999)
+                    throw new InvalidOperationException($"Wave 87: ApplyRetailGameOver failed: f2022={w87[Wild3World.NoSaveEventFlag]}, v101={w87.ScriptRegisters[Wild3World.BattleTurnsRegister]}, go={w87.GameOverCount}, v41={w87.ScriptRegisters[Wild3World.GameOverCountRegister]}.");
+                w87.ApplyRetailGameOver();
+                if (w87.GameOverCount != 999 || w87.ScriptRegisters[Wild3World.GameOverCountRegister] != 999)
+                    throw new InvalidOperationException("Wave 87: GameOverCount / V[41] must stay capped at 999.");
+
+                // 4) Load-Game cleanup sets Flag[3601]=1, removes #146 Corpse Ring when Flag[637]!=0, and caps continue-after-Game-Over V[41] at 999 (0x28C144..0x28C1B0).
+                var wLoad = new Wild3World(Wild3World.RetailFlagCount);
+                wLoad.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                wLoad.ApplyRetailLoadGameCleanup(isContinueAfterGameOver: false);
+                if (wLoad[Wild3World.BaskarDiscoveredFlag] != 1 || wLoad.GetItemCount(Wild3ItemIds.CorpseRing) != 1 || wLoad.GameOverCount != 0)
+                    throw new InvalidOperationException("Wave 87: Load-Game cleanup must set Flag[3601]=1 and keep #146 Corpse Ring while Flag[637]==0.");
+                wLoad[Wild3World.CorpseRingClearedFlag] = 1;
+                wLoad.ApplyRetailLoadGameCleanup(isContinueAfterGameOver: true);
+                if (wLoad.GetItemCount(Wild3ItemIds.CorpseRing) != 0 || wLoad.GameOverCount != 1
+                    || wLoad.ScriptRegisters[Wild3World.GameOverCountRegister] != 1)
+                    throw new InvalidOperationException($"Wave 87: Load-Game cleanup with Flag[637]=1 failed: rings={wLoad.GetItemCount(Wild3ItemIds.CorpseRing)}, go={wLoad.GameOverCount}, v41={wLoad.ScriptRegisters[Wild3World.GameOverCountRegister]}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

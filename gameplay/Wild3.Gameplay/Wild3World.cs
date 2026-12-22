@@ -2489,8 +2489,14 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Base game flag for unlocked EX File Music Box tracks (<c>Flag[3968 + trackId]</c>, <c>SCUS_972.03 0x001A0600</c>).</summary>
     public const int MusicBoxUnlockFlagBase = Wild3BgmArchive.MusicBoxUnlockFlagBase;
 
-    /// <summary>Retail Gunner's Heaven Arena boss-BGM trigger flag (<c>Flag[1947]</c> / <c>0x79B</c>, <c>SCUS_972.03 0x001657DC..0x00165868</c>).</summary>
+    /// <summary>Retail Gunner's Heaven Arena boss-BGM / Gimel Coin retry flag (<c>Flag[1947]</c> / <c>0x79B</c>, <c>SCUS_972.03 0x001657DC</c> / <c>0x0018A064</c>).</summary>
     public const int GunnerArenaBossBgmFlag = 1947;
+    /// <summary>Retail Game Over / post-defeat continue counter register (<c>V[41]</c>, <c>0x66B314</c>, capped at 999 at <c>SCUS_972.03 0x0028C190..0x0028C1B0</c>).</summary>
+    public const int GameOverCountRegister = 41;
+    /// <summary>Retail Baskar Colony discovery flag set on save load (<c>Flag[3601]</c>, <c>SCUS_972.03 0x0028C144</c>).</summary>
+    public const int BaskarDiscoveredFlag = 3601;
+    /// <summary>Retail quest flag that removes <c>#146 Corpse Ring</c> on save load (<c>Flag[637]</c>, <c>SCUS_972.03 0x0028C14C..0x0028C160</c>).</summary>
+    public const int CorpseRingClearedFlag = 637;
 
     /// <summary>True while a Gunner's Heaven Arena match is active (<c>Flag[645] != 0</c>, <c>SCUS_972.03 0x00232E14</c>).</summary>
     public bool IsGunnerArenaActive =>
@@ -2572,6 +2578,49 @@ public sealed class Wild3World(int valueCount)
         // SCUS_972.03 0x00232E84..0x00232EA0: V[40] counter increments up to 999 (slti at, v0, 999).
         if (BattleCountRegister < ScriptRegisters.Count && ScriptRegisters[BattleCountRegister] < 999)
             ScriptRegisters[BattleCountRegister]++;
+    }
+
+    /// <summary>
+    /// Clears retail countdown state on true Game Over (<c>SCUS_972.03 0x0018A074..0x0018A088</c>):
+    /// clears <c>Flag[2022] = 0</c> (<see cref="NoSaveEventFlag"/>) and <c>V[101] = 0</c> (<see cref="BattleTurnsRegister"/>).
+    /// </summary>
+    public void ClearRetailCountdownOnGameOver()
+    {
+        if (NoSaveEventFlag < _values.Length) _values[NoSaveEventFlag] = 0;
+        if (BattleTurnsRegister < ScriptRegisters.Count) ScriptRegisters[BattleTurnsRegister] = 0;
+    }
+
+    /// <summary>
+    /// Applies retail True Game Over state (<c>SCUS_972.03 0x0018A074..0x0018A088</c> &amp; <c>0x0028C190..0x0028C1B0</c>):
+    /// clears <c>Flag[2022]</c> &amp; <c>V[101]</c>, increments <see cref="GameOverCount"/> up to 999, and syncs <c>V[41]</c>.
+    /// </summary>
+    public void ApplyRetailGameOver()
+    {
+        ClearRetailCountdownOnGameOver();
+        if (GameOverCount < 999) GameOverCount++;
+        if (GameOverCountRegister < ScriptRegisters.Count)
+            ScriptRegisters[GameOverCountRegister] = Math.Min(999, GameOverCount);
+    }
+
+    /// <summary>
+    /// Applies retail post-load cleanup (<c>SCUS_972.03 0x0028C144..0x0028C1B0</c>): sets <c>Flag[3601] = 1</c>,
+    /// removes 1 copy of <c>#146 Corpse Ring</c> when <c>Flag[637] != 0</c>, and increments <see cref="GameOverCount"/> /
+    /// <c>V[41]</c> up to 999 when continuing from Game Over (<c>isContinueAfterGameOver</c>).
+    /// </summary>
+    public void ApplyRetailLoadGameCleanup(bool isContinueAfterGameOver = false)
+    {
+        if (BaskarDiscoveredFlag < _values.Length) _values[BaskarDiscoveredFlag] = 1;
+        if (CorpseRingClearedFlag < _values.Length && _values[CorpseRingClearedFlag] != 0)
+        {
+            int rings = GetItemCount(Wild3ItemIds.CorpseRing);
+            if (rings > 0) SetItemCount(Wild3ItemIds.CorpseRing, rings - 1);
+        }
+        if (isContinueAfterGameOver)
+        {
+            if (GameOverCount < 999) GameOverCount++;
+            if (GameOverCountRegister < ScriptRegisters.Count && ScriptRegisters[GameOverCountRegister] < 999)
+                ScriptRegisters[GameOverCountRegister]++;
+        }
     }
 
     /// <summary>Records track <paramref name="trackId"/> as heard in the retail EX File Music Box (<c>Flag[3968 + trackId] = 1</c>).</summary>

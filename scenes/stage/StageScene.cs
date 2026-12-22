@@ -9115,6 +9115,8 @@ public partial class StageScene : Node3D
             }
             if (outcome == Wild3BattleOutcome.Defeat)
             {
+                _content.World.ClearRetailCountdownOnGameOver();
+                WriteScriptRegister(Wild3World.BattleTurnsRegister, 0);
                 ReturnToTitle();
                 return;
             }
