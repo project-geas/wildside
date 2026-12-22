@@ -6331,6 +6331,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public bool TryInertiaCancelNextPartyStep()
     {
         if (Battle is not { Outcome: Wild3BattleOutcome.Ongoing } battle || !IsExecutingRound) return false;
+        // SCUS_972.03 0x00155940 & 0x0015695C: Auto Battle (+9914 != 0) forbids mid-round Inertia Cancel.
+        if (_content.World.IsAutoBattleActive) return false;
         var pending = new List<BattleExecStep>();
         if (_execCurrent is { } cur && !_execImpactApplied) pending.Add(cur);
         while (_execQueue.Count > 0) pending.Add(_execQueue.Dequeue());
@@ -6339,7 +6341,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         for (int i = 0; i < pending.Count; i++)
         {
             BattleExecStep st = pending[i];
-            if (st.IsParty && st.ActorIndex >= 0 && st.ActorIndex < _content.World.Party.Count && _content.World.Party[st.ActorIndex].Hp > 0)
+            // SCUS_972.03 0x00156970..0x001569DC: Guard (ActionId==3) and Accelerator (62(s1)!=0) cannot be cancelled.
+            if (st.IsParty
+                && st.Kind != Wild3BattleCommandKind.Guard
+                && st.Kind != Wild3BattleCommandKind.Accelerator
+                && !st.Accelerated
+                && st.ActorIndex >= 0 && st.ActorIndex < _content.World.Party.Count
+                && _content.World.Party[st.ActorIndex].Hp > 0)
             {
                 cancelIdx = i;
                 break;
@@ -6351,7 +6359,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return false;
         }
         BattleExecStep targetStep = pending[cancelIdx];
-        if (!battle.PartyCancelCommand(targetStep.ActorIndex))
+        if (!battle.PartyCancelCommand(targetStep.ActorIndex, targetStep.Kind, isAccelerated: targetStep.Accelerated))
         {
             foreach (BattleExecStep st in pending) _execQueue.Enqueue(st);
             Vector3 pPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[targetStep.ActorIndex]), 0, 3)];

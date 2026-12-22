@@ -3808,7 +3808,8 @@ public partial class StageSceneContracts : Node
             content.World.Party[0].Fp = 10; // < 25 FP, succeeds only because PowerCancelRank > 0!
             content.World.Party[1].PowerCancelRank = 0;
             content.World.Party[1].Fp = 40;
-            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+            // SCUS_972.03 0x00156970..0x0015699C: Guard (Action #3) cannot be cancelled; queue Attack for Member 0 so #30 Power Cancel cancels Member 0 at 10 FP.
+            battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Attack, 0, 0);
             battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
             battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
             battleScene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
@@ -6696,6 +6697,35 @@ public partial class StageSceneContracts : Node
                     ]);
                     if (!string.Join(" | ", footGatLog).Contains("Gatling", StringComparison.Ordinal) || w119b.Party[0].Fp >= 50)
                         throw new InvalidOperationException($"Wave 119: Foot empty-clip 50-FP Gatling must execute 2x20 FP unarmed melee (0x00222520): fp={w119b.Party[0].Fp} log={string.Join(" | ", footGatLog)}");
+                    // Wave 120 live BattleScene.TryInertiaCancelNextPartyStep gates (SCUS_972.03 0x00155940 & 0x0015695C..0x001569DC):
+                    // 1) Active Auto Battle forbids mid-round Inertia Cancel.
+                    b119Scene.StartEncounter(98);
+                    if (b119Scene.Battle is { Enemies.Count: > 0 }) b119Scene.Battle.Enemies[0].Hp = 99999;
+                    for (int m = 0; m < w119b.Party.Count; m++) { w119b.Party[m].Hp = w119b.Party[m].MaxHp; w119b.Party[m].Fp = 50; w119b.Party[m].Bullets = 6; }
+                    w119b.AutoBattleEnabled = true;
+                    w119b.AutoBattleMode = Wild3AutoBattleMode.AllOutAttack;
+                    if (!b119Scene.TryStartAutoBattleRound() || !b119Scene.IsExecutingRound)
+                        throw new InvalidOperationException("Wave 120: TryStartAutoBattleRound did not start animated Auto Battle round.");
+                    if (b119Scene.TryInertiaCancelNextPartyStep())
+                        throw new InvalidOperationException("Wave 120: TryInertiaCancelNextPartyStep must return false while Auto Battle is active (0x00155940).");
+                    w119b.AutoBattleEnabled = false;
+                    w119b.AutoBattleMode = Wild3AutoBattleMode.Manual;
+
+                    // 2) Manual round with Member 0 = Guard (fast RFX) and Member 1 = Attack: Inertia Cancel must skip Guard and cancel Member 1!
+                    b119Scene.StartEncounter(98);
+                    if (b119Scene.Battle is { Enemies.Count: > 0 }) b119Scene.Battle.Enemies[0].Hp = 99999;
+                    for (int m = 0; m < w119b.Party.Count; m++) { w119b.Party[m].Hp = w119b.Party[m].MaxHp; w119b.Party[m].Fp = 50; w119b.Party[m].Bullets = 6; }
+                    b119Scene.RoundQueueMode = true;
+                    b119Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                    b119Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Attack, 0, 0);
+                    b119Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                    b119Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                    if (!b119Scene.IsExecutingRound)
+                        throw new InvalidOperationException("Wave 120: Manual 4-command round did not begin executing.");
+                    if (!b119Scene.TryInertiaCancelNextPartyStep() || b119Scene.ActiveMemberIndex != 1)
+                        throw new InvalidOperationException($"Wave 120: TryInertiaCancelNextPartyStep must skip non-cancellable Guard steps and cancel Member 1's Attack (0x00156970), got activeMember={b119Scene.ActiveMemberIndex}.");
+                    b119Scene.RoundQueueMode = false;
+
                     b119Scene.QueueFree();
                     w119b[Wild3World.RetailMtcUnlockedFlag] = savedFlag3002;
                     w119b.Party[0].SetMediumSlot(0, savedMed0);
