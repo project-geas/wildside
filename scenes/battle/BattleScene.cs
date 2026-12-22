@@ -4164,7 +4164,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (Battle.Outcome != Wild3BattleOutcome.Ongoing)
         {
-            if (Battle.Outcome == Wild3BattleOutcome.Defeat && !_handedOffToStage) _content.World.GameOverCount++;
+            if (Battle.Outcome == Wild3BattleOutcome.Defeat && !_handedOffToStage) _content.World.ApplyRetailGameOver();
             _handedOffToStage = true;
             BattleFinished?.Invoke(Battle.Outcome);
             return;
@@ -4738,7 +4738,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     SelectContinueChoice(false);
                     PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
-                    if (!_handedOffToStage) _content.World.GameOverCount++;
+                    if (!_handedOffToStage) _content.World.ApplyRetailGameOver();
                     _handedOffToStage = true;
                     BattleFinished?.Invoke(Wild3BattleOutcome.Defeat);
                     GetViewport().SetInputAsHandled();
