@@ -8317,6 +8317,91 @@ public partial class StageSceneContracts : Node
                     exScene.ResetFieldDashState();
                 }
 
+                // Wave 149: Live Filgaia Overworld Horseback Chasm Jump (0x0080 -> 32f 331.2u arc, 0x2002/0x2003), Sandcraft Engine (0x2006), & Lombardia Flight/Touchdown (0x2007/0x200A).
+                {
+                    Wild3World w149 = rcVeh.World;
+                    exScene.EnterFilgaiaOverworld();
+                    foreach (int ovSfx in new[] { Wild3Executable.HorseJumpLaunchSfxId, Wild3Executable.HorseJumpLandSfxId, Wild3Executable.SandcraftEngineSfxId, Wild3Executable.LombardiaFlightLoopSfxId, Wild3Executable.LombardiaLandSfxId, Wild3Executable.LombardiaTouchdownSfxId })
+                    {
+                        if (!exScene.HasActiveStageSfx(ovSfx))
+                            throw new InvalidOperationException($"Wave 149: Overworld stage SFX 0x{ovSfx:X4} failed to decode from active Overworld bank.");
+                    }
+
+                    Node3D p149 = exScene.Field!.Actors["0"];
+
+                    // 1) Scan live Filgaia terrain for a real (Attribute & 0x0080) Horse-jumpable chasm edge and jump across it!
+                    bool foundGap149 = false;
+                    Vector3 gapScenePos149 = Vector3.Zero;
+                    for (float gz = 2000f; gz <= 22000f && !foundGap149; gz += 200f)
+                    {
+                        for (float gx = 2000f; gx <= 22000f && !foundGap149; gx += 200f)
+                        {
+                            Wild3OverworldTerrainSample s149 = rcVeh.SampleOverworldTerrain(gx, gz);
+                            if (s149.IsHorseJumpableGap)
+                            {
+                                gapScenePos149 = exScene.OverworldPs2ToScenePosition(gx, gz);
+                                foundGap149 = true;
+                            }
+                        }
+                    }
+                    if (!foundGap149)
+                        throw new InvalidOperationException("Wave 149: Expected at least one real (Attribute & 0x0080) Horse-jumpable chasm tile on Filgaia Overworld.");
+
+                    w149.SetTransport(Wild3Transport.Horse);
+                    p149.Position = gapScenePos149 - Vector3.Right * 1.5f;
+                    int jumpsBefore149 = exScene.LastHorseJumpCount;
+                    for (int f = 0; f < 10 && !exScene.IsHorseJumping; f++)
+                        exScene.StepFieldMovementForTick(Vector3.Right, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (!exScene.IsHorseJumping || exScene.LastHorseJumpCount <= jumpsBefore149 || exScene.LastOverworldVehicleSfxId != Wild3Executable.HorseJumpLaunchSfxId)
+                        throw new InvalidOperationException($"Wave 149: Riding Horse into 0x0080 gap must launch jump & emit 0x2002 (0x0013AFBC): jumping={exScene.IsHorseJumping} cnt={exScene.LastHorseJumpCount} sfx=0x{exScene.LastOverworldVehicleSfxId:X4}.");
+
+                    Vector3 startXZ149 = p149.Position;
+                    exScene.StepFieldMovementForTick(Vector3.Zero, dashPressed: false, fixFacing: false, 1f / 60f); // frame 1 (grounded start baseline)
+                    float yFrame1 = p149.Position.Y;
+                    for (int f = 1; f < 16; f++)
+                        exScene.StepFieldMovementForTick(Vector3.Zero, dashPressed: false, fixFacing: false, 1f / 60f);
+                    float midY149 = p149.Position.Y;
+                    if (!exScene.IsHorseJumping)
+                        throw new InvalidOperationException($"Wave 149: Horse jump must still be airborne at frame 16: jumping={exScene.IsHorseJumping}.");
+                    for (int f = 0; f < 17; f++)
+                        exScene.StepFieldMovementForTick(Vector3.Zero, dashPressed: false, fixFacing: false, 1f / 60f);
+                    float landY149 = p149.Position.Y;
+                    float expectedMidBaseline = 0.5f * (yFrame1 + landY149);
+                    if (exScene.IsHorseJumping || midY149 <= expectedMidBaseline + 5.0f || exScene.LastOverworldVehicleSfxId != Wild3Executable.HorseJumpLandSfxId || p149.Position.DistanceTo(startXZ149) < 10f)
+                        throw new InvalidOperationException($"Wave 149: Horse jump must arc above baseline (+5u) and land after 32 frames with 0x2003 (0x0013B270): jumping={exScene.IsHorseJumping} midY={midY149} base={expectedMidBaseline} sfx=0x{exScene.LastOverworldVehicleSfxId:X4} dist={p149.Position.DistanceTo(startXZ149)}.");
+
+                    // 2) Sandcraft cruise engine loop (0x2006) starts on movement and stops on idle
+                    w149.SetTransport(Wild3Transport.Sandcraft);
+                    exScene.StepFieldMovementForTick(Vector3.Forward, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (!exScene.SandcraftEngineLoopActive || exScene.LastOverworldVehicleSfxId != Wild3Executable.SandcraftEngineSfxId)
+                        throw new InvalidOperationException($"Wave 149: Moving Sandcraft must start engine loop 0x2006 (0x0013A5F8): active={exScene.SandcraftEngineLoopActive} sfx=0x{exScene.LastOverworldVehicleSfxId:X4}.");
+                    exScene.StepFieldMovementForTick(Vector3.Zero, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (exScene.SandcraftEngineLoopActive)
+                        throw new InvalidOperationException("Wave 149: Idle Sandcraft must stop cruise engine loop (0x0013A5DC).");
+
+                    // 3) Lombardia flight loop (0x2007) starts on flight and stops + emits Touchdown 0x200A on landing
+                    w149.SetTransport(Wild3Transport.Lombardia);
+                    exScene.StepFieldMovementForTick(Vector3.Forward, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (!exScene.LombardiaFlightLoopActive || exScene.LastOverworldVehicleSfxId != Wild3Executable.LombardiaFlightLoopSfxId)
+                        throw new InvalidOperationException($"Wave 149: Flying Lombardia must start flight loop 0x2007 (0x00139B80): active={exScene.LombardiaFlightLoopActive} sfx=0x{exScene.LastOverworldVehicleSfxId:X4}.");
+                    // Find a clear landable tile and land Lombardia
+                    bool landed149 = false;
+                    for (float lz = 4000f; lz <= 18000f && !landed149; lz += 500f)
+                    {
+                        for (float lx = 4000f; lx <= 18000f && !landed149; lx += 500f)
+                        {
+                            p149.Position = exScene.OverworldPs2ToScenePosition(lx, lz);
+                            if (exScene.CanDisembarkOrLandAtCurrentOverworldPosition())
+                            {
+                                landed149 = exScene.TryDisembarkOrLandOverworldTransport();
+                            }
+                        }
+                    }
+                    if (!landed149 || exScene.LombardiaFlightLoopActive || exScene.LastOverworldVehicleSfxId != Wild3Executable.LombardiaLandSfxId || exScene.LastOverworldTouchdownSfxId != Wild3Executable.LombardiaTouchdownSfxId)
+                        throw new InvalidOperationException($"Wave 149: Lombardia landing must stop flight loop & emit 0x2009 + 0x200A (0x00139EF8): landed={landed149} loop={exScene.LombardiaFlightLoopActive} sfx=0x{exScene.LastOverworldVehicleSfxId:X4} td=0x{exScene.LastOverworldTouchdownSfxId:X4}.");
+                    w149.SetTransport(Wild3Transport.Foot);
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

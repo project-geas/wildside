@@ -510,6 +510,10 @@ public partial class StageScene : Node3D
         LastDashWallBonkCount = 0;
         LastDashWallBonkMode = 0;
         LastFieldSkidSfxId = 0;
+        _horseJumpActive = false;
+        _horseJumpFrame = 0f;
+        _sandcraftEngineLoopActive = false;
+        _lombardiaFlightLoopActive = false;
     }
 
     private void BeginCarryCrate(Wild3EventPoint liftedPoint, int weightClass)
@@ -3675,6 +3679,28 @@ public partial class StageScene : Node3D
 
     /// <summary>Most recent retail Filgaia Overworld vehicle SFX ID played (<c>0x2008</c> takeoff, <c>0x2009</c> land, <c>0x2005</c> horse jump), or <c>-1</c>.</summary>
     public int LastOverworldVehicleSfxId { get; private set; } = -1;
+    /// <summary>Most recent retail Lombardia touchdown completion SFX ID (<c>0x200A</c>, <c>SCUS_972.03 0x00139EF8</c>), or <c>-1</c>.</summary>
+    public int LastOverworldTouchdownSfxId { get; private set; } = -1;
+    private bool _horseJumpActive;
+    private float _horseJumpFrame;
+    private Vector3 _horseJumpStartPos;
+    private Vector3 _horseJumpEndPos;
+    private bool _sandcraftEngineLoopActive;
+    private bool _lombardiaFlightLoopActive;
+    /// <summary>True while riding a Horse through a retail 32-frame Overworld chasm jump arc (<c>SCUS_972.03 0x0013AE60..0x0013B278</c>).</summary>
+    public bool IsHorseJumping => _horseJumpActive;
+    /// <summary>Current 60Hz frame (<c>0..32</c>) of an active Overworld Horse chasm jump.</summary>
+    public float HorseJumpFrame => _horseJumpFrame;
+    /// <summary>Total retail Overworld Horse chasm jumps launched in this session.</summary>
+    public int LastHorseJumpCount { get; private set; }
+    /// <summary>True while the retail Sandcraft cruise engine loop (<c>0x2006</c>, <c>SCUS_972.03 0x0013A5F8</c>) is running.</summary>
+    public bool SandcraftEngineLoopActive => _sandcraftEngineLoopActive;
+    /// <summary>True while the retail Lombardia flight loop (<c>0x2007</c>, <c>SCUS_972.03 0x00139B80</c>) is running.</summary>
+    public bool LombardiaFlightLoopActive => _lombardiaFlightLoopActive;
+
+    /// <summary>Checks whether retail stage/overworld SFX ID <paramref name="sfxId"/> decodes non-null audio against the active stage's banks.</summary>
+    public bool HasActiveStageSfx(int sfxId) =>
+        _content.ResolveRetailSfxClip(sfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank) is not null;
 
     private void PlayOverworldVehicleSfx(int sfxId)
     {
@@ -3721,8 +3747,17 @@ public partial class StageScene : Node3D
         }
         (float wx, float wz) = CurrentOverworldPs2Position();
         _content.World.SetParkedOverworldVehiclePosition(prev, wx, wz);
+        _sandcraftEngineLoopActive = false;
+        _lombardiaFlightLoopActive = false;
+        _horseJumpActive = false;
+        _horseJumpFrame = 0f;
         if (prev == Wild3Transport.Lombardia)
+        {
+            // SCUS_972.03 0x00139DA8 (0x2009 descent) & 0x00139EF8 (0x200A touchdown completion).
             PlayOverworldVehicleSfx(Wild3Executable.LombardiaLandSfxId);
+            LastOverworldTouchdownSfxId = Wild3Executable.LombardiaTouchdownSfxId;
+            PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.LombardiaTouchdownSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        }
         _content.World.SetTransport(Wild3Transport.Foot);
         SyncFieldTransportVisual();
         PlayOverworldTransportBgm(Wild3Transport.Foot);
@@ -8890,6 +8925,41 @@ public partial class StageScene : Node3D
         return true;
     }
 
+    /// <summary>
+    /// Launches a retail 32-frame Filgaia Overworld Horseback chasm jump (<c>SCUS_972.03 0x0013AE60..0x0013AFBC</c>:
+    /// probes <c>331.2f</c> PS2 units ahead across an <c>Attribute &amp; 0x0080</c> gap and emits <c>0x2002</c>).
+    /// </summary>
+    public bool TryStartOverworldHorseJump(Vector3 forwardDir)
+    {
+        if (!InOverworld || _content.World.ActiveTransport != Wild3Transport.Horse || _horseJumpActive) return false;
+        if (_field is null || !_field.Actors.TryGetValue("0", out Node3D? playerNode)) return false;
+        Vector3 dir = new Vector3(forwardDir.X, 0f, forwardDir.Z);
+        if (dir.LengthSquared() < 0.0001f)
+            dir = new Vector3(MathF.Sin(playerNode.Rotation.Y), 0f, MathF.Cos(playerNode.Rotation.Y));
+        dir = dir.Normalized();
+
+        float spanScene = Wild3World.RetailHorseJumpDistancePs2 * OverworldSceneScale;
+        Vector3 startPos = playerNode.Position;
+        (float sx, float sz) = SceneToOverworldPs2Position(startPos);
+        Wild3OverworldTerrainSample startSample = _content.SampleOverworldTerrain(sx, sz);
+        if (startSample.Valid && _overworldBaseYInitialized)
+            startPos.Y = _overworldTerrainBaseY + (-startSample.Ps2Y) * OverworldSceneScale;
+        Vector3 landCand = startPos + dir * spanScene;
+        (float lx, float lz) = SceneToOverworldPs2Position(landCand);
+        Wild3OverworldTerrainSample landSample = _content.SampleOverworldTerrain(lx, lz);
+        float landY = landSample.Valid && _overworldBaseYInitialized
+            ? _overworldTerrainBaseY + (-landSample.Ps2Y) * OverworldSceneScale
+            : startPos.Y;
+
+        _horseJumpActive = true;
+        _horseJumpFrame = 0f;
+        _horseJumpStartPos = startPos;
+        _horseJumpEndPos = new Vector3(landCand.X, landY, landCand.Z);
+        LastHorseJumpCount++;
+        PlayOverworldVehicleSfx(Wild3Executable.HorseJumpLaunchSfxId);
+        return true;
+    }
+
     public bool StepFieldMovementForTick(Vector3 worldMoveDir, bool dashPressed, bool fixFacing, float delta)
     {
         if (_field is null || !_field.Actors.TryGetValue("0", out Node3D? playerNode)) return false;
@@ -8897,6 +8967,34 @@ public partial class StageScene : Node3D
         {
             _dashWallBonkFrames = MathF.Max(0f, _dashWallBonkFrames - delta * 60f);
             return false;
+        }
+        // SCUS_972.03 0x0013B22C..0x0013B278: Active 32-frame Overworld Horse chasm jump arc -> emits 0x2003 on landing.
+        if (_horseJumpActive)
+        {
+            if (!InOverworld || _content.World.ActiveTransport != Wild3Transport.Horse)
+            {
+                _horseJumpActive = false;
+                _horseJumpFrame = 0f;
+            }
+            else
+            {
+                _horseJumpFrame += delta * 60f;
+                float t = Math.Clamp(_horseJumpFrame / Wild3World.RetailHorseJumpFrames, 0f, 1f);
+                (float arcY, bool landed) = Wild3World.EvaluateRetailHorseJumpArc(
+                    _horseJumpStartPos.Y, _horseJumpEndPos.Y, _horseJumpFrame,
+                    Wild3World.RetailHorseJumpFrames, Wild3World.RetailHorseJumpPeakHeightPs2 * OverworldSceneScale);
+                float nx = _horseJumpStartPos.X + (_horseJumpEndPos.X - _horseJumpStartPos.X) * t;
+                float nz = _horseJumpStartPos.Z + (_horseJumpEndPos.Z - _horseJumpStartPos.Z) * t;
+                playerNode.Position = new Vector3(nx, arcY, nz);
+                if (landed)
+                {
+                    _horseJumpActive = false;
+                    _horseJumpFrame = 0f;
+                    playerNode.Position = _horseJumpEndPos;
+                    PlayOverworldVehicleSfx(Wild3Executable.HorseJumpLandSfxId);
+                }
+                return true;
+            }
         }
         bool hasMoveInput = worldMoveDir.LengthSquared() > 0.0001f;
         Vector3 dir = hasMoveInput ? worldMoveDir.Normalized() : Vector3.Zero;
@@ -8928,6 +9026,43 @@ public partial class StageScene : Node3D
         {
             LastFieldSkidSfxId = Wild3Executable.FieldSkidSfxId;
             PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldSkidSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        }
+
+        if (InOverworld)
+        {
+            Wild3Transport activeTr = _content.World.ActiveTransport;
+            if (activeTr == Wild3Transport.Sandcraft)
+            {
+                if (hasMoveInput && !_sandcraftEngineLoopActive)
+                {
+                    _sandcraftEngineLoopActive = true;
+                    PlayOverworldVehicleSfx(Wild3Executable.SandcraftEngineSfxId);
+                }
+                else if (!hasMoveInput && _sandcraftEngineLoopActive)
+                {
+                    _sandcraftEngineLoopActive = false;
+                }
+            }
+            else _sandcraftEngineLoopActive = false;
+
+            if (activeTr == Wild3Transport.Lombardia)
+            {
+                if (hasMoveInput && !_lombardiaFlightLoopActive)
+                {
+                    _lombardiaFlightLoopActive = true;
+                    PlayOverworldVehicleSfx(Wild3Executable.LombardiaFlightLoopSfxId);
+                }
+                else if (!hasMoveInput && _lombardiaFlightLoopActive)
+                {
+                    _lombardiaFlightLoopActive = false;
+                }
+            }
+            else _lombardiaFlightLoopActive = false;
+        }
+        else
+        {
+            _sandcraftEngineLoopActive = false;
+            _lombardiaFlightLoopActive = false;
         }
 
         bool movingOrSkidding = hasMoveInput || (_fieldDashState == Wild3FieldDashState.Skidding && _fieldDashSpeedPs2 > 0f);
@@ -9022,6 +9157,18 @@ public partial class StageScene : Node3D
         else if (InOverworld)
         {
             _ledgeBraceWalkFrames = 0;
+            // SCUS_972.03 0x0013AE60..0x0013AFBC: Galloping Horse approaching an (Attribute & 0x0080) jumpable gap launches 32-frame chasm jump (0x2002).
+            if (_content.World.ActiveTransport == Wild3Transport.Horse)
+            {
+                (float probeX, float probeZ) = SceneToOverworldPs2Position(next);
+                Wild3OverworldTerrainSample probeSample = _content.SampleOverworldTerrain(probeX, probeZ);
+                if (probeSample.IsHorseJumpableGap)
+                {
+                    if (!LastFieldFacingLocked && hasMoveInput)
+                        playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
+                    return TryStartOverworldHorseJump(stepDir);
+                }
+            }
             TryResolveOverworldStep(playerNode.Position, next, out next, out _);
         }
         else if (StageField is { HasExtent: true } sf)

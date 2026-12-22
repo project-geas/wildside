@@ -6321,6 +6321,36 @@ public sealed class Wild3World(int valueCount)
         return MathF.Round(currentYawRadians / step) * step;
     }
 
+    /// <summary>Retail Overworld Horse full gallop speed (<c>SCUS_972.03 0x0013AE80</c>: <c>10.35f</c> PS2 units/frame).</summary>
+    public const float RetailHorseGallopSpeedPs2PerFrame = 10.35f;
+    /// <summary>Retail Overworld Horse chasm jump duration (<c>SCUS_972.03 0x0013B25C</c>: <c>32</c> frames at 60Hz).</summary>
+    public const int RetailHorseJumpFrames = 32;
+    /// <summary>Retail Overworld Horse chasm jump horizontal probe/span (<c>SCUS_972.03 0x0013AEBC</c>: <c>331.2f</c> PS2 units = 10.35 * 32).</summary>
+    public const float RetailHorseJumpDistancePs2 = 331.2f;
+    /// <summary>Retail Overworld Horse jump sinusoidal phase increment (<c>SCUS_972.03 0x0013B234</c>: <c>PI / 32</c> rad/frame).</summary>
+    public const float RetailHorseJumpArcStepRad = MathF.PI / 32f;
+    /// <summary>Retail Overworld Horse chasm jump peak vertical arc height in PS2 units.</summary>
+    public const float RetailHorseJumpPeakHeightPs2 = 42.0f;
+
+    /// <summary>
+    /// Evaluates the retail 32-frame sinusoidal Overworld Horse chasm jump arc (<c>SCUS_972.03 0x0013AF28..0x0013AF60</c>,
+    /// <c>0x0013B230..0x0013B274</c>) from <paramref name="startY"/> to <paramref name="landY"/>.
+    /// </summary>
+    public static (float Y, bool Landed) EvaluateRetailHorseJumpArc(
+        float startY,
+        float landY,
+        float frame,
+        int totalFrames = RetailHorseJumpFrames,
+        float peakHeight = RetailHorseJumpPeakHeightPs2)
+    {
+        int n = Math.Max(1, totalFrames);
+        if (frame >= n) return (landY, true);
+        float t = Math.Clamp(frame / n, 0f, 1f);
+        float baseY = startY + (landY - startY) * t;
+        float arcY = MathF.Sin(t * MathF.PI) * peakHeight;
+        return (baseY + arcY, false);
+    }
+
     /// <summary>True while retail <c>#29 Tracker</c> dungeon footprint tracking is toggled ON (<c>Flag[2035] != 0</c>).</summary>
     public bool IsTrackerActive => RetailTrackerActiveFlag < _values.Length && _values[RetailTrackerActiveFlag] != 0;
 

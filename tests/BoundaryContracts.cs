@@ -18842,6 +18842,24 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 148: Retail STG/STGSE.BIN SFX constants (0x4003/0x4039/0x403A/0x4042/0x4043) mismatch.");
             }
 
+            // Wave 149: Retail Overworld Horseback Chasm Jump (SCUS_972.03 0x0013AE60..0x0013B278) & Vehicle SFX constants (0x2002/0x2003).
+            {
+                if (Wild3Executable.HorseJumpLaunchSfxId != 0x2002
+                    || Wild3Executable.HorseJumpLandSfxId != 0x2003
+                    || MathF.Abs(Wild3World.RetailHorseGallopSpeedPs2PerFrame - 10.35f) > 0.001f
+                    || Wild3World.RetailHorseJumpFrames != 32
+                    || MathF.Abs(Wild3World.RetailHorseJumpDistancePs2 - 331.2f) > 0.01f)
+                    throw new InvalidOperationException("Wave 149: Retail Overworld Horse jump constants mismatch (0x0013AE80..0x0013B270).");
+
+                var (y0, l0) = Wild3World.EvaluateRetailHorseJumpArc(100f, 120f, 0f);
+                var (y16, l16) = Wild3World.EvaluateRetailHorseJumpArc(100f, 120f, 16f);
+                var (y32, l32) = Wild3World.EvaluateRetailHorseJumpArc(100f, 120f, 32f);
+                if (l0 || MathF.Abs(y0 - 100f) > 0.01f
+                    || l16 || MathF.Abs(y16 - (110f + Wild3World.RetailHorseJumpPeakHeightPs2)) > 0.05f
+                    || !l32 || MathF.Abs(y32 - 120f) > 0.01f)
+                    throw new InvalidOperationException($"Wave 149: EvaluateRetailHorseJumpArc mismatch: f0=({y0},{l0}) f16=({y16},{l16}) f32=({y32},{l32}).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
