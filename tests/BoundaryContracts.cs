@@ -18550,6 +18550,65 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 137: #56 Reset queued round abort/restore mismatch: trig={b137r.LastBattleResetTriggered} rnd={b137r.BattleRoundCount} turn={b137r.Turn} eHp={e137r.Hp} jBul={p137b.Bullets} vHp={p137a.Hp} vFp={p137a.Fp} hb={w137r.GetItemCount(Wild3ItemIds.HealBerry)} gella={w137r.Gella} v46={w137r.ScriptRegisters[46]}.");
             }
 
+            // Wave 138: Multi-enemy Extension Arcana reflection/barrier accumulation & Extension #56 Reset clean restart (SCUS_972.03 0x0014DD18, 0x00213EF4, 0x0020EBCC -> 0x00232990)
+            {
+                // 1) Mixed Reflecting + normal enemies on Extension Cremate & Extension Devastate preserve LastPartyArcanaReflectedDamage & LastDistortionBarrierAbsorbed
+                var w138 = new Wild3World(64);
+                var p138 = new Wild3PartyMember("Virginia", 30, 1000, 50, 20, 60, maxBullets: 6) { Magic = 140 };
+                p138.SetMediumSlot(0, 1); // Moor Gault ([0]=Cremate, [1]=Devastate)
+                w138.Party.Add(p138);
+                var e138Ref = new Wild3Enemy("MirrorFoe", 5000, 10, 10, 10, 10) { Reflecting = true };
+                var e138Norm = new Wild3Enemy("PlainFoe", 5000, 10, 10, 10, 10);
+                var b138 = new Wild3Battle(0, w138, [e138Ref, e138Norm], randomSeed: 13801);
+                p138.Fp = 100;
+                b138.PartyDistortionArcana(0, 0); // 250 barrier (partial break on ~466 reflected Cremate -> both ref>0 and bar==250!)
+                p138.Fp = 100;
+                Wild3ArcanaOutcome extCrem = b138.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[0], 0, extension: true);
+                if (!extCrem.Succeeded || extCrem.Magnitude <= 0 || b138.LastPartyArcanaReflectedDamage <= 0 || b138.LastDistortionBarrierAbsorbed != 250)
+                    throw new InvalidOperationException($"Wave 138: mixed Extension Cremate must preserve reflected & barrier telemetry across non-reflecting Enemy 1: ok={extCrem.Succeeded} mag={extCrem.Magnitude} ref={b138.LastPartyArcanaReflectedDamage} bar={b138.LastDistortionBarrierAbsorbed}.");
+                p138.MaxHp = 3000;
+                p138.Hp = 3000;
+                p138.Fp = 100;
+                Wild3ArcanaOutcome extDevMixed = b138.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[1], 0, extension: true);
+                if (!extDevMixed.Succeeded || extDevMixed.Magnitude <= 0 || b138.LastPartyArcanaReflectedDamage <= 0)
+                    throw new InvalidOperationException($"Wave 138: mixed Extension Devastate must preserve LastPartyArcanaReflectedDamage: ok={extDevMixed.Succeeded} mag={extDevMixed.Magnitude} ref={b138.LastPartyArcanaReflectedDamage}.");
+
+                // 2) All-Reflecting enemy group on Extension Devastate returns Succeeded=true with LastPartyArcanaReflectedDamage > 0
+                e138Norm.Reflecting = true;
+                p138.Hp = 3000;
+                p138.Fp = 100;
+                Wild3ArcanaOutcome extDevAllRef = b138.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[1], 0, extension: true);
+                if (!extDevAllRef.Succeeded || extDevAllRef.Magnitude != 0 || b138.LastPartyArcanaReflectedDamage <= 0)
+                    throw new InvalidOperationException($"Wave 138: all-Reflecting Extension Devastate must return Succeeded=true and refDmg>0: ok={extDevAllRef.Succeeded} mag={extDevAllRef.Magnitude} ref={b138.LastPartyArcanaReflectedDamage}.");
+
+                // 2b) Single-target Reflected Devastate fully absorbed by Distortion Barrier still returns Succeeded=true
+                p138.MaxHp = 6000;
+                p138.Hp = 6000;
+                p138.Fp = 100;
+                b138.PartyDistortionArcana(0, 0); // 1500 barrier > ~864 reflected Devastate
+                p138.Fp = 100;
+                Wild3ArcanaOutcome stDevBar = b138.ExecuteArcanaSpell(0, Wild3Catalog.ResolveMediumArcana(1)[1], 0, extension: false);
+                if (!stDevBar.Succeeded || stDevBar.Magnitude != 0 || b138.LastPartyArcanaReflectedDamage != 0 || b138.LastDistortionBarrierAbsorbed <= 0)
+                    throw new InvalidOperationException($"Wave 138: single-target Reflected Devastate fully absorbed by Distortion Barrier must return Succeeded=true: ok={stDevBar.Succeeded} mag={stDevBar.Magnitude} ref={b138.LastPartyArcanaReflectedDamage} bar={b138.LastDistortionBarrierAbsorbed}.");
+
+                // 3) Extension #56 Reset (with FpSaveRank=4: 25 + 50 = 75 FP) must NOT subtract FP or overwrite Turn=0 after PartyResetArcana (0x00232990)
+                var w138r = new Wild3World(64);
+                var p138r = new Wild3PartyMember("Virginia", 28, 1200, 50, 20, 80, maxBullets: 6) { FpSaveRank = 4 };
+                p138r.SetMediumSlot(0, 9); // Dan Dairam ([3]=Reset)
+                var p138r2 = new Wild3PartyMember("Jet", 28, 1200, 80, 20, 10, maxBullets: 6);
+                w138r.Party.Add(p138r);
+                w138r.Party.Add(p138r2);
+                var e138r = new Wild3Enemy("ResetTarget", 5000, 10, 10, 10, 10, reflex: 5);
+                var b138r = new Wild3Battle(0, w138r, [e138r], randomSeed: 13802);
+                p138r.Fp = 100;
+                b138r.ExecuteQueuedRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.Extension, TargetIndex: 0, Param: 3), // Extension #56 Reset
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Attack, TargetIndex: 0), // must be aborted!
+                ]);
+                if (!b138r.LastBattleResetTriggered || b138r.Turn != 0 || b138r.BattleRoundCount != 0 || p138r.Fp != 28 || e138r.Hp != 5000 || p138r2.Bullets != 6)
+                    throw new InvalidOperationException($"Wave 138: Extension #56 Reset must keep Turn=0, battle-start FP=28, and abort trailing Jet Attack: trig={b138r.LastBattleResetTriggered} turn={b138r.Turn} rnd={b138r.BattleRoundCount} fp={p138r.Fp} eHp={e138r.Hp} jBul={p138r2.Bullets}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

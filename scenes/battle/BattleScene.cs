@@ -7208,11 +7208,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         ShowProjectedPopup(targetsAlly ? "BUFF!" : "EFFECT!", targetsAlly ? new Color(0.55f, 0.90f, 1.0f) : new Color(0.95f, 0.75f, 1.0f), fxPos);
                         _logLabel.Text = battle.LastCopiedPowerSummary.Length > 0 ? battle.LastCopiedPowerSummary : $"{actor.Name} used {epName}!";
                     }
-                    else if (battle.LastPartyArcanaReflectedDamage > 0)
+                    else if (battle.LastPartyArcanaReflectedDamage > 0 || battle.LastDistortionBarrierAbsorbed > 0)
                     {
                         Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                         TriggerGuardShieldFx(tPos);
-                        ShowProjectedPopup($"REFLECT -{battle.LastPartyArcanaReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), casterPos);
+                        ShowProjectedPopup(battle.LastPartyArcanaReflectedDamage > 0 ? $"REFLECT -{battle.LastPartyArcanaReflectedDamage}!" : "DISTORTION!", new Color(0.45f, 0.94f, 1.0f), casterPos);
                         PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
                         if (battle.LastDistortionBarrierAbsorbed > 0)
                             PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
@@ -7293,11 +7293,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             TriggerRetailActionVfx(arcanaActionId, healPos);
                             TriggerElementalSheetFx(spell.Element, isHeal: true, healPos);
                         }
-                        else if (battle.LastPartyArcanaReflectedDamage > 0)
+                        else if (battle.LastPartyArcanaReflectedDamage > 0 || battle.LastDistortionBarrierAbsorbed > 0)
                         {
                             Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                             TriggerGuardShieldFx(tPos);
-                            ShowProjectedPopup($"REFLECT -{battle.LastPartyArcanaReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), casterPos);
+                            ShowProjectedPopup(battle.LastPartyArcanaReflectedDamage > 0 ? $"REFLECT -{battle.LastPartyArcanaReflectedDamage}!" : "DISTORTION!", new Color(0.45f, 0.94f, 1.0f), casterPos);
                             PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
                             if (battle.LastDistortionBarrierAbsorbed > 0)
                                 PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
@@ -7529,9 +7529,39 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             else if (res.Magnitude > 0)
                             {
                                 TriggerEnemyHitFx(tgt, res.Magnitude, battle.LastElementalAffinity == Wild3Affinity.Weak, res.Summary);
+                                if (battle.LastPartyArcanaReflectedDamage > 0 || battle.LastDistortionBarrierAbsorbed > 0)
+                                {
+                                    TriggerGuardShieldFx(tPos);
+                                    ShowProjectedPopup(battle.LastPartyArcanaReflectedDamage > 0 ? $"REFLECT -{battle.LastPartyArcanaReflectedDamage}!" : "REFLECT (DISTORTION)!", new Color(0.45f, 0.94f, 1.0f), aPos);
+                                    PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
+                                    if (battle.LastDistortionBarrierAbsorbed > 0)
+                                        PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
+                                }
+                            }
+                            else if (battle.LastPartyArcanaReflectedDamage > 0 || battle.LastDistortionBarrierAbsorbed > 0)
+                            {
+                                TriggerGuardShieldFx(tPos);
+                                ShowProjectedPopup(battle.LastPartyArcanaReflectedDamage > 0 ? $"REFLECT -{battle.LastPartyArcanaReflectedDamage}!" : "REFLECT (DISTORTION)!", new Color(0.45f, 0.94f, 1.0f), aPos);
+                                PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
+                                if (battle.LastDistortionBarrierAbsorbed > 0)
+                                    PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
+                            }
+                            else if (battle.LastAttackNullifiedByTrait)
+                            {
+                                TriggerGuardShieldFx(tPos);
+                                ShowProjectedPopup("IMMUNE!", new Color(0.65f, 0.72f, 0.85f), tPos);
+                                PlayBattleSfx(0);
                             }
                             else
                             {
+                                if (battle.LastBattleResetTriggered)
+                                {
+                                    _battleResetThisRound = true;
+                                    _execQueue.Clear();
+                                    _queuedCommands.Clear();
+                                    _inertiaResumeSteps.Clear();
+                                    _inertiaCancelMember = -1;
+                                }
                                 ShowProjectedPopup($"EXT {spell.Name.ToUpperInvariant()}", new Color(0.55f, 0.88f, 1f), tPos);
                             }
                             _logLabel.Text = FormatRetailArcanaSummary(actor, spell, res, tgt, step.ActorIndex);
@@ -7896,12 +7926,36 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 Vector3 cPos = cTarget >= 0 && cTarget < _content.World.Party.Count
                     ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[cTarget]), 0, 3)]
                     : _cfPartyPos[0];
-                if (battle.LastEnemyCounterDamage > 0)
+                if (battle.LastReflectedDamage > 0)
+                {
+                    Vector3 cePos = battle.LastEnemyCounterEnemyIndex < _cfEnemyPos.Count ? _cfEnemyPos[battle.LastEnemyCounterEnemyIndex] : new Vector3(0f, 0f, EnemyLine);
+                    ShowProjectedPopup($"REFLECT -{battle.LastReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), cePos);
+                    PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
+                    _logLabel.Text = $"{counterEnemy.Name}'s counter {cName} bounced back for {battle.LastReflectedDamage}!";
+                }
+                else if (battle.LastEnemyCounterDamage > 0)
                 {
                     ShowProjectedPopup($"-{battle.LastEnemyCounterDamage}", new Color(1f, 0.35f, 0.25f), cPos);
-                    PlayBattleSfx(1);
+                    TriggerRetailActionVfx(battle.LastEnemyCounterActionId, cPos);
+                    PlayActionSfx(battle.LastEnemyCounterActionId, fallbackBattleSfx: 1);
+                    if (battle.LastDistortionBarrierAbsorbed > 0)
+                    {
+                        TriggerGuardShieldFx(cPos);
+                        PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
+                    }
+                    _logLabel.Text = $"{counterEnemy.Name} counters with {cName} for {battle.LastEnemyCounterDamage}!";
                 }
-                _logLabel.Text = $"{counterEnemy.Name} counters with {cName}" + (battle.LastEnemyCounterDamage > 0 ? $" for {battle.LastEnemyCounterDamage}!" : "!");
+                else if (battle.LastDistortionBarrierAbsorbed > 0)
+                {
+                    TriggerGuardShieldFx(cPos);
+                    ShowProjectedPopup("DISTORTION!", new Color(0.55f, 0.86f, 1.0f), cPos);
+                    PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
+                    _logLabel.Text = $"Distortion Barrier absorbed {counterEnemy.Name}'s counter {cName} ({battle.LastDistortionBarrierAbsorbed} damage)!";
+                }
+                else
+                {
+                    _logLabel.Text = $"{counterEnemy.Name} counters with {cName}!";
+                }
             }
         }
         else

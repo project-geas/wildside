@@ -3908,6 +3908,9 @@ public partial class StageScene : Node3D
             }
             if (trigger2031 && hitActor < owImg.EventEntries.Count)
                 RunEvent(hitActor, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagLombardiaShot);
+            // SCUS_972.03 0x001ECC80..0x001ECCB4: shooting Actor 50 while Flag[1908] == 0 also triggers 0x230DE0(0, -1, 1) repel knockback & 0x4009 SFX.
+            if (hitActor == 50 && trigger2031)
+                TriggerRetailFieldHazard(hpPercent: 0, knockbackDir: -1, forceReapply: true);
             _toolFeedback = $"Lombardia Dragon Cannon — hit #{hitActor}!";
             _toolFeedbackTimer = 2.0f;
             RefreshEcnHud();
