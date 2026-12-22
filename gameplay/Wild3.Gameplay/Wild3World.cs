@@ -3739,6 +3739,46 @@ public sealed class Wild3World(int valueCount)
         return -1;
     }
 
+    /// <summary>Retail script register <c>V[121]</c> (<c>SCUS_972.03 0x00177708</c>) receiving the active map slice on common-event dispatch.</summary>
+    public const int CommonEventSliceRegister = 121;
+    /// <summary>First retail battle-local script register (<c>V[45]..V[59]</c>, <c>SCUS_972.03 0x001E0388..0x001E03FC</c>) zeroed on every battle entry.</summary>
+    public const int BattleLocalRegisterStart = 45;
+    /// <summary>Count of consecutive battle-local script registers (<c>V[45]..V[59]</c>) zeroed on battle entry.</summary>
+    public const int BattleLocalRegisterCount = 15;
+
+    private static readonly int[] RetailTransientCommonEventFlags =
+        [2002, 2004, 2005, 2007, 2010, 2011, 2012, 2013, 2014, 2020, 2021, 2024, 2025, 2030];
+
+    /// <summary>Most recent retail common-event flag dispatched via <see cref="TriggerRetailCommonEvent"/>, or <c>-1</c>.</summary>
+    public int LastTriggeredCommonEventFlag { get; private set; } = -1;
+
+    /// <summary>
+    /// Executes the retail common/global event trigger latch (<c>SCUS_972.03 0x00177650..0x00177718</c>):
+    /// clears the 14 transient common-event flags (<c>2002, 2004, 2005, 2007, 2010..2014, 2020, 2021, 2024, 2025, 2030</c>),
+    /// sets <c>Flag[eventFlagId] = 1</c> when non-negative, and records <c>V[121] = currentStageSlice</c>.
+    /// </summary>
+    public void TriggerRetailCommonEvent(int eventFlagId, int currentStageSlice = -1)
+    {
+        foreach (int flag in RetailTransientCommonEventFlags)
+            if (flag < _values.Length) _values[flag] = 0;
+        if (eventFlagId >= 0 && eventFlagId < _values.Length)
+            _values[eventFlagId] = 1;
+        if (currentStageSlice >= 0 && CommonEventSliceRegister < ScriptRegisters.Count)
+            ScriptRegisters[CommonEventSliceRegister] = currentStageSlice;
+        LastTriggeredCommonEventFlag = eventFlagId;
+    }
+
+    /// <summary>
+    /// Zeroes retail battle-local script registers <c>V[45]..V[59]</c> (<c>SCUS_972.03 0x001E0388..0x001E03FC</c>,
+    /// <c>-19676(0x67)..-19620(0x67)</c>) upon normal battle entry.
+    /// </summary>
+    public void ClearBattleLocalRegisters()
+    {
+        int end = Math.Min(BattleLocalRegisterStart + BattleLocalRegisterCount, ScriptRegisters.Count);
+        for (int i = BattleLocalRegisterStart; i < end; i++)
+            ScriptRegisters[i] = 0;
+    }
+
     public int AdvanceMtcRecoverySteps(int stepDelta)
     {
         if (stepDelta <= 0) return 0;

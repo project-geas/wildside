@@ -5326,6 +5326,13 @@ public partial class StageSceneContracts : Node
                 if (!exScene.LastToolFeedback.Contains("Steady Doll", StringComparison.Ordinal) || exScene.LastToolFeedback.Contains("landmarks", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Gallows Steady Doll feedback mismatch: '{exScene.LastToolFeedback}'");
                 rcVeh.World.SetActiveToolSlot(3, 2); // Kramer Dolls (#11)
+                // Wave 100 (0x001F71C4..0x001F71EC): Flag[128]=1 & Flag[2474]=0 suppresses dungeon Kramer Dolls encounters.
+                rcVeh.World[128] = 1;
+                rcVeh.World[2474] = 0;
+                exScene.UseFieldTool();
+                if (exScene.LastKramerDollsAttractedEncounter || exScene.EncounterWarningActive)
+                    throw new InvalidOperationException("Wave 100: Flag[128]=1 & Flag[2474]=0 must suppress dungeon Kramer Dolls encounter (0x001F71C4).");
+                rcVeh.World[128] = 0;
                 exScene.UseFieldTool();
                 if (!exScene.LastKramerDollsAttractedEncounter || !exScene.EncounterWarningActive || exScene.LastEncounterSfxId != Wild3Executable.EncounterWarningSfxId)
                     throw new InvalidOperationException($"Gallows Kramer Dolls did not attract a live random encounter in d01.bin: attracted={exScene.LastKramerDollsAttractedEncounter} warn={exScene.EncounterWarningActive} sfx=0x{exScene.LastEncounterSfxId:X4}");
