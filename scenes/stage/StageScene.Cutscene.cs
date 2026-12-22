@@ -3047,9 +3047,9 @@ public partial class StageScene
             }
             else if (hook == 13)
             {
-                // STG/STGEVTP.BIN d07.bin hook 13 (0x8b21a0): when Flag[48]==0, Flag[50] = (V[23]==0 ? 1 : 0).
+                // STG/STGEVTP.BIN d07.bin hook 13 (0x8b21a0): when Flag[48]==0, V[23]==0 -> ClearFlag(50, 0x1719f0), else SetFlag(50, 0x171970).
                 if (_content.World[48] == 0)
-                    _content.World[50] = ReadScriptRegister(23) == 0 ? 1 : 0;
+                    _content.World[50] = ReadScriptRegister(23) != 0 ? 1 : 0;
             }
             return;
         }
@@ -3116,9 +3116,9 @@ public partial class StageScene
             }
             else if (hook == 31)
             {
-                // STG/STGEVTP.BIN d09.bin hook 31 (0x8ba940): if Flag[2652]==0 && Flag[629]==0 -> Flag[85]=1.
+                // STG/STGEVTP.BIN d09.bin hook 31 (0x8ba940): if Flag[2652]==0 && Flag[629]==0 -> ClearFlag(85, 0x1719f0).
                 if (_content.World[2652] == 0 && _content.World[629] == 0)
-                    _content.World[85] = 1;
+                    _content.World[85] = 0;
             }
             else if (hook == 5)
             {
@@ -3498,8 +3498,8 @@ public partial class StageScene
             }
             else if (hook == 11)
             {
-                // STG/STGEVTP.BIN d14.bin hook 11 (0x8b0f50): ClearFlag(58).
-                _content.World[58] = 0;
+                // STG/STGEVTP.BIN d14.bin hook 11 (0x8b0f50 -> 0x171970): SetFlag(58).
+                _content.World[58] = 1;
             }
             else if (hook == 12)
             {
@@ -3614,8 +3614,8 @@ public partial class StageScene
         {
             if (hook == 12)
             {
-                // STG/STGEVTP.BIN d18.bin hook 12 (0x8b3060): field idle state check (0x00664520 == 0) -> V[0].
-                WriteScriptRegister(0, !InOverworld ? 1 : 0);
+                // STG/STGEVTP.BIN d18.bin hook 12 (0x8b3060): field hazard idle check (SCUS_972.03 0x00664520 == 0) -> V[0].
+                WriteScriptRegister(0, !FieldHazardActive ? 1 : 0);
             }
             else if (hook == 26)
             {
@@ -3786,13 +3786,13 @@ public partial class StageScene
             }
             else if (hook == 39)
             {
-                // STG/STGEVTP.BIN d20.bin hook 39 (0x8ba4b0): if Flag[78]==0 -> set Flags 736..739.
+                // STG/STGEVTP.BIN d20.bin hook 39 (0x8ba4b0 -> 0x1719f0): if Flag[78]==0 -> ClearFlag(736..739).
                 if (_content.World[78] == 0)
                 {
-                    _content.World[736] = 1;
-                    _content.World[737] = 1;
-                    _content.World[738] = 1;
-                    _content.World[739] = 1;
+                    _content.World[736] = 0;
+                    _content.World[737] = 0;
+                    _content.World[738] = 0;
+                    _content.World[739] = 0;
                 }
             }
             else if (hook == 40)
@@ -3944,6 +3944,12 @@ public partial class StageScene
             }
             return;
         }
+        if (stage == "d31.bin" && hook == 5)
+        {
+            // STG/STGEVTP.BIN d31.bin hook 5 (0x8b1200 -> 0x230de0(5, -2, 0)): retail 5% HP hazard damage without knockback (dir=-2).
+            TriggerRetailFieldHazard(5, -2, forceReapply: false);
+            return;
+        }
         if (stage == "d31.bin" && hook == 6)
         {
             // STG/STGEVTP.BIN d31.bin hook 6 (0x8b13c0 -> 0x12eb10..0x12ecb0): clear field camera shake & screen effects.
@@ -4040,8 +4046,8 @@ public partial class StageScene
         }
         if (stage == "d26.bin" && hook == 8)
         {
-            // STG/STGEVTP.BIN d26.bin hook 8 (0x8b1dd0): if CurrentMapSlice == 556 -> set Flags 558 & 559.
-            if (StageSlice == 556) { _content.World[558] = 1; _content.World[559] = 1; }
+            // STG/STGEVTP.BIN d26.bin hook 8 (0x8b1dd0 -> 0x1719f0): if CurrentMapSlice == 556 -> ClearFlag(558) & ClearFlag(559).
+            if (StageSlice == 556) { _content.World[558] = 0; _content.World[559] = 0; }
             return;
         }
         if (stage == "d27.bin" && hook == 8)
@@ -4131,14 +4137,14 @@ public partial class StageScene
             }
             else if (hook == 18)
             {
-                // STG/STGEVTP.BIN d32.bin hook 18 (0x8b5860): ClearFlag(2023), snapshot party roster for split-party dungeon.
-                _content.World[2023] = 0;
+                // STG/STGEVTP.BIN d32.bin hook 18 (0x8b5860 -> 0x171970): SetFlag(2023), snapshot party roster for split-party dungeon.
+                _content.World[2023] = 1;
                 _savedSplitPartyRoster = _content.World.GetScriptPartyRoster();
             }
             else if (hook == 19)
             {
-                // STG/STGEVTP.BIN d32.bin hook 19 (0x8b5930): SetFlag(2023), compact party roster and restore active leader.
-                _content.World[2023] = 1;
+                // STG/STGEVTP.BIN d32.bin hook 19 (0x8b5930 -> 0x1719f0): ClearFlag(2023), compact party roster and restore active leader.
+                _content.World[2023] = 0;
                 _content.World.CompactScriptPartyRoster();
                 SyncFieldAvatarAppearance();
             }
@@ -4299,7 +4305,12 @@ public partial class StageScene
         }
         if (stage == "d35.bin")
         {
-            if (hook == 5)
+            if (hook == 3)
+            {
+                // STG/STGEVTP.BIN d35.bin hook 3 (0x8b25e0 -> 0x230de0(5, -1, 0)): retail 5% HP hazard damage & knockback.
+                TriggerRetailFieldHazard(5, -1, forceReapply: false);
+            }
+            else if (hook == 5)
             {
                 // STG/STGEVTP.BIN d35.bin hook 5 (0x8b29d0): reset camera-yaw change trigger V[5] = 0.
                 WriteScriptRegister(5, 0);

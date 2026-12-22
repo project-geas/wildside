@@ -1878,9 +1878,10 @@ public partial class StageSceneContracts : Node
 
                 scene.Load("d20.bin");
                 overlayContent.World[78] = 0;
+                overlayContent.World[736] = 1; overlayContent.World[737] = 1; overlayContent.World[738] = 1; overlayContent.World[739] = 1;
                 scene.HandleLocalStageHook(39, 0, 0, 0, 0, 0, 0);
-                if (overlayContent.World[736] != 1 || overlayContent.World[739] != 1)
-                    throw new InvalidOperationException("d20.bin hook 39 did not set Flags 736..739.");
+                if (overlayContent.World[736] != 0 || overlayContent.World[739] != 0)
+                    throw new InvalidOperationException("d20.bin hook 39 (0x8ba4b0 -> 0x1719f0) must clear Flags 736..739 when Flag[78]==0.");
                 scene.HandleLocalStageHook(41, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[20] != -1 || overlayContent.World.ScriptRegisters[21] != 0)
                     throw new InvalidOperationException("d20.bin hook 41 expected V[20]=-1, V[21]=0.");
@@ -2204,6 +2205,69 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
                 if (scene.FieldKnockbackState != 1 || overlayContent.World.Party[0].Hp != hpBeforeOwRepel)
                     throw new InvalidOperationException($"Wave 103: outmap.bin hook 10 (0x230de0(0,-1,0)) must knock back without HP loss: kb={scene.FieldKnockbackState} hp={overlayContent.World.Party[0].Hp} vs {hpBeforeOwRepel}.");
+                scene.ClearFieldKnockbackState();
+                // Wave 104: Verify all 6 fixed STG/STGEVTP.BIN SetFlag (0x171970) vs ClearFlag (0x1719F0) dungeon hooks
+                // (d07:13, d09:31, d14:11, d20:39, d26:8, d32:18/19), d18:12 FieldHazardActive check, & d31:5/d35:3 hazards.
+                scene.Load("d07.bin");
+                overlayContent.World[48] = 0; overlayContent.World[50] = 1; overlayContent.World.ScriptRegisters[23] = 0;
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[50] != 0)
+                    throw new InvalidOperationException("Wave 104: d07.bin hook 13 with V[23]==0 must ClearFlag(50) (0x8b21c4).");
+                overlayContent.World.ScriptRegisters[23] = 1;
+                scene.HandleLocalStageHook(13, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[50] != 1)
+                    throw new InvalidOperationException("Wave 104: d07.bin hook 13 with V[23]!=0 must SetFlag(50) (0x8b21d4).");
+                overlayContent.World[50] = 0;
+
+                scene.Load("d09.bin");
+                overlayContent.World[2652] = 0; overlayContent.World[629] = 0; overlayContent.World[85] = 1;
+                scene.HandleLocalStageHook(31, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[85] != 0)
+                    throw new InvalidOperationException("Wave 104: d09.bin hook 31 must ClearFlag(85) (0x8ba968).");
+
+                scene.Load("d14.bin");
+                overlayContent.World[58] = 0;
+                scene.HandleLocalStageHook(11, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[58] != 1)
+                    throw new InvalidOperationException("Wave 104: d14.bin hook 11 must SetFlag(58) (0x8b0f58).");
+                overlayContent.World[58] = 0;
+
+                scene.Load("d26.bin", 556);
+                overlayContent.World[558] = 1; overlayContent.World[559] = 1;
+                scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[558] != 0 || overlayContent.World[559] != 0)
+                    throw new InvalidOperationException("Wave 104: d26.bin hook 8 on slice 556 must ClearFlag(558/559) (0x8b1df8).");
+
+                scene.Load("d32.bin");
+                int savedF2023 = overlayContent.World[2023];
+                overlayContent.World[2023] = 0;
+                scene.HandleLocalStageHook(18, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[2023] != 1)
+                    throw new InvalidOperationException("Wave 104: d32.bin hook 18 must SetFlag(2023) (0x8b5870).");
+                scene.HandleLocalStageHook(19, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[2023] != 0)
+                    throw new InvalidOperationException("Wave 104: d32.bin hook 19 must ClearFlag(2023) (0x8b594c).");
+                overlayContent.World[2023] = savedF2023;
+
+                scene.Load("d18.bin");
+                scene.HandleLocalStageHook(12, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException("Wave 104: d18.bin hook 12 must report V[0]=1 when FieldHazardActive==false (0x8b3060).");
+                scene.TriggerRetailFieldHazard(5, -1, forceReapply: false);
+                scene.HandleLocalStageHook(12, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 0)
+                    throw new InvalidOperationException("Wave 104: d18.bin hook 12 must report V[0]=0 when FieldHazardActive==true (0x8b3060).");
+                scene.ClearFieldKnockbackState();
+
+                overlayContent.World.Party[0].Hp = 100;
+                scene.Load("d31.bin");
+                scene.HandleLocalStageHook(5, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.Party[0].Hp != 95 || scene.FieldKnockbackState != 0 || !scene.FieldHazardActive)
+                    throw new InvalidOperationException($"Wave 104: d31.bin hook 5 (0x230de0(5,-2,0)) failed: hp={overlayContent.World.Party[0].Hp} kb={scene.FieldKnockbackState} haz={scene.FieldHazardActive}.");
+                scene.Load("d35.bin");
+                scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.Party[0].Hp != 91 || scene.FieldKnockbackState != 1)
+                    throw new InvalidOperationException($"Wave 104: d35.bin hook 3 (0x230de0(5,-1,0)) failed: hp={overlayContent.World.Party[0].Hp} kb={scene.FieldKnockbackState}.");
                 scene.ClearFieldKnockbackState();
                 overlayContent.World[Wild3World.FieldHazardCommonEventFlag] = savedF2014;
                 overlayContent.World[Wild3World.FirstFieldHazardSeenFlag] = savedF2019;

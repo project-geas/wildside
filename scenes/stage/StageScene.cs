@@ -426,6 +426,8 @@ public partial class StageScene : Node3D
     /// Polled by <c>d06:4, d11:6, d12:6, d15:7, d23:19, d25:5, d26:3</c> and suppresses random battles (<c>0x001F8254</c>).
     /// </summary>
     public int FieldKnockbackState { get; private set; }
+    /// <summary>True while the retail 16-frame field hazard active/invuln window (<c>SCUS_972.03 0x00664520</c>) is running.</summary>
+    public bool FieldHazardActive => _fieldHazardInvulnTimer > 0f;
     /// <summary>Most recent leader HP lost to <see cref="TriggerRetailFieldHazard"/> (<c>SCUS_972.03 0x00230F34</c>).</summary>
     public int LastFieldHazardDamage { get; private set; }
 
