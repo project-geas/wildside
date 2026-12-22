@@ -13410,8 +13410,8 @@ public partial class BoundaryContracts : Node
                 var e34 = new Wild3Enemy("Tatzelwurm", 150, 10, 0, 10, 10, eva: 0);
                 var b34 = new Wild3Battle(Wild3Battle.TatzelwurmFormationId, w34, [e34], randomSeed: 6202, isBossBattle: true);
                 b34.PartyAttack(0, 0);
-                if (e34.Hp != 1 || b34.GetBattleCounter(0) != 5)
-                    throw new InvalidOperationException($"Wave 62 F#34 non-Gatling hit must clamp HP to 1 and set c0=5 at >=128 dmg: hp={e34.Hp} c0={b34.GetBattleCounter(0)}.");
+                if (e34.Hp != 1 || b34.GetBattleCounter(1) != 5)
+                    throw new InvalidOperationException($"Wave 62 F#34 non-Gatling hit must clamp HP to 1 and set c1=5 (-5404) at >=128 dmg: hp={e34.Hp} c1={b34.GetBattleCounter(1)}.");
                 w34.Party[0].Fp = 100;
                 b34.PartyGatling(0, 0);
                 if (e34.Hp != 0)
@@ -13423,8 +13423,8 @@ public partial class BoundaryContracts : Node
                 var e35 = new Wild3Enemy("Hobgob Boss", 150, 10, 0, 10, 10, eva: 0);
                 var b35 = new Wild3Battle(35, w35, [e35], randomSeed: 6203, isBossBattle: true);
                 b35.PartyAttack(0, 0);
-                if (e35.Hp != 1 || b35.GetBattleCounter(0) != 5)
-                    throw new InvalidOperationException($"Wave 62 F#35 non-magic hit must clamp HP to 1 and set c0=5 at >=108 dmg: hp={e35.Hp} c0={b35.GetBattleCounter(0)}.");
+                if (e35.Hp != 1 || b35.GetBattleCounter(1) != 5 || b35.GetBattleCounter(0) != 1 || w35.Party[0].Fp != 100)
+                    throw new InvalidOperationException($"Wave 62 F#35 non-magic hit must clamp HP to 1, set c1=5/c0=1, and grant 100 FP: hp={e35.Hp} c0={b35.GetBattleCounter(0)} c1={b35.GetBattleCounter(1)} fp={w35.Party[0].Fp}.");
                 b35.PartyArcana(0, 0, fpCost: 10, element: Wild3Element.Fire, power: 2);
                 if (e35.Hp != 0)
                     throw new InvalidOperationException($"Wave 62 F#35 magic hit must defeat Hobgob Boss (HP=0): hp={e35.Hp}.");
@@ -13435,8 +13435,8 @@ public partial class BoundaryContracts : Node
                 var e36 = new Wild3Enemy("Goldrake", 1000, 10, 0, 10, 10, eva: 0);
                 var b36 = new Wild3Battle(Wild3Battle.GoldrakeFormationId, w36, [e36], randomSeed: 6204, isBossBattle: true);
                 b36.PartyAttack(0, 0);
-                if (e36.Hp != 0 || b36.GetBattleCounter(0) != 5)
-                    throw new InvalidOperationException($"Wave 62 F#36 >=238 cumulative damage must set c0=5 and HP=0: hp={e36.Hp} c0={b36.GetBattleCounter(0)} c6={b36.GetBattleCounter(6)}.");
+                if (e36.Hp != 0 || b36.GetBattleCounter(1) != 5 || b36.GetBattleCounter(0) != 1)
+                    throw new InvalidOperationException($"Wave 62 F#36 >=238 cumulative damage must set c1=5/c0=1 and HP=0: hp={e36.Hp} c0={b36.GetBattleCounter(0)} c1={b36.GetBattleCounter(1)} c6={b36.GetBattleCounter(6)}.");
             }
             // Wave 63 SCUS_972.03 parity:
             // 1. Lombardia Overheat (0x005BE710 > 0, 0x0025B204 / 0x0025D1B0) locks out all crew actions & menus until cooldown expires.
@@ -15187,6 +15187,87 @@ public partial class BoundaryContracts : Node
                 int hb89Rfx = bHb89.GetTurnOrder()[0].Reflex;
                 if (hb89Rfx != 50) // 40 * 1.25f = 50 (old buggy code produced (40+15)*1.25 = 68)
                     throw new InvalidOperationException($"Wave 89: Exact retail Horseback RFX for base 40 expected 50 (40*1.25f), got {hb89Rfx}.");
+            }
+
+            // Wave 90: SCUS_972.03 0x00244020..0x002458A0 mid-battle story/boss triggers & Critter M#120 PhysicalGuard sync:
+            // (a) Critter (M#120, 0x00245074..0x00245204) gains/loses PhysicalGuard (+0xA8 & 0x04) with SpeedBoosted (+0x26F5).
+            // (b) F#97 Malik & Melody (0x00244E10..0x00244EB0): Decelerate (SpeedHalved) strips Enemy 0 PhysicalGuard when c0==1 -> c0=2.
+            // (c) F#35 Gallows prologue (0x0024440C..0x0024446C): >=108 non-magic dmg sets c1=5 -> c0=1, Party[0].Fp=100, Flag[2045].
+            // (d) F#32 Opening Train (0x0024420C..0x00244340): c1==1 refills living party ARM bullets & sets Flag[2045]; c0==1 concludes battle.
+            // (e) Timed scripted battle conclusions (0x58E340 |= 0x40): F#1100 (Round 3), F#58/72 (Round 4), F#1101/1102 (Round 5).
+            {
+                // (a) Critter (M#120) SpeedBoosted -> PhysicalGuard toggle
+                var wCrit90 = new Wild3World(Wild3World.RetailFlagCount);
+                wCrit90.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 50, 80, 20) { ArmPower = 80, Aim = 200, Bullets = 6, MaxBullets = 6, Fp = 100 });
+                var critter90 = new Wild3Enemy("Critter", 500, 20, 10, 10, 10, eva: 0, monsterId: 120);
+                var quickAct90 = new Wild3ActionRecord(0, 0, 0, 1, 0x00, 0x00, 0, 0, SpecialFormula: 0, BuffBits: 0x0020, TargetScope: 2);
+                var bCrit90 = new Wild3Battle(0, wCrit90, [critter90], actions: [default, quickAct90], randomSeed: 9001);
+                bCrit90.ExecuteEnemyAction(0, 0, 1); // Critter casts Quicken (SpeedBoosted)
+                if (!critter90.SpeedBoosted || !critter90.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalGuard))
+                    throw new InvalidOperationException($"Wave 90: Critter (M#120) with SpeedBoosted must gain PhysicalGuard (0x00245108): spdUp={critter90.SpeedBoosted}, traits={critter90.TraitFlags}.");
+                bCrit90.PartyDispelArcana(0, 0, fpCost: 0); // Dispel Quicken
+                if (critter90.SpeedBoosted || critter90.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalGuard))
+                    throw new InvalidOperationException($"Wave 90: Critter (M#120) without SpeedBoosted must clear PhysicalGuard (0x0024518C): spdUp={critter90.SpeedBoosted}, traits={critter90.TraitFlags}.");
+
+                // (b) F#97 Malik & Melody: Decelerate (SpeedHalved) strips Enemy 0 PhysicalGuard when c0==1
+                var w97 = new Wild3World(Wild3World.RetailFlagCount);
+                w97.Party.Add(new Wild3PartyMember("Virginia", 40, 1200, 50, 120, 40) { Fp = 100 });
+                var malik97 = new Wild3Enemy("Malik", 8000, 60, 20, 10, 10, monsterId: 337) { TraitFlags = Wild3MonsterTraits.PhysicalGuard, RfxDownRate = 100 };
+                var melody97 = new Wild3Enemy("Melody", 8000, 60, 20, 10, 10, monsterId: 335);
+                var b97 = new Wild3Battle(Wild3Battle.MalikMelodyFormationId, w97, [malik97, melody97], randomSeed: 9002, isBossBattle: true);
+                b97.SetBattleCounter(0, 1);
+                if (!b97.PartySlowArcana(0, 0, fpCost: 0) || malik97.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalGuard) || b97.GetBattleCounter(0) != 2)
+                    throw new InvalidOperationException($"Wave 90: F#97 Decelerate when c0==1 must clear Enemy 0 PhysicalGuard and set c0=2 (0x00244E30): traits={malik97.TraitFlags}, c0={b97.GetBattleCounter(0)}.");
+
+                // (c) F#35 Gallows prologue: starting at 0 FP, dealing >=108 non-magic damage sets c1=5 -> c0=1, Party[0].Fp=100, Flag[2045]
+                var w35Fp = new Wild3World(Wild3World.RetailFlagCount);
+                w35Fp.Party.Add(new Wild3PartyMember("Gallows", 10, 500, 50, 200, 10) { ArmPower = 200, Aim = 200, Magic = 50, Fp = 0, Bullets = 6, MaxBullets = 6 });
+                var e35Fp = new Wild3Enemy("Hobgob Boss", 150, 10, 0, 10, 10, eva: 0);
+                var b35Fp = new Wild3Battle(35, w35Fp, [e35Fp], randomSeed: 9003, isBossBattle: true);
+                b35Fp.PartyAttack(0, 0);
+                if (w35Fp.Party[0].Fp != 100 || b35Fp.GetBattleCounter(1) != 5 || b35Fp.GetBattleCounter(0) != 1 || !(w35Fp[2045] != 0) || b35Fp.LastStoryBattleEventPhase != 1)
+                    throw new InvalidOperationException($"Wave 90: F#35 >=108 dmg must grant 100 FP, set c1=5/c0=1, and raise Flag[2045] (0x0024440C): fp={w35Fp.Party[0].Fp}, c0={b35Fp.GetBattleCounter(0)}, c1={b35Fp.GetBattleCounter(1)}, f2045={(w35Fp[2045] != 0)}.");
+
+                // (d) F#32 Opening Train: c1==1 refills living party ARM bullets & raises Flag[2045]; c0==1 ends battle cleanly
+                var w32 = new Wild3World(Wild3World.RetailFlagCount);
+                w32.Party.Add(new Wild3PartyMember("Virginia", 5, 200, 0, 30, 10) { Bullets = 0, MaxBullets = 6 });
+                w32.Party.Add(new Wild3PartyMember("Jet", 5, 200, 0, 30, 10) { Hp = 0, Bullets = 0, MaxBullets = 4 });
+                var b32 = new Wild3Battle(32, w32, [new Wild3Enemy("Janus", 9999, 20, 10, 10, 10, monsterId: 351)], randomSeed: 9004, isBossBattle: true);
+                b32.SetBattleCounter(1, 1);
+                b32.EvaluateRetailStoryBattleTriggers();
+                if (w32.Party[0].Bullets != 6 || w32.Party[1].Bullets != 0 || !(w32[2045] != 0) || b32.Outcome != Wild3BattleOutcome.Ongoing)
+                    throw new InvalidOperationException($"Wave 90: F#32 c1==1 must refill living party bullets only & set Flag[2045] (0x00244298): b0={w32.Party[0].Bullets}, b1={w32.Party[1].Bullets}, f2045={(w32[2045] != 0)}.");
+                b32.SetBattleCounter(0, 1);
+                b32.EvaluateRetailStoryBattleTriggers();
+                if (!b32.ScriptedBattleEnded || b32.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"Wave 90: F#32 c0==1 must conclude battle via ScriptedBattleEnded (0x00244248): ended={b32.ScriptedBattleEnded}, outcome={b32.Outcome}.");
+
+                // (e) Timed scripted conclusions: F#1100 Round 3, F#58 Round 4, F#1101 Round 5
+                var wT = new Wild3World(Wild3World.RetailFlagCount);
+                wT.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 0, 50, 20));
+                var b1100 = new Wild3Battle(1100, wT, [new Wild3Enemy("StoryBoss", 99999, 10, 10, 10, 10)], randomSeed: 9005, isBossBattle: true);
+                b1100.ExecuteRoundStartBossMechanics(); // Round 1
+                b1100.ExecuteEndOfRoundMonsterMechanics();
+                b1100.ExecuteRoundStartBossMechanics(); // Round 2
+                if (b1100.Outcome != Wild3BattleOutcome.Ongoing) throw new InvalidOperationException("Wave 90: F#1100 ended prematurely on Round 2.");
+                b1100.ExecuteEndOfRoundMonsterMechanics();
+                b1100.ExecuteRoundStartBossMechanics(); // Round 3 -> scripted end
+                if (!b1100.ScriptedBattleEnded || b1100.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"Wave 90: F#1100 must end cleanly on Round 3 (0x00245000): ended={b1100.ScriptedBattleEnded}, outcome={b1100.Outcome}.");
+
+                var b58End = new Wild3Battle(58, wT, [new Wild3Enemy("Janus", 99999, 10, 10, 10, 10, monsterId: 340)], randomSeed: 9006, isBossBattle: true);
+                for (int r = 1; r <= 3; r++) { b58End.ExecuteRoundStartBossMechanics(); b58End.ExecuteEndOfRoundMonsterMechanics(); }
+                if (b58End.Outcome != Wild3BattleOutcome.Ongoing) throw new InvalidOperationException("Wave 90: F#58 ended prematurely before Round 4.");
+                b58End.ExecuteRoundStartBossMechanics(); // Round 4 -> scripted end
+                if (!b58End.ScriptedBattleEnded || b58End.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"Wave 90: F#58 must end cleanly on Round 4 (0x00244860): ended={b58End.ScriptedBattleEnded}, outcome={b58End.Outcome}.");
+
+                var b1101End = new Wild3Battle(Wild3Battle.SiegfriedStoryFormationId, wT, [new Wild3Enemy("Siegfried", 99999, 10, 10, 10, 10, monsterId: 354)], randomSeed: 9007, isBossBattle: true);
+                for (int r = 1; r <= 4; r++) { b1101End.ExecuteRoundStartBossMechanics(); b1101End.ExecuteEndOfRoundMonsterMechanics(); }
+                if (b1101End.Outcome != Wild3BattleOutcome.Ongoing) throw new InvalidOperationException("Wave 90: F#1101 ended prematurely before Round 5.");
+                b1101End.ExecuteRoundStartBossMechanics(); // Round 5 -> scripted end
+                if (!b1101End.ScriptedBattleEnded || b1101End.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"Wave 90: F#1101 Siegfried must end cleanly on Round 5 (0x0024503C): ended={b1101End.ScriptedBattleEnded}, outcome={b1101End.Outcome}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
