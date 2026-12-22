@@ -1887,6 +1887,79 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
+    private readonly byte[] _abyssFloorDeck = new byte[100];
+
+    /// <summary>True once retail <c>d40.bin</c> Hook 1 (<c>0x8b0080</c>) has initialized and shuffled the 100-floor Abyss deck (<c>0x8bd8c0</c>).</summary>
+    public bool AbyssDeckInitialized { get; private set; }
+
+    /// <summary>Active retail Abyss floor step byte (<c>0x8bd8c8</c>, mirrored in <c>V[21]</c>, <c>0..100</c>).</summary>
+    public int AbyssFloorStep { get; private set; }
+
+    /// <summary>Most recent <c>d40.bin</c> floor/exit event entry queued by Hook 2 (<c>0x8b0240</c>) or Hook 9 (<c>0x8b02b0</c>), or <c>-1</c>.</summary>
+    public int LastAbyssQueuedEventId { get; private set; } = -1;
+
+    /// <summary>Read-only view of the active 100-floor retail Abyss event deck (<c>0x8bd8d0..0x8bd933</c>).</summary>
+    public ReadOnlySpan<byte> AbyssFloorDeck => _abyssFloorDeck;
+
+    /// <summary>
+    /// Initializes and shuffles the retail 100-floor Abyss event deck (<c>STG/STGEVTP.BIN d40.bin</c> Hook 1, <c>0x8b0080..0x8b023C</c>):
+    /// populates <c>[1..100]</c>, performs 1000 random swaps across <c>[0..94]</c>, then fixes milestone floors
+    /// <c>1 -> 96</c>, <c>10 -> 97</c>, <c>30 -> 98</c>, <c>60 -> 99</c>, and <c>100 -> 100</c>.
+    /// </summary>
+    public void InitializeRetailAbyssDeck(Random? rng = null)
+    {
+        Random r = rng ?? Random.Shared;
+        AbyssFloorStep = 0;
+        AbyssDeckInitialized = true;
+        LastAbyssQueuedEventId = -1;
+        for (int i = 0; i < _abyssFloorDeck.Length; i++)
+            _abyssFloorDeck[i] = (byte)(i + 1);
+        for (int s = 0; s < 1000; s++)
+        {
+            int a = r.Next(95);
+            int b = r.Next(95);
+            (_abyssFloorDeck[a], _abyssFloorDeck[b]) = (_abyssFloorDeck[b], _abyssFloorDeck[a]);
+        }
+        (_abyssFloorDeck[0], _abyssFloorDeck[95]) = (_abyssFloorDeck[95], _abyssFloorDeck[0]);   // Floor 1 = Event 96
+        (_abyssFloorDeck[9], _abyssFloorDeck[96]) = (_abyssFloorDeck[96], _abyssFloorDeck[9]);   // Floor 10 = Event 97
+        (_abyssFloorDeck[29], _abyssFloorDeck[97]) = (_abyssFloorDeck[97], _abyssFloorDeck[29]); // Floor 30 = Event 98
+        (_abyssFloorDeck[59], _abyssFloorDeck[98]) = (_abyssFloorDeck[98], _abyssFloorDeck[59]); // Floor 60 = Event 99
+    }
+
+    /// <summary>
+    /// Advances the retail Abyss floor step (<c>STG/STGEVTP.BIN d40.bin</c> Hook 2, <c>0x8b0240..0x8b02A4</c>):
+    /// reads low byte of <c>V[21]</c>, increments <c>AbyssFloorStep</c>, writes <c>V[21]</c>, and returns
+    /// <c>deck[AbyssFloorStep - 1]</c> to queue via <c>0x1774a0</c>.
+    /// </summary>
+    public int AdvanceRetailAbyssFloor()
+    {
+        int cur = 21 < ScriptRegisters.Count ? (ScriptRegisters[21] & 0xFF) : AbyssFloorStep;
+        int next = (cur + 1) & 0xFF;
+        AbyssFloorStep = next;
+        if (21 < ScriptRegisters.Count)
+            ScriptRegisters[21] = next;
+        int evId = next >= 1 && next <= _abyssFloorDeck.Length ? _abyssFloorDeck[next - 1] : 0;
+        LastAbyssQueuedEventId = evId;
+        return evId;
+    }
+
+    /// <summary>
+    /// Resolves the next retail Abyss event entry (<c>STG/STGEVTP.BIN d40.bin</c> Hook 9, <c>0x8b02B0..0x8b0338</c>):
+    /// returns <c>96</c> when uninitialized, <c>101</c> when <c>V[29] != 0</c>, else <c>deck[AbyssFloorStep]</c>.
+    /// </summary>
+    public int ResolveRetailAbyssNextEvent()
+    {
+        int evId;
+        if (!AbyssDeckInitialized)
+            evId = 96;
+        else if (29 < ScriptRegisters.Count && ScriptRegisters[29] != 0)
+            evId = 101;
+        else
+            evId = AbyssFloorStep >= 0 && AbyssFloorStep < _abyssFloorDeck.Length ? _abyssFloorDeck[AbyssFloorStep] : 100;
+        LastAbyssQueuedEventId = evId;
+        return evId;
+    }
+
     /// <summary>Count of cleared Filgaia Telepath Towers (0..10).</summary>
     public int ClearedTelepathTowerCount => System.Numerics.BitOperations.PopCount((uint)(ClearedTelepathTowers & 0x3FF));
 
