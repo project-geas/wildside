@@ -242,8 +242,9 @@ public partial class TitleContracts : Node
             if (bgm.MusicBoxEntries[0].TrackId != Wild3BgmArchive.TitleTrack || bgm.MusicBoxEntries[0].RetailLabel != "TITLE")
                 throw new InvalidOperationException($"MusicBox[0] was ({bgm.MusicBoxEntries[0].TrackId}, '{bgm.MusicBoxEntries[0].RetailLabel}'), expected (7, 'TITLE').");
             if (bgm.MusicBoxLabel(Wild3BgmArchive.OverworldFootTrack) != "FIELD_01"
-                || bgm.MusicBoxLabel(Wild3BgmArchive.OverworldLombardiaTrack) != "FIELD_02"
-                || bgm.MusicBoxLabel(Wild3BgmArchive.OverworldHorseTrack) != "FIELD_03"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.OverworldHorseTrack) != "FIELD_01"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.OverworldSandcraftTrack) != "FIELD_02"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.OverworldLombardiaTrack) != "FIELD_03"
                 || bgm.MusicBoxLabel(Wild3BgmArchive.NormalBattleTrack) != "BATTLE_01"
                 || bgm.MusicBoxLabel(Wild3BgmArchive.AmbushBattleTrack) != "BATTLE_02"
                 || bgm.MusicBoxLabel(Wild3BgmArchive.BossBattleTrack) != "BATTLE_03"

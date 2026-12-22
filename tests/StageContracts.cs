@@ -2410,16 +2410,16 @@ public partial class StageContracts : Node
             {
                 var bgmWorld = new Wild3World(Wild3World.RetailFlagCount);
                 if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Foot) != 9
-                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Horse) != 10
-                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Sandcraft) != 10
-                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Lombardia) != 58)
-                    throw new InvalidOperationException("ResolveOverworldBgm did not return retail tracks 9/10/10/58.");
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Horse) != 9
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Sandcraft) != 58
+                    || bgmWorld.ResolveOverworldBgm(Wild3Transport.Lombardia) != 10)
+                    throw new InvalidOperationException("ResolveOverworldBgm did not return retail tracks 9/9/58/10 (0x139F9C/0x13A220/0x1397C4).");
                 bgmWorld[Wild3World.OverworldLateStateBgmFlag] = 1;
                 if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Foot) != -1)
                     throw new InvalidOperationException("Flag[128]=1 without Flag[2474]=1 must suppress Overworld BGM.");
                 bgmWorld[Wild3World.OverworldBgmOverrideFlag] = 1;
-                if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Lombardia) != 58)
-                    throw new InvalidOperationException("Flag[2474]=1 must restore Overworld BGM selection.");
+                if (bgmWorld.ResolveOverworldBgm(Wild3Transport.Lombardia) != 10 || bgmWorld.ResolveOverworldBgm(Wild3Transport.Sandcraft) != 58)
+                    throw new InvalidOperationException("Flag[2474]=1 must restore Overworld BGM selection (Lombardia=10, Sandcraft=58).");
 
                 var dummyEnemy = new Wild3Enemy("Gob", 1, 100, 10, 5, 10, 10, 0, 0, 10, 10);
                 var normalBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false, initiative: Wild3EncounterInitiative.Normal);

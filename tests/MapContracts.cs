@@ -921,8 +921,9 @@ public partial class MapContracts : Node
                     || !bootHill.ExactHit || bootHill.Attribute != 0x0010 || bootHill.Biome != 4 || !bootHill.CanWalkFootOrHorse
                     || !jollyRoger.ExactHit || jollyRoger.Attribute != 0x001C || jollyRoger.Biome != 7 || !jollyRoger.CanWalkFootOrHorse
                     || !westwood.ExactHit || westwood.Attribute != 0x0010 || westwood.Biome != 4 || !westwood.CanWalkFootOrHorse
-                    || !sunsetPeak.ExactHit || sunsetPeak.Attribute != 0x010C || sunsetPeak.Biome != 3 || !sunsetPeak.CanWalkFootOrHorse
-                    || !seaOfSand.ExactHit || seaOfSand.Attribute != 0x0148 || !seaOfSand.IsSeaOfSand || seaOfSand.CanWalkFootOrHorse || !seaOfSand.CanSailSandcraft || seaOfSand.CanDisembarkSandcraft || seaOfSand.CanLandLombardia)
+                    || !sunsetPeak.ExactHit || sunsetPeak.Attribute != 0x010C || sunsetPeak.Biome != 3 || !sunsetPeak.CanWalkFootOrHorse || sunsetPeak.CanLandLombardia || !sunsetPeak.CanDisembarkHorse
+                    || !baskar.CanDisembarkHorse
+                    || !seaOfSand.ExactHit || seaOfSand.Attribute != 0x0148 || !seaOfSand.IsSeaOfSand || seaOfSand.CanWalkFootOrHorse || !seaOfSand.CanSailSandcraft || seaOfSand.CanDisembarkSandcraft || seaOfSand.CanDisembarkHorse || seaOfSand.CanLandLombardia)
                     throw new InvalidOperationException($"Filgaia Overworld 215 biome/traversability mismatch: baskar={baskar}, bootHill={bootHill}, jollyRoger={jollyRoger}, westwood={westwood}, sunset={sunsetPeak}, sand={seaOfSand}.");
             }
 

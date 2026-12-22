@@ -34,6 +34,10 @@ public sealed class Wild3MillenniumPuzzle
     public const int FirstClearedFlag = 501;
     public const int FirstChestFlag = 521;
     public const int BlockStride = 70;
+    /// <summary>Retail <c>d39.bin 0x8b0b24</c> puzzle-cleared fanfare SFX ID (<c>0x10179</c>).</summary>
+    public const int RetailSolvedSfxId = 0x10179;
+    /// <summary>Retail <c>d39.bin 0x8b0854..0x8b08fc</c> escalating chain-clear SFX ID (<c>0x10171..0x10178</c> for chain steps <c>1..8+</c>).</summary>
+    public static int RetailChainClearSfxId(int chainStep) => 0x10170 + Math.Clamp(chainStep, 1, 8);
 
     private readonly record struct StackSlot(Wild3PuzzleCell Color, int ActorEntry);
 
@@ -97,6 +101,9 @@ public sealed class Wild3MillenniumPuzzle
     /// <summary>Number of colored blocks currently remaining in the chamber (across all height layers).</summary>
     public int RemainingBlocks { get; private set; }
 
+    /// <summary>Number of cascade clear waves resolved by the most recent <see cref="PushBlock"/> call.</summary>
+    public int LastChainCount { get; private set; }
+
     /// <summary>Maps a retail <c>d39.bin</c> chamber slice (<c>439, 441, ..., 477</c>) to puzzle index <c>0..19</c>, or <c>-1</c>.</summary>
     public static int ChamberSliceToPuzzleIndex(int slice)
     {
@@ -141,6 +148,18 @@ public sealed class Wild3MillenniumPuzzle
         RewardItemName = rewardItemName;
         _stacks = CreateGrid(Width, Height);
         Reset();
+    }
+
+    /// <summary>Creates a chamber directly from explicit 3D block placements (sorted bottom-to-top per cell).</summary>
+    public static Wild3MillenniumPuzzle FromBlocks(
+        int width,
+        int height,
+        IReadOnlyList<Wild3RetailPuzzleBlock> blocks,
+        int puzzleIndex = 0)
+    {
+        var sorted = new List<Wild3RetailPuzzleBlock>(blocks);
+        sorted.Sort((a, b) => a.Layer.CompareTo(b.Layer));
+        return new Wild3MillenniumPuzzle(puzzleIndex, width, height, 0, 0, 0, sorted, -1, 1, "");
     }
 
     /// <summary>Converts a chamber grid coordinate (<paramref name="col"/>, <paramref name="row"/>, <paramref name="layer"/>) to exact PS2 world coordinates.</summary>
@@ -327,6 +346,7 @@ public sealed class Wild3MillenniumPuzzle
                 _stacks[x, y].Clear();
 
         Moves = 0;
+        LastChainCount = 0;
         Solved = false;
         RemainingSeconds = _retailBlocks is not null ? 180f : Math.Max(45f, 120f - PuzzleIndex * 3f);
 
@@ -420,8 +440,10 @@ public sealed class Wild3MillenniumPuzzle
 
     private void ResolveMatches()
     {
-        // Repeatedly resolve orthogonal same-color matches per height layer, allowing upper blocks to drop and chain.
-        ReadOnlySpan<(int Dx, int Dy)> dirs = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        // Retail d39.bin 0x8b0658..0x8b06dc: checks 3D Euclidean distance squared dx^2 + dy^2 + dz^2 <= 5625.0f (75^2)
+        // across BlockStride=70 blocks, matching both horizontal (X/Z) and vertical stack (Y/Layer) same-color neighbors.
+        ReadOnlySpan<(int Dx, int Dy, int Dl)> dirs = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
+        LastChainCount = 0;
         bool clearedAny;
         do
         {
@@ -430,39 +452,42 @@ public sealed class Wild3MillenniumPuzzle
             for (int x = 0; x < Width; x++)
                 for (int y = 0; y < Height; y++)
                     if (_stacks[x, y].Count > maxLayers) maxLayers = _stacks[x, y].Count;
+            if (maxLayers == 0) break;
 
+            var visited = new bool[Width, Height, maxLayers];
+            var queue = new Queue<(int X, int Y, int Layer)>();
             var toRemove = new List<(int X, int Y, int Layer)>();
-            for (int layer = 0; layer < maxLayers; layer++)
+            for (int x = 0; x < Width; x++)
             {
-                var visited = new bool[Width, Height];
-                var queue = new Queue<(int X, int Y)>();
-                for (int x = 0; x < Width; x++)
+                for (int y = 0; y < Height; y++)
                 {
-                    for (int y = 0; y < Height; y++)
+                    int stackCount = _stacks[x, y].Count;
+                    for (int layer = 0; layer < stackCount; layer++)
                     {
-                        if (visited[x, y] || _stacks[x, y].Count <= layer) continue;
+                        if (visited[x, y, layer]) continue;
                         Wild3PuzzleCell color = _stacks[x, y][layer].Color;
                         if (color is Wild3PuzzleCell.Empty or Wild3PuzzleCell.Wall) continue;
 
-                        var group = new List<(int X, int Y)>();
-                        visited[x, y] = true;
-                        queue.Enqueue((x, y));
+                        var group = new List<(int X, int Y, int Layer)>();
+                        visited[x, y, layer] = true;
+                        queue.Enqueue((x, y, layer));
                         while (queue.Count > 0)
                         {
                             var cur = queue.Dequeue();
                             group.Add(cur);
-                            foreach (var (dx, dy) in dirs)
+                            foreach (var (dx, dy, dl) in dirs)
                             {
                                 int nx = cur.X + dx;
                                 int ny = cur.Y + dy;
-                                if (nx < 0 || nx >= Width || ny < 0 || ny >= Height) continue;
-                                if (visited[nx, ny] || _stacks[nx, ny].Count <= layer || _stacks[nx, ny][layer].Color != color) continue;
-                                visited[nx, ny] = true;
-                                queue.Enqueue((nx, ny));
+                                int nl = cur.Layer + dl;
+                                if (nx < 0 || nx >= Width || ny < 0 || ny >= Height || nl < 0) continue;
+                                if (nl >= _stacks[nx, ny].Count || visited[nx, ny, nl] || _stacks[nx, ny][nl].Color != color) continue;
+                                visited[nx, ny, nl] = true;
+                                queue.Enqueue((nx, ny, nl));
                             }
                         }
                         if (group.Count >= 2)
-                            foreach (var (gx, gy) in group) toRemove.Add((gx, gy, layer));
+                            toRemove.AddRange(group);
                     }
                 }
             }
@@ -476,6 +501,7 @@ public sealed class Wild3MillenniumPuzzle
                     if (rl >= 0 && rl < _stacks[rx, ry].Count)
                         _stacks[rx, ry].RemoveAt(rl);
                 }
+                LastChainCount++;
                 clearedAny = true;
             }
         }
