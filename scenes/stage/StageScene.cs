@@ -402,6 +402,81 @@ public partial class StageScene : Node3D
     public int LastCrateThrowHitEntry { get; private set; } = -1;
     /// <summary>True when the most recent on-foot dash attempt was blocked by carrying a Heavy crate (<c>SCUS_972.03 0x001311B4..0x001311C4</c>).</summary>
     public bool LastFieldDashBlockedByHeavyCrate { get; private set; }
+    private Wild3FieldDashState _fieldDashState = Wild3FieldDashState.Idle;
+    private int _fieldDashPhase;
+    private float _fieldDashSpeedPs2;
+    private Vector3 _fieldDashDir = Vector3.Back;
+    private bool _isLedgeBracing;
+    private Vector3 _ledgeBraceDropTarget;
+    private int _ledgeBraceWalkFrames;
+    /// <summary>Active retail Field Dash / Skid state (<c>SCUS_972.03 0x00133820..0x00133B30</c>).</summary>
+    public Wild3FieldDashState FieldDashState => _fieldDashState;
+    /// <summary>Current retail Field Dash speed in PS2 units/frame (<c>0</c> idle, <c>4.5..9.0</c> dashing/skidding).</summary>
+    public float FieldDashSpeedPs2 => _fieldDashSpeedPs2;
+    /// <summary>True once on-foot Dash reaches retail full speed (<c>9.0f</c> PS2 units/frame, <c>0x001339F0</c>).</summary>
+    public bool IsFieldDashFullSpeed => _fieldDashState == Wild3FieldDashState.Dashing && _fieldDashSpeedPs2 >= Wild3World.RetailFieldMaxDashSpeedPs2PerFrame - 0.001f;
+    /// <summary>True while decelerating in retail Field Skid inertia (<c>SCUS_972.03 0x00133A58</c>).</summary>
+    public bool IsFieldSkidding => _fieldDashState == Wild3FieldDashState.Skidding && _fieldDashSpeedPs2 > 0f;
+    /// <summary>True when the most recent movement step locked facing yaw via <see cref="Wild3ControllerAction.FixCharacter"/>.</summary>
+    public bool LastFieldFacingLocked { get; private set; }
+    /// <summary>True while the Drifter is bracing at a cliff/ledge edge (<c>SCUS_972.03 0x00133650..0x00133814</c>).</summary>
+    public bool IsLedgeBracing => _isLedgeBracing;
+    /// <summary>Retail SFX ID emitted on the most recent Ledge Edge Brace (<c>0x4007</c>, <c>SCUS_972.03 0x0013378C</c>).</summary>
+    public int LastLedgeBraceSfxId { get; private set; }
+
+    /// <summary>Resets retail on-foot Dash/Skid inertia (<c>SCUS_972.03 0x0012EB10</c>).</summary>
+    public void ResetFieldDashState()
+    {
+        _fieldDashState = Wild3FieldDashState.Idle;
+        _fieldDashPhase = 0;
+        _fieldDashSpeedPs2 = 0f;
+    }
+
+    /// <summary>Exits retail Ledge Edge Brace state (<c>SCUS_972.03 0x0012EB40</c>).</summary>
+    public void CancelLedgeBrace()
+    {
+        _isLedgeBracing = false;
+        _ledgeBraceWalkFrames = 0;
+    }
+
+    /// <summary>
+    /// Confirms a retail Ledge Edge Brace jump-down (<c>SCUS_972.03 0x001337A4..0x001337C4</c>: Circle press
+    /// while bracing at an edge hops down to the lower floor with <c>0x4008</c> / <c>0x4020</c>).
+    /// </summary>
+    public bool ConfirmLedgeBraceDrop()
+    {
+        if (!_isLedgeBracing || _field is null || !_field.Actors.TryGetValue("0", out Node3D? playerNode)) return false;
+        Vector3 dropPos = _ledgeBraceDropTarget;
+        CancelLedgeBrace();
+        ResetFieldDashState();
+        playerNode.Position = dropPos;
+        LastSafeFieldPosition = dropPos;
+        _hasSafeFieldPosition = true;
+        LastFieldFallKind = 1;
+        LastFieldFallSfxId = Wild3Executable.FieldLandSfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldFallSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldLandSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        if (IsCarryingCrate && _field.Actors.TryGetValue(_carriedCrateEntry.ToString(), out Node3D? carriedNode))
+            carriedNode.Position = dropPos + new Vector3(0f, 38f, 0f);
+        return true;
+    }
+
+    private void EnterLedgeBrace(Node3D playerNode, Vector3 dropTarget)
+    {
+        ResetFieldDashState();
+        _isLedgeBracing = true;
+        _ledgeBraceDropTarget = dropTarget;
+        _ledgeBraceWalkFrames = 0;
+        playerNode.Rotation = new Vector3(0f, Wild3World.ComputeRetailLedgeBraceYaw(playerNode.Rotation.Y), 0f);
+        LastLedgeBraceSfxId = Wild3Executable.FieldSlideSfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldSlideSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        // SCUS_972.03 0x001392DC..0x00139310: First Ledge Edge Brace latches Flag[2015]=1 & triggers Common Event 2010.
+        if (!_content.World.HasCompletedFirstDashTutorial)
+        {
+            int evt = _content.World.TryTriggerFirstDashTutorialEvent();
+            if (evt >= 0) _content.World.TriggerRetailCommonEvent(evt, StageSlice);
+        }
+    }
 
     /// <summary>Clears any carried or shattered crate state (invoked on room/stage transitions).</summary>
     public void ClearCarriedCrateState()
@@ -413,6 +488,10 @@ public partial class StageScene : Node3D
         LastCrateThrowSfxId = 0;
         LastCrateThrowHitEntry = -1;
         LastFieldDashBlockedByHeavyCrate = false;
+        ResetFieldDashState();
+        CancelLedgeBrace();
+        LastFieldFacingLocked = false;
+        LastLedgeBraceSfxId = 0;
     }
 
     private void BeginCarryCrate(Wild3EventPoint liftedPoint, int weightClass)
@@ -8527,91 +8606,33 @@ public partial class StageScene : Node3D
             {
                 float mx = (Input.IsActionPressed("ps_right") ? 1f : 0f) - (Input.IsActionPressed("ps_left") ? 1f : 0f);
                 float mz = (Input.IsActionPressed("ps_down") ? 1f : 0f) - (Input.IsActionPressed("ps_up") ? 1f : 0f);
+                // SCUS_972.03 0x001338F0: Field Dash uses Wild3ControllerAction.Cancel (default ps_cross, plus keyboard Shift).
+                string dashAction = _content.World.GetEffectiveInputAction(Wild3ControllerAction.Cancel);
+                bool dashPressed = Input.IsActionPressed(dashAction) || Input.IsKeyPressed(Key.Shift);
+                string fixAction = _content.World.GetEffectiveInputAction(Wild3ControllerAction.FixCharacter);
+                bool fixFacing = Input.IsActionPressed(fixAction);
+                Vector3 worldDir = Vector3.Zero;
                 if (mx != 0f || mz != 0f)
                 {
-                    movedThisFrame = true;
-                    Vector3 dir;
                     if (_field.Camera is { } moveCam)
                     {
                         Vector3 camRight = moveCam.GlobalBasis.X; camRight.Y = 0f;
                         Vector3 camBack = moveCam.GlobalBasis.Z; camBack.Y = 0f;
                         if (camRight.LengthSquared() > 0.0001f) camRight = camRight.Normalized();
                         if (camBack.LengthSquared() > 0.0001f) camBack = camBack.Normalized();
-                        dir = (camRight * mx + camBack * mz).Normalized();
+                        worldDir = (camRight * mx + camBack * mz).Normalized();
                     }
                     else
                     {
-                        dir = new Vector3(mx, 0f, mz).Normalized();
-                    }
-                    bool dashPressed = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
-                    bool dashAllowedByCrate = !IsCarryingCrate || _carriedCrateWeightClass != 2;
-                    LastFieldDashBlockedByHeavyCrate = dashPressed && !dashAllowedByCrate;
-                    bool sprintOnFoot = _content.World.ActiveTransport == Wild3Transport.Foot && dashPressed && dashAllowedByCrate;
-                    if (sprintOnFoot && !_content.World.HasCompletedFirstDashTutorial)
-                    {
-                        int dashEvent = _content.World.TryTriggerFirstDashTutorialEvent();
-                        if (dashEvent >= 0) _content.World.TriggerRetailCommonEvent(dashEvent, StageSlice);
-                    }
-                    float speed = 90f * _content.World.TransportSpeedMultiplier * (sprintOnFoot ? 1.45f : 1f) * (_acceleratorTimer > 0f ? 1.8f : 1f);
-                    Vector3 next = playerNode.Position + dir * speed * (float)delta;
-                    if (_isDynamicVehicleStage)
-                    {
-                        next.X = Math.Clamp(next.X, _dynamicWalkMinX, _dynamicWalkMaxX);
-                        next.Z = Math.Clamp(next.Z, -124f, 124f);
-                        next.Y = 0f;
-                    }
-                    else if (_hasStaticRoomBounds)
-                    {
-                        TryResolveRoomStep(playerNode.Position, next, out next);
-                    }
-                    else if (InOverworld)
-                    {
-                        TryResolveOverworldStep(playerNode.Position, next, out next, out _);
-                    }
-                    else if (StageField is { HasExtent: true } sf)
-                    {
-                        next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
-                        next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
-                    }
-                    playerNode.Position = next;
-                    playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
-                    if (IsCarryingCrate && _field.Actors.TryGetValue(_carriedCrateEntry.ToString(), out Node3D? carriedNode))
-                        carriedNode.Position = next + new Vector3(0f, 38f, 0f);
-                    if (_content.World.ActiveTransport == Wild3Transport.Horse
-                        && playerNode.GetNodeOrNull<MeshInstance3D>("FieldTransportMount3D/RiggedMountMesh") is { } horseMi)
-                    {
-                        _walkAnimTime += (float)delta;
-                        ArrayMesh[] hFrames = _content.LoadStgObjFrames(7);
-                        if (hFrames.Length > 1)
-                        {
-                            int hfi = (int)(_walkAnimTime * 14f) % hFrames.Length;
-                            if (!ReferenceEquals(horseMi.Mesh, hFrames[hfi])) horseMi.Mesh = hFrames[hfi];
-                        }
-                    }
-                    else if (_content.World.ActiveTransport == Wild3Transport.Foot
-                        && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } walkAvatar)
-                    {
-                        _walkAnimTime += (float)delta;
-                        int leaderIdx = ActiveDrifterIndex();
-                        bool sprinting = sprintOnFoot;
-                        ArrayMesh[] moveFrames = InOverworld
-                            ? _content.LoadDrifterOverworldAnimFrames(leaderIdx, sprinting ? 4 : 1)
-                            : (sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx));
-                        if (moveFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } walkMi)
-                        {
-                            int fi = (int)(_walkAnimTime * (sprinting ? 18f : 14f)) % moveFrames.Length;
-                            if (!ReferenceEquals(walkMi.Mesh, moveFrames[fi])) walkMi.Mesh = moveFrames[fi];
-                        }
-                        walkAvatar.Position = Vector3.Zero;
-                        walkAvatar.RotationDegrees = Vector3.Zero;
-                        _footstepTimer -= (float)delta;
-                        if (_footstepTimer <= 0f)
-                        {
-                            TriggerFieldFootstep(sprinting);
-                            _footstepTimer = sprinting ? 0.24f : 0.36f;
-                        }
+                        worldDir = new Vector3(mx, 0f, mz).Normalized();
                     }
                 }
+                movedThisFrame = StepFieldMovementForTick(worldDir, dashPressed, fixFacing, (float)delta);
+            }
+            else
+            {
+                ResetFieldDashState();
+                CancelLedgeBrace();
             }
             if (!ScriptCutsceneActive
                 && (!movedThisFrame || _content.World.ActiveTransport != Wild3Transport.Foot)
@@ -8804,6 +8825,148 @@ public partial class StageScene : Node3D
         }
         vm.ClearWait();
         StepLiveEvent();
+    }
+
+    /// <summary>
+    /// Executes one frame of retail field movement, 60Hz Dash/Skid physics (<c>SCUS_972.03 0x00133820..0x00133B30</c>),
+    /// <see cref="Wild3ControllerAction.FixCharacter"/> facing lock, and Ledge Edge Brace (<c>0x00133650..0x00133814</c>,
+    /// <c>0x0013C424..0x0013C4C8</c>). Shared by <see cref="_Process"/> and live scene contracts.
+    /// </summary>
+    public bool StepFieldMovementForTick(Vector3 worldMoveDir, bool dashPressed, bool fixFacing, float delta)
+    {
+        if (_field is null || !_field.Actors.TryGetValue("0", out Node3D? playerNode)) return false;
+        bool hasMoveInput = worldMoveDir.LengthSquared() > 0.0001f;
+        Vector3 dir = hasMoveInput ? worldMoveDir.Normalized() : Vector3.Zero;
+
+        // If currently bracing at a ledge edge (0x00133730..0x00133810): moving back or releasing exits brace.
+        if (_isLedgeBracing)
+        {
+            if (hasMoveInput)
+            {
+                Vector3 braceForward = new Vector3(MathF.Sin(playerNode.Rotation.Y), 0f, MathF.Cos(playerNode.Rotation.Y));
+                if (braceForward.Dot(dir) < 0.25f) CancelLedgeBrace();
+                else return false;
+            }
+            else
+            {
+                return false;
+            }
+        }
+
+        bool dashAllowedByCrate = !IsCarryingCrate || _carriedCrateWeightClass != 2;
+        LastFieldDashBlockedByHeavyCrate = dashPressed && !dashAllowedByCrate;
+        bool canDash = _content.World.ActiveTransport == Wild3Transport.Foot && dashAllowedByCrate && !_isLedgeBracing;
+        bool wasFullSpeedDash = IsFieldDashFullSpeed;
+        float dashMult = Wild3World.StepFieldDashPhysics(
+            ref _fieldDashState, ref _fieldDashPhase, ref _fieldDashSpeedPs2,
+            dashPressed, hasMoveInput, canDash, delta);
+
+        bool movingOrSkidding = hasMoveInput || (_fieldDashState == Wild3FieldDashState.Skidding && _fieldDashSpeedPs2 > 0f);
+        if (!movingOrSkidding)
+        {
+            _ledgeBraceWalkFrames = 0;
+            return false;
+        }
+
+        Vector3 stepDir = hasMoveInput ? dir : _fieldDashDir;
+        if (hasMoveInput && _fieldDashState != Wild3FieldDashState.Skidding) _fieldDashDir = dir;
+        LastFieldFacingLocked = fixFacing && hasMoveInput;
+
+        float speed = 90f * _content.World.TransportSpeedMultiplier * MathF.Max(0f, dashMult) * (_acceleratorTimer > 0f ? 1.8f : 1f);
+        Vector3 next = playerNode.Position + stepDir * speed * delta;
+        if (_isDynamicVehicleStage)
+        {
+            next.X = Math.Clamp(next.X, _dynamicWalkMinX, _dynamicWalkMaxX);
+            next.Z = Math.Clamp(next.Z, -124f, 124f);
+            next.Y = 0f;
+            _ledgeBraceWalkFrames = 0;
+        }
+        else if (_hasStaticRoomBounds)
+        {
+            // SCUS_972.03 0x0013C3DC..0x0013C4C8: Check for a non-hazard ledge drop ahead before stepping off.
+            if (ActiveSliceCollisionCells.Count > 0
+                && !Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, playerNode.Position.X, playerNode.Position.Z, next.X, next.Z, playerNode.Position.Y)
+                && !TrySampleRoomFloorSurface(next.X, next.Z, playerNode.Position.Y, out _, out Wild3StageSurfaceSample directCheck)
+                && !directCheck.Blocked)
+            {
+                Wild3StageSurfaceSample dropCheck = Wild3StageField.SampleCollisionDropBelow(ActiveSliceCollisionCells, next.X, next.Z, playerNode.Position.Y);
+                if (dropCheck.Hit && !dropCheck.IsFallRespawnHazard)
+                {
+                    bool fullDashAutoLeap = (IsFieldDashFullSpeed || wasFullSpeedDash) && _content.World.HasCompletedFirstDashTutorial;
+                    if (!fullDashAutoLeap)
+                    {
+                        if (IsFieldDashFullSpeed || wasFullSpeedDash)
+                        {
+                            // SCUS_972.03 0x0013C428..0x0013C440: Full-speed dash before Flag[2015] forces Edge Brace + tutorial 2010.
+                            EnterLedgeBrace(playerNode, new Vector3(next.X, dropCheck.FloorY, next.Z));
+                            return false;
+                        }
+                        _ledgeBraceWalkFrames++;
+                        if (_ledgeBraceWalkFrames >= Wild3World.RetailFieldLedgeBraceWalkFrames)
+                        {
+                            // SCUS_972.03 0x0013C498..0x0013C4BC: 4 frames walking into a drop ledge enters Edge Brace (0x4007).
+                            EnterLedgeBrace(playerNode, new Vector3(next.X, dropCheck.FloorY, next.Z));
+                        }
+                        return false;
+                    }
+                }
+            }
+            _ledgeBraceWalkFrames = 0;
+            TryResolveRoomStep(playerNode.Position, next, out next);
+        }
+        else if (InOverworld)
+        {
+            _ledgeBraceWalkFrames = 0;
+            TryResolveOverworldStep(playerNode.Position, next, out next, out _);
+        }
+        else if (StageField is { HasExtent: true } sf)
+        {
+            _ledgeBraceWalkFrames = 0;
+            next.X = Math.Clamp(next.X, sf.Minimum.X, sf.Maximum.X);
+            next.Z = Math.Clamp(next.Z, sf.Minimum.Z, sf.Maximum.Z);
+        }
+
+        playerNode.Position = next;
+        if (!LastFieldFacingLocked && hasMoveInput)
+            playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
+        if (IsCarryingCrate && _field.Actors.TryGetValue(_carriedCrateEntry.ToString(), out Node3D? carriedNode))
+            carriedNode.Position = next + new Vector3(0f, 38f, 0f);
+
+        bool sprinting = _content.World.ActiveTransport == Wild3Transport.Foot && _fieldDashState != Wild3FieldDashState.Idle;
+        if (_content.World.ActiveTransport == Wild3Transport.Horse
+            && playerNode.GetNodeOrNull<MeshInstance3D>("FieldTransportMount3D/RiggedMountMesh") is { } horseMi)
+        {
+            _walkAnimTime += delta;
+            ArrayMesh[] hFrames = _content.LoadStgObjFrames(7);
+            if (hFrames.Length > 1)
+            {
+                int hfi = (int)(_walkAnimTime * 14f) % hFrames.Length;
+                if (!ReferenceEquals(horseMi.Mesh, hFrames[hfi])) horseMi.Mesh = hFrames[hfi];
+            }
+        }
+        else if (_content.World.ActiveTransport == Wild3Transport.Foot
+            && playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } walkAvatar)
+        {
+            _walkAnimTime += delta;
+            int leaderIdx = ActiveDrifterIndex();
+            ArrayMesh[] moveFrames = InOverworld
+                ? _content.LoadDrifterOverworldAnimFrames(leaderIdx, sprinting ? 4 : 1)
+                : (sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx));
+            if (moveFrames.Length > 0 && walkAvatar.GetNodeOrNull<MeshInstance3D>("RetailDrifterMesh") is { } walkMi)
+            {
+                int fi = (int)(_walkAnimTime * (sprinting ? 18f : 14f)) % moveFrames.Length;
+                if (!ReferenceEquals(walkMi.Mesh, moveFrames[fi])) walkMi.Mesh = moveFrames[fi];
+            }
+            walkAvatar.Position = Vector3.Zero;
+            walkAvatar.RotationDegrees = Vector3.Zero;
+            _footstepTimer -= delta;
+            if (_footstepTimer <= 0f)
+            {
+                TriggerFieldFootstep(sprinting);
+                _footstepTimer = sprinting ? 0.24f : 0.36f;
+            }
+        }
+        return true;
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -9408,6 +9571,21 @@ public partial class StageScene : Node3D
         {
             GetViewport().SetInputAsHandled();
             return;
+        }
+        if (_isLedgeBracing && !InOverworld)
+        {
+            if (IsFieldActionPressed(@event, Wild3ControllerAction.Confirm))
+            {
+                ConfirmLedgeBraceDrop();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (IsFieldActionPressed(@event, Wild3ControllerAction.Cancel))
+            {
+                CancelLedgeBrace();
+                GetViewport().SetInputAsHandled();
+                return;
+            }
         }
         if (IsFieldActionPressed(@event, Wild3ControllerAction.Confirm) && _field.Actors.TryGetValue("0", out Node3D? walker)
             && (PushNearestPuzzleBlock3D() || StartTouchedEvent(walker.Position, true)))

@@ -18798,6 +18798,40 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 145: RespecPersonalSkills must refund exact spent PS ({spent145}), got refunded={refunded145} ps={w145.Party[0].PsPoints}.");
             }
 
+            // Wave 146: Retail 60Hz Field Dash/Skid physics (SCUS_972.03 0x00133820..0x00133B30) & 8-way Ledge Edge Brace yaw (0x001336A0).
+            {
+                var st = Wild3FieldDashState.Idle;
+                int ph = 0;
+                float spd = 0f;
+                const float dt60 = 1f / 60f;
+                // Frame 0: dash starts at 4.5f (1.0x walk speed)
+                float m0 = Wild3World.StepFieldDashPhysics(ref st, ref ph, ref spd, dashHeld: true, moving: true, canDash: true, dt60);
+                if (st != Wild3FieldDashState.Dashing || ph != 1 || MathF.Abs(spd - 4.5f) > 0.001f || MathF.Abs(m0 - 1.0f) > 0.001f)
+                    throw new InvalidOperationException($"Wave 146: Initial dash frame must start at 4.5f (1.0x), got st={st} ph={ph} spd={spd} m={m0}.");
+                // 16 more frames at +0.28125f/frame reaches exact 9.0f (2.0x walk speed) & phase=3
+                for (int i = 0; i < 16; i++)
+                    Wild3World.StepFieldDashPhysics(ref st, ref ph, ref spd, dashHeld: true, moving: true, canDash: true, dt60);
+                if (st != Wild3FieldDashState.Dashing || ph != 3 || MathF.Abs(spd - 9.0f) > 0.001f)
+                    throw new InvalidOperationException($"Wave 146: 16-frame dash ramp must hit 9.0f & phase 3 (0x001339F0), got st={st} ph={ph} spd={spd}.");
+                // Release input -> Skid state (2) decelerating at -0.28125f/frame for 32 frames to 0.0f
+                float mSkid1 = Wild3World.StepFieldDashPhysics(ref st, ref ph, ref spd, dashHeld: false, moving: false, canDash: true, dt60);
+                if (st != Wild3FieldDashState.Skidding || MathF.Abs(spd - (9.0f - 0.28125f)) > 0.002f || mSkid1 <= 1.9f)
+                    throw new InvalidOperationException($"Wave 146: First skid frame must be Skidding at 8.71875f (0x00133A58), got st={st} spd={spd} m={mSkid1}.");
+                for (int i = 0; i < 31; i++)
+                    Wild3World.StepFieldDashPhysics(ref st, ref ph, ref spd, dashHeld: false, moving: false, canDash: true, dt60);
+                if (st != Wild3FieldDashState.Idle || ph != 0 || spd != 0f)
+                    throw new InvalidOperationException($"Wave 146: 32-frame skid must coast cleanly to Idle/0.0f, got st={st} ph={ph} spd={spd}.");
+                // Heavy crate / !canDash resets immediately (0x0012EB10)
+                Wild3World.StepFieldDashPhysics(ref st, ref ph, ref spd, dashHeld: true, moving: true, canDash: true, dt60);
+                Wild3World.StepFieldDashPhysics(ref st, ref ph, ref spd, dashHeld: true, moving: true, canDash: false, dt60);
+                if (st != Wild3FieldDashState.Idle || spd != 0f)
+                    throw new InvalidOperationException($"Wave 146: !canDash must immediately reset dash state (0x0012EB10), got st={st} spd={spd}.");
+                // 8-way Ledge Edge Brace yaw snap (0x001336A0..0x00133708)
+                float snapped = Wild3World.ComputeRetailLedgeBraceYaw(0.85f); // nearest PI/4 = 0.7854
+                if (MathF.Abs(snapped - MathF.PI / 4f) > 0.001f)
+                    throw new InvalidOperationException($"Wave 146: ComputeRetailLedgeBraceYaw(0.85) expected PI/4, got {snapped}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

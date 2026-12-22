@@ -664,6 +664,14 @@ public enum Wild3PersonalSkillAutoCategory : byte
     Status = 4,
 }
 
+/// <summary>Retail on-foot Field Dash / Skid state machine (<c>SCUS_972.03 0x00133820..0x00133B30</c>, struct <c>0x00664534</c>).</summary>
+public enum Wild3FieldDashState : byte
+{
+    Idle = 0,
+    Dashing = 1,
+    Skidding = 2,
+}
+
 public enum Wild3AutoBattleMode : byte
 {
     Manual = 0,
@@ -6202,6 +6210,115 @@ public sealed class Wild3World(int valueCount)
         if (FirstDashTutorialFlag >= _values.Length || _values[FirstDashTutorialFlag] != 0) return -1;
         _values[FirstDashTutorialFlag] = 1;
         return FirstDashTutorialEventId;
+    }
+
+    /// <summary>Retail on-foot base walk / initial dash speed (<c>SCUS_972.03 0x00133960/0x00133968</c>: <c>4.5f</c> PS2 units/frame at 60Hz).</summary>
+    public const float RetailFieldWalkSpeedPs2PerFrame = 4.5f;
+    /// <summary>Retail on-foot full Dash top speed (<c>SCUS_972.03 0x00133988/0x0013C3F0</c>: <c>9.0f</c> PS2 units/frame = 2.0x walk).</summary>
+    public const float RetailFieldMaxDashSpeedPs2PerFrame = 9.0f;
+    /// <summary>Retail on-foot Dash acceleration &amp; Skid deceleration (<c>SCUS_972.03 0x001339BC/0x00133A18</c>: <c>0.28125f</c> PS2 units/frame^2 -> 16 frames ramp, 32 frames full skid).</summary>
+    public const float RetailFieldDashAccelPs2PerFrame = 0.28125f;
+    /// <summary>Retail consecutive walk frames pushing against a ledge edge before entering Edge Brace (<c>SCUS_972.03 0x0013C4B0</c>: <c>4</c> frames).</summary>
+    public const int RetailFieldLedgeBraceWalkFrames = 4;
+    /// <summary>Retail forward collision probe distance for Ledge Edge Brace (<c>SCUS_972.03 0x001335B0</c>: <c>50.0f</c> PS2 units).</summary>
+    public const float RetailFieldLedgeDropProbeDistance = 50.0f;
+    /// <summary>Retail downward floor-drop threshold for Ledge Edge Brace (<c>SCUS_972.03 0x00133604</c>: <c>-35.0f</c> PS2 units).</summary>
+    public const float RetailFieldLedgeDropProbeDepth = -35.0f;
+
+    /// <summary>
+    /// Steps the retail 60Hz on-foot Field Dash / Skid physics state machine (<c>SCUS_972.03 0x00133820..0x00133B30</c>,
+    /// reset helper <c>0x0012EB10</c>). Returns the effective movement speed multiplier relative to walk speed
+    /// (<c>1.0f</c> walking, <c>1.0f..2.0f</c> dashing, <c>2.0f..0.0f</c> skidding).
+    /// </summary>
+    public static float StepFieldDashPhysics(
+        ref Wild3FieldDashState state,
+        ref int phase,
+        ref float speedPs2PerFrame,
+        bool dashHeld,
+        bool moving,
+        bool canDash,
+        float deltaSeconds)
+    {
+        if (!canDash || deltaSeconds <= 0f)
+        {
+            if (!canDash)
+            {
+                state = Wild3FieldDashState.Idle;
+                phase = 0;
+                speedPs2PerFrame = 0f;
+            }
+            return moving ? 1.0f : 0f;
+        }
+
+        float frames = deltaSeconds * 60f;
+        bool activeDashInput = dashHeld && moving;
+        if (activeDashInput)
+        {
+            if (state == Wild3FieldDashState.Idle)
+            {
+                state = Wild3FieldDashState.Dashing;
+                phase = 1;
+                speedPs2PerFrame = RetailFieldWalkSpeedPs2PerFrame;
+            }
+            else
+            {
+                if (state == Wild3FieldDashState.Skidding)
+                {
+                    state = Wild3FieldDashState.Dashing;
+                    phase = Math.Max(phase, 2);
+                    if (speedPs2PerFrame < RetailFieldWalkSpeedPs2PerFrame)
+                        speedPs2PerFrame = RetailFieldWalkSpeedPs2PerFrame;
+                }
+                speedPs2PerFrame += RetailFieldDashAccelPs2PerFrame * frames;
+                if (speedPs2PerFrame >= RetailFieldMaxDashSpeedPs2PerFrame)
+                {
+                    speedPs2PerFrame = RetailFieldMaxDashSpeedPs2PerFrame;
+                    phase = 3; // SCUS_972.03 0x001339F0: full-speed dash reached
+                }
+            }
+            return speedPs2PerFrame / RetailFieldWalkSpeedPs2PerFrame;
+        }
+
+        if (state != Wild3FieldDashState.Idle)
+        {
+            speedPs2PerFrame -= RetailFieldDashAccelPs2PerFrame * frames;
+            if (phase < 2)
+            {
+                // SCUS_972.03 0x00133A90..0x00133AB0: sub-peak dash decelerates smoothly back to walk speed or idle.
+                if (moving && speedPs2PerFrame > RetailFieldWalkSpeedPs2PerFrame)
+                {
+                    state = Wild3FieldDashState.Skidding;
+                    return speedPs2PerFrame / RetailFieldWalkSpeedPs2PerFrame;
+                }
+                state = Wild3FieldDashState.Idle;
+                phase = 0;
+                speedPs2PerFrame = 0f;
+                return moving ? 1.0f : 0f;
+            }
+
+            // SCUS_972.03 0x00133A14..0x00133A8C: peak-speed dash enters Skid state (2) and coasts to 0.0f.
+            if (speedPs2PerFrame <= 0f)
+            {
+                state = Wild3FieldDashState.Idle;
+                phase = 0;
+                speedPs2PerFrame = 0f;
+                return moving ? 1.0f : 0f;
+            }
+            state = Wild3FieldDashState.Skidding;
+            return speedPs2PerFrame / RetailFieldWalkSpeedPs2PerFrame;
+        }
+
+        return moving ? 1.0f : 0f;
+    }
+
+    /// <summary>
+    /// Snaps a Drifter's facing yaw to the nearest retail 8-way cardinal/diagonal angle
+    /// (<c>SCUS_972.03 0x001336A0..0x00133708</c>: <c>(dir - 4) * PI / 4</c>) on Ledge Edge Brace.
+    /// </summary>
+    public static float ComputeRetailLedgeBraceYaw(float currentYawRadians)
+    {
+        const float step = MathF.PI / 4f;
+        return MathF.Round(currentYawRadians / step) * step;
     }
 
     /// <summary>True while retail <c>#29 Tracker</c> dungeon footprint tracking is toggled ON (<c>Flag[2035] != 0</c>).</summary>
