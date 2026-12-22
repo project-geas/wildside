@@ -18750,6 +18750,21 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 143: SampleCollisionDropBelow from Y=150 must hit 0x4000 pit Y=35, got {drop2}.");
             }
 
+            // Wave 144: First ECN "!" tutorial (Flag[2017]/2012, 0x00130128), Countdown expiry (2021, 0x00116564),
+            // Sandcraft 4-Drifter boarding gate (1959, 0x00178284), and Save completion event (2020, 0x0028E870).
+            {
+                if (Wild3World.RetailSaveCompleteEventId != 2020
+                    || Wild3World.RetailCountdownTimeoutEventId != 2021
+                    || Wild3World.OverworldSandcraftNeedsFullPartyEventId != 1959)
+                    throw new InvalidOperationException("Wave 144: Retail Common Event ID constants mismatch SCUS_972.03.");
+
+                var w144 = new Wild3World(4096);
+                if (w144.TryTriggerFirstEcnWarningTutorialEvent() != Wild3World.RetailEcnTutorialFlagA
+                    || w144[Wild3World.RetailEcnTutorialFlagB] != 1
+                    || w144.TryTriggerFirstEcnWarningTutorialEvent() != -1)
+                    throw new InvalidOperationException("Wave 144: TryTriggerFirstEcnWarningTutorialEvent (0x0013013C..0x0013016C) must latch Flag[2017]=1 once and return 2012.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

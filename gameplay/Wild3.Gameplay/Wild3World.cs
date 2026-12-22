@@ -3691,6 +3691,15 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Retail pit/water fall respawn Common Event (<c>SCUS_972.03 0x00133368 / 0x00133518: jal 0x177650(0, 2004)</c>).</summary>
     public const int RetailPitFallEventId = 2004;
 
+    /// <summary>Retail Memory Card / Gimel Coin save completion Common Event (<c>SCUS_972.03 0x0028E870: jal 0x177650(0, 2020)</c>).</summary>
+    public const int RetailSaveCompleteEventId = 2020;
+
+    /// <summary>Retail timed dungeon countdown expiry Common Event (<c>SCUS_972.03 0x00116564: jal 0x177650(0, 2021)</c>).</summary>
+    public const int RetailCountdownTimeoutEventId = 2021;
+
+    /// <summary>Retail Overworld Sandcraft boarding blocked (&lt; 4 active party members) Common Event (<c>SCUS_972.03 0x0017828C..0x001782AC: jal 0x177650(0, 1959)</c>).</summary>
+    public const int OverworldSandcraftNeedsFullPartyEventId = 1959;
+
     private void RecordFirstFieldGemTutorial()
     {
         // SCUS_972.03 0x0022FD94..0x0022FDB4: if Flag[2016] == 0, set Flag[2016] = 1 and dispatch Common Event 2011.
@@ -3854,6 +3863,19 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Retail ECN warning tutorial guard flags (<c>SCUS_972.03 0x001F7D4C..0x001F7D64</c>): only when BOTH <c>Flag[2012]</c> and <c>Flag[2017]</c> are set is an active <c>"!"</c> preserved across an interruption.</summary>
     public const int RetailEcnTutorialFlagA = 2012;
     public const int RetailEcnTutorialFlagB = 2017;
+
+    /// <summary>
+    /// Latches retail's first ECN <c>"!"</c> encounter warning tutorial (<c>SCUS_972.03 0x00130128..0x00130170</c>):
+    /// if <c>Flag[2017]</c> (<see cref="RetailEcnTutorialFlagB"/>) is clear, sets it to <c>1</c> and returns
+    /// Common Event <c>2012</c> (<see cref="RetailEcnTutorialFlagA"/>); returns <c>-1</c> once already seen.
+    /// </summary>
+    public int TryTriggerFirstEcnWarningTutorialEvent()
+    {
+        if (RetailEcnTutorialFlagB >= _values.Length || _values[RetailEcnTutorialFlagB] != 0)
+            return -1;
+        _values[RetailEcnTutorialFlagB] = 1;
+        return RetailEcnTutorialFlagA;
+    }
 
     /// <summary>True when both <c>Flag[2012]</c> and <c>Flag[2017]</c> are non-zero, suppressing retail <c>0x001F7D4C..0x001F7D88</c> ECN warning cancellation on menu/event interruption.</summary>
     public bool ShouldPreserveEncounterWarningOnInterrupt =>
