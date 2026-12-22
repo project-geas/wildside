@@ -7682,6 +7682,67 @@ public partial class StageSceneContracts : Node
                     }
                 }
 
+                // Wave 140: Live Shop Sell Inventory (0x00298B70..0x00298C60), post-sell rebuild (0x002993DC),
+                // Ward Gear #37 sell -> Black Market unlock (Flag[0x25 + 0xF3B]), and ps_cross Shop exit (0x0029941C)
+                {
+                    Wild3World sw140 = rcVeh.World;
+                    int wardGearId = Wild3ItemIds.Moonstone; // 0x25 (#37)
+                    int bmFlag140 = wardGearId + Wild3Shop.BlackMarketGearFlagOffset;
+                    int savedFlag140 = sw140[bmFlag140];
+                    int savedGella140 = sw140.Gella;
+                    sw140[bmFlag140] = 0;
+                    sw140.Gella = 1000;
+                    sw140.SetItemCount(wardGearId, 1);
+                    sw140.SetItemCount(Wild3ItemIds.WarpStar, 1);
+                    sw140.SetItemCount(Wild3ItemIds.DragonFossil, 1);
+
+                    // Open Town Shop in Sell Mode (OpSubsystem 3 V[1]==1): must list held sellable inventory (including Ward Gear #37), never #106 Warp Star or #139 Dragon Fossil
+                    exScene.OpenShopKind(0, sellMode: true);
+                    if (!exScene.ShopOpen || !exScene.ShopSellMode || exScene.ActiveShopEntryCount <= 0)
+                        throw new InvalidOperationException($"Wave 140: Sell mode must open with held sellable items (open={exScene.ShopOpen} sell={exScene.ShopSellMode} cnt={exScene.ActiveShopEntryCount}).");
+                    if (exScene.BuySelectedShopItem())
+                        throw new InvalidOperationException("Wave 140: BuySelectedShopItem must be rejected while ShopSellMode is active.");
+                    bool sawWardGear = false;
+                    for (int i = 0; i < exScene.ActiveShopEntryCount; i++)
+                    {
+                        int sid = exScene.SelectedShopItemId;
+                        if (sid == Wild3ItemIds.WarpStar || sid == Wild3ItemIds.DragonFossil)
+                            throw new InvalidOperationException($"Wave 140: Sell inventory must exclude unsellable item #{sid} (0x00298BF4..0x00298BFC).");
+                        if (sid == wardGearId) { sawWardGear = true; break; }
+                        exScene.SelectShopItem(1);
+                    }
+                    if (!sawWardGear)
+                        throw new InvalidOperationException("Wave 140: Sell inventory must include held Ward Gear #37 (0x25) so player can unlock it in Black Market.");
+                    int expectedSell = Wild3Shop.RetailSellPrice(wardGearId, rcVeh.Executable!.ItemRecords);
+                    int gBefore140 = sw140.Gella;
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Confirm sells in Sell mode
+                    if (sw140.GetItemCount(wardGearId) != 0 || sw140.Gella != gBefore140 + expectedSell || sw140[bmFlag140] != 1)
+                        throw new InvalidOperationException($"Wave 140: selling Ward Gear #37 in Sell mode failed: held={sw140.GetItemCount(wardGearId)} gella={sw140.Gella}/{gBefore140 + expectedSell} bmFlag={sw140[bmFlag140]}.");
+                    // Rebuilt Sell list must no longer contain depleted Ward Gear #37 (0x002993DC)
+                    for (int i = 0; i < exScene.ActiveShopEntryCount; i++)
+                    {
+                        if (exScene.SelectedShopItemId == wardGearId)
+                            throw new InvalidOperationException("Wave 140: depleted Ward Gear #37 must disappear from rebuilt Sell inventory (0x002993DC).");
+                        exScene.SelectShopItem(1);
+                    }
+                    // Open Black Market: Ward Gear #37 must now be unlocked for repurchase!
+                    exScene.OpenShopKind(1);
+                    bool sawInBm = false;
+                    for (int i = 0; i < exScene.ActiveShopEntryCount; i++)
+                    {
+                        if (exScene.SelectedShopItemId == wardGearId) { sawInBm = true; break; }
+                        exScene.SelectShopItem(1);
+                    }
+                    if (!sawInBm)
+                        throw new InvalidOperationException("Wave 140: Ward Gear #37 must appear in Black Market after being sold in Town Shop Sell mode.");
+                    // ps_cross (Cancel) closes Shop cleanly (0x0029941C)
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                    if (exScene.ShopOpen)
+                        throw new InvalidOperationException("Wave 140: ps_cross must close Shop overlay (0x0029941C).");
+                    sw140[bmFlag140] = savedFlag140;
+                    sw140.Gella = savedGella140;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

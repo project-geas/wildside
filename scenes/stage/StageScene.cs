@@ -4614,6 +4614,19 @@ public partial class StageScene : Node3D
     /// <summary>True when <c>OpSubsystem 3</c> opened the shop in retail Sell mode (<c>V[1] == 1</c>).</summary>
     public bool ShopSellMode => _shopSellMode;
 
+    /// <summary>Number of items currently listed in the active Shop overlay.</summary>
+    public int ActiveShopEntryCount => _activeShop?.Stock.Count ?? 0;
+
+    /// <summary>Retail item ID of the currently highlighted Shop entry, or <c>-1</c> if the shop list is empty.</summary>
+    public int SelectedShopItemId => _activeShop is { } s && _selectedShopIndex >= 0 && _selectedShopIndex < s.Stock.Count
+        ? s.Stock[_selectedShopIndex].ItemId
+        : -1;
+
+    private Wild3Shop BuildShopForCurrentMode() =>
+        _shopSellMode && _content.Executable is { } sellExe
+            ? Wild3Shop.CreateRetailSellInventory(sellExe, _content.World)
+            : BuildShopForKind(_shopKind);
+
     /// <summary>Reads a retail town-voiced prompt pointer from script register <c>V[reg]</c> (stripping leading <c>@</c> / control bytes).</summary>
     private string ReadScriptVoiceString(int regIndex)
     {
@@ -4639,7 +4652,7 @@ public partial class StageScene : Node3D
         _shopSellMode = sellMode;
         _shopVoiceBuyPrompt = captureScriptPrompts ? ReadScriptVoiceString(60) : "";
         _shopVoiceSellPrompt = captureScriptPrompts ? ReadScriptVoiceString(61) : "";
-        _activeShop = shop ?? BuildShopForKind(_shopKind);
+        _activeShop = shop ?? BuildShopForCurrentMode();
         _selectedShopIndex = 0;
         _shopStatus = sellMode && _shopVoiceSellPrompt.Length > 0
             ? _shopVoiceSellPrompt
@@ -4663,6 +4676,7 @@ public partial class StageScene : Node3D
     /// <summary>Cycles between the 4 retail Filgaia shop inventories (General Store, Black Market, Gear Shop, Remedy Shop).</summary>
     public int CycleShopKind(int delta)
     {
+        _shopSellMode = false;
         _shopKind = ((_shopKind + delta) % 4 + 4) % 4;
         _activeShop = BuildShopForKind(_shopKind);
         _selectedShopIndex = 0;
@@ -4696,7 +4710,7 @@ public partial class StageScene : Node3D
     /// <summary>Buys 1 unit of the currently selected Shop item using <see cref="Wild3World.Gella"/>.</summary>
     public bool BuySelectedShopItem()
     {
-        if (_activeShop is not { } shop) return false;
+        if (_shopSellMode || _activeShop is not { } shop) return false;
         bool ok = shop.Buy(_content.World, _selectedShopIndex, 1);
         bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
             && _content.World.GetItemCount(shop.Stock[_selectedShopIndex].ItemId) >= 99;
@@ -4715,7 +4729,7 @@ public partial class StageScene : Node3D
     /// <summary>Buys up to <paramref name="maxCount"/> units of the selected Shop item in one step.</summary>
     public int BuySelectedShopBulk(int maxCount = 5)
     {
-        if (_activeShop is not { } shop || maxCount <= 0) return 0;
+        if (_shopSellMode || _activeShop is not { } shop || maxCount <= 0) return 0;
         int qty = Math.Min(maxCount, shop.MaxBuyable(_content.World, _selectedShopIndex));
         bool ok = qty > 0 && shop.Buy(_content.World, _selectedShopIndex, qty);
         bool full = !ok && _selectedShopIndex >= 0 && _selectedShopIndex < shop.Stock.Count
@@ -4737,6 +4751,12 @@ public partial class StageScene : Node3D
         if (_activeShop is not { } shop || _selectedShopIndex < 0 || _selectedShopIndex >= shop.Stock.Count) return 0;
         int itemId = shop.Stock[_selectedShopIndex].ItemId;
         int earned = shop.Sell(_content.World, itemId, 1, _content.Executable?.ItemRecords);
+        // SCUS_972.03 0x002993DC: rebuild held sellable inventory list after selling so depleted items disappear immediately.
+        if (earned > 0 && _shopSellMode)
+        {
+            _activeShop = BuildShopForCurrentMode();
+            _selectedShopIndex = _activeShop.Stock.Count > 0 ? Math.Clamp(_selectedShopIndex, 0, _activeShop.Stock.Count - 1) : 0;
+        }
         _shopStatus = earned > 0 ? $"Sold for +{earned} Gella!" : "You do not hold any of that item to sell.";
         PlayRetailUiSfx(earned > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
@@ -4753,6 +4773,11 @@ public partial class StageScene : Node3D
         // SCUS_972.03 0x002990E0..0x00299180: quantity picker starts at 1 and increments up to MaxSellable; 0x002993C8 clamps Gella at 9,999,999.
         int qty = held > 0 ? Math.Min(held, Math.Min(maxCount, Math.Max(1, pickerCap))) : 0;
         int earned = qty > 0 ? shop.Sell(_content.World, itemId, qty, _content.Executable?.ItemRecords) : 0;
+        if (earned > 0 && _shopSellMode)
+        {
+            _activeShop = BuildShopForCurrentMode();
+            _selectedShopIndex = _activeShop.Stock.Count > 0 ? Math.Clamp(_selectedShopIndex, 0, _activeShop.Stock.Count - 1) : 0;
+        }
         _shopStatus = earned > 0 ? $"Sold x{qty} for +{earned} Gella!" : "You do not hold any of that item to sell.";
         PlayRetailUiSfx(earned > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshShopOverlay();
@@ -4779,25 +4804,46 @@ public partial class StageScene : Node3D
             tabs,
             "--------------------------------------------------------------",
         };
+        if (listings.Count == 0 && _shopSellMode)
+        {
+            lines.Add("  (No sellable items held.)");
+        }
         for (int i = 0; i < listings.Count; i++)
         {
             Wild3ShopListing item = listings[i];
             string mark = i == _selectedShopIndex ? ">>" : "  ";
             int held = _content.World.GetItemCount(item.ItemId);
-            string afford = held >= 99 ? "[MAX]" : (_content.World.Gella >= item.BuyPrice ? "[OK]" : "[--]");
-            lines.Add($"{mark} {item.Name,-16} Buy:{item.BuyPrice,4}G {afford}  Sell:{item.SellPrice,4}G  (Held: {held})");
+            if (_shopSellMode)
+            {
+                lines.Add($"{mark} {item.Name,-16} Sell:{item.SellPrice,5}G  (Held: {held})");
+            }
+            else
+            {
+                string afford = held >= 99 ? "[MAX]" : (_content.World.Gella >= item.BuyPrice ? "[OK]" : "[--]");
+                lines.Add($"{mark} {item.Name,-16} Buy:{item.BuyPrice,4}G {afford}  Sell:{item.SellPrice,4}G  (Held: {held})");
+            }
         }
         if (_selectedShopIndex >= 0 && _selectedShopIndex < listings.Count)
         {
             Wild3ShopListing selItem = listings[_selectedShopIndex];
-            string catTag = _shopKind switch { 1 => "[RARE]", 2 => "[GEAR]", 3 => "[CURE]", _ => "[ITEM]" };
+            string catTag = _shopSellMode ? "[SELL]" : _shopKind switch { 1 => "[RARE]", 2 => "[GEAR]", 3 => "[CURE]", _ => "[ITEM]" };
             int selHeld = _content.World.GetItemCount(selItem.ItemId);
-            int maxBuy = shop.MaxBuyable(_content.World, _selectedShopIndex);
-            string bal = selHeld >= 99
-                ? "Inventory full (99/99)"
-                : (_content.World.Gella >= selItem.BuyPrice
-                    ? $"After Buy: {_content.World.Gella - selItem.BuyPrice}G  (Max Buy: {maxBuy})"
-                    : $"Need +{selItem.BuyPrice - _content.World.Gella}G");
+            string bal;
+            if (_shopSellMode)
+            {
+                int maxSell = shop.MaxSellable(_content.World, selItem.ItemId, _content.Executable?.ItemRecords);
+                long afterSell = Math.Min((long)Wild3EventVm.MaxGella, (long)_content.World.Gella + selItem.SellPrice);
+                bal = $"After Sell: {afterSell}G  (Max Sell: {maxSell})";
+            }
+            else
+            {
+                int maxBuy = shop.MaxBuyable(_content.World, _selectedShopIndex);
+                bal = selHeld >= 99
+                    ? "Inventory full (99/99)"
+                    : (_content.World.Gella >= selItem.BuyPrice
+                        ? $"After Buy: {_content.World.Gella - selItem.BuyPrice}G  (Max Buy: {maxBuy})"
+                        : $"Need +{selItem.BuyPrice - _content.World.Gella}G");
+            }
             lines.Add("--------------------------------------------------------------");
             lines.Add($"{catTag} {selItem.Name}  -  {bal}");
             string gearSum = _content.World.FormatGearSummary(selItem.ItemId);
@@ -4814,7 +4860,7 @@ public partial class StageScene : Node3D
         lines.Add("--------------------------------------------------------------");
         string buyLbl = _content.Executable is { ShopAndServiceLabels.Count: > 7 } ? _content.Executable.ShopAndServiceLabels[0] : "Buy Item";
         string sellLbl = _content.Executable is { ShopAndServiceLabels.Count: > 7 } ? _content.Executable.ShopAndServiceLabels[1] : "Sell Item";
-        lines.Add($"[L/R] Shop  [U/D] Select  [O] {buyLbl}  [R1] x5  [Sq] {sellLbl}  [L1] x5  [Tri] Close");
+        lines.Add(_shopSellMode ? $"[U/D] Select  [O] {sellLbl}  [R1] x5  [X/Tri] Close" : $"[L/R] Shop  [U/D] Select  [O] {buyLbl}  [R1] x5  [Sq] {sellLbl}  [L1] x5  [X/Tri] Close");
         if (_shopStatus.Length > 0) lines.Add(_shopStatus);
         _shopLabel.Text = string.Join("\n", lines);
     }
@@ -8601,7 +8647,7 @@ public partial class StageScene : Node3D
         }
         if (_shopPanel is { Visible: true })
         {
-            if (@event.IsActionPressed("ps_triangle")) { CloseShop(); GetViewport().SetInputAsHandled(); return; }
+            if (@event.IsActionPressed("ps_triangle") || @event.IsActionPressed("ps_cross")) { CloseShop(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_left")) { CycleShopKind(-1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_right")) { CycleShopKind(1); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_up")) { SelectShopItem(-1); GetViewport().SetInputAsHandled(); return; }

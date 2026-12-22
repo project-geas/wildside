@@ -18644,6 +18644,30 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 139: StartNewGamePlus must clear parked Overworld vehicles.");
             }
 
+            // Wave 140: Retail Shop Sell Inventory (SCUS_972.03 0x00298B70..0x00298C60)
+            {
+                var w140 = new Wild3World(5000);
+                // Build synthetic ItemRecords with prices: HealBerry(0)=50, Moonstone(37/0x25)=2000, WarpStar(106)=500, DragonFossil(139)=1000, KeyItem(150)=0, GoldLicense(154)=0
+                var recs140 = new Wild3ItemRecord[256];
+                recs140[Wild3ItemIds.HealBerry] = new Wild3ItemRecord(0, 0, 0, 50, 0, 0);
+                recs140[Wild3ItemIds.Moonstone] = new Wild3ItemRecord(0, 0, 0, 2000, 0, 0);
+                recs140[Wild3ItemIds.WarpStar] = new Wild3ItemRecord(0, 0, 0, 500, 0, 0);
+                recs140[Wild3ItemIds.DragonFossil] = new Wild3ItemRecord(0, 0, 0, 1000, 0, 0);
+                recs140[150] = new Wild3ItemRecord(0, 0, 0, 0, 0, 0);
+                recs140[154] = new Wild3ItemRecord(0, 0, 0, 0, 0, 0);
+                w140.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                w140.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                w140.SetItemCount(Wild3ItemIds.WarpStar, 2);
+                w140.SetItemCount(Wild3ItemIds.DragonFossil, 2);
+                w140.SetItemCount(150, 1);
+                w140.SetItemCount(154, 1); // Gold License must NOT halve sell price!
+                Wild3Shop sellInv140 = Wild3Shop.CreateRetailSellInventory(recs140, w140);
+                if (sellInv140.Stock.Count != 2
+                    || sellInv140.Stock[0].ItemId != Wild3ItemIds.HealBerry || sellInv140.Stock[0].SellPrice != 25
+                    || sellInv140.Stock[1].ItemId != Wild3ItemIds.Moonstone || sellInv140.Stock[1].SellPrice != 1000)
+                    throw new InvalidOperationException($"Wave 140: CreateRetailSellInventory must include only sellable held items at Price/2: cnt={sellInv140.Stock.Count}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
