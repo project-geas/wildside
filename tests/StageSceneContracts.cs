@@ -6378,6 +6378,63 @@ public partial class StageSceneContracts : Node
                     else w115Scene.ClearSavedWarpReturn();
                 }
 
+                // Wave 116 (SCUS_972.03 0x001769AC..0x00176A04 & 0x00294940..0x00294A68 / 0x002956D0..0x00295724):
+                // (1) Wild3Host.StartBattle(9998/9999) resolves live random encounter formations instead of dropping them,
+                //     and formation 9999 also sets ActiveBattleArena = RandomBattleMap (9999).
+                // (2) Sandcraft Dock Mode 2 (Sell) sells owned non-equipped parts for (cost/2) Gella, blocks equipped parts,
+                //     and rejects unowned Elemental Shells (cost=1, owned=0) with UiErrorSfxId.
+                {
+                    Wild3World w116Host = rcVeh.World;
+                    var battleHost116 = new Wol.Games.Wild3.Runtime.Wild3Host(
+                        w116Host,
+                        null,
+                        null,
+                        null,
+                        ["0"],
+                        [],
+                        rcVeh.Catalog,
+                        rcVeh.LoadMonsterStats,
+                        null,
+                        f => executable.FormationMonsters(f),
+                        executable,
+                        rcVeh.LoadMonsterForms,
+                        randomFormationResolver: () => 18);
+                    battleHost116.StartBattle(Wild3EventVm.RoomBattleMap, 6);
+                    if (battleHost116.ActiveBattle is not { FormationId: 18 } || battleHost116.ActiveBattleArena != 6)
+                        throw new InvalidOperationException($"Wave 116: StartBattle(9998, 6) must resolve random formation 18 in arena 6 (got fid={battleHost116.ActiveBattle?.FormationId}, arena={battleHost116.ActiveBattleArena}).");
+                    battleHost116.ClearActiveBattle();
+                    battleHost116.StartBattle(Wild3EventVm.RandomBattleMap, 6);
+                    if (battleHost116.ActiveBattle is not { FormationId: 18 } || battleHost116.ActiveBattleArena != Wild3EventVm.RandomBattleMap)
+                        throw new InvalidOperationException($"Wave 116: StartBattle(9999, 6) must resolve random formation 18 and force RandomBattleMap (9999) arena (got fid={battleHost116.ActiveBattle?.FormationId}, arena={battleHost116.ActiveBattleArena}).");
+
+                    int savedGella116 = w116Host.Gella;
+                    int savedFossils116 = w116Host.GetItemCount(Wild3ItemIds.DragonFossil);
+                    w116Host.Gella = 1000;
+                    w116Host.SetItemCount(Wild3ItemIds.DragonFossil, 60);
+                    exScene.OpenRetailSubsystem(6, fromScript: true);
+                    exScene.SelectSubsystemEntry(1); // Part #1 (cost 14 fossils -> sell 7 Gella)
+                    if (w116Host.GetSandcraftPartCount(1) == 0 && !exScene.ConfirmSubsystemEntry())
+                        throw new InvalidOperationException("Wave 116: failed to develop Sandcraft Part #1 for Sell test.");
+                    // Cycle to Mode 2 (Sell): 0 -> 1 -> 2
+                    if (exScene.CycleSubsystemSubMode(1) != 1 || exScene.CycleSubsystemSubMode(1) != 2)
+                        throw new InvalidOperationException($"Wave 116: Sandcraft Dock must expose Mode 2 (Sell), got mode={exScene.SubsystemModeIndex}.");
+                    // Selling Part #1 succeeds and pays 7 Gella
+                    int gBeforeSell = w116Host.Gella;
+                    if (!exScene.ConfirmSubsystemEntry() || w116Host.GetSandcraftPartCount(1) != 0 || w116Host.Gella != gBeforeSell + 7)
+                        throw new InvalidOperationException($"Wave 116: Sandcraft Dock Sell Part #1 failed (owned={w116Host.GetSandcraftPartCount(1)}, gella={w116Host.Gella}/{gBeforeSell + 7}).");
+                    // Selling equipped Part #0 must fail
+                    exScene.SelectSubsystemEntry(-exScene.SubsystemSelectionIndex);
+                    if (exScene.ConfirmSubsystemEntry() || exScene.LastUiSfxId != Wild3Executable.UiErrorSfxId)
+                        throw new InvalidOperationException("Wave 116: Sandcraft Dock Sell must reject currently equipped Part #0.");
+                    // Selling unowned Elemental Shell Part #32 (cost=1, owned=0) must fail with UiErrorSfxId
+                    exScene.SelectSubsystemEntry(32 - exScene.SubsystemSelectionIndex);
+                    if (w116Host.GetSandcraftPartCount(32) == 0 && (exScene.ConfirmSubsystemEntry() || exScene.LastUiSfxId != Wild3Executable.UiErrorSfxId))
+                        throw new InvalidOperationException("Wave 116: Sandcraft Dock Sell must reject unowned Elemental Shell Part #32.");
+                    exScene.CloseRetailSubsystem(cancelled: true);
+                    w116Host.Gella = savedGella116;
+                    w116Host.SetItemCount(Wild3ItemIds.DragonFossil, savedFossils116);
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

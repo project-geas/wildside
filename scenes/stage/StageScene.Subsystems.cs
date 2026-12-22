@@ -209,14 +209,14 @@ public partial class StageScene
             RefreshSubsystemOverlay();
             return _subsystemCropSelection;
         }
-        if (_activeSubsystemId is 2 or 6)
+        if (_activeSubsystemId == 2)
         {
             _subsystemMode = ((_subsystemMode + delta) % 2 + 2) % 2;
             _subsystemStatus = "";
             RefreshSubsystemOverlay();
             return _subsystemMode;
         }
-        if (_activeSubsystemId == 4)
+        if (_activeSubsystemId is 4 or 6)
         {
             _subsystemMode = ((_subsystemMode + delta) % 3 + 3) % 3;
             _subsystemStatus = "";
@@ -562,6 +562,28 @@ public partial class StageScene
             RefreshSubsystemOverlay();
             return false;
         }
+        if (_subsystemMode == 2)
+        {
+            // SCUS_972.03 0x00294940..0x00294A68 & 0x002956D0..0x00295724: sell owned non-equipped part for (cost/2) Gella.
+            int ownedBefore = _content.World.GetSandcraftPartCount(part.Id);
+            int gellaGain = _content.World.SellSandcraftPart(exe, part.Id);
+            if (_content.World.GetSandcraftPartCount(part.Id) < ownedBefore)
+            {
+                _subsystemStatus = $"Sold {part.Name} for {gellaGain} Gella!";
+                PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+                RefreshSubsystemOverlay();
+                return true;
+            }
+            bool isEquipped = part.Id < 32 && _content.World.GetEquippedSandcraftPart(part.Category) == part.Id;
+            _subsystemStatus = isEquipped
+                ? $"Cannot sell {part.Name} while equipped."
+                : (_content.World.GetSandcraftPartCount(part.Id) <= 0
+                    ? $"You do not own {part.Name}."
+                    : $"Cannot sell {part.Name} (Gella limit reached).");
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshSubsystemOverlay();
+            return false;
+        }
         if (part.Category == Wild3SandcraftCategory.ElementalShell && part.Id is >= 32 and < 40)
         {
             int shellIdx = part.Id - 32;
@@ -808,7 +830,9 @@ public partial class StageScene
             2 => _subsystemMode == 0 ? "Save Data" : "Load Data",
             4 => "Music Box",
             5 => "ARM Meister",
-            6 => _subsystemMode == 0 ? RetailSandcraftDockLabel(0, "Parts Research") : (_content.Executable is { ShopAndServiceLabels.Count: > 18 } ? _content.Executable.ShopAndServiceLabels[18] : "Setting"),
+            6 => _subsystemMode == 0 ? RetailSandcraftDockLabel(0, "Parts Research")
+                : (_subsystemMode == 2 ? (_content.Executable is { ShopAndServiceLabels.Count: > 1 } && _content.Executable.ShopAndServiceLabels[1].Length > 0 ? _content.Executable.ShopAndServiceLabels[1] : "Sell")
+                : (_content.Executable is { ShopAndServiceLabels.Count: > 18 } ? _content.Executable.ShopAndServiceLabels[18] : "Setting")),
             7 => RetailMgtLabel(0, "Select Medium"),
             8 => "Gunner's Heaven",
             9 => "Train Network",
@@ -949,13 +973,14 @@ public partial class StageScene
                 string crewLbl = _content.Executable is { ShopAndServiceLabels.Count: > 20 } ? _content.Executable.ShopAndServiceLabels[20] : "Select Crew";
                 string reqLbl = RetailSandcraftDockLabel(7, "Required");
                 string devLbl = RetailSandcraftDockLabel(8, "Developed");
-                string modeLabel = _subsystemMode == 0 ? researchLbl.ToUpperInvariant() : $"{settingLbl.ToUpperInvariant()} ({equipLbl})";
+                string sellLbl = _content.Executable is { ShopAndServiceLabels.Count: > 1 } && _content.Executable.ShopAndServiceLabels[1].Length > 0 ? _content.Executable.ShopAndServiceLabels[1] : "Sell";
+                string modeLabel = _subsystemMode == 0 ? researchLbl.ToUpperInvariant() : (_subsystemMode == 2 ? sellLbl.ToUpperInvariant() : $"{settingLbl.ToUpperInvariant()} ({equipLbl})");
                 int fossils = _content.World.GetItemCount(Wild3ItemIds.DragonFossil);
                 if (_content.Executable is { } scExe) _content.World.SyncVehicleMaxHp(scExe);
                 int curHp = _content.World.SandcraftHp;
                 int maxHp = _content.World.SandcraftMaxHp;
                 int hullPct = maxHp > 0 ? Math.Clamp(curHp * 100 / maxHp, 0, 100) : 100;
-                lines.Add($"=== SANDCRAFT: {modeLabel} ===   Dragon Fossils: {fossils}   Hull: {curHp}/{maxHp} ({hullPct}%)");
+                lines.Add($"=== SANDCRAFT: {modeLabel} ===   Fossils: {fossils}   Gella: {_content.World.Gella}G   Hull: {curHp}/{maxHp} ({hullPct}%)");
                 if (_content.Executable is { } exe)
                 {
                     var (weight, engOut, overweight) = _content.World.ComputeSandcraftLoad(exe);
@@ -971,12 +996,13 @@ public partial class StageScene
                         bool eq = _content.World.GetEquippedSandcraftPart(p.Category) == p.Id;
                         bool activeShell = p.Category == Wild3SandcraftCategory.ElementalShell && owned > 0 && p.Id - 32 == _content.World.SelectedSandcraftShellIndex;
                         string tag = eq ? "[EQ]" : (activeShell ? $"*x{owned}" : (owned > 0 ? (p.Id < 32 ? $"[{devLbl}]" : $"x{owned}") : " -- "));
-                        lines.Add($"{mark} {p.Name,-22} {p.Category,-10} {tag,-11} {reqLbl}:{p.DragonFossilCost,2}F  WGT:{p.Weight,3}  OUT:{p.EngineOutput,3}");
+                        string priceCol = _subsystemMode == 2 ? $"Sell:{p.DragonFossilCost / 2,2}G" : $"{reqLbl}:{p.DragonFossilCost,2}F";
+                        lines.Add($"{mark} {p.Name,-22} {p.Category,-10} {tag,-11} {priceCol}  WGT:{p.Weight,3}  OUT:{p.EngineOutput,3}");
                     }
                     if (_subsystemSelection >= 0 && _subsystemSelection < exe.SandcraftParts.Count)
                         lines.Add($"Info: {exe.SandcraftParts[_subsystemSelection].Description}");
                 }
-                lines.Add($"[Up/Dn] Part  [Lt/Rt/Sq] Mode  [O] Develop/Equip  [L1] {repairLbl}  [R1] {crewLbl}  [Tri] Exit");
+                lines.Add($"[Up/Dn] Part  [Lt/Rt/Sq] Mode  [O] Develop/Equip/Sell  [L1] {repairLbl}  [R1] {crewLbl}  [Tri] Exit");
                 break;
             }
 

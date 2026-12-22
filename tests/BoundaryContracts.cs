@@ -17255,6 +17255,78 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 115: OpPlace -3 initial restore failed (0x00174F04): pos={p9Init} rot={vm115.ActorFacing(9)}.");
             }
 
+            // Wave 116 (SCUS_972.03 0x001744E4..0x0017456C, 0x001759B0, 0x001761D8, 0x0013D8A0..0x0013E210):
+            // (1) OpWait(-2) resolves actor -1, <= -200 (V[319+id]), and -104 (101 + ActiveLeaderDrifterId).
+            // (2) OpActorAnim (0x15) resolves actor -104 to 101 + ActiveLeaderDrifterId.
+            // (3) OpActorPath (0x19) resolves actor -104, emits -15 as MoveAtSpeed with indirect coords (-209..-200 -> V[319+c]),
+            //     -13 as SetTiming (wait frames), and -19/-22 as SetMode (expression / hide).
+            {
+                var w116 = new Wild3World(4096);
+                w116.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 0 });
+                w116.Party.Add(new Wild3PartyMember("Jet", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 1 });
+                w116.Party.Add(new Wild3PartyMember("Clive", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 2 });
+                w116.Party.Add(new Wild3PartyMember("Gallows", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 3 });
+                w116.ActiveLeaderIndex = 2; // Clive (drifter 2 => -104 resolves to 103)
+                var vm116 = new Wild3EventVm(w116);
+                var host116 = new FlagMapHost();
+                var mach116 = vm116.Create(host116);
+
+                // (1) OpWait(-2, -104) => WaitArg == 103; OpWait(-2, -209) with V[110]=42 => WaitArg == 42; OpWait(-2, -1) with CurrentEventActorId=17 => WaitArg == 17
+                vm116.SetCurrentEventActorId(17);
+                w116.ScriptRegisters[110] = 42;
+                var progWait1 = new ScriptProgram(Wild3EventVm.Name, "w116_wait1", Wild3EventImage.AddressBase, new byte[] { 0x0D, 0xFE, 0xFF, 0x98, 0xFF, 0x00 }, [0], 0);
+                mach116.Start(progWait1, 0);
+                mach116.Run();
+                if (vm116.WaitMode != -2 || vm116.WaitArg != 103)
+                    throw new InvalidOperationException($"Wave 116: OpWait(-2, -104) must resolve to 103 (Clive), got mode={vm116.WaitMode} arg={vm116.WaitArg}.");
+                var progWait2 = new ScriptProgram(Wild3EventVm.Name, "w116_wait2", Wild3EventImage.AddressBase, new byte[] { 0x0D, 0xFE, 0xFF, 0x2F, 0xFF, 0x00 }, [0], 0);
+                mach116.Start(progWait2, 0);
+                mach116.Run();
+                if (vm116.WaitMode != -2 || vm116.WaitArg != 42)
+                    throw new InvalidOperationException($"Wave 116: OpWait(-2, -209) must resolve to V[110]=42, got {vm116.WaitArg}.");
+                var progWait3 = new ScriptProgram(Wild3EventVm.Name, "w116_wait3", Wild3EventImage.AddressBase, new byte[] { 0x0D, 0xFE, 0xFF, 0xFF, 0xFF, 0x00 }, [0], 0);
+                mach116.Start(progWait3, 0);
+                mach116.Run();
+                if (vm116.WaitMode != -2 || vm116.WaitArg != 17)
+                    throw new InvalidOperationException($"Wave 116: OpWait(-2, -1) must resolve to CurrentEventActorId=17, got {vm116.WaitArg}.");
+
+                // (2) OpActorAnim(-104, anim=7, flags=0) with Gallows (drifter 3) -> actor 104
+                w116.ActiveLeaderIndex = 3;
+                byte[] animCode = [0x15, 0x98, 0xFF, 0x07, 0x00, 0x00, 0x00, 0x00];
+                var progAnim = new ScriptProgram(Wild3EventVm.Name, "w116_anim", Wild3EventImage.AddressBase, animCode, [0], 0);
+                mach116.Start(progAnim, 0);
+                mach116.Run();
+                if (vm116.LastActorAnimation is not { Actor: 104 } || vm116.ActorAnimationId(104) != 7)
+                    throw new InvalidOperationException($"Wave 116: OpActorAnim(-104) must resolve to 104 (Gallows), got actor={vm116.LastActorAnimation?.Actor} anim={vm116.ActorAnimationId(104)}.");
+
+                // (3) OpActorPath(-104) with Jet (drifter 1 -> 102):
+                //     -15 (x=-209 -> V[110]=250, y=-1, z=-208 -> V[111]=-400, speed=-150) -> MoveAtSpeed(250, -1, -400, -150)
+                //     -13 (frames=24) -> SetTiming(24)
+                //     -19 (expr=5) -> SetMode(-19, 5)
+                //     -22 (param=0) -> SetMode(-22, 0)
+                w116.ActiveLeaderIndex = 1;
+                w116.ScriptRegisters[110] = 250;
+                w116.ScriptRegisters[111] = -400;
+                byte[] pathCode = [
+                    0x19, 0x98, 0xFF, // actor = -104 -> 102
+                    0xF1, 0xFF, 0x2F, 0xFF, 0xFF, 0xFF, 0x30, 0xFF, 0x6A, 0xFF, // -15: x=-209(250), y=-1, z=-208(-400), spd=-150
+                    0xF3, 0xFF, 0x18, 0x00, // -13: wait 24 frames
+                    0xED, 0xFF, 0x05, 0x00, // -19: expression 5
+                    0xEA, 0xFF, 0x00, 0x00, // -22: hide actor
+                    0xFF, 0xFF, // -1 end
+                    0x00
+                ];
+                var progPath = new ScriptProgram(Wild3EventVm.Name, "w116_path", Wild3EventImage.AddressBase, pathCode, [0], 0);
+                mach116.Start(progPath, 0);
+                mach116.Run();
+                if (host116.LastTrack is not { Actor: 102, Steps.Count: 4 } trk116
+                    || trk116.Steps[0] != new WildArmsPathStep(WildArmsPathStepKind.MoveAtSpeed, 250, -1, -400, -150)
+                    || trk116.Steps[1] != new WildArmsPathStep(WildArmsPathStepKind.SetTiming, 24)
+                    || trk116.Steps[2] != new WildArmsPathStep(WildArmsPathStepKind.SetMode, -19, 5)
+                    || trk116.Steps[3] != new WildArmsPathStep(WildArmsPathStepKind.SetMode, -22, 0))
+                    throw new InvalidOperationException($"Wave 116: OpActorPath retail command decoding mismatch (actor={host116.LastTrack?.Actor}, steps={host116.LastTrack?.Steps.Count}).");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
@@ -17278,6 +17350,8 @@ public partial class BoundaryContracts : Node
         public void WaitForMessage() { }
         public void PlaySound(in WildArmsSound sound) { }
         public void StopSound(in WildArmsSound sound) { }
+        public WildArmsActorTrack? LastTrack { get; private set; }
+        public void StartActorTrack(in WildArmsActorTrack track) => LastTrack = track;
         public void MoveActor(int actor, in WildArmsMove move) { LastMoveActor = actor; LastMove = move; }
         public void FaceActor(int actor, int direction) { }
         public void SetCamera(in WildArmsCamera camera) { }

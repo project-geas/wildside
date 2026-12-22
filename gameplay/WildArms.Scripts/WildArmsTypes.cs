@@ -65,6 +65,7 @@ public enum WildArmsPathStepKind
     WaitComplete,
     SetTiming,
     SetMode,
+    MoveAtSpeed,
 }
 
 /// <summary>A single step in a concurrent actor choreography track.</summary>

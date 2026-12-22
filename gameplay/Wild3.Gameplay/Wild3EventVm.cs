@@ -1479,6 +1479,9 @@ public sealed class Wild3EventVm
         short arg = 0;
         if (mode is -6 or -8 or -7 or -14 or -13 or -15 or -2)
             arg = context.Reader.ReadInt16();
+        // SCUS_972.03 0x001744E4..0x0017456C: OpWait(-2) resolves actor -1, <= -200 (V[319+id]), and -104 (101 + leader).
+        if (mode == -2)
+            arg = ResolveRetailActiveLeaderActorId(ResolveRetailOpcodeActorId(context, arg));
         WaitArg = arg;
         if (mode > 0)
         {
@@ -4148,6 +4151,29 @@ public sealed class Wild3EventVm
         return actor;
     }
 
+    /// <summary>
+    /// Resolves retail Event VM active-leader sentinel <c>-104</c> (<c>SCUS_972.03 0x00174548</c>, <c>0x001759B0</c>,
+    /// <c>0x001761D8</c>): maps <c>-104</c> to <c>101 + ActiveLeaderDrifterId</c> (101=Virginia..104=Gallows).
+    /// </summary>
+    private short ResolveRetailActiveLeaderActorId(short actorId) =>
+        actorId == -104 ? (short)(101 + (_world?.ActiveLeaderDrifterId ?? 0)) : actorId;
+
+    /// <summary>
+    /// Resolves retail <c>OpActorPath</c> command <c>-15</c> coordinate indirection
+    /// (<c>SCUS_972.03 0x0013DB30..0x0013DBD4</c>, <c>0x00176480..0x001764E4</c>):
+    /// values in <c>-209..-200</c> read <c>V[319 + coord]</c> (<c>V[110..119]</c>).
+    /// </summary>
+    private static short ResolveRetailPathCoordinate(ScriptContext context, short rawCoord)
+    {
+        if (rawCoord <= -200 && rawCoord >= -209)
+        {
+            int regIdx = 319 + rawCoord;
+            if (regIdx >= 0 && regIdx < context.Variables.Count)
+                return (short)context.Variables[regIdx];
+        }
+        return rawCoord;
+    }
+
     private void OpWarp(ScriptContext context)
     {
         short stageModule = context.Reader.ReadInt16();
@@ -4306,7 +4332,7 @@ public sealed class Wild3EventVm
 
     private void OpActorAnim(ScriptContext context)
     {
-        short actor = context.Reader.ReadInt16();
+        short actor = ResolveRetailActiveLeaderActorId(context.Reader.ReadInt16());
         short animId = context.Reader.ReadInt16();
         short flags = context.Reader.ReadInt16();
         var anim = new WildArmsActorAnimation(actor, animId, flags);
@@ -4353,7 +4379,7 @@ public sealed class Wild3EventVm
 
     private void OpActorPath(ScriptContext context)
     {
-        short actor = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
+        short actor = ResolveRetailActiveLeaderActorId(ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16()));
         var steps = new List<WildArmsPathStep>();
         int destX = 0;
         int destZ = 0;
@@ -4379,10 +4405,26 @@ public sealed class Wild3EventVm
                     steps.Add(new WildArmsPathStep(WildArmsPathStepKind.Move, x, y, z, frames));
                     break;
                 }
+                case -13:
+                    // SCUS_972.03 0x00176588..0x001765A8 & 0x0013DDA4: wait for N frames.
+                    if (context.Reader.Remaining < 2) break;
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.SetTiming, context.Reader.ReadInt16()));
+                    break;
                 case -14:
                     steps.Add(new WildArmsPathStep(WildArmsPathStepKind.WaitComplete, 0));
                     break;
                 case -15:
+                {
+                    // SCUS_972.03 0x0013DB10..0x0013DD38 & 0x001763BC..0x00176574: move to (X,Y,Z) at speed/100 units/frame
+                    // with indirect registers (-209..-200 -> V[319+c]) and -1 axis preservation.
+                    if (context.Reader.Remaining < 8) break;
+                    short x = ResolveRetailPathCoordinate(context, context.Reader.ReadInt16());
+                    short y = ResolveRetailPathCoordinate(context, context.Reader.ReadInt16());
+                    short z = ResolveRetailPathCoordinate(context, context.Reader.ReadInt16());
+                    short moveSpeed = context.Reader.ReadInt16();
+                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.MoveAtSpeed, x, y, z, moveSpeed));
+                    break;
+                }
                 case -18:
                 {
                     if (context.Reader.Remaining < 8) break;
@@ -4398,13 +4440,11 @@ public sealed class Wild3EventVm
                     steps.Add(new WildArmsPathStep(WildArmsPathStepKind.WaitBeat, context.Reader.ReadInt16()));
                     break;
                 case -19:
-                    if (context.Reader.Remaining < 2) break;
-                    steps.Add(new WildArmsPathStep(WildArmsPathStepKind.SetTiming, context.Reader.ReadInt16()));
-                    break;
                 case -20:
-                case -13:
                 case -21:
                 case -22:
+                    // SCUS_972.03 0x0013D8B0..0x0013DA1C: -19 sets facial expression (0x1E0810/0x1E08E0),
+                    // -20 sets actor flag bit 4, -21 queries actor state, -22 hides actor (350(actor)=1).
                     if (context.Reader.Remaining < 2) break;
                     steps.Add(new WildArmsPathStep(WildArmsPathStepKind.SetMode, cmd, context.Reader.ReadInt16()));
                     break;
