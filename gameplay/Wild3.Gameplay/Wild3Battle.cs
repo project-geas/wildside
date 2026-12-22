@@ -5452,38 +5452,19 @@ public sealed class Wild3Battle
         return hitsLanded;
     }
 
-    private bool RollPartyGatlingShotCrit(Wild3PartyMember actor, Wild3Enemy target, int drifter)
-    {
-        // SCUS_972.03 0x001495E0..0x00149768: each Gatling shot independently rolls Critical Hit
-        // (suppressed by Confusion 0x149644, Chronos, Vehicle, Glass, Bronze5, PhysicalImmune) using 0x18DF80 base CRT offset.
-        if (SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle
-            || actor.Status.HasFlag(Wild3Status.Confusion)
-            || target.Status.HasFlag(Wild3Status.Glass)
-            || target.IsFullyBronzed
-            || IsEnemyPhysicallyImmune(target))
-            return false;
-        int critThreshold = (LuckTierOf(actor) - 2) * 2 + 5 + RetailArmCritBonus(drifter, actor.CritLevel);
-        return _random.Next(48) < critThreshold;
-    }
-
     private int ResolvePartyGatlingShot(
         int memberIndex, Wild3PartyMember actor, int enemyIndex, Wild3Enemy target,
         int drifter, int pellets, int effAtk, int shotPower,
         bool hyper, int sosRank, int valiantBonus, Wild3Element attached, ref int anyBulletLanded)
     {
-        bool shotCrit = RollPartyGatlingShotCrit(actor, target, drifter);
-        int landed = shotCrit ? pellets : RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
+        // SCUS_972.03 0x00149548..0x00149554: CommandType == 2 (Gatling) branches directly to 0x1496B4 (sh zero, 10464),
+        // suppressing Critical Hit on every Gatling shot.
+        int landed = RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
         if (landed <= 0) return 0;
         anyBulletLanded++;
         int effDef = TryRollDefNull(actor) ? 0 : target.EffectiveDefense;
         int shotDmg = Math.Max(0, effAtk * shotPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
         if (landed < pellets) shotDmg = RetailScalePelletDamage(drifter, shotDmg, landed);
-        if (shotCrit)
-        {
-            shotDmg = RetailCriticalDamage(shotDmg, SkillRank(actor, Wild3PersonalSkill.CriticalHit), IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosCritical) : 0);
-            RecordCriticalPsActivations(memberIndex, actor);
-            LastAttackCritical = true;
-        }
         shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, IsInBattleSos(actor), valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
         if (attached != Wild3Element.None)
         {
@@ -7318,7 +7299,8 @@ public sealed class Wild3Battle
                 bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(SkillRank(target, Wild3PersonalSkill.Counter), targetLuckTier);
                 // SCUS_972.03 0x00214178..0x0021419C & 0x00214540..0x00214594: #23 Counterattack requires Kind==0 && NameId==0 (allowPhysicalReflex)
                 // and queues a standard ARM Shoot (actionId=0, category=0x0A, targetCount=1); rank scales proc chance only, not damage.
-                if (allowPhysicalReflex && !SystemChronosActive && SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
+                // SCUS_972.03 0x00214514..0x00214524: living Gremlin (#122, 0x198AE0) blocks #23 Counterattack before queueing/logging.
+                if (allowPhysicalReflex && !SystemChronosActive && !IsArmJammed && SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
                 {
                     RecordPersonalSkillActivation(memberIndex, 23);
                     int counterDmg = PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: true, isCounterattack: true);
@@ -8467,15 +8449,35 @@ public sealed class Wild3Battle
             };
         }
 
-        // Enemy Eraser (#772 Eraser, sub=7) dispels active party Arcana buffs.
+        // SCUS_972.03 0x0020D610..0x0020D690: #44 Arcana Blocker blocks ALL Kind == 1 (Arcana) enemy actions
+        // (including #43 Eraser, #57 Weaken, statuses, and stat debuffs) before any effect resolves.
+        uint arcanaBlockedRecordedMask = 0;
+        bool IsTargetBlockedByArcanaBlocker(int targetIdx)
+        {
+            if (rec.Kind != 1 || targetIdx < 0 || targetIdx >= World.Party.Count) return false;
+            Wild3PartyMember pm = World.Party[targetIdx];
+            if (!RetailArcanaBlockerTriggers(pm.Fp, SkillRank(pm, Wild3PersonalSkill.ArcanaBlocker))) return false;
+            LastAttackBlocked = true;
+            LastAttackBlockedByArcana = true;
+            uint bit = 1u << targetIdx;
+            if ((arcanaBlockedRecordedMask & bit) == 0 && (rec.Power <= 0 || handledSpecialFormula))
+            {
+                arcanaBlockedRecordedMask |= bit;
+                RecordPersonalSkillActivation(targetIdx, 44);
+            }
+            return true;
+        }
+
+        // Enemy Eraser (#43 & #772 Eraser, SCUS_972.03 0x0020D9F4..0x0020DA08 & 0x0020DAA0..0x0020DAE4) dispels active party buffs & debuffs.
         // Note: DebuffBits & 0x0100 (#407 Thumbing) is AIM Down (+0x2706 at SCUS_972.03 0x0020ADCC), NOT Eraser!
-        if (LastEnemyActionId == 772 && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        if (LastEnemyActionId is 43 or 772 && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
         {
             bool erasedAny = false;
             foreach (int t in targets)
             {
-                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
-                // SCUS_972.03 0x0020DAA0..0x0020DAE4: #772 Eraser succeeds when target has ANY buff (+0x26F0..+0x26FF) OR debuff/Curse (+0x2700..+0x270F),
+                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(t)) continue;
+                if (IsTargetBlockedByArcanaBlocker(t)) continue;
+                // SCUS_972.03 0x0020DAA0..0x0020DAE4: #43/#772 Eraser succeeds when target has ANY buff (+0x26F0..+0x26FF) OR debuff/Curse (+0x2700..+0x270F),
                 // clearing only those 32 bytes (preserving Attachment +0x2790, Distortion +0x2796, and SOS Invisible +0x279A).
                 if (PartyMemberHasBuff(t) || PartyMemberHasDebuff(t))
                 {
@@ -8485,6 +8487,56 @@ public sealed class Wild3Battle
             }
             if (erasedAny)
                 LastEnemyErasedPartyBuffs = true;
+        }
+
+        // Retail Enemy #57 Weaken (SCUS_972.03 0x0020DB7C..0x0020DCBC):
+        // F#42 Raftina (enemyIndex == 0) forces ALL 8 elemental affinities to Weak (0x01) on each target;
+        // other enemies weaken to the action's element (respecting Reflect, Glass/Full-Bronze, and #44 Arcana Blocker).
+        if (LastEnemyActionId == 57 && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        {
+            ReadOnlySpan<Wild3Element> allEightElements =
+            [
+                Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind,
+                Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark,
+            ];
+            bool raftinaAll8 = FormationId == 42 && enemyIndex == 0;
+            foreach (int t in targets)
+            {
+                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(t)) continue;
+                if (rec.IsReflectable && _reflecting.ContainsKey(t))
+                {
+                    if (!actor.IsMagicImmune && !IsEnemyBlockedByGlassOrFullBronze(actor))
+                    {
+                        if (raftinaAll8)
+                        {
+                            foreach (Wild3Element e8 in allEightElements)
+                                actor.SetElementAffinity(e8, Wild3Affinity.Weak);
+                        }
+                        else if (elem != Wild3Element.None && actor.AffinityOf(elem) != Wild3Affinity.Weak)
+                        {
+                            int effRate = actor.EffectiveVulnerability(actor.WeakenRate);
+                            if (effRate > 0 && (effRate >= 100 || _random.Next(100) < effRate))
+                                actor.SetElementAffinity(elem, Wild3Affinity.Weak);
+                        }
+                    }
+                    continue;
+                }
+                if (IsTargetBlockedByArcanaBlocker(t)) continue;
+                if (raftinaAll8)
+                {
+                    if (!_partyWeakenedElements.TryGetValue(t, out HashSet<Wild3Element>? ws))
+                        _partyWeakenedElements[t] = ws = [];
+                    foreach (Wild3Element e8 in allEightElements) ws.Add(e8);
+                    SyncDrifterStateToBoundEnemies(t);
+                }
+                else if (elem != Wild3Element.None && !IsPartyWeakenedTo(t, elem))
+                {
+                    if (!_partyWeakenedElements.TryGetValue(t, out HashSet<Wild3Element>? ws))
+                        _partyWeakenedElements[t] = ws = [];
+                    ws.Add(elem);
+                    SyncDrifterStateToBoundEnemies(t);
+                }
+            }
         }
 
         // Retail even StatusBits cure mask on hit (e.g. #240 Bright Blast carrying 0x0400 Paralysis cure).
@@ -8507,7 +8559,7 @@ public sealed class Wild3Battle
             LastEnemyCuredPartyStatus = curedAny;
         }
 
-        // Apply retail status ailments (+0x14 / +0x16), gated by Status Wards, Status Lock, and Gear immunity.
+        // Apply retail status ailments (+0x14 / +0x16), gated by #44 Arcana Blocker (Kind==1), Status Wards, Status Lock, and Gear immunity.
         if (inflictMask != Wild3Status.None && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
         {
             ReadOnlySpan<Wild3Status> allStatuses =
@@ -8520,6 +8572,7 @@ public sealed class Wild3Battle
             foreach (int t in targets)
             {
                 if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
+                if (IsTargetBlockedByArcanaBlocker(t)) continue;
                 if (slotStatusChance <= 0) continue;
                 // SCUS_972.03 0x0020B260..0x0020B2FC: BTLMON ActionSlot +0x3C StatusChancePercent is rolled ONCE per target before all status checks.
                 if (slotStatusChance < 100 && _random.Next(100) >= slotStatusChance) continue;
@@ -8572,6 +8625,7 @@ public sealed class Wild3Battle
             foreach (int t in targets)
             {
                 if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(t)) continue;
+                if (IsTargetBlockedByArcanaBlocker(t)) continue;
                 int debuffRate = RetailPartyStatDebuffSusceptibility(LuckTierOf(World.Party[t]));
                 bool RollStatDebuff() => debuffRate >= 100 || _random.Next(100) < debuffRate;
                 if ((statDebuffs & 0x0001) != 0 && !_partyAtkHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAtkHalved, t); _hyper.Remove(t); appliedDebuffs |= 0x0001; }
@@ -15017,22 +15071,48 @@ public sealed class Wild3Battle
         }
         if (defaultTarget < 0) return planned;
 
-        bool anyKo = false;
-        bool anyInjured = false;
-        bool anyAilment = false;
+        // SCUS_972.03 0x0024CD74..0x0024D038:
+        // Injured scan checks HP < (MaxHP * 30) / 100 excluding Diseased allies (0x1A141), selecting lowest absolute HP (s7);
+        // KO scan tracks first KO'd ally (s2) & count (s3); ailment scan tracks first non-Fallen ailed ally (s4) & count (s5).
+        int koCount = 0;
+        int firstKoAlly = -1;
+        int injuredCount = 0;
         int mostInjuredAlly = -1;
-        float lowestRatio = 1.0f;
+        int lowestInjuredHp = int.MaxValue;
+        int ailedCount = 0;
+        int firstAiledAlly = -1;
         for (int p = 0; p < World.Party.Count; p++)
         {
             if (!IsPartyMemberOnField(p)) continue;
             Wild3PartyMember pm = World.Party[p];
-            if (pm.Hp <= 0) { anyKo = true; continue; }
-            if (pm.Status != Wild3Status.None) anyAilment = true;
-            int aiEffMax = EffectiveBattleMaxHp(pm);
-            float ratio = aiEffMax > 0 ? (float)pm.Hp / aiEffMax : 1f;
-            if (ratio < 0.65f) anyInjured = true;
-            if (ratio < lowestRatio) { lowestRatio = ratio; mostInjuredAlly = p; }
+            if (pm.Hp <= 0)
+            {
+                koCount++;
+                if (firstKoAlly < 0) firstKoAlly = p;
+                continue;
+            }
+            if ((pm.Status & ~Wild3Status.Fallen) != Wild3Status.None)
+            {
+                ailedCount++;
+                if (firstAiledAlly < 0) firstAiledAlly = p;
+            }
+            if (!pm.Status.HasFlag(Wild3Status.Disease))
+            {
+                int aiEffMax = EffectiveBattleMaxHp(pm);
+                if (pm.Hp < (aiEffMax * 30) / 100)
+                {
+                    injuredCount++;
+                    if (pm.Hp < lowestInjuredHp)
+                    {
+                        lowestInjuredHp = pm.Hp;
+                        mostInjuredAlly = p;
+                    }
+                }
+            }
         }
+        bool anyKo = koCount > 0;
+        bool anyInjured = injuredCount > 0;
+        bool anyAilment = ailedCount > 0;
 
         Wild3QueuedCommand BasicShoot(int idx, Wild3PartyMember m)
         {
@@ -15170,40 +15250,89 @@ public sealed class Wild3Battle
 
                 case Wild3AutoBattleTactic.HealSupport:
                 {
+                    // SCUS_972.03 0x0024D100..0x0024DA5C: exact retail support priority:
+                    // 1) Revive KO'd allies (Revive Arcana -> Revive Fruit / Ambrosia; Virginia Mystic when >= 2 KO'd & FP >= 25).
+                    // 2) Cure status ailments (Clearance Arcana -> exact retail per-status cure item order; Virginia Mystic when >= 2 share that status & FP >= 25).
+                    // 3) Heal <30% HP non-Diseased allies (Heal Arcana -> Potion Berry when count >= 10 && missing >= 1000 -> Heal Berry -> fallback berries; Virginia Mystic when >= 2 injured & FP >= 25).
                     Wild3QueuedCommand? chosen = null;
+                    bool canVirginiaMystic = i == 0 && actor.Fp >= 25 && !IsHeartbroken(actor);
                     IReadOnlyList<Wild3ArcanaSpell> spells = IsHeartbroken(actor) || IsArcanaSealed
                         ? []
                         : Wild3Catalog.ResolveMemberArcana(actor, World);
                     if (anyKo)
                     {
+                        int koAlly = firstKoAlly >= 0 ? firstKoAlly : 0;
                         for (int si = 0; si < spells.Count && chosen is null; si++)
                             if (spells[si].Kind == Wild3ArcanaKind.Revive && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
-                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, 0, si);
+                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, koAlly, si);
                         if (chosen is null && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
-                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.ReviveFruit);
+                            chosen = canVirginiaMystic && koCount >= 2
+                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.ReviveFruit)
+                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, koAlly, Wild3ItemIds.ReviveFruit);
                         else if (chosen is null && World.GetItemCount(Wild3ItemIds.Ambrosia) > 0 && World.IsBattleItemUsable(Wild3ItemIds.Ambrosia))
-                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, 0, Wild3ItemIds.Ambrosia);
+                            chosen = canVirginiaMystic && koCount >= 2
+                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.Ambrosia)
+                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, koAlly, Wild3ItemIds.Ambrosia);
+                    }
+                    if (chosen is null && anyAilment)
+                    {
+                        int ailedAlly = firstAiledAlly >= 0 ? firstAiledAlly : i;
+                        for (int si = 0; si < spells.Count && chosen is null; si++)
+                            if (spells[si].Kind == Wild3ArcanaKind.Clearance && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
+                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, ailedAlly, si);
+                        if (chosen is null)
+                        {
+                            // SCUS_972.03 0x0024D208..0x0024D954: exact status-cure item priority order on firstAiledAlly.
+                            ReadOnlySpan<(Wild3Status Status, int ItemId)> retailCureItems =
+                            [
+                                (Wild3Status.Poison, Wild3ItemIds.Antidote),
+                                (Wild3Status.Confusion, Wild3ItemIds.Pinwheel),
+                                (Wild3Status.Paralysis, Wild3ItemIds.PixieDust),
+                                (Wild3Status.Misery, Wild3ItemIds.PeppyAcorn),
+                                (Wild3Status.Bronze, Wild3ItemIds.Magicleanser),
+                                (Wild3Status.Disease, Wild3ItemIds.Medicine),
+                                (Wild3Status.Sleep, Wild3ItemIds.BreathMint),
+                                (Wild3Status.Amnesia, Wild3ItemIds.ToyHammer),
+                                (Wild3Status.Glass, Wild3ItemIds.SeedPowder),
+                            ];
+                            Wild3Status targetStatus = World.Party[ailedAlly].Status;
+                            foreach ((Wild3Status st, int cureItemId) in retailCureItems)
+                            {
+                                if (!targetStatus.HasFlag(st) || World.GetItemCount(cureItemId) <= 0 || !World.IsBattleItemUsable(cureItemId)) continue;
+                                int sameCount = 0;
+                                for (int p = 0; p < World.Party.Count; p++)
+                                    if (IsPartyMemberOnField(p) && World.Party[p].Hp > 0 && World.Party[p].Status.HasFlag(st)) sameCount++;
+                                chosen = canVirginiaMystic && sameCount >= 2
+                                    ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, cureItemId)
+                                    : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, ailedAlly, cureItemId);
+                                break;
+                            }
+                        }
                     }
                     if (chosen is null && anyInjured)
                     {
                         int healAlly = mostInjuredAlly >= 0 ? mostInjuredAlly : i;
+                        int missingHp = Math.Max(0, EffectiveBattleMaxHp(World.Party[healAlly]) - World.Party[healAlly].Hp);
                         for (int si = 0; si < spells.Count && chosen is null; si++)
                             if (spells[si].Kind == Wild3ArcanaKind.Heal && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
                                 chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, healAlly, si);
-                        if (chosen is null && i == 0 && actor.Fp >= 25 && SelectBestMysticItem() is >= 0 and var mysticHeal)
-                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, mysticHeal);
+                        // SCUS_972.03 0x0024D9A4..0x0024DA5C: Potion Berry when count >= 10 && missing >= 1000, else Heal Berry (Mystic when >= 2 injured).
+                        if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) >= 10 && missingHp >= 1000 && World.IsBattleItemUsable(Wild3ItemIds.PotionBerry))
+                            chosen = canVirginiaMystic && injuredCount >= 2
+                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.PotionBerry)
+                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.PotionBerry);
                         else if (chosen is null && World.GetItemCount(Wild3ItemIds.HealBerry) > 0 && World.IsBattleItemUsable(Wild3ItemIds.HealBerry))
-                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.HealBerry);
+                            chosen = canVirginiaMystic && injuredCount >= 2
+                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.HealBerry)
+                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.HealBerry);
                         else if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) > 0 && World.IsBattleItemUsable(Wild3ItemIds.PotionBerry))
-                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.PotionBerry);
+                            chosen = canVirginiaMystic && injuredCount >= 2
+                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.PotionBerry)
+                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.PotionBerry);
                         else if (chosen is null && World.GetItemCount(Wild3ItemIds.MegaBerry) > 0 && World.IsBattleItemUsable(Wild3ItemIds.MegaBerry))
-                            chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.MegaBerry);
-                    }
-                    if (chosen is null && anyAilment)
-                    {
-                        for (int si = 0; si < spells.Count && chosen is null; si++)
-                            if (spells[si].Kind == Wild3ArcanaKind.Clearance && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
-                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, i, si);
+                            chosen = canVirginiaMystic && injuredCount >= 2
+                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.MegaBerry)
+                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.MegaBerry);
                     }
                     planned.Add(chosen ?? BasicShoot(i, actor));
                     break;
