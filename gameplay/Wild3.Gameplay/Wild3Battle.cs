@@ -15546,6 +15546,25 @@ public sealed class Wild3Battle
             return spellIndex >= 0;
         }
 
+        bool CanGallowsExtend(int mIdx, Wild3PartyMember m, Wild3ArcanaSpell sp) =>
+            mIdx == 3 && !IsHeartbroken(m) && !IsArcanaSealed && m.Fp >= ResolveExtensionArcanaCost(mIdx, sp);
+
+        int SameSpeciesLivingEnemyCount(int targetIdx)
+        {
+            if (targetIdx < 0 || targetIdx >= Enemies.Count) return 0;
+            Wild3Enemy target = Enemies[targetIdx];
+            int count = 0;
+            foreach (Wild3Enemy e in Enemies)
+            {
+                if (!e.Alive) continue;
+                bool same = target.MonsterId > 0
+                    ? e.MonsterId == target.MonsterId
+                    : string.Equals(e.Name, target.Name, StringComparison.Ordinal);
+                if (same) count++;
+            }
+            return count;
+        }
+
         for (int i = 0; i < World.Party.Count; i++)
         {
             Wild3PartyMember actor = World.Party[i];
@@ -15584,7 +15603,16 @@ public sealed class Wild3Battle
                             : BasicShoot(i, actor));
                     }
                     else if (TryPickOffensiveArcana(i, actor, out int arcIdx, out int arcTarget))
-                        planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, arcTarget, arcIdx));
+                    {
+                        // SCUS_972.03 0x0024CAB0..0x0024CBB8 & 0x0024DF04..0x0024DF50: Gallows upgrades offensive Arcana to Extension
+                        // when >= 2 living enemies share the target monster species (-24346(at)).
+                        IReadOnlyList<Wild3ArcanaSpell> arcSpells = Wild3Catalog.ResolveMemberArcana(actor, World);
+                        bool useExt = arcIdx >= 0 && arcIdx < arcSpells.Count
+                            && !arcSpells[arcIdx].TargetsAllEnemies
+                            && SameSpeciesLivingEnemyCount(arcTarget) >= 2
+                            && CanGallowsExtend(i, actor, arcSpells[arcIdx]);
+                        planned.Add(new Wild3QueuedCommand(i, useExt ? Wild3BattleCommandKind.Extension : Wild3BattleCommandKind.MediumArcana, arcTarget, arcIdx));
+                    }
                     else
                         planned.Add(BasicShoot(i, actor));
                     break;
@@ -15606,7 +15634,12 @@ public sealed class Wild3Battle
                         else if (drifterSlot == 2 && actor.Bullets >= 1)
                             planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.LockOn, defaultTarget, 25));
                         else if (drifterSlot == 3 && TryPickOffensiveArcana(i, actor, out int extArc, out int extTarget))
-                            planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, extTarget, extArc));
+                        {
+                            // SCUS_972.03 0x0024CA50..0x0024CBB8: Gallows Force Ability emits Extension when FP covers Extension + Arcana cost.
+                            IReadOnlyList<Wild3ArcanaSpell> extSpells = Wild3Catalog.ResolveMemberArcana(actor, World);
+                            bool useExt = extArc >= 0 && extArc < extSpells.Count && CanGallowsExtend(i, actor, extSpells[extArc]);
+                            planned.Add(new Wild3QueuedCommand(i, useExt ? Wild3BattleCommandKind.Extension : Wild3BattleCommandKind.MediumArcana, extTarget, extArc));
+                        }
                         else if (actor.Bullets >= 2)
                             planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Gatling, defaultTarget, 0));
                         else if (drifterSlot == 1)
@@ -15622,10 +15655,10 @@ public sealed class Wild3Battle
 
                 case Wild3AutoBattleTactic.HealSupport:
                 {
-                    // SCUS_972.03 0x0024D100..0x0024DA5C: exact retail support priority:
-                    // 1) Revive KO'd allies (Revive Arcana -> Revive Fruit / Ambrosia; Virginia Mystic when >= 2 KO'd & FP >= 25).
-                    // 2) Cure status ailments (Clearance Arcana -> exact retail per-status cure item order; Virginia Mystic when >= 2 share that status & FP >= 25).
-                    // 3) Heal <30% HP non-Diseased allies (Heal Arcana -> Potion Berry when count >= 10 && missing >= 1000 -> Heal Berry -> fallback berries; Virginia Mystic when >= 2 injured & FP >= 25).
+                    // SCUS_972.03 0x0024D100..0x0024DA5C & 0x0024CA50..0x0024CAA0: exact retail support priority:
+                    // 1) Revive KO'd allies (Revive Arcana [Gallows Extension when >= 2 KO'd] -> Revive Fruit / Ambrosia [Virginia Mystic when >= 2]).
+                    // 2) Cure status ailments (Clearance Arcana [Gallows Extension when >= 2 ailed] -> exact retail per-status cure item order [Virginia Mystic when >= 2]).
+                    // 3) Heal <30% HP non-Diseased allies (Heal Arcana [Gallows Extension when >= 2 injured] -> Potion Berry >= 10 & missing >= 1000 -> Heal Berry -> fallback [Virginia Mystic when >= 2]).
                     Wild3QueuedCommand? chosen = null;
                     bool canVirginiaMystic = i == 0 && actor.Fp >= 25 && !IsHeartbroken(actor);
                     IReadOnlyList<Wild3ArcanaSpell> spells = IsHeartbroken(actor) || IsArcanaSealed
@@ -15636,7 +15669,9 @@ public sealed class Wild3Battle
                         int koAlly = firstKoAlly >= 0 ? firstKoAlly : 0;
                         for (int si = 0; si < spells.Count && chosen is null; si++)
                             if (spells[si].Kind == Wild3ArcanaKind.Revive && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
-                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, koAlly, si);
+                                chosen = koCount >= 2 && CanGallowsExtend(i, actor, spells[si])
+                                    ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Extension, koAlly, si)
+                                    : new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, koAlly, si);
                         if (chosen is null && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
                             chosen = canVirginiaMystic && koCount >= 2
                                 ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.ReviveFruit)
@@ -15651,7 +15686,9 @@ public sealed class Wild3Battle
                         int ailedAlly = firstAiledAlly >= 0 ? firstAiledAlly : i;
                         for (int si = 0; si < spells.Count && chosen is null; si++)
                             if (spells[si].Kind == Wild3ArcanaKind.Clearance && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
-                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, ailedAlly, si);
+                                chosen = ailedCount >= 2 && CanGallowsExtend(i, actor, spells[si])
+                                    ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Extension, ailedAlly, si)
+                                    : new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, ailedAlly, si);
                         if (chosen is null)
                         {
                             // SCUS_972.03 0x0024D208..0x0024D954: exact status-cure item priority order on firstAiledAlly.
@@ -15687,7 +15724,9 @@ public sealed class Wild3Battle
                         int missingHp = Math.Max(0, EffectiveBattleMaxHp(World.Party[healAlly]) - World.Party[healAlly].Hp);
                         for (int si = 0; si < spells.Count && chosen is null; si++)
                             if (spells[si].Kind == Wild3ArcanaKind.Heal && actor.Fp >= ResolveArcanaCost(i, spells[si].FpCost))
-                                chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, healAlly, si);
+                                chosen = injuredCount >= 2 && CanGallowsExtend(i, actor, spells[si])
+                                    ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Extension, healAlly, si)
+                                    : new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, healAlly, si);
                         // SCUS_972.03 0x0024D9A4..0x0024DA5C: Potion Berry when count >= 10 && missing >= 1000, else Heal Berry (Mystic when >= 2 injured).
                         if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) >= 10 && missingHp >= 1000 && World.IsBattleItemUsable(Wild3ItemIds.PotionBerry))
                             chosen = canVirginiaMystic && injuredCount >= 2

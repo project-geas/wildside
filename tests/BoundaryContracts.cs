@@ -16091,6 +16091,158 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 97: Hook 2156 completion must clear Flag[1397] (0x001C1D94).");
             }
 
+            // Wave 98 SCUS_972.03 parity:
+            // 1) Auto-Battle Gallows Extension AoE (0x0024CA50..0x0024CBB8, 0x0024D134, 0x0024D1EC, 0x0024D984, 0x0024DF04):
+            //    Revive/Clearance/Heal upgrade when >=2 allies need it, Arcana upgrades when >=2 same-species enemies exist, ForceAbility emits Extension.
+            // 2) Global Hooks 2083 (0x1B0B00 ActorAlphaFade), 2168 (0x1C36A0 SceneAmbientFade), 2078 (0x1AEFA0 FOV tween),
+            //    2098 (0x1B19B0 CameraRollFade), and 2121 (0x1B72B0 ActorWaypointPath).
+            {
+                var w98 = new Wild3World(4096) { AutoBattleEnabled = true, AutoBattleMode = Wild3AutoBattleMode.BalancedAttack };
+                w98.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 50, 40, 40, maxBullets: 6) { Bullets = 6 });
+                w98.Party.Add(new Wild3PartyMember("Jet", 30, 2000, 50, 40, 40, maxBullets: 6) { Bullets = 6 });
+                w98.Party.Add(new Wild3PartyMember("Clive", 30, 2000, 50, 40, 40, maxBullets: 6) { Bullets = 6 });
+                w98.Party.Add(new Wild3PartyMember("Gallows", 30, 2000, 50, 40, 40, maxBullets: 6) { Bullets = 6, Fp = 80 });
+                w98.Party[3].EquippedMediumId = 0; // Schsturdark (Heal)
+                w98.Party[3].MediumSlot1 = 1; // Moor Gault (Cremate, Revive)
+                w98.Party[3].MediumSlot2 = 10; // Flash Hit (Clearance)
+                w98.SetAutoBattleTactic(0, Wild3AutoBattleTactic.Guard);
+                w98.SetAutoBattleTactic(1, Wild3AutoBattleTactic.Guard);
+                w98.SetAutoBattleTactic(2, Wild3AutoBattleTactic.Guard);
+                w98.SetAutoBattleTactic(3, Wild3AutoBattleTactic.HealSupport);
+                var foeA1 = new Wild3Enemy("Slime", 10, 1000, 10, 10, 10, weakElement: Wild3Element.Fire, monsterId: 42);
+                var foeA2 = new Wild3Enemy("Slime", 10, 1000, 10, 10, 10, weakElement: Wild3Element.Fire, monsterId: 42);
+                var b98 = new Wild3Battle(0, w98, [foeA1, foeA2], randomSeed: 9801);
+                w98.Party[3].Fp = 80;
+                // 1a) Single injured ally -> MediumArcana Heal; >=2 injured allies -> Gallows Extension Heal (0x24D984)
+                w98.Party[0].Hp = 300;
+                var pOneHeal = b98.PlanAutoBattleRound();
+                if (pOneHeal[3].Kind != Wild3BattleCommandKind.MediumArcana)
+                    throw new InvalidOperationException($"Wave 98: 1 injured ally must use single-target MediumArcana Heal, got {pOneHeal[3]}.");
+                w98.Party[1].Hp = 300;
+                var pTwoHeal = b98.PlanAutoBattleRound();
+                if (pTwoHeal[3].Kind != Wild3BattleCommandKind.Extension)
+                    throw new InvalidOperationException($"Wave 98: >=2 injured allies must upgrade Gallows Heal to Extension (0x24D984), got {pTwoHeal[3]}.");
+                // 1b) >=2 ailed allies -> Extension Clearance (0x24D1EC)
+                w98.Party[0].Hp = 2000; w98.Party[1].Hp = 2000;
+                w98.Party[0].Status = Wild3Status.Poison; w98.Party[1].Status = Wild3Status.Poison;
+                var pTwoClr = b98.PlanAutoBattleRound();
+                if (pTwoClr[3].Kind != Wild3BattleCommandKind.Extension)
+                    throw new InvalidOperationException($"Wave 98: >=2 ailed allies must upgrade Gallows Clearance to Extension (0x24D1EC), got {pTwoClr[3]}.");
+                // 1c) >=2 KO allies -> Extension Revive (0x24D134)
+                w98.Party[0].Status = Wild3Status.None; w98.Party[1].Status = Wild3Status.None;
+                w98.Party[0].Hp = 0; w98.Party[1].Hp = 0;
+                var pTwoRev = b98.PlanAutoBattleRound();
+                if (pTwoRev[1].Kind != Wild3BattleCommandKind.Extension) // party[2] Guard, party[3] Extension
+                    throw new InvalidOperationException($"Wave 98: >=2 KO allies must upgrade Gallows Revive to Extension (0x24D134), got {string.Join(", ", pTwoRev)}.");
+                // 1d) Arcana tactic with >=2 same-species enemies -> Extension (0x24CAB0); different species -> MediumArcana
+                w98.Party[0].Hp = 2000; w98.Party[1].Hp = 2000;
+                w98.SetAutoBattleTactic(3, Wild3AutoBattleTactic.Arcana);
+                var pSameSp = b98.PlanAutoBattleRound();
+                if (pSameSp[3].Kind != Wild3BattleCommandKind.Extension)
+                    throw new InvalidOperationException($"Wave 98: >=2 same-species enemies must upgrade Gallows Arcana to Extension (0x24CAB0), got {pSameSp[3]}.");
+                var b98Diff = new Wild3Battle(0, w98, [new Wild3Enemy("Slime", 10, 1000, 10, 10, 10, weakElement: Wild3Element.Fire, monsterId: 42), new Wild3Enemy("Bat", 10, 1000, 10, 10, 10, monsterId: 99)], randomSeed: 9802);
+                w98.Party[3].Fp = 80;
+                var pDiffSp = b98Diff.PlanAutoBattleRound();
+                if (pDiffSp[3].Kind != Wild3BattleCommandKind.MediumArcana)
+                    throw new InvalidOperationException($"Wave 98: different-species enemies must keep Gallows Arcana single-target, got {pDiffSp[3]}.");
+                // 1e) ForceAbility tactic for Gallows -> Extension
+                w98.SetAutoBattleTactic(3, Wild3AutoBattleTactic.ForceAbility);
+                var pForceExt = b98Diff.PlanAutoBattleRound();
+                if (pForceExt[3].Kind != Wild3BattleCommandKind.Extension)
+                    throw new InvalidOperationException($"Wave 98: Gallows ForceAbility tactic must emit Extension, got {pForceExt[3]}.");
+
+                // 2) Global Hooks 2083, 2168, 2078, 2098, 2121
+                var vm98 = new Wild3EventVm(new Wild3World(4096));
+                var host98 = new FlagMapHost();
+                var m98 = vm98.Create(host98, 512, 64);
+                void ExecHook98(int hookId, params (int Idx, int Val)[] args)
+                {
+                    for (int k = 0; k < 24; k++) m98.Variables[k] = 0;
+                    foreach (var (idx, val) in args) m98.Variables[idx] = val;
+                    byte[] hCode = [0x0E, (byte)(hookId & 0xFF), (byte)((hookId >> 8) & 0xFF), 0x00];
+                    var prog = new ScriptProgram(Wild3EventVm.Name, $"w98_h{hookId}", 0x00700000, hCode, [0], 0);
+                    m98.Start(prog, 0);
+                    m98.Run();
+                }
+
+                // 2a) Hook 2083: hidden actor returns V[0]==-3; visible actor linearly fades alpha over V[5] frames
+                {
+                    // Hide actor 2 via opcode 0x2B (OpActorHide) then show via 0x2A (OpActorShow) — or Hook 2021/2020? Check visibility via default true + hide.
+                    byte[] hideCode = [0x18, 0x02, 0x00, 0x00];
+                    m98.Start(new ScriptProgram(Wild3EventVm.Name, "w98_hide", 0x00700000, hideCode, [0], 0), 0);
+                    m98.Run();
+                }
+                ExecHook98(2083, (1, 2), (2, 1), (3, 0), (4, 200), (5, 4));
+                if (m98.Variables[0] != -3 || vm98.ActiveTimedHookCount != 0)
+                    throw new InvalidOperationException($"Wave 98: Hook 2083 on hidden actor must return V[0]=-3 (0x1B0B64), got V[0]={m98.Variables[0]}, hooks={vm98.ActiveTimedHookCount}.");
+                {
+                    byte[] showCode = [0x17, 0x02, 0x00, 0x00];
+                    m98.Start(new ScriptProgram(Wild3EventVm.Name, "w98_show", 0x00700000, showCode, [0], 0), 0);
+                    m98.Run();
+                }
+                ExecHook98(2083, (1, 2), (2, 1), (3, 0), (4, 200), (5, 4));
+                if (vm98.ActiveTimedHookCount != 1 || host98.LastAlpha != (2, 0))
+                    throw new InvalidOperationException($"Wave 98: Hook 2083 must start alpha fade at 0, got alpha={host98.LastAlpha}, hooks={vm98.ActiveTimedHookCount}.");
+                for (int f = 0; f < 4; f++) vm98.TickActiveHooks(host98);
+                if (vm98.ActiveTimedHookCount != 0 || host98.LastAlpha != (2, 200))
+                    throw new InvalidOperationException($"Wave 98: Hook 2083 must complete at alpha=200 after 4 frames, got alpha={host98.LastAlpha}, hooks={vm98.ActiveTimedHookCount}.");
+
+                // 2b) Hook 2168: Scene ambient RGB fade preserving -1 channels & blocking duplicate active call with V[0]=0
+                ExecHook98(2073, (1, 1), (2, 255), (3, 255), (4, 255), (5, 200), (6, 0));
+                ExecHook98(2168, (2, 100), (3, -1), (4, 50), (6, 4));
+                if (vm98.ActiveTimedHookCount != 1)
+                    throw new InvalidOperationException("Wave 98: Hook 2168 must start SceneAmbientFade.");
+                ExecHook98(2168, (2, 0), (3, 0), (4, 0), (6, 4));
+                if (m98.Variables[0] != 0)
+                    throw new InvalidOperationException($"Wave 98: Hook 2168 duplicate call must return V[0]=0 (0x1C36B8), got {m98.Variables[0]}.");
+                for (int f = 0; f < 4; f++) vm98.TickActiveHooks(host98);
+                if (vm98.SceneAmbientColor != (1, 100, 255, 50, 200))
+                    throw new InvalidOperationException($"Wave 98: Hook 2168 end ambient mismatch: {vm98.SceneAmbientColor}.");
+
+                // 2c) Hook 2078: Camera FOV tween (V[2]<=0 immediate with V[0]=1; V[2]>0 linear tween & V[0]=0 duplicate guard)
+                ExecHook98(2078, (1, 6000), (2, 0));
+                if (m98.Variables[0] != 1 || MathF.Abs(vm98.CameraFovDegrees - 60f) > 0.01f)
+                    throw new InvalidOperationException($"Wave 98: Hook 2078 immediate FOV failed: V[0]={m98.Variables[0]}, fov={vm98.CameraFovDegrees}.");
+                ExecHook98(2078, (1, 3000), (2, 4));
+                ExecHook98(2078, (1, 4500), (2, 4));
+                if (m98.Variables[0] != 0)
+                    throw new InvalidOperationException($"Wave 98: Hook 2078 duplicate call must return V[0]=0, got {m98.Variables[0]}.");
+                for (int f = 0; f < 4; f++) vm98.TickActiveHooks(host98);
+                if (MathF.Abs(vm98.CameraFovDegrees - 30f) > 0.01f || vm98.ActiveTimedHookCount != 0)
+                    throw new InvalidOperationException($"Wave 98: Hook 2078 timed FOV failed: fov={vm98.CameraFovDegrees}, hooks={vm98.ActiveTimedHookCount}.");
+
+                // 2d) Hook 2098: Camera Roll tween (V[6]<=0 immediate with V[0]=1; V[6]>0 linear tween & V[0]=0 duplicate guard)
+                ExecHook98(2098, (3, 1024), (6, 0));
+                if (m98.Variables[0] != 1 || MathF.Abs(vm98.CameraRotationRad.Z - MathF.PI * 0.5f) > 0.01f)
+                    throw new InvalidOperationException($"Wave 98: Hook 2098 immediate roll failed: V[0]={m98.Variables[0]}, roll={vm98.CameraRotationRad.Z}.");
+                ExecHook98(2098, (3, 0), (6, 4));
+                ExecHook98(2098, (3, 512), (6, 4));
+                if (m98.Variables[0] != 0)
+                    throw new InvalidOperationException($"Wave 98: Hook 2098 duplicate call must return V[0]=0, got {m98.Variables[0]}.");
+                for (int f = 0; f < 4; f++) vm98.TickActiveHooks(host98);
+                if (MathF.Abs(vm98.CameraRotationRad.Z) > 0.01f || vm98.ActiveTimedHookCount != 0)
+                    throw new InvalidOperationException($"Wave 98: Hook 2098 timed roll failed: roll={vm98.CameraRotationRad.Z}, hooks={vm98.ActiveTimedHookCount}.");
+
+                // 2e) Hook 2121: Actor multi-waypoint path (missing actor -> V[0]=-1; valid waypoints interpolate to final waypoint)
+                ExecHook98(2121, (1, 9999), (2, 2), (12, 4), (13, -1));
+                if (m98.Variables[0] != -1)
+                    throw new InvalidOperationException($"Wave 98: Hook 2121 missing actor must return V[0]=-1 (0x1B731C), got {m98.Variables[0]}.");
+                vm98.SetActorPosition(1, 0, 0, 0);
+                vm98.SetActorPosition(2, 100, 0, 200);
+                vm98.SetActorPosition(3, 300, 0, 600);
+                ExecHook98(2121, (1, 1), (2, 2), (3, 3), (12, 4), (13, -1));
+                if (vm98.ActiveTimedHookCount != 1)
+                    throw new InvalidOperationException($"Wave 98: Hook 2121 must start ActorWaypointPath, hooks={vm98.ActiveTimedHookCount}.");
+                vm98.TickActiveHooks(host98);
+                vm98.TickActiveHooks(host98);
+                if (host98.LastMoveActor != 1 || host98.LastMove.Actor != 200 || host98.LastMove.X != 400)
+                    throw new InvalidOperationException($"Wave 98: Hook 2121 midpoint mismatch: actor={host98.LastMoveActor}, move=({host98.LastMove.Actor},{host98.LastMove.X},{host98.LastMove.Z}).");
+                vm98.TickActiveHooks(host98);
+                vm98.TickActiveHooks(host98);
+                if (vm98.ActiveTimedHookCount != 0 || host98.LastMove.Actor != 300 || host98.LastMove.X != 600)
+                    throw new InvalidOperationException($"Wave 98: Hook 2121 endpoint mismatch: hooks={vm98.ActiveTimedHookCount}, move=({host98.LastMove.Actor},{host98.LastMove.X},{host98.LastMove.Z}).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
@@ -16104,13 +16256,17 @@ public partial class BoundaryContracts : Node
     private sealed class FlagMapHost : IWildArmsHost
     {
         private readonly System.Collections.Generic.Dictionary<int, int> _flags = [];
+        public (int Actor, int Alpha) LastAlpha { get; private set; }
+        public int LastMoveActor { get; private set; } = -1;
+        public WildArmsMove LastMove { get; private set; }
         public int GetGameValue(int id) => _flags.TryGetValue(id, out int v) ? v : 0;
         public void SetGameValue(int id, int value) => _flags[id] = value;
+        public void SetActorAlpha(int actor, int alpha) => LastAlpha = (actor, alpha);
         public void ShowMessage(in WildArmsMessage message) { }
         public void WaitForMessage() { }
         public void PlaySound(in WildArmsSound sound) { }
         public void StopSound(in WildArmsSound sound) { }
-        public void MoveActor(int actor, in WildArmsMove move) { }
+        public void MoveActor(int actor, in WildArmsMove move) { LastMoveActor = actor; LastMove = move; }
         public void FaceActor(int actor, int direction) { }
         public void SetCamera(in WildArmsCamera camera) { }
         public void StartBattle(int formation, int arena) { }
