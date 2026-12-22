@@ -184,6 +184,12 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>True when lifting this crate requires Clive's Mighty Gloves (<c>retailToolId == 7</c>, <c>SCUS_972.03 0x00130A9C..0x00130AE0</c>).</summary>
     public bool RequiresMightyGlovesToLift(short halfX) => ResolveRetailCrateWeightClass(halfX) == 2;
 
+    /// <summary>True when the player can still run/dash while carrying this crate (<c>SCUS_972.03 0x001311B4..0x001311C4</c>: Heavy weight class 2 zeroes dash).</summary>
+    public bool AllowsDashWhileCarrying(short halfX) => ResolveRetailCrateWeightClass(halfX) != 2;
+
+    /// <summary>True when this stage actor is a collectible dungeon Field Gem (<c>SCUS_972.03 0x0022FBF0..0x0022FC04</c>: <see cref="ModelSlot"/> <c>200..205</c>).</summary>
+    public bool IsRetailFieldGem => ModelSlot is >= 200 and <= 205;
+
     /// <summary>
     /// Retail Secret Garden growth ticks triggered upon interacting with this actor (<c>SCUS_972.03 0x001781E4..0x0017821C</c>):
     /// <c>0</c> when <c>TransitionFlags (+0x18) &amp; 0x02 == 0</c>, <c>+1</c> when <c>SubFlags (+0x1A) == 0</c>, and <c>+10</c> when <c>SubFlags != 0</c>.
@@ -306,6 +312,62 @@ public readonly record struct Wild3StageActorDef(
             if (!foundAbove) break;
         }
         return current;
+    }
+
+    /// <summary>
+    /// Retail Field Gem crate/chest obstruction check (<c>SCUS_972.03 0x0022F980..0x0022FA60</c>): returns <c>true</c>
+    /// when another active actor with <c>ContactFlags &amp; 0x0012 != 0</c> (liftable crate or chest/switch) sits within
+    /// <c>35.0f</c> (<c>distSq &lt; 1225.0f</c>) of <paramref name="gemPoint"/>.
+    /// </summary>
+    public static bool IsRetailFieldGemBlockedByActor(
+        Wild3EventPoint gemPoint,
+        IReadOnlyList<Wild3EventPoint> points,
+        IReadOnlyList<Wild3StageActorDef> defs,
+        Func<int, int> getFlag)
+    {
+        for (int i = 0; i < points.Count; i++)
+        {
+            Wild3EventPoint cand = points[i];
+            if (cand.Entry == gemPoint.Entry || cand.Entry < 0 || cand.Entry >= defs.Count) continue;
+            Wild3StageActorDef cDef = defs[cand.Entry];
+            if ((cDef.ContactFlags & 0x8000) != 0 || (cDef.ContactFlags & 0x0012) == 0) continue;
+            Wild3ResolvedStageActorState st = cDef.ResolveRetailActorState(cand, getFlag);
+            if (!st.Visible) continue;
+            float dx = st.X - gemPoint.X;
+            float dy = st.Y - gemPoint.Y;
+            float dz = st.Z - gemPoint.Z;
+            if (dx * dx + dy * dy + dz * dz < 1225f) return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Retail thrown-crate actor overlap scan (<c>SCUS_972.03 0x00230B50..0x00230D94</c>): finds every active non-self
+    /// <see cref="ReactsToThrownObject"/> actor (<c>ContactFlags &amp; 0x8001 == 0</c>, <c>EventFlags &amp; 0x0002 != 0</c>)
+    /// whose collision box overlaps <paramref name="thrownPoint"/> (dispatching <c>V[125] = 100</c> / <c>Flag[2003]</c>).
+    /// </summary>
+    public static List<Wild3EventPoint> FindRetailThrownCrateHits(
+        Wild3EventPoint thrownPoint,
+        IReadOnlyList<Wild3EventPoint> points,
+        IReadOnlyList<Wild3StageActorDef> defs,
+        Func<int, int> getFlag)
+    {
+        var hits = new List<Wild3EventPoint>();
+        float thx = Math.Abs(thrownPoint.HalfX);
+        float thz = Math.Abs(thrownPoint.HalfZ);
+        for (int i = 0; i < points.Count; i++)
+        {
+            Wild3EventPoint cand = points[i];
+            if (cand.Entry == thrownPoint.Entry || cand.Entry < 0 || cand.Entry >= defs.Count) continue;
+            Wild3StageActorDef cDef = defs[cand.Entry];
+            if (!cDef.ReactsToThrownObject) continue;
+            Wild3ResolvedStageActorState st = cDef.ResolveRetailActorState(cand, getFlag);
+            if (!st.Visible) continue;
+            if (Math.Abs(st.X - thrownPoint.X) <= thx + Math.Abs(st.HalfX)
+                && Math.Abs(st.Z - thrownPoint.Z) <= thz + Math.Abs(st.HalfZ))
+                hits.Add(cand with { X = st.X, Y = st.Y, Z = st.Z, HalfX = st.HalfX, Height = st.Height, HalfZ = st.HalfZ });
+        }
+        return hits;
     }
 }
 
