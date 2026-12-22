@@ -270,16 +270,38 @@ public partial class StageScene : Node3D
         float px = field.X, py = -field.Y, pz = -field.Z;
         Wild3EventPoint? best = null;
         float bestDistance = float.MaxValue;
+        bool flyingLombardia = InOverworld && _content.World.ActiveTransport == Wild3Transport.Lombardia;
         foreach (Wild3EventPoint point in _eventPoints)
         {
-            if (point.HalfX == 0 || point.HalfZ == 0) continue;
-            float cx = point.X + point.OffsetX, cy = point.Y + point.OffsetY, cz = point.Z + point.OffsetZ;
-            if (MathF.Abs(px - cx) > 30f + MathF.Abs(point.HalfX) || MathF.Abs(pz - cz) > 30f + MathF.Abs(point.HalfZ)) continue;
+            short x = point.X, y = point.Y, z = point.Z;
+            short halfX = point.HalfX, height = point.Height, halfZ = point.HalfZ;
+            if (_eventImage is { } img && point.Entry >= 0 && point.Entry < img.ActorDefinitions.Count)
+            {
+                Wild3StageActorDef def = img.ActorDefinitions[point.Entry];
+                // SCUS_972.03 0x001F0B4C..0x001F0B54: ContactFlags & 0x8000 disables touch/interaction.
+                if ((def.ContactFlags & 0x8000) != 0) continue;
+                // SCUS_972.03 0x001F0B8C..0x001F0BA4: flying Lombardia only allows entry 50 contact on Overworld.
+                if (flyingLombardia && point.Entry != 50) continue;
+                Wild3ResolvedStageActorState state = def.ResolveRetailActorState(
+                    point,
+                    flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
+                // SCUS_972.03 0x001F0B34..0x001F0B3C: hidden actors (124(s2) & 2 == 0) cannot be touched.
+                if (!state.Visible) continue;
+                x = state.X; y = state.Y; z = state.Z;
+                halfX = state.HalfX; height = state.Height; halfZ = state.HalfZ;
+            }
+            if (halfX == 0 || halfZ == 0) continue;
+            float cx = x + point.OffsetX, cy = y + point.OffsetY, cz = z + point.OffsetZ;
+            if (MathF.Abs(px - cx) > 30f + MathF.Abs(halfX) || MathF.Abs(pz - cz) > 30f + MathF.Abs(halfZ)) continue;
             // heights grow upward as negative numbers: the player spans py-100..py and the box cy+height..cy
-            float boxTop = cy + Math.Min((int)point.Height, 0), boxBottom = cy + Math.Max((int)point.Height, 0);
+            float boxTop = cy + Math.Min((int)height, 0), boxBottom = cy + Math.Max((int)height, 0);
             if (py - 100f > boxBottom || py < boxTop) continue;
             float distance = (px - cx) * (px - cx) + (pz - cz) * (pz - cz);
-            if (distance < bestDistance) { bestDistance = distance; best = point; }
+            if (distance < bestDistance)
+            {
+                bestDistance = distance;
+                best = point with { X = x, Y = y, Z = z, HalfX = halfX, Height = height, HalfZ = halfZ };
+            }
         }
         return best;
     }
@@ -314,7 +336,7 @@ public partial class StageScene : Node3D
             int gardenTicks = image.ActorDefinitions[point.Entry].RetailGardenInteractionTicks;
             if (gardenTicks > 0) _content.World.AdvanceRetailWorldTimers(gardenTicks);
         }
-        RunEvent(point.Entry, Wild3EventVm.TriggerInteractionAction);
+        RunEvent(point.Entry, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagTalk);
         return true;
     }
 
@@ -362,7 +384,8 @@ public partial class StageScene : Node3D
         foreach (Wild3EventPoint pt in _eventPoints)
         {
             if (pt.Entry <= 0 || pt.Entry >= image.EventEntries.Count || pt.Entry >= image.ActorDefinitions.Count) continue;
-            if (!image.ActorDefinitions[pt.Entry].AcceptsKeyItem) continue;
+            Wild3StageActorDef def = image.ActorDefinitions[pt.Entry];
+            if ((def.ContactFlags & 0x8000) != 0 || !def.AcceptsKeyItem) continue;
             if (!pt.IsHitByRay(px, pz, fx, fz, 180f, 90f, out float distSq)) continue;
             if (distSq < bestDist) { bestDist = distSq; best = pt; }
         }
@@ -371,16 +394,18 @@ public partial class StageScene : Node3D
 
     /// <summary>
     /// Uses retail Key Item <paramref name="itemId"/> (e.g. Duplicator #26, Name Tag #35, Ark Scepter #128) against an
-    /// adjacent <c>EventFlags &amp; 0x0004</c> room actor (<c>SCUS_972.03 0x2255E0</c>), writing <c>V[125] = itemId</c>
-    /// and running its <c>STG/STGEVTD.BIN</c> script through <see cref="Wild3EventVm"/>.
+    /// adjacent <c>EventFlags &amp; 0x0004</c> room actor (<c>SCUS_972.03 0x002255A8..0x00225660</c>), writing <c>V[125] = itemId</c>,
+    /// setting <c>Flag[2002] = 1</c> (and <c>V[126]/V[7]</c> on locked chests), and running its <c>STG/STGEVTD.BIN</c> script.
     /// </summary>
     public bool UseFieldKeyItem(int itemId)
     {
         LastFieldToolHitEntry = -1;
         if (InOverworld || FieldEventRunning || itemId < 0) return false;
+        // SCUS_972.03 0x002255A8..0x002255BC: #138 Paperback triggers Common Event 2030, and non-camp-usable items (Flags1 & 0x01 == 0) cannot unlock actors.
+        if (itemId == Wild3ItemIds.Paperback || !Wild3World.IsRetailCampUsableItem(itemId)) return false;
         if (FindKeyItemTargetPoint() is not { } hit) return false;
         LastFieldToolHitEntry = hit.Entry;
-        RunEvent(hit.Entry, itemId);
+        RunEvent(hit.Entry, itemId, Wild3EventVm.EventTriggerFlagKeyItem);
         return true;
     }
 
@@ -3764,7 +3789,10 @@ public partial class StageScene : Node3D
             {
                 LastFieldToolHitEntry = target.Entry;
                 int sliceBefore = StageSlice;
-                RunEvent(target.Entry, dispatchAction);
+                int toolTriggerFlag = dispatchAction == Wild3EventVm.TriggerInteractionAction
+                    ? Wild3EventVm.EventTriggerFlagTalk
+                    : Wild3EventVm.EventTriggerFlagFieldTool;
+                RunEvent(target.Entry, dispatchAction, toolTriggerFlag);
                 // Grappling Hook (#8, SCUS_972.03 0x00230364..0x00230378): only zip player toward anchors with EventFlags & 0x0010.
                 bool isGrapplePost = _eventImage is { } grapImg && target.Entry >= 0 && target.Entry < grapImg.ActorDefinitions.Count
                     && grapImg.ActorDefinitions[target.Entry].ReactsToGrapplePost;
@@ -5255,6 +5283,21 @@ public partial class StageScene : Node3D
         {
             int kits = Math.Min(_content.World.GetItemCount(Wild3ItemIds.EncounterGaugeWidener), 4);
             _campStatus = $"Booster Kit active: ECN Gauge limit is {_content.World.EncounterGaugeLimit} ({kits}/4 held).";
+            PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+            RefreshCampMenu();
+            return true;
+        }
+        int specialCommonEvent = Wild3World.ResolveRetailFieldItemCommonEvent(itemId);
+        if (specialCommonEvent >= 0)
+        {
+            // SCUS_972.03 0x002252A8, 0x00225488..0x002254C0, 0x002255A8..0x00225674:
+            // store V[125] = itemId and trigger Common Event 2002 (#132/#133/#147/#150/#175) or 2030 (#138 Paperback).
+            if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
+                _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = itemId;
+            _content.World.TriggerRetailCommonEvent(specialCommonEvent, StageSlice);
+            string sName = _content.Catalog is { ItemNames: { } sNames } && itemId < sNames.Count && sNames[itemId].Length > 0 ? sNames[itemId] : $"Item #{itemId}";
+            string sDesc = _content.Catalog?.FormatItemDescription(itemId) ?? "";
+            _campStatus = sDesc.Length > 0 ? $"{sName}: {sDesc}" : sName;
             PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
             return true;
@@ -7459,7 +7502,7 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>Starts event script <paramref name="eventIndex"/> on the current stage's live event VM.</summary>
-    public void RunEvent(int eventIndex, int triggerAction = -1)
+    public void RunEvent(int eventIndex, int triggerAction = -1, int triggerFlag = -1)
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
         _eventHost = new Wild3Host(
@@ -7506,7 +7549,7 @@ public partial class StageScene : Node3D
         _waitSeconds = 0f;
         _shownMessageCount = 0;
         if (_dialoguePanel is not null) _dialoguePanel.Visible = false;
-        vm.Start(_eventMachine, stage, eventIndex, StageName);
+        vm.Start(_eventMachine, stage, eventIndex, StageName, triggerFlag);
         if (triggerAction >= 0 && _eventMachine.Variables.Count > Wild3EventVm.TriggerToolRegister)
             _eventMachine.Variables[Wild3EventVm.TriggerToolRegister] = triggerAction;
         StepLiveEvent();

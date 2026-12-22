@@ -600,32 +600,52 @@ public sealed class Wild3EventVm
     }
 
     /// <summary>Resets transient execution stacks and starts <paramref name="eventIndex"/> in <paramref name="image"/>.</summary>
-    public void Start(ScriptMachine machine, Wild3EventImage image, int eventIndex, string name)
+    public void Start(ScriptMachine machine, Wild3EventImage image, int eventIndex, string name, int triggerFlag = -1)
     {
         ResetExecutionState();
         _currentImage = image;
         _imageStringBuffers.Clear();
         CurrentEventIndex = eventIndex;
+        // SCUS_972.03 0x00177564..0x0017759C: clear transient trigger flags 2000..2003 & 2006 before applying triggerFlag.
+        if (_world is not null)
+        {
+            if (EventTriggerFlagTalk < _world.ValueCount) _world[EventTriggerFlagTalk] = 0;
+            if (EventTriggerFlagChest < _world.ValueCount) _world[EventTriggerFlagChest] = 0;
+            if (EventTriggerFlagKeyItem < _world.ValueCount) _world[EventTriggerFlagKeyItem] = 0;
+            if (EventTriggerFlagFieldTool < _world.ValueCount) _world[EventTriggerFlagFieldTool] = 0;
+            if (EventTriggerFlagSpecial < _world.ValueCount) _world[EventTriggerFlagSpecial] = 0;
+        }
+        int effectiveTriggerFlag = triggerFlag;
         if (eventIndex >= 0 && eventIndex < image.ActorDefinitions.Count)
         {
             Wild3StageActorDef def = image.ActorDefinitions[eventIndex];
             _currentEventFlag0 = def.Flag0;
             _currentEventFlag1 = def.Flag1;
-            // Retail chest payload dispatch (SCUS_972.03 0x00178458..0x001784CC & 0x002255F0..0x00225650):
-            // ContactFlags bit 0x20 or Flags bit 0x80 populates Flag[2001]=1, V[126] (item ID or negative Gella), and V[3] (stack count).
-            if (def.IsChest)
+            if (triggerFlag == EventTriggerFlagKeyItem)
             {
-                if (_world is not null && 2001 < _world.ValueCount) _world[2001] = 1;
+                // SCUS_972.03 0x002255F0..0x00225660: Key Item (e.g. Duplicator #26) on a ContactFlags & 0x20 chest
+                // sets Flag[2002]=1 (leaving Flag[2001]=0) and populates V[126] (item/gella) & V[7] (stack count).
+                if ((def.ContactFlags & 0x0020) != 0)
+                {
+                    if (machine.Variables.Count > 126)
+                        machine.Variables[126] = def.ChestPayload < 0 ? def.ChestPayload : (def.ChestPayload & 0xFF);
+                    if (machine.Variables.Count > 7 && def.ChestPayload >= 0)
+                        machine.Variables[7] = def.ChestPayload >> 8;
+                }
+            }
+            else if (def.IsChest && (triggerFlag < 0 || triggerFlag == EventTriggerFlagTalk || triggerFlag == EventTriggerFlagChest))
+            {
+                // SCUS_972.03 0x00178458..0x001784CC: Normal chest interaction (ContactFlags & 0x20 or Flags & 0x80)
+                // upgrades triggerFlag to 2001 and populates V[126] (item ID or negative Gella) and V[3] (stack count).
+                effectiveTriggerFlag = EventTriggerFlagChest;
                 if (machine.Variables.Count > 126)
                     machine.Variables[126] = def.ChestPayload < 0 ? def.ChestPayload : (def.ChestPayload & 0xFF);
                 if (machine.Variables.Count > 3 && def.ChestPayload >= 0)
                     machine.Variables[3] = def.ChestPayload >> 8;
             }
-            else if (_world is not null && 2001 < _world.ValueCount)
-            {
-                _world[2001] = 0;
-            }
         }
+        if (_world is not null && effectiveTriggerFlag >= 0 && effectiveTriggerFlag < _world.ValueCount)
+            _world[effectiveTriggerFlag] = 1;
         machine.BeforeFetch = WrapLoopBeforeFetch;
         ScriptProgram program = image.ToEventProgram(name);
         if (eventIndex < 0 || eventIndex >= program.Entries.Count)
@@ -4413,6 +4433,12 @@ public sealed class Wild3EventVm
     public const int TriggerToolRegister = 125;
     /// <summary>Retail <c>V[125]</c> value written on Circle-button or walk-on contact event launch (<c>SCUS_972.03 0x178508</c>).</summary>
     public const int TriggerInteractionAction = 10;
+    /// <summary>Retail <c>0x001774A0</c> event trigger flags cleared on every event start (<c>SCUS_972.03 0x00177564..0x0017759C</c>).</summary>
+    public const int EventTriggerFlagTalk = 2000;
+    public const int EventTriggerFlagChest = 2001;
+    public const int EventTriggerFlagKeyItem = 2002;
+    public const int EventTriggerFlagFieldTool = 2003;
+    public const int EventTriggerFlagSpecial = 2006;
     /// <summary>Retail <c>V[125]</c> value written when a lifted crate/object strikes a tool-reactive actor (<c>SCUS_972.03 0x230D60</c>).</summary>
     public const int TriggerThrownCrateAction = 100;
 
