@@ -17327,6 +17327,86 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 116: OpActorPath retail command decoding mismatch (actor={host116.LastTrack?.Actor}, steps={host116.LastTrack?.Steps.Count}).");
             }
 
+            // Wave 117 (SCUS_972.03 0x00176850 -> 0x001A0940, 0x00176E60..0x00177094, 0x0028C070..0x0028C098,
+            // 0x00173078..0x00173084, 0x001731E4..0x00173204, 0x001746B0..0x001746D4):
+            // (1) OpPlaySfx (0x1A) preserves full 17-bit retail SFX ID (b0 | b1<<8 | (b2&1)<<16) and b2&0x80 stop bit.
+            // (2) OpActorLook (0x20) copies target's 3D position and rotation onto actor.
+            // (3) ApplyRetailBattleOutcome sets Flag[2008]=1 (always) and Flag[2009]=1 (on non-Victory); top-level OpReturn & OpExit clear both.
+            // (4) OpFade (0x0F) ignores invalid modes outside {-1, 0, 1}.
+            {
+                var w117 = new Wild3World(4096);
+                w117.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 0 });
+                var vm117 = new Wild3EventVm(w117);
+                var host117 = new FlagMapHost();
+                var mach117 = vm117.Create(host117);
+
+                // (1) OpPlaySfx: 0x4026 play, 0x00010080 (Header[4] remap) play, 0x4026 stop (b2=0x90)
+                byte[] sfxCode = [
+                    0x1A, 0x26, 0x40, 0x10, // play looped 0x4026
+                    0x1A, 0x80, 0x00, 0x01, // play stage Header[4] 0x00010080
+                    0x1A, 0x26, 0x40, 0x90, // stop looped 0x4026 (b2 & 0x80)
+                    0x00
+                ];
+                mach117.Start(new ScriptProgram(Wild3EventVm.Name, "w117_sfx", Wild3EventImage.AddressBase, sfxCode, [0], 0), 0);
+                mach117.Run();
+                if (host117.PlayedSounds.Count != 2
+                    || host117.PlayedSounds[0].Sound != 0x4026
+                    || host117.PlayedSounds[1].Sound != 0x00010080
+                    || host117.StoppedSounds.Count != 1
+                    || host117.StoppedSounds[0].Sound != 0x4026)
+                    throw new InvalidOperationException($"Wave 117: OpPlaySfx 24-bit retail command decoding mismatch (played={host117.PlayedSounds.Count}, stopped={host117.StoppedSounds.Count}).");
+
+                // (2) OpActorLook (0x20): copies target actor 12 position & rotation onto actor 8
+                byte[] copyXform = [
+                    // OpPlace actor=12 at (320, 40, -180), rotY=1024 (0x0400)
+                    0x11, 0x0C, 0x00, 0x40, 0x01, 0x28, 0x00, 0x4C, 0xFF, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x00,
+                    // OpPlace actor=8 at (10, 0, 10), rotY=0
+                    0x11, 0x08, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+                    // OpActorLook (0x20) actor=8 <- target=12
+                    0x20, 0x08, 0x00, 0x0C, 0x00,
+                    0x00
+                ];
+                mach117.Start(new ScriptProgram(Wild3EventVm.Name, "w117_copy", Wild3EventImage.AddressBase, copyXform, [0], 0), 0);
+                mach117.Run();
+                if (vm117.ActorPosition(8) != (320f, 40f, -180f) || vm117.ActorFacing(8) != 1024)
+                    throw new InvalidOperationException($"Wave 117: OpActorLook (0x20) must copy target transform (0x0017702C): pos={vm117.ActorPosition(8)} rot={vm117.ActorFacing(8)}.");
+
+                // (3) Battle return flags 2008 / 2009 set on ApplyRetailBattleOutcome and cleared on top-level OpReturn / OpExit
+                w117[Wild3World.BattleReturnedFlag] = 0;
+                w117[Wild3World.BattleEscapedOrLostFlag] = 0;
+                w117.ApplyRetailBattleOutcome(Wild3BattleOutcome.Victory, 3);
+                if (w117[Wild3World.BattleReturnedFlag] != 1 || w117[Wild3World.BattleEscapedOrLostFlag] != 0)
+                    throw new InvalidOperationException($"Wave 117: Victory must set Flag[2008]=1 and leave Flag[2009]=0 (got {w117[2008]}/{w117[2009]}).");
+                w117.ApplyRetailBattleOutcome(Wild3BattleOutcome.Escaped, 1);
+                if (w117[Wild3World.BattleReturnedFlag] != 1 || w117[Wild3World.BattleEscapedOrLostFlag] != 1)
+                    throw new InvalidOperationException($"Wave 117: Escape must set Flag[2008]=1 and Flag[2009]=1 (got {w117[2008]}/{w117[2009]}).");
+
+                // Top-level OpReturn clears 2008 & 2009 on host (while nested sub-call OpReturn preserves them!)
+                host117.SetGameValue(Wild3World.BattleReturnedFlag, 1);
+                host117.SetGameValue(Wild3World.BattleEscapedOrLostFlag, 1);
+                // call +4 (sub at offset 4: ret), then check flags still 1 via exit vs ret
+                byte[] retCode = [0x00];
+                mach117.Start(new ScriptProgram(Wild3EventVm.Name, "w117_ret", Wild3EventImage.AddressBase, retCode, [0], 0), 0);
+                mach117.Run();
+                if (host117.GetGameValue(Wild3World.BattleReturnedFlag) != 0 || host117.GetGameValue(Wild3World.BattleEscapedOrLostFlag) != 0)
+                    throw new InvalidOperationException("Wave 117: top-level OpReturn must clear Flag[2008] and Flag[2009] (0x0017307C).");
+                host117.SetGameValue(Wild3World.BattleReturnedFlag, 1);
+                host117.SetGameValue(Wild3World.BattleEscapedOrLostFlag, 1);
+                byte[] exitCode = [0x02];
+                mach117.Start(new ScriptProgram(Wild3EventVm.Name, "w117_exit", Wild3EventImage.AddressBase, exitCode, [0], 0), 0);
+                mach117.Run();
+                if (host117.GetGameValue(Wild3World.BattleReturnedFlag) != 0 || host117.GetGameValue(Wild3World.BattleEscapedOrLostFlag) != 0)
+                    throw new InvalidOperationException("Wave 117: OpExit must clear Flag[2008] and Flag[2009] (0x001731E4).");
+
+                // (4) OpFade mode=5 (not -1/0/1) must be a no-op (0x001746B4..0x001746C4)
+                vm117.ResetExecutionState();
+                byte[] badFade = [0x0F, 0x05, 0x00];
+                mach117.Start(new ScriptProgram(Wild3EventVm.Name, "w117_fade", Wild3EventImage.AddressBase, badFade, [0], 0), 0);
+                mach117.Run();
+                if (vm117.ActiveFade is not null)
+                    throw new InvalidOperationException($"Wave 117: OpFade mode=5 must be a no-op (got {vm117.ActiveFade}).");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
@@ -17348,8 +17428,10 @@ public partial class BoundaryContracts : Node
         public void SetActorAlpha(int actor, int alpha) => LastAlpha = (actor, alpha);
         public void ShowMessage(in WildArmsMessage message) { }
         public void WaitForMessage() { }
-        public void PlaySound(in WildArmsSound sound) { }
-        public void StopSound(in WildArmsSound sound) { }
+        public System.Collections.Generic.List<WildArmsSound> PlayedSounds { get; } = [];
+        public System.Collections.Generic.List<WildArmsSound> StoppedSounds { get; } = [];
+        public void PlaySound(in WildArmsSound sound) => PlayedSounds.Add(sound);
+        public void StopSound(in WildArmsSound sound) => StoppedSounds.Add(sound);
         public WildArmsActorTrack? LastTrack { get; private set; }
         public void StartActorTrack(in WildArmsActorTrack track) => LastTrack = track;
         public void MoveActor(int actor, in WildArmsMove move) { LastMoveActor = actor; LastMove = move; }

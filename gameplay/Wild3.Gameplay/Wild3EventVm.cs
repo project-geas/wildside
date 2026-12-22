@@ -1341,7 +1341,17 @@ public sealed class Wild3EventVm
 
     // ---- Opcode handlers ----
 
-    private void OpReturn(ScriptContext context) => context.Return();
+    private void OpReturn(ScriptContext context)
+    {
+        bool topLevel = context.Machine.Depth == 0;
+        context.Return();
+        if (topLevel)
+        {
+            // SCUS_972.03 0x00173078..0x00173084: top-level event completion clears post-battle flags 2008 and 2009.
+            context.Host.SetGameValue(Wild3World.BattleReturnedFlag, 0);
+            context.Host.SetGameValue(Wild3World.BattleEscapedOrLostFlag, 0);
+        }
+    }
 
     private void OpCall(ScriptContext context)
     {
@@ -1358,6 +1368,9 @@ public sealed class Wild3EventVm
         _argFrames.Clear();
         WaitingForMessage = false;
         WaitFrames = 0;
+        // SCUS_972.03 0x001731E4..0x00173204: OpExit clears post-battle flags 2008 and 2009.
+        context.Host.SetGameValue(Wild3World.BattleReturnedFlag, 0);
+        context.Host.SetGameValue(Wild3World.BattleEscapedOrLostFlag, 0);
         context.Abort();
     }
 
@@ -4123,8 +4136,9 @@ public sealed class Wild3EventVm
             ActiveFade = new Wild3EventFade(mode, fromR, fromG, fromB, toR, frames);
             context.Host.SetFade(new WildArmsFade(fromR, fromG, fromB, toR, toG, toB, blendMode, frames));
         }
-        else
+        else if (mode is 0 or 1)
         {
+            // SCUS_972.03 0x001746B0..0x001746D4: only modes 0 (fade in) and 1 (fade out) start a standard fade.
             byte target = mode == 0 ? (byte)0 : (byte)255;
             byte start = (byte)(255 - target);
             ActiveFade = new Wild3EventFade(mode, 0, 0, 0, target, 16);
@@ -4372,8 +4386,16 @@ public sealed class Wild3EventVm
 
     private void OpActorLook(ScriptContext context)
     {
+        // SCUS_972.03 0x00176E60..0x00177094: opcode 0x20 copies target's 3D position (0x1C0/0x20)
+        // and rotation (0x1B0/0x10) directly onto actor.
         short actor = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
         short target = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
+        if (actor >= 0 && actor < _actorPositions.Length && target >= 0 && target < _actorPositions.Length)
+        {
+            _actorPositions[actor] = _actorPositions[target];
+            _actorEulerRad[actor] = _actorEulerRad[target];
+            _actorFacings[actor] = _actorFacings[target];
+        }
         context.Host.LookActorAt(actor, target);
     }
 
@@ -4472,13 +4494,18 @@ public sealed class Wild3EventVm
 
     private void OpPlaySfx(ScriptContext context)
     {
-        byte sfxId = context.Reader.ReadByte();
-        byte volume = context.Reader.ReadByte();
-        byte flags = context.Reader.ReadByte();
-        if ((flags & 0x80) != 0)
+        // SCUS_972.03 0x00176850..0x00176880 -> 0x001A0940:
+        // 3 operand bytes form 24-bit retail SFX command word: b0 | (b1 << 8) | (b2 << 16).
+        // Low 17 bits carry the bank-tagged / stage Header[4] SFX ID (0x8000/0x4000/0x2000/0x1000/0x0001xxxx);
+        // bit 0x80 in b2 (0x00800000) stops the SFX.
+        byte b0 = context.Reader.ReadByte();
+        byte b1 = context.Reader.ReadByte();
+        byte b2 = context.Reader.ReadByte();
+        int sfxId = b0 | (b1 << 8) | ((b2 & 0x01) << 16);
+        if ((b2 & 0x80) != 0)
             context.Host.StopSound(new WildArmsSound(0, sfxId, 0, 0));
         else
-            context.Host.PlaySound(new WildArmsSound(0, sfxId, volume > 0 ? Math.Clamp((int)volume, 1, 127) : 127, 0));
+            context.Host.PlaySound(new WildArmsSound(0, sfxId, 127, 0));
     }
 
     private void OpPlayBgm(ScriptContext context)

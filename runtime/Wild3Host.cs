@@ -196,8 +196,9 @@ public sealed class Wild3Host : IWildArmsHost
             return;
         }
         int number = sound.Bank * 1000 + sound.Sound;
-        if (number >= 0 && number < _sounds.Length)
-            audio.StopSound(_sounds[number]);
+        AudioStream? clip = number >= 0 && number < _sounds.Length ? _sounds[number] : _sfxLoader?.Invoke(sound.Sound);
+        if (clip is not null)
+            audio.StopSound(clip);
     }
 
     public void MoveActor(int actor, in WildArmsMove move)

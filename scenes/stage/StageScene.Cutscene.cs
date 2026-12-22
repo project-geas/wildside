@@ -1031,13 +1031,12 @@ public partial class StageScene
 
     private void HandleScriptActorLook(int actorId, int targetActorId)
     {
+        // SCUS_972.03 0x00176E60..0x00177094: opcode 0x20 copies target's exact 3D position and rotation onto actor.
         Node3D? a = ResolveOrSpawnScriptActor(actorId);
         Node3D? b = ResolveOrSpawnScriptActor(targetActorId);
         if (a is null || b is null) return;
-        Vector3 dir = b.GlobalPosition - a.GlobalPosition;
-        dir.Y = 0f;
-        if (dir.LengthSquared() > 1e-4f)
-            a.Rotation = new Vector3(a.Rotation.X, Mathf.Atan2(dir.X, dir.Z), a.Rotation.Z);
+        a.Position = b.Position;
+        a.Rotation = b.Rotation;
     }
 
     private void HandleScriptActorAttach(int childActor, int parentActor, int slot)
@@ -2003,9 +2002,20 @@ public partial class StageScene
     {
         if (_field?.GetNodeOrNull<WorldEnvironment>("FilgaiaSky") is { Environment: { } env })
         {
-            float r = Math.Clamp(tint.ToR / 4096f, 0.20f, 1.5f);
-            float g = Math.Clamp(tint.ToG / 4096f, 0.20f, 1.5f);
-            float b = Math.Clamp(tint.ToB / 4096f, 0.20f, 1.5f);
+            // SCUS_972.03 0x00176D58..0x00176D70: duration == 0 disables scene tint (restores neutral ambient).
+            if (tint.DurationOrSpeed == 0 && tint.ToR == 0 && tint.ToG == 0 && tint.ToB == 0)
+            {
+                env.AmbientLightColor = Colors.White;
+                env.AmbientLightEnergy = 1.0f;
+                return;
+            }
+            // SCUS_972.03 0x00176D74..0x00176DE8: bit 0x8000 (DurationOrSpeed < 0) sets target RGB from FromR/G/B.
+            int tr = tint.DurationOrSpeed < 0 ? tint.FromR : tint.ToR;
+            int tg = tint.DurationOrSpeed < 0 ? tint.FromG : tint.ToG;
+            int tb = tint.DurationOrSpeed < 0 ? tint.FromB : tint.ToB;
+            float r = Math.Clamp(tr / 4096f, 0.20f, 1.5f);
+            float g = Math.Clamp(tg / 4096f, 0.20f, 1.5f);
+            float b = Math.Clamp(tb / 4096f, 0.20f, 1.5f);
             float avg = (r + g + b) / 3f;
             float maxC = MathF.Max(0.01f, MathF.Max(r, MathF.Max(g, b)));
             env.AmbientLightColor = new Color(Math.Clamp(r / maxC, 0.25f, 1f), Math.Clamp(g / maxC, 0.25f, 1f), Math.Clamp(b / maxC, 0.25f, 1f));
