@@ -18363,6 +18363,59 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 134: healing out of SOS must preserve manual Guard (1) while clearing #36 SOS Invisible (0x00219324): hp={w134c.Party[0].Hp}, guard={b134c.IsMemberGuarding(0)}, sosG={b134c.IsMemberSosGuarding(0)}, inv={b134c.IsInvisible(0)}.");
             }
 
+            // Wave 135: Remaining Lombardia enemy stat recalc call sites (SCUS_972.03 0x00207520..0x00207818) & Horseback start SFX 0x4024 (0x001658B4)
+            {
+                if (Wild3Battle.RetailHorsebackBattleStartSfxId != 0x4024)
+                    throw new InvalidOperationException($"Wave 135: RetailHorsebackBattleStartSfxId must be 0x4024 (0x001658B4), got 0x{Wild3Battle.RetailHorsebackBattleStartSfxId:X4}.");
+
+                static (Wild3World, Wild3Battle) MakeLom135(Wild3Enemy foe, int seed, int partyEva = 0)
+                {
+                    var w = new Wild3World(16);
+                    w.UnlockTransport(Wild3Transport.Lombardia);
+                    w.SetTransport(Wild3Transport.Lombardia);
+                    w.Party.Add(new Wild3PartyMember("Virginia", 40, 2000, 120, 0, 30) { Magic = 120, Eva = partyEva });
+                    var b = new Wild3Battle(0, w, [foe], randomSeed: seed, formationCombatMode: Wild3FormationCombatMode.Lombardia);
+                    w.Party[0].Fp = 0;
+                    return (w, b);
+                }
+
+                // 1) Lombardia EnemyAttackAll uses raw enemy.Attack even when AttackHalved is set (0x00207520 omits debuffs)
+                var (_, b135Norm) = MakeLom135(new Wild3Enemy("SkyFoe", 5000, 400, 50, 0, 0, magic: 300, magicDefense: 50, reflex: 120, aim: 200, eva: 40), 13501);
+                var (_, b135Deb) = MakeLom135(new Wild3Enemy("SkyFoe", 5000, 400, 50, 0, 0, magic: 300, magicDefense: 50, reflex: 120, aim: 200, eva: 40) { AttackHalved = true, AimHalved = true, SpeedHalved = true }, 13501);
+                int dmgNormal = b135Norm.EnemyAttackAll(0);
+                int dmgDeb = b135Deb.EnemyAttackAll(0);
+                if (dmgNormal <= 0 || dmgDeb != dmgNormal)
+                    throw new InvalidOperationException($"Wave 135: Lombardia EnemyAttackAll must ignore AttackHalved (0x00207520): normal={dmgNormal}, debuffed={dmgDeb}.");
+
+                // 2) Lombardia EnemyAttack hit-check ignores AimHalved (same seed -> identical hits)
+                int hitsNormal = 0, hitsDeb = 0;
+                for (int trial = 0; trial < 20; trial++)
+                {
+                    var (_, btA) = MakeLom135(new Wild3Enemy("SkyFoe", 5000, 200, 40, 0, 0, aim: 120, eva: 40, reflex: 50), 13510 + trial, partyEva: 150);
+                    var (_, btB) = MakeLom135(new Wild3Enemy("SkyFoe", 5000, 200, 40, 0, 0, aim: 120, eva: 40, reflex: 50) { AimHalved = true }, 13510 + trial, partyEva: 150);
+                    btA.EnemyAttack(0, 0);
+                    btB.EnemyAttack(0, 0);
+                    if (!btA.LastAttackEvaded) hitsNormal++;
+                    if (!btB.LastAttackEvaded) hitsDeb++;
+                }
+                if (hitsNormal != hitsDeb)
+                    throw new InvalidOperationException($"Wave 135: Lombardia EnemyAttack AIM hit check must ignore AimHalved (0x00207520): hitsNormal={hitsNormal}, hitsDeb={hitsDeb}.");
+
+                // 3) Foot EnemyAttackAll still honors AttackHalved (regression guard)
+                var w135FootA = new Wild3World(16);
+                w135FootA.Party.Add(new Wild3PartyMember("Virginia", 40, 2000, 120, 0, 30) { Eva = 0 });
+                var w135FootB = new Wild3World(16);
+                w135FootB.Party.Add(new Wild3PartyMember("Virginia", 40, 2000, 120, 0, 30) { Eva = 0 });
+                var b135FootA = new Wild3Battle(1, w135FootA, [new Wild3Enemy("FootFoe", 5000, 400, 40, 0, 0)], randomSeed: 13501);
+                var b135FootB = new Wild3Battle(1, w135FootB, [new Wild3Enemy("FootFoe", 5000, 400, 40, 0, 0) { AttackHalved = true }], randomSeed: 13501);
+                w135FootA.Party[0].Fp = 0;
+                w135FootB.Party[0].Fp = 0;
+                int footNorm = b135FootA.EnemyAttackAll(0);
+                int footHalf = b135FootB.EnemyAttackAll(0);
+                if (footHalf >= footNorm || footHalf <= 0)
+                    throw new InvalidOperationException($"Wave 135: Foot EnemyAttackAll must still halve damage under AttackHalved: norm={footNorm}, half={footHalf}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

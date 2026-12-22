@@ -1265,6 +1265,9 @@ public sealed class Wild3Battle
     public static int ResolveEnemyDeathSfxId(bool isVehicleBattle) =>
         isVehicleBattle ? RetailEnemyDeathVehicleSfxId : RetailEnemyDeathFootSfxId;
 
+    /// <summary>Retail Battle Core SFX ID played when entering a Horseback Battle (<c>BattleModeFlags &amp; 0x8000</c>, <c>SCUS_972.03 0x001658A4..0x001658BC</c>: <c>0x4024</c>).</summary>
+    public const int RetailHorsebackBattleStartSfxId = 0x4024;
+
     /// <summary>Retail Battle Core SFX ID played when an enemy physical attack (<c>Kind == 0</c>) knocks out a Drifter in a Horseback Battle (<c>SCUS_972.03 0x001FEA68..0x001FEAF8</c>: <c>0x4025</c>).</summary>
     public const int RetailHorsebackDrifterKoSfxId = 0x4025;
 
@@ -1430,7 +1433,7 @@ public sealed class Wild3Battle
     /// </summary>
     private bool CanEnemyEvadeAt999(Wild3Enemy target) =>
         !SystemChronosActive
-        && target.EffectiveEva >= 999
+        && EffectiveEnemyEva(target) >= 999
         && !target.Asleep
         && (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None
         && !target.IsFullyBronzed;
@@ -7623,7 +7626,7 @@ public sealed class Wild3Battle
                 {
                     int pilotAim = EffectivePartyAimWithMedium(memberIndex, actor)
                         + (World.HasRetailSandcraftParts ? (actionId == 97 ? World.SandcraftHarpoonHit : World.SandcraftCannonHit) : 0);
-                    int hitThreshold = 900 + pilotAim - enemy.EffectiveEva;
+                    int hitThreshold = 900 + pilotAim - EffectiveEnemyEva(enemy);
                     if (_random.Next(1000) >= hitThreshold)
                     {
                         LastAttackEvaded = true;
@@ -7985,7 +7988,7 @@ public sealed class Wild3Battle
             }
             else
             {
-                int effActorAim = actor.EffectiveAim;
+                int effActorAim = EffectiveEnemyAim(actor);
                 // SCUS_972.03 0x00204358..0x00204408: BTLMON ActionSlot +0x38 multiplies monster AIM by (100 + AimBonusPercent) / 100.
                 if (aimBonusPercent != 0) effActorAim += effActorAim * aimBonusPercent / 100;
                 // SCUS_972.03 0x00204468..0x00204698: foot/horseback Kind==0 enemy hit test:
@@ -8150,9 +8153,9 @@ public sealed class Wild3Battle
         // persists for its full 3..6 turn duration (NOT consumed on single bounce), and resolves through full magic/elemental rules.
         if (reflectable && _reflecting.ContainsKey(memberIndex))
         {
-            int refPow = actor.Magic > 0 ? actor.EffectiveMagic : (actor.AttackHalved ? actor.Attack / 2 : actor.Attack);
+            int refPow = actor.Magic > 0 ? EffectiveEnemyMagic(actor) : EffectiveEnemyAttack(actor);
             int refSpellPow = actionPower is > 0 ? actionPower.Value : ArcanaPower;
-            int refBase = Math.Max(1, (refPow * refSpellPow * EnemyProtectMult(actor) / 16 - actor.EffectiveMagicDefense) * 3 / 4) * (80 + _random.Next(40)) / 100;
+            int refBase = Math.Max(1, (refPow * refSpellPow * EnemyProtectMult(actor) / 16 - EffectiveEnemyMagicDefense(actor)) * 3 / 4) * (80 + _random.Next(40)) / 100;
             if (actor.MagicBoosted) refBase += refBase;
             int bounced = element != Wild3Element.None
                 ? ApplyElementalHit(refBase, element, actor, weaknessRank: 0, wakeSleep: false, isMagic: true)
@@ -8583,11 +8586,11 @@ public sealed class Wild3Battle
                 LastCounterDamage = 0;
                 LastReflectedDamage = 0;
                 LastEnemyAllyTargetIndex = rivalIdx;
-                int effAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
+                int effAtk = EffectiveEnemyAttack(actor);
                 int atkMult = actor.Charged ? 2 : 1;
                 int effPow = Math.Max(1, (int)rec.Power);
                 int mShield = EnemyShieldMult(rival);
-                int raw = Math.Max(0, effAtk * atkMult * effPow * mShield / 16 - rival.EffectiveDefense) * (80 + _random.Next(40)) / 100;
+                int raw = Math.Max(0, effAtk * atkMult * effPow * mShield / 16 - EffectiveEnemyDefense(rival)) * (80 + _random.Next(40)) / 100;
                 int dealt = ApplyEnemyDamage(rival, raw, wakeSleep: true);
                 if (actor.Charged && actor.ChargedTurns <= 0) actor.Charged = false;
                 LastEnemyFriendlyFireDamage = dealt;
@@ -8672,8 +8675,8 @@ public sealed class Wild3Battle
                 int sfMaxHp = IsVehicleBattle ? VehicleMaxHp : EffectiveBattleMaxHp(pm);
                 int raw = rec.SpecialFormula switch
                 {
-                    3 => RetailGravDamage(sfCurHp, actor.EffectiveMagic),
-                    7 => RetailMercilessQueenDamage(sfMaxHp, 25, actor.EffectiveMagic),
+                    3 => RetailGravDamage(sfCurHp, EffectiveEnemyMagic(actor)),
+                    7 => RetailMercilessQueenDamage(sfMaxHp, 25, EffectiveEnemyMagic(actor)),
                     _ => sfCurHp / 2,
                 };
                 // SCUS_972.03 0x00213210..0x0021322C: Flags1 & 0x01 (#14/#44/#401/#417/#423/#451/#569/#576/#773) forces s5 = 4,
@@ -8868,13 +8871,13 @@ public sealed class Wild3Battle
                 int raw = rec.SpecialFormula switch
                 {
                     // SF = 21 (0x21163C, #405 Leyline Cannon): (MAG * aliveCount - MGR) * (80..119)%
-                    21 => Math.Max(0, actor.EffectiveMagic * aliveCount - effMDef) * variance / 100,
+                    21 => Math.Max(0, EffectiveEnemyMagic(actor) * aliveCount - effMDef) * variance / 100,
                     // SF = 22 (0x211808, #332 Rotten Breath / #419 Barrier Storm): (MAG * Power - MGR) * Hp / MaxHp * (80..119)%
-                    22 => Math.Max(0, actor.EffectiveMagic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.Hp) / Math.Max(1, actor.MaxHp) * variance / 100,
+                    22 => Math.Max(0, EffectiveEnemyMagic(actor) * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.Hp) / Math.Max(1, actor.MaxHp) * variance / 100,
                     // SF = 25 (0x2119F8, #495 Devour): ((ATT * Power - DEF) + (MaxHp - Hp)) * (80..119)%
-                    25 => Math.Max(0, (actor.EffectiveAttack * Math.Max(1, (int)rec.Power) - effDef) + Math.Max(0, actor.MaxHp - actor.Hp)) * variance / 100,
+                    25 => Math.Max(0, (EffectiveEnemyAttack(actor) * Math.Max(1, (int)rec.Power) - effDef) + Math.Max(0, actor.MaxHp - actor.Hp)) * variance / 100,
                     // SF = 31 (0x211E2C, #505 Count Counter): (MAG * Power - MGR) * HitsTaken * (80..119)%
-                    _ => Math.Max(0, actor.EffectiveMagic * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.HitsTakenCount) * variance / 100,
+                    _ => Math.Max(0, EffectiveEnemyMagic(actor) * Math.Max(1, (int)rec.Power) - effMDef) * Math.Max(1, actor.HitsTakenCount) * variance / 100,
                 };
                 // SCUS_972.03 0x0021327C: target FP damage reduction 100 / (100 + target.FP)
                 raw = RetailFpDamageReduction(raw, pm.Fp);
@@ -9153,7 +9156,7 @@ public sealed class Wild3Battle
                 if (rec.TargetScope == 0xF && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
                 {
                     int ffTotal = 0;
-                    int rawBase = Math.Max(1, (isMagic ? actor.EffectiveMagic : (actor.AttackHalved ? actor.Attack / 2 : actor.Attack)) * Math.Max(1, effectivePower));
+                    int rawBase = Math.Max(1, (isMagic ? EffectiveEnemyMagic(actor) : EffectiveEnemyAttack(actor)) * Math.Max(1, effectivePower));
                     for (int ei = 0; ei < Enemies.Count; ei++)
                     {
                         if (ei == enemyIndex) continue;
@@ -9168,7 +9171,7 @@ public sealed class Wild3Battle
                             else other.ActiveBoostTurns50 = turns;
                             continue;
                         }
-                        int def = isMagic ? other.EffectiveMagicDefense : other.EffectiveDefense;
+                        int def = isMagic ? EffectiveEnemyMagicDefense(other) : EffectiveEnemyDefense(other);
                         int dmg = Math.Max(1, rawBase - def / 2);
                         if (aff == Wild3Affinity.Weak) dmg *= 2;
                         else if (aff == Wild3Affinity.Resist) dmg = Math.Max(1, dmg / 2);
@@ -9221,7 +9224,7 @@ public sealed class Wild3Battle
                     if (_partyEvaHalved.ContainsKey(stealTgt)) targetEva /= 2;
                 }
             }
-            if (_random.Next(500) < 450 + actor.EffectiveAim - targetEva)
+            if (_random.Next(500) < 450 + EffectiveEnemyAim(actor) - targetEva)
             {
                 int itemId;
                 do { itemId = _random.Next(21); } while (itemId is 13 or 16);
@@ -9251,7 +9254,7 @@ public sealed class Wild3Battle
         // when the hit lands and attacker.RFX >= target.RFX, cancels the target's remaining queued turn this round.
         if (rec.CancelsTargetTurn && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing && !LastAttackEvaded && !LastAttackBlocked)
         {
-            int actorRfx = actor.EffectiveReflex;
+            int actorRfx = EffectiveEnemyReflex(actor);
             foreach (int t in targets)
             {
                 if (t < 0 || t >= World.Party.Count) continue;
@@ -12023,7 +12026,7 @@ public sealed class Wild3Battle
     public int EnemyAttackAll(int enemyIndex)
     {
         if (!TryResolveEnemy(enemyIndex, out Wild3Enemy actor)) return 0;
-        int atk = actor.EffectiveAttack;
+        int atk = EffectiveEnemyAttack(actor);
         bool wasCharged = actor.Charged;
         // SCUS_972.03 0x00213B88 & 0x0020572C: retail timed ATT+ (+0x26F0, ChargedTurns > 0) lasts 3..6 rounds; only legacy synthetic telegraphs (ChargedTurns == 0) consume on hit.
         if (wasCharged && actor.ChargedTurns <= 0) actor.Charged = false;

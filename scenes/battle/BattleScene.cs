@@ -4042,6 +4042,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int battleTrack = _content.World.ResolveBattleBgm(Battle, currentStageTrack);
         _currentBgmTrack = battleTrack;
         if (battleTrack >= 0) PlayBgmTrack(battleTrack, updateCombatTrack: true);
+        if (Battle.IsHorsebackBattle) PlayBattleCoreSfx(Wild3Battle.RetailHorsebackBattleStartSfxId);
         string initTag = Battle.Initiative switch
         {
             Wild3EncounterInitiative.Preemptive => RetailBattleCombatMessage(0, "Preemptive strike!") + " ",
@@ -4317,10 +4318,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 int mysticItem = battle.SelectBestMysticItem();
                 int result = mysticItem >= 0 ? battle.PartyMystic(_activeMember, mysticItem, 25) : 0;
                 if (result <= 0) _logLabel.Text = $"{actor.Name} needs 25 FP and a usable Mystic item!";
-                else if (mysticItem == Wild3ItemIds.Ambrosia) { ShowDamagePopup("MYSTIC FULL RESTORE!", new Color(0.45f, 1.0f, 0.65f)); PlayBattleSfx(0x2006); CounterAttack($"Party{RetailBattleStatEffectMessage(25, " fully reactivated!")}"); AdvanceMember(); }
-                else if (mysticItem == Wild3ItemIds.ReviveFruit) { ShowDamagePopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Revive Fruit (+{result} total HP)!"); AdvanceMember(); }
-                else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None || Wild3World.ResolveMysticWardGearCureMask(mysticItem) != Wild3Status.None) { ShowDamagePopup("CONDITION GREEN!", new Color(0.45f, 0.95f, 0.92f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Remedy (cured {result} allies)!"); AdvanceMember(); }
-                else { ShowDamagePopup($"+{result} HP (MYSTIC)", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic (+{result} total party HP)!"); AdvanceMember(); }
+                else
+                {
+                    PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                    if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
+                    if (mysticItem == Wild3ItemIds.Ambrosia) { ShowDamagePopup("MYSTIC FULL RESTORE!", new Color(0.45f, 1.0f, 0.65f)); PlayBattleSfx(0x2006); CounterAttack($"Party{RetailBattleStatEffectMessage(25, " fully reactivated!")}"); AdvanceMember(); }
+                    else if (mysticItem == Wild3ItemIds.ReviveFruit) { ShowDamagePopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Revive Fruit (+{result} total HP)!"); AdvanceMember(); }
+                    else if (Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None || Wild3World.ResolveMysticWardGearCureMask(mysticItem) != Wild3Status.None) { ShowDamagePopup("CONDITION GREEN!", new Color(0.45f, 0.95f, 0.92f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic Remedy (cured {result} allies)!"); AdvanceMember(); }
+                    else { ShowDamagePopup($"+{result} HP (MYSTIC)", new Color(0.32f, 0.95f, 0.45f)); PlayBattleSfx(0x2006); CounterAttack($"{actor.Name} casts Mystic (+{result} total party HP)!"); AdvanceMember(); }
+                }
                 RefreshView();
                 return;
             }
@@ -4344,33 +4350,37 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         _logLabel.Text = $"{actor.Name} needs at least 1 FP and an equipped Guardian Medium!";
                     }
                 }
-                else if (battle.LastSummonHealedParty)
-                {
-                    ShowDamagePopup($"+{sumDmg} HP ({gName.ToUpperInvariant()})", new Color(0.32f, 0.95f, 0.45f));
-                    TriggerGuardianSummonFx(gName, medId, 0);
-                    PlayBattleSfx(0x2007);
-                    CounterAttack($"{actor.Name} summons {gName} (+{sumDmg} total party HP)!");
-                    AdvanceMember();
-                }
-                else if (sumDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
-                {
-                    string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : battle.LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
-                    ShowDamagePopup($"{gName.ToUpperInvariant()} {affTxt}", new Color(0.65f, 0.72f, 0.85f));
-                    TriggerGuardianSummonFx(gName, medId, 0);
-                    PlayBattleSfx(0);
-                    CounterAttack($"{actor.Name} summons {gName} - {affTxt}");
-                    AdvanceMember();
-                }
                 else
                 {
-                    string affTag = battle.LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : battle.LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
-                    ShowDamagePopup($"-{sumDmg} {gName.ToUpperInvariant()}{affTag}", new Color(1f, 0.98f, 0.75f));
-                    TriggerGuardianSummonFx(gName, medId, sumDmg);
-                    TriggerElementalSheetFx(Wild3Catalog.GuardianElement(medId), isHeal: false, _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
-                    PlayBattleSfx(0x2007);
-                    string sumLog = $"{actor.Name} summons {gName} for {sumDmg}{affTag}!";
-                    if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(sumLog);
-                    else { EnsureLivingTarget(); CounterAttack(sumLog); AdvanceMember(); }
+                    PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                    PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
+                    if (battle.LastSummonHealedParty)
+                    {
+                        ShowDamagePopup($"+{sumDmg} HP ({gName.ToUpperInvariant()})", new Color(0.32f, 0.95f, 0.45f));
+                        TriggerGuardianSummonFx(gName, medId, 0);
+                        PlayBattleSfx(0x2007);
+                        CounterAttack($"{actor.Name} summons {gName} (+{sumDmg} total party HP)!");
+                        AdvanceMember();
+                    }
+                    else if (sumDmg <= 0 && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
+                    {
+                        string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : battle.LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
+                        ShowDamagePopup($"{gName.ToUpperInvariant()} {affTxt}", new Color(0.65f, 0.72f, 0.85f));
+                        TriggerGuardianSummonFx(gName, medId, 0);
+                        CounterAttack($"{actor.Name} summons {gName} - {affTxt}");
+                        AdvanceMember();
+                    }
+                    else
+                    {
+                        string affTag = battle.LastElementalAffinity == Wild3Affinity.Weak ? " WEAK!" : battle.LastElementalAffinity == Wild3Affinity.Resist ? " RESIST" : "";
+                        ShowDamagePopup($"-{sumDmg} {gName.ToUpperInvariant()}{affTag}", new Color(1f, 0.98f, 0.75f));
+                        TriggerGuardianSummonFx(gName, medId, sumDmg);
+                        TriggerElementalSheetFx(Wild3Catalog.GuardianElement(medId), isHeal: false, _selectedEnemy >= 0 && _selectedEnemy < _enemyMeshes3D.Count ? _enemyMeshes3D[_selectedEnemy].Position : new Vector3(0f, 0f, EnemyLine));
+                        PlayBattleSfx(0x2007);
+                        string sumLog = $"{actor.Name} summons {gName} for {sumDmg}{affTag}!";
+                        if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(sumLog);
+                        else { EnsureLivingTarget(); CounterAttack(sumLog); AdvanceMember(); }
+                    }
                 }
                 RefreshView();
                 return;
@@ -4404,6 +4414,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             ? (res.Magnitude > 0 ? $"+{res.Magnitude} {spell.Name.ToUpperInvariant()}" : spell.Name.ToUpperInvariant())
                             : (res.Magnitude > 0 ? $"-{res.Magnitude} {spell.Name.ToUpperInvariant()}" : spell.Name.ToUpperInvariant());
                         ShowDamagePopup(popText, popCol);
+                        if (useExt) PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                        PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
                         int immediateArcId = Wild3Catalog.ArcanaActionId(spell.Kind);
                         PlayActionSfx(immediateArcId, fallbackBattleSfx: 0x2006);
                         Vector3 immediateVfxPos = res.IsHeal && _activeMember < _cfPartyPos.Length
@@ -4425,7 +4437,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     string affTxt = battle.LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : battle.LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
                     ShowDamagePopup(affTxt, new Color(0.65f, 0.72f, 0.85f));
-                    PlayBattleSfx(0);
+                    if (useExtension) PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                    PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
                     CounterAttack($"{actor.Name}'s Arcana was {affTxt}");
                     AdvanceMember();
                 }
@@ -4436,7 +4449,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string tag = useExtension ? "EXTENSION" : "ARCANA";
                     Color popCol = battle.LastElementalAffinity == Wild3Affinity.Weak ? new Color(1f, 0.90f, 0.28f) : (useExtension ? new Color(0.42f, 0.96f, 0.92f) : new Color(0.45f, 0.85f, 1f));
                     ShowDamagePopup($"-{arcDmg} {tag}{affTag}", popCol);
-                    PlayBattleSfx(1);
+                    if (useExtension) PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                    PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
                     string verb = useExtension ? $"{actor.Name} casts Extension Arcana across all foes for {arcDmg}{affTag}!" : $"{actor.Name} casts Arcana for {arcDmg}{affTag}!";
                     if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText(verb);
                     else { EnsureLivingTarget(); CounterAttack(verb); AdvanceMember(); }
@@ -4451,6 +4465,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 else
                 {
                     ShowDamagePopup($"-{gatDmg} GATLING!", new Color(1f, 0.80f, 0.22f));
+                    PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
                     PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                     if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} unleashes Gatling for {gatDmg}!");
                     else { EnsureLivingTarget(); CounterAttack($"{actor.Name} unleashes Gatling for {gatDmg}!"); AdvanceMember(); }
@@ -7170,6 +7185,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (step.AllyTargetIndex == -2 && spell.Kind is Wild3ArcanaKind.Heal or Wild3ArcanaKind.Revive)
                     {
                         int hRes = battle.PartyHealArcanaOnEnemy(step.ActorIndex, tgt, spell.FpCost, isRevive: spell.Kind == Wild3ArcanaKind.Revive);
+                        PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
                         if (hRes < 0)
                             TriggerEnemyHitFx(tgt, -hRes, true, $"{actor.Name}'s {spell.Name} struck Undead {battle.Enemies[tgt].Name} for {-hRes}!");
                         else
@@ -7425,6 +7441,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         Wild3ArcanaOutcome res = battle.ExecuteArcanaSpell(step.ActorIndex, spell, tgt, allyIndex: step.ActorIndex, extension: true);
                         if (res.Succeeded)
                         {
+                            PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                            PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
                             int arcanaActionId = Wild3Catalog.ArcanaActionId(spell.Kind);
                             Vector3 vfxPos = res.IsHeal ? aPos : tPos;
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
@@ -7455,7 +7473,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     else
                     {
                         int dmg = battle.PartyExtension(step.ActorIndex, Wild3Battle.ExtensionForceFpCost);
-                        if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, false, $"{actor.Name} casts Extension Arcana for {dmg} total damage!");
+                        if (dmg > 0)
+                        {
+                            PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                            PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
+                            TriggerEnemyHitFx(tgt, dmg, false, $"{actor.Name} casts Extension Arcana for {dmg} total damage!");
+                        }
                         else
                         {
                             ShowProjectedPopup("NEED 25 FP!", new Color(1f, 0.55f, 0.35f), aPos);
@@ -7512,6 +7535,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     string itemLabel = _content.Catalog is { ItemNames: { } iNames } && mysticItem >= 0 && mysticItem < iNames.Count && iNames[mysticItem].Length > 0
                         ? iNames[mysticItem] : $"Item #{mysticItem}";
+                    if (amt > 0 || ((gemElem != Wild3Element.None || keyAtkElem != Wild3Element.None) && battle.LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100))
+                    {
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                        if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
+                    }
                     if (gemElem != Wild3Element.None || keyAtkElem != Wild3Element.None)
                     {
                         Wild3Element fxElem = gemElem != Wild3Element.None ? gemElem : keyAtkElem;
@@ -7535,63 +7563,63 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         ShowProjectedPopup("PARTY LUCK UP!", new Color(1f, 0.92f, 0.45f), aPos);
                         TriggerGlowLightFx(aPos, new Color(1f, 0.92f, 0.45f, 0.92f));
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic Tiny Flower — {RetailBattleStatEffectMessage(22, "LCK increased by one level.")}";
                     }
                     else if (mysticItem == Wild3ItemIds.Ambrosia)
                     {
                         TriggerGlowLightFx(aPos, new Color(0.55f, 1.0f, 0.68f, 0.92f));
                         ShowProjectedPopup("MYSTIC FULL RESTORE!", new Color(0.45f, 1.0f, 0.65f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic Ambrosia — entire party fully restored!";
                     }
                     else if (mysticItem == Wild3ItemIds.ReviveFruit)
                     {
                         TriggerGlowLightFx(aPos, new Color(1.0f, 0.92f, 0.45f, 0.92f));
                         ShowProjectedPopup("MYSTIC REVIVE ALL!", new Color(1f, 0.92f, 0.35f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic Revive Fruit (+{amt} total HP)!";
                     }
                     else if (mysticItem is Wild3ItemIds.MiniCarrot or Wild3ItemIds.FullCarrot)
                     {
                         TriggerGlowLightFx(aPos, new Color(1.0f, 0.85f, 0.35f, 0.92f));
                         ShowProjectedPopup($"+{amt} FP ALL!", new Color(1f, 0.88f, 0.30f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic Carrot (+{amt} total party FP)!";
                     }
                     else if (mysticItem == Wild3ItemIds.LuckyCard)
                     {
                         TriggerGlowLightFx(aPos, new Color(1.0f, 0.95f, 0.40f, 0.92f));
                         ShowProjectedPopup("2x EXP!", new Color(1f, 0.92f, 0.32f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic Lucky Card (2x EXP)!";
                     }
                     else if (mysticItem == Wild3ItemIds.GellaCard)
                     {
                         TriggerGlowLightFx(aPos, new Color(1.0f, 0.90f, 0.30f, 0.92f));
                         ShowProjectedPopup("2x GELLA!", new Color(1f, 0.88f, 0.28f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic Gella Card (2x Gella)!";
                     }
                     else if (ringElem != Wild3Element.None)
                     {
                         TriggerElementalSheetFx(ringElem, isHeal: true, aPos);
                         ShowProjectedPopup($"ALL {ringElem.ToString().ToUpperInvariant()}!", new Color(0.65f, 0.95f, 1f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic {itemLabel} — {RetailBattleCombatMessage(39, $"{ringElem} elemental properties added!", ringElem.ToString())}";
                     }
                     else if (mysticItem == Wild3ItemIds.Teardrop)
                     {
                         TriggerGlowLightFx(aPos, new Color(0.42f, 1.0f, 0.78f, 0.95f));
                         ShowProjectedPopup($"+{amt} HP", new Color(0.42f, 1.0f, 0.78f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic {itemLabel} — party healed +{amt} HP!";
                     }
                     else if (mysticItem == Wild3ItemIds.ArkScepter)
                     {
                         TriggerGlowLightFx(aPos, new Color(0.88f, 0.72f, 1.0f, 0.95f));
                         ShowProjectedPopup("ARK SCEPTER!", new Color(0.92f, 0.78f, 1.0f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         string rSum = battle.LastRandomizerArcanaSummary;
                         _logLabel.Text = rSum.Length > 0 ? $"{actor.Name} invokes Mystic {itemLabel} — {rSum}" : $"{actor.Name} invokes Mystic {itemLabel}!";
                     }
@@ -7599,21 +7627,21 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         TriggerGlowLightFx(aPos, new Color(1.0f, 0.92f, 0.45f, 0.92f));
                         ShowProjectedPopup("RFX & LUCK UP!", new Color(1.0f, 0.92f, 0.45f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic {itemLabel} — party RFX & Luck surged!";
                     }
                     else if (wardGearMask != Wild3Status.None || Wild3World.ResolveStatusCureMask(mysticItem) != Wild3Status.None)
                     {
                         TriggerGlowLightFx(aPos, new Color(0.45f, 0.96f, 0.92f, 0.92f));
                         ShowProjectedPopup("CONDITION GREEN!", new Color(0.45f, 0.95f, 0.92f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic {itemLabel} (cured {amt} allies)!";
                     }
                     else
                     {
                         TriggerGlowLightFx(aPos, new Color(0.42f, 0.96f, 0.62f, 0.92f));
                         ShowProjectedPopup($"+{amt} HP", new Color(0.40f, 0.95f, 0.72f), aPos);
-                        PlayBattleSfx(1);
+                        PlayBattleSfx(0x2006);
                         _logLabel.Text = $"{actor.Name} invokes Mystic! Party healed +{amt} HP!";
                     }
                     break;
@@ -8830,7 +8858,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 int rev = _content.World.Party[i].Hp;
                 ShowDamagePopup($"REVIVE +{rev}!", new Color(1f, 0.90f, 0.32f), Wild3DrifterBattleClip.Arcana);
-                PlayBattleSfx(1);
+                PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
                 CounterAttack($"{_content.World.Party[_activeMember].Name} casts Revive Arcana on {_content.World.Party[i].Name}!");
                 AdvanceMember(); RefreshView();
                 return rev;
@@ -8843,7 +8871,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (m.Hp > 0 && m.MaxHp - m.Hp > mostMissing) { mostMissing = m.MaxHp - m.Hp; target = i; }
         }
         int healed = battle.PartyHealArcana(_activeMember, target, 12);
-        if (healed > 0) { ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f), Wild3DrifterBattleClip.Arcana); PlayBattleSfx(1); CounterAttack($"{_content.World.Party[_activeMember].Name} casts Heal Arcana (+{healed} HP)!"); AdvanceMember(); RefreshView(); }
+        if (healed > 0) { ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f), Wild3DrifterBattleClip.Arcana); PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId); CounterAttack($"{_content.World.Party[_activeMember].Name} casts Heal Arcana (+{healed} HP)!"); AdvanceMember(); RefreshView(); }
         else _logLabel.Text = $"{_content.World.Party[_activeMember].Name} needs 15 FP for Heal Arcana!";
         return healed;
     }
@@ -8864,7 +8892,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (rev > 0)
                     {
                         ShowDamagePopup($"REVIVE +{rev} HP!", new Color(1f, 0.90f, 0.32f));
-                        PlayBattleSfx(1);
+                        if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
                         CounterAttack($"{actor.Name} uses Revive Fruit on {_content.World.Party[i].Name}!");
                         AdvanceMember(); RefreshView(); return true;
                     }
@@ -8879,7 +8907,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 string iName = _content.Catalog is { } cat && curedItem < cat.ItemNames.Count ? cat.ItemNames[curedItem] : $"Item #{curedItem}";
                 ShowDamagePopup("CURED!", new Color(0.42f, 0.92f, 1f));
-                PlayBattleSfx(1);
+                if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
                 CounterAttack($"{actor.Name} uses {iName} on {_content.World.Party[i].Name}!");
                 AdvanceMember(); RefreshView(); return true;
             }
@@ -8901,7 +8929,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (healed > 0)
                 {
                     ShowDamagePopup($"+{healed} HP", new Color(0.32f, 0.95f, 0.45f));
-                    PlayBattleSfx(1);
+                    if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
                     CounterAttack($"{actor.Name} heals {_content.World.Party[target].Name} (+{healed} HP)!");
                     AdvanceMember(); RefreshView(); return true;
                 }
@@ -8912,7 +8940,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (amb > 0)
                 {
                     ShowDamagePopup($"AMBROSIA +{amb} HP!", new Color(0.42f, 1f, 0.62f));
-                    PlayBattleSfx(1);
+                    if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
                     CounterAttack($"{actor.Name} uses Ambrosia (+{amb} total party HP)!");
                     AdvanceMember(); RefreshView(); return true;
                 }
@@ -8927,7 +8955,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     string cName = carrot == Wild3ItemIds.FullCarrot ? "Full Carrot" : "Mini Carrot";
                     ShowDamagePopup($"{cName.ToUpperInvariant()}!", new Color(1f, 0.65f, 0.18f));
-                    PlayBattleSfx(1);
+                    if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
                     CounterAttack($"{actor.Name} uses {cName} (FP -> {actor.Fp})!");
                     AdvanceMember(); RefreshView(); return true;
                 }
@@ -8937,14 +8965,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (!battle.LuckyCardActive && _content.World.GetItemCount(Wild3ItemIds.LuckyCard) > 0 && battle.PartyUseLuckyCard(_activeMember))
         {
             ShowDamagePopup("LUCKY CARD (2x EXP)!", new Color(1f, 0.92f, 0.35f));
-            PlayBattleSfx(1);
+            if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
             CounterAttack($"{actor.Name} activates Lucky Card (2x EXP)!");
             AdvanceMember(); RefreshView(); return true;
         }
         if (!battle.GellaCardActive && _content.World.GetItemCount(Wild3ItemIds.GellaCard) > 0 && battle.PartyUseGellaCard(_activeMember))
         {
             ShowDamagePopup("GELLA CARD (2x GELLA)!", new Color(1f, 0.84f, 0.25f));
-            PlayBattleSfx(1);
+            if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
             CounterAttack($"{actor.Name} activates Gella Card (2x Gella)!");
             AdvanceMember(); RefreshView(); return true;
         }
@@ -8963,7 +8991,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             RefreshView(); return false;
         }
         ShowDamagePopup("DISPELLED!", new Color(0.55f, 0.92f, 1f));
-        PlayBattleSfx(1);
+        PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
         CounterAttack($"{_content.World.Party[_activeMember].Name} dispelled {battle.Enemies[_selectedEnemy].Name}!");
         AdvanceMember(); RefreshView(); return true;
     }
@@ -8980,7 +9008,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return false;
         }
         ShowDamagePopup("PROTECT!", new Color(0.45f, 0.86f, 1.0f), Wild3DrifterBattleClip.Arcana);
-        PlayBattleSfx(1);
+        PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
         CounterAttack($"{_content.World.Party[_activeMember].Name} casts Protect! (Physical damage halved)");
         AdvanceMember(); RefreshView(); return true;
     }
@@ -8994,7 +9022,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return false;
         }
         ShowDamagePopup("SHIELD!", new Color(0.72f, 0.56f, 1.0f), Wild3DrifterBattleClip.Arcana);
-        PlayBattleSfx(1);
+        PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
         CounterAttack($"{_content.World.Party[_activeMember].Name} casts Shield! (Physical damage reduced)");
         AdvanceMember(); RefreshView(); return true;
     }
@@ -9021,7 +9049,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             return 0;
         }
         ShowDamagePopup($"-{dmg} LOCK ON!", new Color(1f, 0.90f, 0.25f));
-        PlayBattleSfx(0);
+        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+        PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} Lock On deals {dmg}!");
         else { EnsureLivingTarget(); CounterAttack($"{actor.Name} Lock On deals {dmg}!"); AdvanceMember(); }
         RefreshView(); return dmg;
@@ -9035,7 +9064,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int dmg = battle.PartyCrossfire(_activeMember, partner, _selectedEnemy);
         if (dmg <= 0) { _logLabel.Text = "Crossfire requires 25 FP and 1 bullet on two allies!"; return 0; }
         ShowDamagePopup($"-{dmg} CROSSFIRE!", new Color(1f, 0.86f, 0.22f));
-        PlayBattleSfx(0);
+        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+        PlayDrifterArmGunshotSfx(DrifterMeshIndex(_content.World.Party[_activeMember]));
         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"CROSSFIRE deals {dmg}!");
         else { EnsureLivingTarget(); CounterAttack($"CROSSFIRE deals {dmg}!"); AdvanceMember(); }
         RefreshView(); return dmg;
