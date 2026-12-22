@@ -403,9 +403,16 @@ public partial class StageScene : Node3D
     {
         LastFieldToolHitEntry = -1;
         if (InOverworld || FieldEventRunning || itemId < 0) return false;
-        // SCUS_972.03 0x002255A8..0x002255BC: #138 Paperback triggers Common Event 2030, and non-camp-usable items (Flags1 & 0x01 == 0) cannot unlock actors.
-        if (itemId == Wild3ItemIds.Paperback || !Wild3World.IsRetailCampUsableItem(itemId)) return false;
-        if (FindKeyItemTargetPoint() is not { } hit) return false;
+        // SCUS_972.03 0x002252A8 & 0x002255A8..0x00225678: non-camp-usable items (Flags1 & 0x01 == 0) cannot unlock actors;
+        // #138 Paperback or missing AcceptsKeyItem (+0x14 & 0x0004) target writes V[125]=itemId and dispatches Common Event 2030.
+        if (!Wild3World.IsRetailCampUsableItem(itemId)) return false;
+        if (itemId == Wild3ItemIds.Paperback || FindKeyItemTargetPoint() is not { } hit)
+        {
+            if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
+                _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = itemId;
+            _content.World.TriggerRetailCommonEvent(2030, StageSlice);
+            return false;
+        }
         LastFieldToolHitEntry = hit.Entry;
         RunEvent(hit.Entry, itemId, Wild3EventVm.EventTriggerFlagKeyItem);
         return true;
@@ -423,6 +430,10 @@ public partial class StageScene : Node3D
         }
         if (FindKeyItemTargetPoint() is null)
         {
+            // SCUS_972.03 0x002252A8 & 0x002255A0 -> 0x00225674: Key Item miss writes V[125]=itemId and triggers Common Event 2030.
+            if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
+                _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = Wild3ItemIds.Duplicator;
+            _content.World.TriggerRetailCommonEvent(2030, StageSlice);
             _campStatus = "No sealed lock or chest in front of you.";
             PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
@@ -6038,7 +6049,8 @@ public partial class StageScene : Node3D
     /// <summary>Uses a held Exodus Orb to warp cleanly out of a dungeon back to the Filgaia World Map.</summary>
     public bool UseCampExodusOrb()
     {
-        if ((Stage?.Index ?? _content.World.StageModule) == 0)
+        if (InOverworld || (Stage?.Index ?? _content.World.StageModule) == 0
+            || !_content.World.IsCampItemUsable(Wild3ItemIds.ExodusOrb, InOverworld))
         {
             _campStatus = "Already on the Filgaia World Map.";
             PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
@@ -6052,6 +6064,10 @@ public partial class StageScene : Node3D
             RefreshCampMenu();
             return false;
         }
+        // SCUS_972.03 0x002252A8 & 0x002254C4..0x002254D8: #27 Exodus Orb writes V[125]=27 and dispatches Common Event 2007.
+        if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
+            _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = Wild3ItemIds.ExodusOrb;
+        _content.World.TriggerRetailCommonEvent(2007, StageSlice);
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         _campStatus = "Exodus Orb activated! Warping to Filgaia World Map...";
         if (_campPanel is not null) _campPanel.Visible = false;

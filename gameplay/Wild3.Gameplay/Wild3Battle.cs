@@ -13497,8 +13497,12 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Escape:
             {
                 int effCost = ResolveArcanaCost(memberIndex, fpCost);
-                // SCUS_972.03 0x00208C20..0x00208D10 & 0x0020E9A8..0x0020EBCC: Escape Arcana requires CanCastPartyArcana, !Confusion, !IsBossBattle, and rand()%100 < actor.Fp.
-                if (!TryResolvePartyMember(memberIndex, out _, effCost) || !CanCastPartyArcana(actor) || actor.Status.HasFlag(Wild3Status.Confusion))
+                // SCUS_972.03 0x00208C20..0x00208D10 & 0x0020E8A8..0x0020EBCC: Escape Arcana requires CanCastPartyArcana,
+                // !Confusion, !SystemChronos (or Chronos caster), !IsBossBattle, and rand()%100 < actor.Fp.
+                if (!TryResolvePartyMember(memberIndex, out _, effCost)
+                    || !CanCastPartyArcana(actor)
+                    || actor.Status.HasFlag(Wild3Status.Confusion)
+                    || (SystemChronosActive && memberIndex != SystemChronosCasterIndex))
                     return new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} failed or needs {effCost} FP!");
                 int castFp = actor.Fp;
                 actor.Fp -= effCost;

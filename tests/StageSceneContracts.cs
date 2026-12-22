@@ -6248,6 +6248,35 @@ public partial class StageSceneContracts : Node
                     w112Scene.ScriptRegisters[21] = savedV21;
                 }
 
+                // Wave 113 live StageScene contract: Camp Key Item miss -> Common Event 2030 & V[125]=itemId (0x002255A0..0x00225674),
+                // and #27 Exodus Orb -> Common Event 2007 & V[125]=27 (0x002254C4..0x002254D8).
+                if (rcVeh.World is { } w113Scene)
+                {
+                    int saved2030 = w113Scene[2030];
+                    int saved2007 = w113Scene[2007];
+                    int savedV125 = Wild3EventVm.TriggerToolRegister < w113Scene.ScriptRegisters.Count
+                        ? w113Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] : 0;
+                    int savedExoCount = w113Scene.GetItemCount(Wild3ItemIds.ExodusOrb);
+                    exScene.Load("d01.bin", 9);
+                    w113Scene[2030] = 0;
+                    if (exScene.UseFieldKeyItem(Wild3ItemIds.Paperback)
+                        || w113Scene[2030] != 1
+                        || w113Scene.LastTriggeredCommonEventFlag != 2030
+                        || w113Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != Wild3ItemIds.Paperback)
+                        throw new InvalidOperationException($"Wave 113: UseFieldKeyItem(#138 Paperback) must write V[125]=138 and trigger Common Event 2030 (0x002255AC): f2030={w113Scene[2030]} v125={w113Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}.");
+                    w113Scene[2007] = 0;
+                    w113Scene.SetItemCount(Wild3ItemIds.ExodusOrb, 1);
+                    if (!exScene.UseCampExodusOrb()
+                        || w113Scene[2007] != 1
+                        || w113Scene.LastTriggeredCommonEventFlag != 2007
+                        || w113Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != Wild3ItemIds.ExodusOrb)
+                        throw new InvalidOperationException($"Wave 113: UseCampExodusOrb must write V[125]=27 and trigger Common Event 2007 (0x002254C4): f2007={w113Scene[2007]} v125={w113Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}.");
+                    w113Scene[2030] = saved2030;
+                    w113Scene[2007] = saved2007;
+                    w113Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = savedV125;
+                    w113Scene.SetItemCount(Wild3ItemIds.ExodusOrb, savedExoCount);
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }
