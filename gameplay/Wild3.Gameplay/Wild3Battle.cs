@@ -943,8 +943,11 @@ public sealed class Wild3Battle
         int dealt = Math.Max(0, damage);
         VehicleHp = Math.Max(0, VehicleHp - dealt);
         TotalDamageTaken += dealt;
-        if (VehicleHp > 0 && dealt > 0)
-            GainForcePoints(target, DamageTakenFpGain(dealt, Math.Max(1, VehicleMaxHp)));
+        // SCUS_972.03 0x00217FB0..0x002180C8 (Lombardia: clamp(dmg*10/maxHp, 1, 9) for dmg>=0)
+        // vs 0x00216980..0x00216A24 (Sandcraft: min(9, dmg*10/maxHp), 0 on 0 damage).
+        int fpGain = DamageTakenFpGain(dealt, Math.Max(1, VehicleMaxHp));
+        if (VehicleHp > 0 && fpGain > 0)
+            GainForcePoints(target, fpGain);
     }
 
     /// <summary>Retail <c>#56 Status Guard</c> (<c>SCUS_972.03 0x0020B09C..0x0020B118</c>): blocks statuses while Guarding unless target is the active System Chronos caster.</summary>
@@ -3845,7 +3848,18 @@ public sealed class Wild3Battle
         return g >= 5 ? 0 : Math.Max(0, damage - (damage * g) / 5);
     }
 
-    private int ApplyVehicleIncomingDamageReduction(int memberIndex, int damage)
+    /// <summary>
+    /// Retail Lombardia incoming enemy damage 10x hull scaling (<c>SCUS_972.03 0x00217D64..0x00217DE8</c>):
+    /// for any non-zero post-Guard/Barrier damage, returns <c>(damage * 100 + jitter0To99) / 10</c> (<c>damage * 10 + 0..9</c>).
+    /// </summary>
+    public static int RetailLombardiaIncomingScale(int damage, int jitter0To99)
+    {
+        if (damage <= 0) return 0;
+        int jitter = Math.Clamp(jitter0To99, 0, 99);
+        return (int)Math.Min(999_999L, ((long)damage * 100 + jitter) / 10);
+    }
+
+    private int ApplyVehicleGuardAndBarrier(int memberIndex, int damage)
     {
         if (damage <= 0) return damage;
         if (IsSandcraftBattle && SandcraftGuardCount > 0)
@@ -3857,11 +3871,28 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x00217BD8..0x00217C04: Lombardia #113 (0x5BE70C) halves incoming damage.
             if (LombardiaBarrierTurns > 0 || _shielded.ContainsKey(memberIndex))
                 damage /= 2;
-            // SCUS_972.03 0x00217E78..0x00217EAC: Lombardia Overdrive Overheat (0x5BE710) adds +200% incoming damage (3x total).
-            if (LombardiaOverheatTurns > 0)
-                damage += damage * 2;
         }
         return damage;
+    }
+
+    private int ApplyLombardiaOverheatDamage(int damage)
+    {
+        // SCUS_972.03 0x00217E78..0x00217EAC: Lombardia Overdrive Overheat (0x5BE710) adds +200% incoming damage (3x total).
+        if (IsLombardiaBattle && LombardiaOverheatTurns > 0 && damage > 0)
+            return (int)Math.Min(999_999L, (long)damage * 3);
+        return damage;
+    }
+
+    private int ApplyVehicleIncomingDamageReduction(int memberIndex, int damage) =>
+        ApplyLombardiaOverheatDamage(ApplyVehicleGuardAndBarrier(memberIndex, damage));
+
+    private int ApplyStandardVehicleIncomingDamage(int memberIndex, int damage)
+    {
+        if (damage <= 0) return damage;
+        damage = ApplyVehicleGuardAndBarrier(memberIndex, damage);
+        if (IsLombardiaBattle && damage > 0)
+            damage = RetailLombardiaIncomingScale(damage, _random.Next(100));
+        return ApplyLombardiaOverheatDamage(damage);
     }
 
     /// <summary>
@@ -4304,6 +4335,90 @@ public sealed class Wild3Battle
         int totalRank = Math.Max(0, specificWardRank) + Math.Max(0, elementalWardRank);
         if (totalRank <= 0) return baseDamage;
         return Math.Max(0, baseDamage - (baseDamage * totalRank) / 4);
+    }
+
+    /// <summary>
+    /// Retail multi-elemental Ward damage scaling (<c>SCUS_972.03 0x002029B0..0x00202FD8</c>):
+    /// iterates all 8 element bits in <paramref name="elementBits"/>, adding <c>4</c> to the denominator and
+    /// <c>max(0, 4 - elementalWardRank - specificWardRank)</c> to the numerator for each active element,
+    /// then multiplies <paramref name="baseDamage"/> by <c>(float)numerator / denominator</c>.
+    /// Dual-element actions (<c>#460/#461/#462/#463</c>) average both elements rather than checking only the primary bit.
+    /// </summary>
+    public static int RetailMultiElementalWardDamage(
+        int baseDamage,
+        ushort elementBits,
+        int elementalWardRank,
+        Func<Wild3Element, int> specificWardLookup,
+        out bool fullyNullified)
+    {
+        fullyNullified = false;
+        int allWard = Math.Max(0, elementalWardRank);
+        int denom = 0;
+        int num = 0;
+        ReadOnlySpan<(ushort Bit, Wild3Element Elem)> bits =
+        [
+            (0x01, Wild3Element.Fire),
+            (0x02, Wild3Element.Ice),
+            (0x04, Wild3Element.Earth),
+            (0x08, Wild3Element.Wind),
+            (0x10, Wild3Element.Water),
+            (0x20, Wild3Element.Thunder),
+            (0x40, Wild3Element.Light),
+            (0x80, Wild3Element.Dark),
+        ];
+        foreach ((ushort bit, Wild3Element elem) in bits)
+        {
+            if ((elementBits & bit) == 0) continue;
+            denom += 4;
+            int spec = Math.Max(0, specificWardLookup(elem));
+            num += Math.Max(0, 4 - allWard - spec);
+        }
+        if (denom == 0) return Math.Max(0, baseDamage);
+        if (num == 0)
+        {
+            fullyNullified = true;
+            return 0;
+        }
+        if (baseDamage <= 0) return 0;
+        if (denom == 4)
+        {
+            int totalRank = 4 - num;
+            return RetailElementalWardDamage(baseDamage, totalRank, 0);
+        }
+        return Math.Max(0, (int)(baseDamage * ((float)num / denom)));
+    }
+
+    private bool IsPartyWeakenedToBits(int memberIndex, Wild3Element primaryElement, ushort elementBits)
+    {
+        ushort mask = (ushort)(elementBits & 0xFF);
+        if (mask == 0) return primaryElement != Wild3Element.None && IsPartyWeakenedTo(memberIndex, primaryElement);
+        if ((mask & 0x01) != 0 && IsPartyWeakenedTo(memberIndex, Wild3Element.Fire)) return true;
+        if ((mask & 0x02) != 0 && IsPartyWeakenedTo(memberIndex, Wild3Element.Ice)) return true;
+        if ((mask & 0x04) != 0 && IsPartyWeakenedTo(memberIndex, Wild3Element.Earth)) return true;
+        if ((mask & 0x08) != 0 && IsPartyWeakenedTo(memberIndex, Wild3Element.Wind)) return true;
+        if ((mask & 0x10) != 0 && IsPartyWeakenedTo(memberIndex, Wild3Element.Water)) return true;
+        if ((mask & 0x20) != 0 && IsPartyWeakenedTo(memberIndex, Wild3Element.Thunder)) return true;
+        if ((mask & 0x40) != 0 && IsPartyWeakenedTo(memberIndex, Wild3Element.Light)) return true;
+        if ((mask & 0x80) != 0 && IsPartyWeakenedTo(memberIndex, Wild3Element.Dark)) return true;
+        return false;
+    }
+
+    private int ApplyPartyElementalWard(int memberIndex, Wild3PartyMember target, int damage, Wild3Element element, ushort elementBits, out bool fullyNullified)
+    {
+        fullyNullified = false;
+        ushort mask = (ushort)(elementBits & 0xFF);
+        if (mask == 0 && element != Wild3Element.None)
+            mask = ElementBitsOf(element);
+        if (mask == 0) return damage;
+        int allWard = SkillRank(target, Wild3PersonalSkill.ElementalWard);
+        int beforeWard = damage;
+        int afterWard = RetailMultiElementalWardDamage(damage, mask, allWard, e => EffectiveElementWardRank(target, e), out fullyNullified);
+        if (beforeWard > 0 && afterWard < beforeWard)
+        {
+            Wild3Element recordElem = element != Wild3Element.None ? element : PrimaryElementOf(mask);
+            RecordElementalWardActivation(memberIndex, recordElem);
+        }
+        return afterWard;
     }
 
     private bool TryAutoReload(Wild3PartyMember actor)
@@ -6771,22 +6886,109 @@ public sealed class Wild3Battle
                 dmg = RetailCriticalDamage(dmg, SkillRank(actor, Wild3PersonalSkill.CriticalHit), sosCriticalRank: 0);
             // SCUS_972.03 0x002163B0..0x00216400 (Sandcraft) & 0x00217C28..0x00217C74 (Lombardia): Enemy Shield (+0x26F1) scales Kind==0 post-DEF damage by 75/100.
             if (isKindZeroVehicle && enemy.DefenseBoosted) dmg = dmg * 75 / 100;
-            // SCUS_972.03 0x00216734..0x00216898 (Sandcraft) & 0x00217DE8..0x00217EAC (Lombardia): additive +FP% and +100% Sandcraft / +200% Lombardia #115 buffs.
-            int addDmg = dmg * Math.Max(0, actor.Fp) / 100;
-            if (IsLombardiaBattle && (LombardiaOverdriveTurns > 0 || _hyper.ContainsKey(memberIndex))) addDmg += dmg * 2;
-            else if (IsSandcraftBattle)
-            {
-                if (SandcraftPositionState == 1) addDmg += dmg / 2;
-                else if (SandcraftPositionState >= 2) addDmg += dmg;
-                if (SandcraftHarpoonState >= 2) addDmg += dmg;
-                if (_hyper.ContainsKey(memberIndex)) addDmg += dmg;
-            }
-            dmg += addDmg;
             enemy.LastAttackerMemberIndex = memberIndex;
-            // SCUS_972.03 0x00216438..0x00216648: Sandcraft elemental shells apply 7-way elemental affinity without Elemental Field Zone multipliers.
-            int dealt = element != Wild3Element.None
-                ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex, skipElementalZone: IsSandcraftBattle, bypassFieldZonePenalty: !isKindZeroVehicle)
-                : ApplyEnemyDamage(enemy, dmg, wakeSleep: true, bypassFieldZonePenalty: !isKindZeroVehicle, bypassPhysicalImmune: !isKindZeroVehicle);
+            int dealt;
+            if (IsSandcraftBattle && element != Wild3Element.None)
+            {
+                // SCUS_972.03 0x00216438..0x00216898: Sandcraft elemental shell affinity (Weak 3.0+0.25*PS#40, Resist /3,
+                // Null/Active 0, Absorb -dmg, no Elemental Field Zone) runs BEFORE additive FP%/Position/Harpoon/Hyper bonuses.
+                if (enemy.ScriptedInvulnerable || enemy.Airborne)
+                {
+                    dealt = 0;
+                }
+                else if (isKindZeroVehicle && IsEnemyPhysicallyImmune(enemy))
+                {
+                    LastAttackNullifiedByTrait = true;
+                    ApplyRetailBossPerHitOnEnemy(ei, enemy, 0, isMagic: false, element);
+                    dealt = 0;
+                }
+                else
+                {
+                    if (element == Wild3Element.Fire && enemy.MonsterId is >= 369 and <= 372 && _burningAfroEnemies.Add(ei))
+                        _log.Add($"{enemy.Name} caught fire!");
+                    Wild3Affinity aff = enemy.AffinityOf(element);
+                    LastElementalAffinity = aff;
+                    switch (aff)
+                    {
+                        case Wild3Affinity.Weak:
+                        {
+                            int weakRank = SkillRank(actor, Wild3PersonalSkill.Weakness);
+                            if (weakRank > 0) RecordPersonalSkillActivation(memberIndex, 40);
+                            dmg = RetailWeaknessDamage(dmg, weakRank);
+                            break;
+                        }
+                        case Wild3Affinity.Resist:
+                            dmg /= 3;
+                            break;
+                        case Wild3Affinity.Null:
+                            dmg = 0;
+                            break;
+                        case Wild3Affinity.Active50:
+                        case Wild3Affinity.Active100:
+                        {
+                            int turns = RollRetailActiveBoostTurns();
+                            if (aff == Wild3Affinity.Active100) enemy.ActiveBoostTurns100 = turns;
+                            else enemy.ActiveBoostTurns50 = turns;
+                            _log.Add($"{enemy.Name}'s ability surged!");
+                            dmg = 0;
+                            break;
+                        }
+                        case Wild3Affinity.Absorb:
+                            dmg = -dmg;
+                            break;
+                    }
+                    int addDmg = dmg * Math.Max(0, actor.Fp) / 100;
+                    if (SandcraftPositionState == 1) addDmg += dmg / 2;
+                    else if (SandcraftPositionState >= 2) addDmg += dmg;
+                    if (SandcraftHarpoonState >= 2) addDmg += dmg;
+                    if (_hyper.ContainsKey(memberIndex)) addDmg += dmg;
+                    dmg += addDmg;
+                    if (aff == Wild3Affinity.Absorb)
+                    {
+                        if (!enemy.Status.HasFlag(Wild3Status.Disease))
+                        {
+                            int heal = Math.Max(0, -dmg);
+                            if (FormationId == 125 && enemy.Hp + heal > enemy.MaxHp)
+                            {
+                                enemy.Hp = 0;
+                                RecordBossGimmick(ei, $"{enemy.Name} overloaded from elemental absorption!");
+                            }
+                            else
+                            {
+                                enemy.Hp = Math.Min(enemy.MaxHp, enemy.Hp + heal);
+                            }
+                        }
+                        ApplyRetailBossPerHitOnEnemy(ei, enemy, 0, isMagic: false, element);
+                        dealt = 0;
+                    }
+                    else if (aff is Wild3Affinity.Null or Wild3Affinity.Active50 or Wild3Affinity.Active100)
+                    {
+                        ApplyRetailBossPerHitOnEnemy(ei, enemy, 0, isMagic: false, element);
+                        dealt = 0;
+                    }
+                    else
+                    {
+                        dealt = ApplyEnemyDamage(enemy, Math.Max(0, dmg), wakeSleep: true, isMagic: false, element: element, bypassFieldZonePenalty: !isKindZeroVehicle, bypassPhysicalImmune: !isKindZeroVehicle);
+                    }
+                }
+            }
+            else
+            {
+                // SCUS_972.03 0x00216734..0x00216898 (Sandcraft) & 0x00217DE8..0x00217EAC (Lombardia): additive +FP% and +100% Sandcraft / +200% Lombardia #115 buffs.
+                int addDmg = dmg * Math.Max(0, actor.Fp) / 100;
+                if (IsLombardiaBattle && (LombardiaOverdriveTurns > 0 || _hyper.ContainsKey(memberIndex))) addDmg += dmg * 2;
+                else if (IsSandcraftBattle)
+                {
+                    if (SandcraftPositionState == 1) addDmg += dmg / 2;
+                    else if (SandcraftPositionState >= 2) addDmg += dmg;
+                    if (SandcraftHarpoonState >= 2) addDmg += dmg;
+                    if (_hyper.ContainsKey(memberIndex)) addDmg += dmg;
+                }
+                dmg += addDmg;
+                dealt = element != Wild3Element.None
+                    ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex, skipElementalZone: IsSandcraftBattle, bypassFieldZonePenalty: !isKindZeroVehicle)
+                    : ApplyEnemyDamage(enemy, dmg, wakeSleep: true, bypassFieldZonePenalty: !isKindZeroVehicle, bypassPhysicalImmune: !isKindZeroVehicle);
+            }
             total += dealt;
             if (!enemy.Alive && element != Wild3Element.None)
             {
@@ -6913,7 +7115,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's physical attack against <paramref name="memberIndex"/>, with optional retail element (<c>SCUS_972.03 0x00213704..0x002138E4</c>).</summary>
-    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None, bool allowInvisibleRedirect = true, bool isPhysicalKind = true, bool allowPhysicalReflex = true)
+    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None, bool allowInvisibleRedirect = true, bool isPhysicalKind = true, bool allowPhysicalReflex = true, ushort elementBits = 0)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -7043,43 +7245,45 @@ public sealed class Wild3Battle
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
         int mPhys = (!isVehicle && _shielded.ContainsKey(memberIndex) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
         int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
-        int damage = Math.Max(0, atk * atkPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
-        // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324: incoming damage reduced by 100 / (100 + target.FP)
+        // SCUS_972.03 0x00215FF4..0x002160A0 (Sandcraft: (ATT*power - DEF) * 50) vs 0x0021242C / 0x00217908 (Foot / Lombardia).
+        long physCore = Math.Max(0L, (long)atk * atkPower * mPhys / 16 - effDef);
+        if (IsSandcraftBattle) physCore *= 50L;
+        int damage = (int)Math.Min(999_999L, physCore * (80 + _random.Next(40)) / 100L);
+        // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324 / 0x00217B14..0x00217B6C: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
-        // SCUS_972.03 0x00213704..0x002138E4: Elemental Field Zones (2.0x/0.25x) and Elemental Ward (#13..#20 + #21) apply to elemental physical attacks too;
-        // 100% Elemental Ward immunity (rank >= 4) sets 0x28E4 = 1 (Blocked), awarding +1 FP (0x214A5C) and skipping damage-taken FP & Counterattack.
-        if (element != Wild3Element.None)
+        // SCUS_972.03 0x00213704..0x002138E4 & 0x002029B0..0x00202FD8: Elemental Field Zones (2.0x/0.25x) and Elemental Ward (#13..#20 + #21)
+        // average across all active ElementBits; 100% immunity sets 0x28E4 = 1 (Blocked), awarding +1 FP (0x214A5C) and skipping Counterattack.
+        ushort effElemBits = (ushort)(elementBits & 0xFF);
+        if (effElemBits == 0 && element != Wild3Element.None) effElemBits = ElementBitsOf(element);
+        if (effElemBits != 0)
         {
-            if (IsPartyWeakenedTo(memberIndex, element)) damage *= 3;
-            damage = ApplyElementalZoneMultiplier(damage, element);
-            int specificWard = EffectiveElementWardRank(target, element);
-            int totalWard = specificWard + SkillRank(target, Wild3PersonalSkill.ElementalWard);
-            if (totalWard > 0)
+            if (IsPartyWeakenedToBits(memberIndex, element, effElemBits)) damage *= 3;
+            if (!isVehicle) damage = ApplyElementalZoneMultiplier(damage, element != Wild3Element.None ? element : PrimaryElementOf(effElemBits));
+            int beforeWard = damage;
+            damage = ApplyPartyElementalWard(memberIndex, target, damage, element, effElemBits, out bool wardBlocked);
+            if (wardBlocked)
             {
-                int beforeWard = damage;
-                damage = RetailElementalWardDamage(damage, specificWard, SkillRank(target, Wild3PersonalSkill.ElementalWard));
-                if (beforeWard > 0 && damage < beforeWard)
-                    RecordElementalWardActivation(memberIndex, element);
-                if (totalWard >= 4)
-                {
-                    LastAttackBlocked = true;
-                    if (beforeWard > 0) RecordElementalNullCounter(memberIndex);
-                    // SCUS_972.03 0x00214A18..0x00214A60: blocked +1 FP applies to Kind==0 attacks only.
-                    if (isPhysicalKind && !isVehicle) GainForcePoints(target, 1);
-                    Turn++;
-                    EvaluateOutcome();
-                    return 0;
-                }
+                LastAttackBlocked = true;
+                if (beforeWard > 0) RecordElementalNullCounter(memberIndex);
+                // SCUS_972.03 0x00214A18..0x00214A60: blocked +1 FP applies to Kind==0 attacks only.
+                if (isPhysicalKind && !isVehicle) GainForcePoints(target, 1);
+                Turn++;
+                EvaluateOutcome();
+                return 0;
             }
         }
+        // SCUS_972.03 0x00216328..0x00216394 (Sandcraft crew Guard -25%/crew) & 0x00217B6C..0x00217EAC (Lombardia Guard -20% -> #113 /2 -> 10x -> Overheat 3x).
+        if (isVehicle)
+            damage = ApplyStandardVehicleIncomingDamage(memberIndex, damage);
         // SCUS_972.03 0x00213B78..0x00213C30: Kind==0 applies Hyper (+100%) & Active50/100 (+50%/+100%);
         // Kind==2 physical specials apply Mighty Might (0x26F2, MagicBoosted +100%) instead (0x00213B9C..0x00213BD4).
-        if (isPhysicalKind)
-            damage = ApplyEnemyPhysicalAdditiveBonuses(actor, damage, wasCharged);
-        else if (actor.MagicBoosted)
-            damage += damage;
-        // SCUS_972.03 0x00216328..0x00216394 & 0x00217B84..0x00217C04: Sandcraft crew Guard (-25%/crew) & Lombardia Guard (-20%/guard) + #113 (/2).
-        damage = ApplyVehicleIncomingDamageReduction(memberIndex, damage);
+        if (!IsLombardiaBattle)
+        {
+            if (isPhysicalKind)
+                damage = ApplyEnemyPhysicalAdditiveBonuses(actor, damage, wasCharged);
+            else if (actor.MagicBoosted)
+                damage += damage;
+        }
         if (target.BackRow) damage = Math.Max(0, damage * 3 / 4);
         if (fullGuard) damage = damage / 2;
         // SCUS_972.03 0x0015C92C..0x0015C964: Zone 8 Defense Field (/5) applies strictly to Kind==0 physical attacks, bypassing Kind==2 specials.
@@ -7127,7 +7331,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's magic attack using its retail <c>MAG</c> stat against <paramref name="memberIndex"/>.</summary>
-    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true, bool isArcanaKind = true, bool? useThreeQuarterScale = null, bool allowInvisibleRedirect = true)
+    public int EnemyMagicAttack(int enemyIndex, int memberIndex, int? actionPower = null, Wild3Element element = Wild3Element.None, bool reflectable = true, bool isArcanaKind = true, bool? useThreeQuarterScale = null, bool allowInvisibleRedirect = true, ushort elementBits = 0)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -7187,40 +7391,38 @@ public sealed class Wild3Battle
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
         int mMag = (!isVehicle && _protected.ContainsKey(memberIndex) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
-        // SCUS_972.03 0x00212A54..0x00212BD4 (Kind==1 Arcana & 0x209E58 SF=9: * 3 / 4) vs 0x00212C38..0x00212E54 (Kind==2 monster magic: no * 3 / 4).
-        int magCore = Math.Max(0, power * magPower * mMag / 16 - effMgr);
+        // SCUS_972.03 0x00212A54..0x00212BD4 / 0x002160A8..0x00216224 (Sandcraft * 50) / 0x002179A8..0x00217AF0 (Lombardia):
+        // Kind==1 Arcana & 0x209E58 SF=9 apply * 3 / 4; Kind==2 monster magic skips * 3 / 4.
+        long magCore = Math.Max(0L, (long)power * magPower * mMag / 16 - effMgr);
+        if (IsSandcraftBattle) magCore *= 50L;
         if (useThreeQuarterScale ?? isArcanaKind) magCore = magCore * 3 / 4;
-        int damage = magCore * (80 + _random.Next(40)) / 100;
-        // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324: incoming damage reduced by 100 / (100 + target.FP)
+        int damage = (int)Math.Min(999_999L, magCore * (80 + _random.Next(40)) / 100L);
+        // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324 / 0x00217B14..0x00217B6C: incoming damage reduced by 100 / (100 + target.FP)
         damage = RetailFpDamageReduction(damage, target.Fp);
-        // SCUS_972.03 0x00213518..0x002138E4: Weak (*3) runs FIRST, Elemental Field Zone (2.0x / 0.25x) SECOND, Elemental Ward THIRD;
-        // 100% immunity (rank >= 4) sets 0x28E4 = 1 (Blocked), skipping damage-taken FP (0x214B4C) & Barrier.
-        if (element != Wild3Element.None && IsPartyWeakenedTo(memberIndex, element)) damage *= 3;
-        damage = ApplyElementalZoneMultiplier(damage, element);
-        if (element != Wild3Element.None)
+        // SCUS_972.03 0x00213518..0x002138E4 & 0x002029B0..0x00202FD8: Weak (*3) runs FIRST, Elemental Field Zone (2.0x / 0.25x) SECOND,
+        // Multi-elemental Elemental Ward THIRD; 100% immunity sets 0x28E4 = 1 (Blocked), skipping damage-taken FP (0x214B4C) & Barrier.
+        ushort effElemBits = (ushort)(elementBits & 0xFF);
+        if (effElemBits == 0 && element != Wild3Element.None) effElemBits = ElementBitsOf(element);
+        if (effElemBits != 0)
         {
-            int specificWard = EffectiveElementWardRank(target, element);
-            int totalWard = specificWard + SkillRank(target, Wild3PersonalSkill.ElementalWard);
-            if (totalWard > 0)
+            if (IsPartyWeakenedToBits(memberIndex, element, effElemBits)) damage *= 3;
+            if (!isVehicle) damage = ApplyElementalZoneMultiplier(damage, element != Wild3Element.None ? element : PrimaryElementOf(effElemBits));
+            int beforeWard = damage;
+            damage = ApplyPartyElementalWard(memberIndex, target, damage, element, effElemBits, out bool wardBlocked);
+            if (wardBlocked)
             {
-                int beforeWard = damage;
-                damage = RetailElementalWardDamage(damage, specificWard, SkillRank(target, Wild3PersonalSkill.ElementalWard));
-                if (beforeWard > 0 && damage < beforeWard)
-                    RecordElementalWardActivation(memberIndex, element);
-                if (totalWard >= 4)
-                {
-                    LastAttackBlocked = true;
-                    if (beforeWard > 0) RecordElementalNullCounter(memberIndex);
-                    Turn++;
-                    EvaluateOutcome();
-                    return 0;
-                }
+                LastAttackBlocked = true;
+                if (beforeWard > 0) RecordElementalNullCounter(memberIndex);
+                Turn++;
+                EvaluateOutcome();
+                return 0;
             }
         }
-        // SCUS_972.03 0x00213B9C..0x00213BD4: Mighty Might (0x26F2) adds +100% post-MGR on magic; 0x26F0/0x26FC/0x26FD are physical-only (0x213B80/0x213BE0).
-        if (actor.MagicBoosted) damage += damage;
-        // SCUS_972.03 0x00216328..0x00216394 & 0x00217B84..0x00217C04: Sandcraft crew Guard (-25%/crew) & Lombardia Guard (-20%/guard) + #113 (/2).
-        damage = ApplyVehicleIncomingDamageReduction(memberIndex, damage);
+        // SCUS_972.03 0x00216328..0x00216394 (Sandcraft Guard) & 0x00217B6C..0x00217EAC (Lombardia Guard -> #113 /2 -> 10x -> Overheat 3x).
+        if (isVehicle)
+            damage = ApplyStandardVehicleIncomingDamage(memberIndex, damage);
+        // SCUS_972.03 0x00213B9C..0x00213BD4: Mighty Might (0x26F2) adds +100% post-MGR on foot magic; 0x26F0/0x26FC/0x26FD are physical-only.
+        if (!isVehicle && actor.MagicBoosted) damage += damage;
         if (SkillRank(target, Wild3PersonalSkill.Resister) > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - SkillRank(target, Wild3PersonalSkill.Resister) * 15) / 100);
         if (fullGuard) damage = damage / 2;
         // SCUS_972.03 0x0015C970: Resistance Field (/5) applies to Kind == 1 Arcana (and Kind == 3 Summons), not Kind == 2 monster skills.
@@ -7454,20 +7656,22 @@ public sealed class Wild3Battle
             }
 
             // Enemy buffs (BuffBits +0x10: 0x0001 ATT, 0x0002 DEF, 0x0004 MAG, 0x0008 MGR, 0x0010 EVA, 0x0020 RFX, 0x0080 Reflect, 0x4000 AIM).
+            // SCUS_972.03 0x002152E0 (Sandcraft) & 0x00216BB0 (Lombardia): vehicle-battle enemy stat buffs use a fixed 3-turn duration.
             if (rec.BuffBits != 0)
             {
+                int NextEnemyBuffTurns() => IsVehicleBattle ? 3 : RetailBuffDuration(2, _buffDurationRandom);
                 foreach (Wild3Enemy ally in allyTargets)
                 {
                     if (IsEnemyBlockedByGlassOrFullBronze(ally)) continue;
-                    if ((rec.BuffBits & 0x0001) != 0) { if (!ally.Charged) ally.ChargedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.Charged = true; ally.AttackHalved = false; ally.AttackHalvedTurns = 0; }
-                    if ((rec.BuffBits & 0x0002) != 0) { if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.DefenseBoosted = true; ally.DefenseHalved = false; ally.DefenseHalvedTurns = 0; }
-                    if ((rec.BuffBits & 0x0004) != 0) { if (!ally.MagicBoosted) ally.MagicBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.MagicBoosted = true; ally.MagicHalved = false; ally.MagicHalvedTurns = 0; }
-                    if ((rec.BuffBits & 0x0008) != 0) { if (!ally.MagicDefenseBoosted) ally.MagicDefenseBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; ally.MagicDefenseHalvedTurns = 0; }
-                    if ((rec.BuffBits & 0x0010) != 0) { if (!ally.EvaBoosted) ally.EvaBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.EvaBoosted = true; ally.EvaHalved = false; ally.EvaHalvedTurns = 0; }
-                    if ((rec.BuffBits & 0x0020) != 0) { if (!ally.SpeedBoosted) ally.SpeedBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.SpeedBoosted = true; ally.SpeedHalved = false; ally.SpeedHalvedTurns = 0; }
-                    if ((rec.BuffBits & 0x0080) != 0 && !ally.Reflecting) { ally.Reflecting = true; if (!ally.HasInnateReflect) ally.ReflectTurns = RetailBuffDuration(2, _buffDurationRandom); }
-                    if ((rec.BuffBits & 0x0100) != 0) { if (!ally.StatusLocked) ally.StatusLockedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.StatusLocked = true; }
-                    if ((rec.BuffBits & 0x4000) != 0) { if (!ally.AimBoosted) ally.AimBoostedTurns = RetailBuffDuration(2, _buffDurationRandom); ally.AimBoosted = true; ally.AimHalved = false; ally.AimHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0001) != 0) { if (!ally.Charged) ally.ChargedTurns = NextEnemyBuffTurns(); ally.Charged = true; ally.AttackHalved = false; ally.AttackHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0002) != 0) { if (!ally.DefenseBoosted) ally.DefenseBoostedTurns = NextEnemyBuffTurns(); ally.DefenseBoosted = true; ally.DefenseHalved = false; ally.DefenseHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0004) != 0) { if (!ally.MagicBoosted) ally.MagicBoostedTurns = NextEnemyBuffTurns(); ally.MagicBoosted = true; ally.MagicHalved = false; ally.MagicHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0008) != 0) { if (!ally.MagicDefenseBoosted) ally.MagicDefenseBoostedTurns = NextEnemyBuffTurns(); ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; ally.MagicDefenseHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0010) != 0) { if (!ally.EvaBoosted) ally.EvaBoostedTurns = NextEnemyBuffTurns(); ally.EvaBoosted = true; ally.EvaHalved = false; ally.EvaHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0020) != 0) { if (!ally.SpeedBoosted) ally.SpeedBoostedTurns = NextEnemyBuffTurns(); ally.SpeedBoosted = true; ally.SpeedHalved = false; ally.SpeedHalvedTurns = 0; }
+                    if ((rec.BuffBits & 0x0080) != 0 && !ally.Reflecting) { ally.Reflecting = true; if (!ally.HasInnateReflect) ally.ReflectTurns = NextEnemyBuffTurns(); }
+                    if ((rec.BuffBits & 0x0100) != 0) { if (!ally.StatusLocked) ally.StatusLockedTurns = NextEnemyBuffTurns(); ally.StatusLocked = true; }
+                    if ((rec.BuffBits & 0x4000) != 0) { if (!ally.AimBoosted) ally.AimBoostedTurns = NextEnemyBuffTurns(); ally.AimBoosted = true; ally.AimHalved = false; ally.AimHalvedTurns = 0; }
                 }
                 LastEnemyAppliedBuffBits = rec.BuffBits;
             }
@@ -8113,8 +8317,8 @@ public sealed class Wild3Battle
                     if (drainBlocked) continue;
                     int preHp = World.Party[t].Hp;
                     int dealt = isMagic
-                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9, allowInvisibleRedirect: !effectiveTargetsAll)
-                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !effectiveTargetsAll, isPhysicalKind: rec.Kind == 0, allowPhysicalReflex: rec.Kind == 0 && rec.NameId == 0);
+                        ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9, allowInvisibleRedirect: !effectiveTargetsAll, elementBits: rec.ElementBits)
+                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !effectiveTargetsAll, isPhysicalKind: rec.Kind == 0, allowPhysicalReflex: rec.Kind == 0 && rec.NameId == 0, elementBits: rec.ElementBits);
                     totalDamage += dealt;
                     if (rec.DrainsHp) totalDrainCap += Math.Min(dealt, preHp);
                 }
@@ -10883,11 +11087,15 @@ public sealed class Wild3Battle
             bool fullGuard = _fullGuarding.Contains(i);
             bool guarding = !fullGuard && _guarding.Contains(i);
             int mPhys = (!isVehicle && _shielded.ContainsKey(i) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
-            // SCUS_972.03 0x0021242C..0x00212D20, 0x0021327C, 0x00213B78: no 3/4 AoE split penalty; target FP damage reduction runs BEFORE attacker additive bonuses.
-            int dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - effDef) * (80 + _random.Next(40)) / 100;
+            // SCUS_972.03 0x0021242C..0x00212D20, 0x0021327C, 0x00213B78, 0x00215FF4..0x00216394 (Sandcraft *50), 0x00217908..0x00217EAC (Lombardia *10):
+            long physCore = Math.Max(0L, (long)atk * AttackPower * mPhys / 16 - effDef);
+            if (IsSandcraftBattle) physCore *= 50L;
+            int dmg = (int)Math.Min(999_999L, physCore * (80 + _random.Next(40)) / 100L);
             dmg = RetailFpDamageReduction(dmg, target.Fp);
-            dmg = ApplyEnemyPhysicalAdditiveBonuses(actor, dmg, wasCharged);
-            dmg = ApplyVehicleIncomingDamageReduction(i, dmg);
+            if (isVehicle)
+                dmg = ApplyStandardVehicleIncomingDamage(i, dmg);
+            if (!IsLombardiaBattle)
+                dmg = ApplyEnemyPhysicalAdditiveBonuses(actor, dmg, wasCharged);
             if (target.BackRow) dmg = Math.Max(0, dmg * 3 / 4);
             if (fullGuard) dmg = dmg / 2;
             if (dmg > 0 && ActiveFieldZone == Wild3BattleFieldZone.DefenseField) dmg /= 5;

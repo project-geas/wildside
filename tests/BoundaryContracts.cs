@@ -889,13 +889,18 @@ public partial class BoundaryContracts : Node
                 }
                 cannonDmg /= 20;
                 torpedoDmg /= 20;
+                var wSandLv0 = new Wild3World(64) { Gella = 5000, SandcraftWeapon = Wild3SandcraftWeapon.Cannon };
+                wSandLv0.UnlockTransport(Wild3Transport.Sandcraft);
+                wSandLv0.SetTransport(Wild3Transport.Sandcraft);
+                wSandLv0.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 30, 150, 20, maxBullets: 6));
+                int sandLv0Taken = new Wild3Battle(0, wSandLv0, [new Wild3Enemy("SandWorm", 5000, 60, 200, 0, 0, magicDefense: 20)], randomSeed: 11).EnemyAttack(0, 0);
                 int sandTaken = bSand.EnemyAttack(0, 0);
                 if (cannonDmg <= footDmg)
                     throw new InvalidOperationException($"Sandcraft Cannon Lv2 did not beat Foot damage: foot={footDmg}, cannon={cannonDmg}.");
                 if (torpedoDmg <= cannonDmg)
                     throw new InvalidOperationException($"Sandcraft Torpedo did not pierce high-DEF target better than Cannon: cannon={cannonDmg}, torpedo={torpedoDmg}.");
-                if (sandTaken >= footTaken)
-                    throw new InvalidOperationException($"Sandcraft Hull Lv2 did not mitigate enemy damage: foot={footTaken}, sand={sandTaken}.");
+                if (footTaken <= 0 || sandTaken <= 0 || sandTaken >= sandLv0Taken)
+                    throw new InvalidOperationException($"Sandcraft Hull Lv2 did not mitigate enemy damage vs Hull Lv0: foot={footTaken}, sandLv0={sandLv0Taken}, sandLv2={sandTaken}.");
             }
 
             // Phase 161: Retail ARM Lv15 upgrade cap, NextArmUpgradeCost, and exact RefundArmUpgrades rollback contract.
@@ -10035,8 +10040,9 @@ public partial class BoundaryContracts : Node
                 b22LomShell.ExecuteVehicleAction(0, 113, 0); // #113 Epidermal Shell (/2)
                 w22Lom.Party[0].Fp = 0;
                 int lomShell = b22LomShell.EnemyAttack(0, 0);
-                if (lomBase <= 0 || lomShell != lomBase / 2)
-                    throw new InvalidOperationException($"Wave 22: Lombardia #113 (0x217BD8) must halve damage: base={lomBase}, shell={lomShell}.");
+                // SCUS_972.03 0x00217BD8 -> 0x00217D64: #113 halves pre-10x damage before (s0*100 + rand()%100)/10 scaling.
+                if (lomBase <= 0 || lomShell / 10 != (lomBase / 10) / 2 || (lomShell % 10) != (lomBase % 10))
+                    throw new InvalidOperationException($"Wave 22: Lombardia #113 (0x217BD8) must halve pre-10x damage before 10x scale (0x217D64): base={lomBase}, shell={lomShell}.");
 
                 // (5) Sandcraft #98 Harpoon inflicts EVA Down (0x215860)
                 var w22Sc = new Wild3World(256);
@@ -13986,7 +13992,7 @@ public partial class BoundaryContracts : Node
                 w72Sc.Party.Add(new Wild3PartyMember("Virginia", 10, 500, 60, 10, 20) { Eva = 0 });
                 w72Sc.Party.Add(new Wild3PartyMember("Jet", 10, 600, 60, 10, 20) { Eva = 0 });
                 w72Sc.SetSandcraftHp(5000);
-                var foe72 = new Wild3Enemy("SandBoss", 10, 400, 0, 10, 10, aim: 999);
+                var foe72 = new Wild3Enemy("SandBoss", 10, 25, 0, 10, 10, aim: 999);
                 var b72Sc = new Wild3Battle(0, w72Sc, [foe72], randomSeed: 72, isBossBattle: false);
                 if (!b72Sc.IsVehicleBattle || b72Sc.VehicleHp != 5000 || b72Sc.VehicleMaxHp != w72Sc.SandcraftMaxHp)
                     throw new InvalidOperationException($"Wave 72: Sandcraft battle did not load World.SandcraftHp/MaxHp: {b72Sc.VehicleHp}/{b72Sc.VehicleMaxHp}.");
@@ -15268,6 +15274,128 @@ public partial class BoundaryContracts : Node
                 b1101End.ExecuteRoundStartBossMechanics(); // Round 5 -> scripted end
                 if (!b1101End.ScriptedBattleEnded || b1101End.Outcome != Wild3BattleOutcome.Victory)
                     throw new InvalidOperationException($"Wave 90: F#1101 Siegfried must end cleanly on Round 5 (0x0024503C): ended={b1101End.ScriptedBattleEnded}, outcome={b1101End.Outcome}.");
+            }
+
+            // Wave 91 SCUS_972.03 vehicle combat & multi-elemental Ward parity:
+            // (1) Sandcraft incoming enemy damage 50x scale (0x00215FF4..0x00216228) for Kind 0/1/2;
+            // (2) Lombardia incoming enemy damage 10x scale (0x00217D64..0x00217DE8) & 0-damage +1 FP (0x00217FB0..0x00218038) vs Sandcraft 0 FP;
+            // (3) Sandcraft elemental shell affinity runs BEFORE additive FP%/Position/Harpoon bonuses (0x00216438..0x00216898);
+            // (4) Sandcraft (0x002152E0) & Lombardia (0x00216BB0) enemy stat buffs apply a fixed 3-turn duration;
+            // (5) Multi-elemental enemy attacks (#460..#463) average Elemental Ward across all active ElementBits (0x002029B0..0x00202FD8).
+            {
+                // (1) Sandcraft 50x incoming physical & magic damage (0x00215FF4..0x00216228)
+                var w91Sc = new Wild3World(Wild3World.RetailFlagCount);
+                w91Sc.UnlockTransport(Wild3Transport.Sandcraft);
+                w91Sc.SetTransport(Wild3Transport.Sandcraft);
+                w91Sc.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 50, 20, 8) { MagicDefense = 20, Eva = 0, Fp = 0 });
+                w91Sc.SetSandcraftHp(99_999);
+                var foe91Sc = new Wild3Enemy("SandFoe91", 50_000, attack: 30, defense: 10, expReward: 0, gellaReward: 0, magic: 30, aim: 999);
+                var b91Sc = new Wild3Battle(0, w91Sc, [foe91Sc], randomSeed: 9101);
+                w91Sc.Party[0].Fp = 0;
+                // ATT=30, pow=2, DEF=20 -> (60-20)*50 = 2000 * (80..119)/100 = 1600..2380
+                int scPhys = b91Sc.EnemyAttack(0, 0, actionPower: 2);
+                w91Sc.Party[0].Fp = 0;
+                // MAG=30, pow=2, MGR=20, Kind==1 (*3/4) -> 2000*3/4 = 1500 * (80..119)/100 = 1200..1785
+                int scMag1 = b91Sc.EnemyMagicAttack(0, 0, actionPower: 2, isArcanaKind: true);
+                w91Sc.Party[0].Fp = 0;
+                // MAG=30, pow=2, MGR=20, Kind==2 (no *3/4) -> 2000 * (80..119)/100 = 1600..2380
+                int scMag2 = b91Sc.EnemyMagicAttack(0, 0, actionPower: 2, isArcanaKind: false);
+                if (scPhys < 1600 || scPhys > 2380 || scMag1 < 1200 || scMag1 > 1785 || scMag2 < 1600 || scMag2 > 2380)
+                    throw new InvalidOperationException($"Wave 91: Sandcraft 50x incoming damage mismatch (0x00215FF4..0x00216228): phys={scPhys}, mag1={scMag1}, mag2={scMag2}.");
+
+                // (2) Lombardia 10x incoming damage (0x00217D64..0x00217DE8) & 0-damage +1 FP (0x00217FB0..0x00218038) vs Sandcraft 0 FP
+                if (Wild3Battle.RetailLombardiaIncomingScale(115, 29) != 1152 || Wild3Battle.RetailLombardiaIncomingScale(0, 99) != 0)
+                    throw new InvalidOperationException("Wave 91: RetailLombardiaIncomingScale (0x00217D64) mismatch.");
+                var w91Lom = new Wild3World(Wild3World.RetailFlagCount);
+                w91Lom.UnlockTransport(Wild3Transport.Lombardia);
+                w91Lom.SetTransport(Wild3Transport.Lombardia);
+                w91Lom.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 30, 50, 10, 8) { MagicDefense = 10, Eva = 0, Fp = 0 });
+                w91Lom.SetLombardiaHp(50_000);
+                // Migrant Lv1 Lombardia DEF=302; enemy ATT=200 -> (400-302)=98 -> pre-10x 78..116 -> post-10x 780..1169
+                var b91Lom = new Wild3Battle(0, w91Lom, [new Wild3Enemy("SkyFoe91", 50_000, attack: 200, defense: 10, expReward: 0, gellaReward: 0, aim: 999)], randomSeed: 9102);
+                w91Lom.Party[0].Fp = 0;
+                int lomHit = b91Lom.EnemyAttack(0, 0);
+                if (lomHit < 780 || lomHit > 1169)
+                    throw new InvalidOperationException($"Wave 91: Lombardia 10x incoming damage out of retail range 780..1169 (0x00217D64): got {lomHit}.");
+                // 0-damage hit grants +1 FP in Lombardia (0x00217FB0..0x00218038), 0 FP in Sandcraft (0x00216980)
+                var b91LomZero = new Wild3Battle(0, w91Lom, [new Wild3Enemy("WeakSky91", 50_000, attack: 100, defense: 10, expReward: 0, gellaReward: 0, aim: 999)], randomSeed: 9103);
+                w91Lom.Party[0].Fp = 0;
+                int lomZero = b91LomZero.EnemyAttack(0, 0);
+                if (lomZero != 0 || w91Lom.Party[0].Fp != 1)
+                    throw new InvalidOperationException($"Wave 91: Lombardia 0-damage non-evaded hit must grant +1 FP (0x00217FB0): dmg={lomZero}, fp={w91Lom.Party[0].Fp}.");
+                var b91ScZero = new Wild3Battle(0, w91Sc, [new Wild3Enemy("WeakSand91", 50_000, attack: 5, defense: 10, expReward: 0, gellaReward: 0, aim: 999)], randomSeed: 9103);
+                w91Sc.Party[0].Fp = 0;
+                int scZero = b91ScZero.EnemyAttack(0, 0);
+                if (scZero != 0 || w91Sc.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"Wave 91: Sandcraft 0-damage hit must grant 0 FP (0x00216980): dmg={scZero}, fp={w91Sc.Party[0].Fp}.");
+
+                // (3) Sandcraft Elemental Shell affinity runs BEFORE additive FP%/Position/Harpoon bonuses (0x00216438..0x00216898)
+                var w91Sh = new Wild3World(Wild3World.RetailFlagCount);
+                w91Sh.UnlockTransport(Wild3Transport.Sandcraft);
+                w91Sh.SetTransport(Wild3Transport.Sandcraft);
+                w91Sh.Party.Add(new Wild3PartyMember("Virginia", 20, 2000, 40, attack: 60, defense: 20, maxBullets: 8) { Aim = 500, Fp = 100 });
+                w91Sh.Party.Add(new Wild3PartyMember("Jet", 20, 2000, 40, attack: 60, defense: 20, maxBullets: 8) { Aim = 500, Fp = 50 });
+                w91Sh.Party.Add(new Wild3PartyMember("Clive", 20, 2000, 40, attack: 60, defense: 20, maxBullets: 8) { Aim = 500, Fp = 50 });
+                var scWeakFoe = new Wild3Enemy("FireWeak91", 500_000, 10, defense: 20, expReward: 0, gellaReward: 0, eva: 0, weakElement: Wild3Element.Fire);
+                var scResFoe = new Wild3Enemy("FireRes91", 500_000, 10, defense: 20, expReward: 0, gellaReward: 0, eva: 0, resistElement: Wild3Element.Fire);
+                var scAbsFoe = new Wild3Enemy("FireAbs91", 500_000, 10, defense: 20, expReward: 0, gellaReward: 0, eva: 0, affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Absorb)) { Hp = 100_000 };
+                var b91Sh = new Wild3Battle(0, w91Sh, [scWeakFoe, scResFoe, scAbsFoe], randomSeed: 9104);
+                w91Sh.GrantSandcraftShell(0, 5); // Fire shells
+                b91Sh.PrepareSandcraftElementalShell(0, 0);
+                w91Sh.Party[2].Fp = 50;
+                // (60*2 - 20)*50 = 5000; base roll 4000..5950; Weak*3 -> 12000..17850; +50% FP -> 18000..26775
+                int weakShellDmg = b91Sh.ExecuteVehicleAction(2, 100, 0).Magnitude;
+                b91Sh.PrepareSandcraftElementalShell(0, 0);
+                w91Sh.Party[2].Fp = 50;
+                // Resist /3 -> 1333..1983; +50% FP -> 1999..2974
+                int resShellDmg = b91Sh.ExecuteVehicleAction(2, 100, 1).Magnitude;
+                b91Sh.ExecuteVehicleAction(2, 103, 0); // Reload Sandcraft Main Cannon
+                b91Sh.PrepareSandcraftElementalShell(0, 0);
+                w91Sh.Party[2].Fp = 50;
+                int absBefore = scAbsFoe.Hp;
+                int absShellDmg = b91Sh.ExecuteVehicleAction(2, 100, 2).Magnitude;
+                int absHealed = scAbsFoe.Hp - absBefore;
+                if (weakShellDmg < 18_000 || weakShellDmg > 26_775 || resShellDmg < 1999 || resShellDmg > 2974 || absShellDmg != 0 || absHealed < 6000 || absHealed > 8925)
+                    throw new InvalidOperationException($"Wave 91: Sandcraft shell affinity order mismatch (0x00216438..0x00216898): weak={weakShellDmg}, res={resShellDmg}, absDmg={absShellDmg}, absHeal={absHealed}.");
+
+                // (4) Sandcraft (0x002152E0) & Lombardia (0x00216BB0) enemy stat buffs always use fixed 3-turn duration
+                var buffActs91 = new Wild3ActionRecord[10];
+                buffActs91[5] = new Wild3ActionRecord(0x00, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 7, BuffBits: 0x0007, TargetScope: 6);
+                for (int seed = 1; seed <= 10; seed++)
+                {
+                    var foeScB = new Wild3Enemy("SandBuf", 5000, 20, 10, 0, 0) { ActionIds = [5] };
+                    var bScB = new Wild3Battle(0, w91Sc, [foeScB], randomSeed: seed, actions: buffActs91);
+                    bScB.ExecuteEnemyAction(0, 0, 5);
+                    var foeLomB = new Wild3Enemy("SkyBuf", 5000, 20, 10, 0, 0) { ActionIds = [5] };
+                    var bLomB = new Wild3Battle(0, w91Lom, [foeLomB], randomSeed: seed, actions: buffActs91);
+                    bLomB.ExecuteEnemyAction(0, 0, 5);
+                    if (foeScB.ChargedTurns != 3 || foeScB.DefenseBoostedTurns != 3 || foeScB.MagicBoostedTurns != 3
+                        || foeLomB.ChargedTurns != 3 || foeLomB.DefenseBoostedTurns != 3 || foeLomB.MagicBoostedTurns != 3)
+                        throw new InvalidOperationException($"Wave 91: Vehicle enemy buff must be fixed 3 turns (0x002152E0/0x00216BB0), seed={seed}: sc=({foeScB.ChargedTurns},{foeScB.DefenseBoostedTurns},{foeScB.MagicBoostedTurns}) lom=({foeLomB.ChargedTurns},{foeLomB.DefenseBoostedTurns},{foeLomB.MagicBoostedTurns}).");
+                }
+
+                // (5) Multi-elemental Ward averaging (0x002029B0..0x00202FD8): #460 (0x09 = Fire + Wind)
+                int dFire4Only = Wild3Battle.RetailMultiElementalWardDamage(1000, 0x09, 0, e => e == Wild3Element.Fire ? 4 : 0, out bool nullFire4Only);
+                int dWind4Only = Wild3Battle.RetailMultiElementalWardDamage(1000, 0x09, 0, e => e == Wild3Element.Wind ? 4 : 0, out bool nullWind4Only);
+                int dBoth4 = Wild3Battle.RetailMultiElementalWardDamage(1000, 0x09, 0, e => e is Wild3Element.Fire or Wild3Element.Wind ? 4 : 0, out bool nullBoth4);
+                int dAll2Fire2 = Wild3Battle.RetailMultiElementalWardDamage(1000, 0x09, 2, e => e == Wild3Element.Fire ? 2 : 0, out bool nullAll2Fire2);
+                if (dFire4Only != 500 || nullFire4Only || dWind4Only != 500 || nullWind4Only || dBoth4 != 0 || !nullBoth4 || dAll2Fire2 != 250 || nullAll2Fire2)
+                    throw new InvalidOperationException($"Wave 91: RetailMultiElementalWardDamage (0x002029B0) mismatch: fire4={dFire4Only}/{nullFire4Only}, wind4={dWind4Only}/{nullWind4Only}, both4={dBoth4}/{nullBoth4}, all2f2={dAll2Fire2}/{nullAll2Fire2}.");
+                // End-to-end #460 (0x09 Fire+Wind) against Drifter with FireWard=4, WindWard=0 must deal ~50% damage and NOT block
+                var w91Multi = new Wild3World(Wild3World.RetailFlagCount);
+                w91Multi.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 30, 50, 10, 8) { Eva = 0, Fp = 0, FireWardRank = 4, WindWardRank = 0 });
+                w91Multi.Party.Add(new Wild3PartyMember("Jet", 20, 5000, 30, 50, 10, 8) { Eva = 0, Fp = 0, FireWardRank = 0, WindWardRank = 0 });
+                var dualActs91 = new Wild3ActionRecord[461];
+                dualActs91[460] = new Wild3ActionRecord(0x09, 0, 0, 3, Flags0: 0, Flags1: 0, Kind: 0, NameId: 460, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                var b91M1 = new Wild3Battle(0, w91Multi, [new Wild3Enemy("DualBoss", 5000, 100, 10, 0, 0, aim: 999) { ActionIds = [460] }], randomSeed: 9105, actions: dualActs91);
+                var b91M2 = new Wild3Battle(0, w91Multi, [new Wild3Enemy("DualBoss", 5000, 100, 10, 0, 0, aim: 999) { ActionIds = [460] }], randomSeed: 9105, actions: dualActs91);
+                w91Multi.Party[0].Fp = 0; w91Multi.Party[1].Fp = 0;
+                int dualHalfDmg = b91M1.ExecuteEnemyAction(0, 0, 460);
+                bool dualBlocked = b91M1.LastAttackBlocked;
+                w91Multi.Party[0].Fp = 0; w91Multi.Party[1].Fp = 0;
+                int dualFullDmg = b91M2.ExecuteEnemyAction(0, 1, 460);
+                if (dualBlocked || dualFullDmg <= 0 || dualHalfDmg != dualFullDmg / 2)
+                    throw new InvalidOperationException($"Wave 91: #460 (0x09 Fire+Wind) against FireWard=4/WindWard=0 must deal half damage without blocking (0x002029B0): half={dualHalfDmg}, full={dualFullDmg}, blocked={dualBlocked}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
