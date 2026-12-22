@@ -1042,6 +1042,20 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
+    /// Counts active Drifters in the retail 4-slot party roster (<c>SCUS_972.03 0x0018D1C0..0x0018D200</c>, <c>0x6648A0[0..3] &gt;= 0</c>).
+    /// </summary>
+    public int ActivePartySlotCount
+    {
+        get
+        {
+            int count = 0;
+            for (int i = 0; i < _party.Count && count < 4; i++)
+                if (IsPartyMemberInActiveSlots(i)) count++;
+            return count;
+        }
+    }
+
+    /// <summary>
     /// Retail Inn stay cost (<c>SCUS_972.03 0x172038..0x1720A8</c>, returned by event expression tag <c>0x22(1)</c>):
     /// sums <c>EffectiveBuyPrice(member.Level * 5, hasDiscountItem: item 154 held)</c> across active party slots (<c>0x6648A0[0..3] &gt;= 0</c>).
     /// </summary>
@@ -2763,7 +2777,7 @@ public sealed class Wild3World(int valueCount)
     public int ResolveDungeonEncounterGroupIndex(int stageModule, int abyssFloor = -1)
     {
         if (stageModule == 45)
-            return _party.Count == 1 ? 1 : 0;
+            return ActivePartySlotCount == 1 ? 1 : 0;
         if (stageModule == 52)
         {
             int floor = abyssFloor >= 1
@@ -3713,12 +3727,17 @@ public sealed class Wild3World(int valueCount)
     /// Retail post-battle ECN recharge (<c>SCUS_972.03</c> <c>0x00117068..0x001170D8</c>):
     /// <c>1 + CountPartyPersonalSkill(#43 ECN Gauge Charge)</c>.
     /// </summary>
-    public int RetailPostBattleEcnRecharge()
+    public int RetailPostBattleEcnRecharge(bool isVehicleBattle = false)
     {
-        // SCUS_972.03 0x00117084 -> 0x0018EE10(43): sums #43 ECN Gauge Charge ranks across all 4 party slots (+1 base).
+        // SCUS_972.03 0x00117084 -> 0x0018EE10(43): returns 0 PS sum during Sandcraft/Lombardia vehicle battles (0x58E340 & 0x18),
+        // otherwise sums #43 ECN Gauge Charge ranks across active party slots 0x6648A0[0..3] != -1 (+1 base).
+        if (isVehicleBattle) return 1;
         int rankSum = 0;
         for (int i = 0; i < Math.Min(4, _party.Count); i++)
+        {
+            if (!IsPartyMemberInActiveSlots(i)) continue;
             rankSum += Math.Max(0, GetEffectivePersonalSkillRank(_party[i], Wild3PersonalSkill.EcnGaugeCharge));
+        }
         return 1 + rankSum;
     }
 
@@ -4081,9 +4100,13 @@ public sealed class Wild3World(int valueCount)
     public int AdvanceMtcRecoverySteps(int stepDelta)
     {
         if (stepDelta <= 0) return 0;
+        // SCUS_972.03 0x0018EF38..0x0018EF44: MTC Recovery requires Flag[3002] != 0 on full retail flag arrays.
+        if (_values.Length > RetailMtcUnlockedFlag && !IsMtcSystemUnlocked) return 0;
         int restored = 0;
-        foreach (Wild3PartyMember m in _party)
+        for (int i = 0; i < _party.Count; i++)
         {
+            if (!IsPartyMemberInActiveSlots(i)) continue; // SCUS_972.03 0x0018EF4C..0x0018EF64: active party slots 0x6648A0[0..3]
+            Wild3PartyMember m = _party[i];
             int threshold = RetailMtcRecoveryThreshold(GetEffectivePersonalSkillRank(m, Wild3PersonalSkill.MtcRecovery));
             if (threshold <= 0)
             {
@@ -4137,6 +4160,17 @@ public sealed class Wild3World(int valueCount)
         int gain = Math.Max(1, (enemyLv * 100) / actorLv);
         member.MtcExp = (int)Math.Min(int.MaxValue, (long)member.MtcExp + gain);
         return gain;
+    }
+
+    /// <summary>
+    /// Instance retail Guardian-Summon kill MTC EXP award (<c>SCUS_972.03 0x0018E220..0x0018E2DC</c>):
+    /// enforces <see cref="RetailMtcUnlockedFlag"/> (<c>Flag[3002] != 0</c>) on full retail flag arrays before
+    /// delegating to <see cref="AddMtcExp"/>.
+    /// </summary>
+    public int AwardMtcExp(Wild3PartyMember member, int slainEnemyLevel)
+    {
+        if (_values.Length > RetailMtcUnlockedFlag && !IsMtcSystemUnlocked) return 0;
+        return AddMtcExp(member, slainEnemyLevel);
     }
 
     /// <summary>

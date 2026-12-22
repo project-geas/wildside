@@ -17046,6 +17046,74 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 111: SelectBestMysticItem without Corpse Ring (KoCount>0) must choose Nectar (#13), got #{b111.SelectBestMysticItem()}.");
             }
 
+            // Wave 112 retail SCUS_972.03 parity contracts:
+            // 1) Active party slot filtering (0x0018D1C0 / 0x0018EE10 / 0x0018EF20 / 0x001F7100 / 0x001F7190),
+            //    Flag[3002] MTC unlock gate (0x0018EF38 / 0x0018E238), and Sandcraft/Lombardia vehicle suppression on #43 ECN Gauge Charge (0x0018EE48).
+            {
+                var w112 = new Wild3World(4096)
+                {
+                    ExperienceTable = [7, 26, 63, 124, 215],
+                };
+                w112.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 0, 20, 10, maxBullets: 6)
+                {
+                    Drifter = 0, Magic = 80, Mtc = 1, MaxMtc = 3, MtcRecoveryRank = 4, EcnGaugeChargeRank = 2, InitiativeRank = 4, EagleEyeRank = 0,
+                });
+                w112.Party.Add(new Wild3PartyMember("Jet", 1, 200, 0, 20, 10, maxBullets: 6)
+                {
+                    Drifter = 1, Magic = 80, Mtc = 1, MaxMtc = 3, MtcRecoveryRank = 4, EcnGaugeChargeRank = 3, InitiativeRank = 4, EagleEyeRank = 4,
+                });
+                w112.Party.Add(new Wild3PartyMember("Clive", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 2 });
+                w112.Party.Add(new Wild3PartyMember("Gallows", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 3 });
+                w112.EquipMediumSlot(0, 0, 1);
+                w112.SetScriptPartyRoster(0, -1, -1, -1); // Solo Virginia active; Jet/Clive/Gallows inactive
+
+                if (w112.ActivePartySlotCount != 1)
+                    throw new InvalidOperationException($"Wave 112: ActivePartySlotCount must count active roster slots (0x0018D1C0), got {w112.ActivePartySlotCount}.");
+                if (w112.ResolveDungeonEncounterGroupIndex(45) != 1)
+                    throw new InvalidOperationException("Wave 112: Stage 45 solo encounter group must check ActivePartySlotCount==1 (0x001F7120).");
+
+                // #43 ECN Gauge Charge (0x00117084 -> 0x0018EE10(43)): sums only active Virginia (1 + 2 = 3), and returns 1 in vehicle battles.
+                if (w112.RetailPostBattleEcnRecharge() != 3 || w112.RetailPostBattleEcnRecharge(isVehicleBattle: true) != 1)
+                    throw new InvalidOperationException($"Wave 112: RetailPostBattleEcnRecharge mismatch: foot={w112.RetailPostBattleEcnRecharge()} vehicle={w112.RetailPostBattleEcnRecharge(true)}.");
+
+                // #47 MTC Recovery (0x0018EF20): blocked when Flag[3002]==0; once Flag[3002]==1, restores only active slot 0 (not inactive Jet).
+                w112[Wild3World.RetailMtcUnlockedFlag] = 0;
+                if (w112.AdvanceMtcRecoverySteps(25000) != 0 || w112.Party[0].Mtc != 1 || w112.Party[1].Mtc != 1)
+                    throw new InvalidOperationException("Wave 112: AdvanceMtcRecoverySteps must require Flag[3002]!=0 (0x0018EF38).");
+                w112[Wild3World.RetailMtcUnlockedFlag] = 1;
+                if (w112.AdvanceMtcRecoverySteps(25000) != 1 || w112.Party[0].Mtc != 2 || w112.Party[1].Mtc != 1)
+                    throw new InvalidOperationException($"Wave 112: AdvanceMtcRecoverySteps must skip inactive slots (0x0018EF4C): p0={w112.Party[0].Mtc} p1={w112.Party[1].Mtc}.");
+
+                // Guardian-Summon kill MTC EXP (0x0018E220): blocked when Flag[3002]==0, awarded when Flag[3002]==1.
+                w112[Wild3World.RetailMtcUnlockedFlag] = 0;
+                var bMtcLocked = new Wild3Battle(1, w112, [new Wild3Enemy("Foe", 10, 5, 0, 0, 0, level: 8)], randomSeed: 7);
+                if (bMtcLocked.IsPartyMemberOnField(1))
+                    throw new InvalidOperationException("Wave 112: IsPartyMemberOnField must exclude inactive script roster Drifters (0x0016DB40).");
+                w112.Party[0].Fp = 50;
+                if (bMtcLocked.PartySummonGuardian(0, 0) <= 0 || w112.Party[0].MtcExp != 0)
+                    throw new InvalidOperationException($"Wave 112: Summon kill must succeed yet award 0 MTC EXP when Flag[3002]==0 (0x0018E238), got {w112.Party[0].MtcExp}.");
+                w112[Wild3World.RetailMtcUnlockedFlag] = 1;
+                var bMtcUnlocked = new Wild3Battle(1, w112, [new Wild3Enemy("Foe", 10, 5, 0, 0, 0, level: 8)], randomSeed: 7);
+                w112.Party[0].Fp = 50;
+                if (bMtcUnlocked.PartySummonGuardian(0, 0) <= 0 || w112.Party[0].MtcExp != 800)
+                    throw new InvalidOperationException($"Wave 112: Summon kill must award 800 MTC EXP when Flag[3002]==1, got {w112.Party[0].MtcExp}.");
+
+                // RollEncounterInitiative (0x001F7190/0x001F7520): activeCount==1 cannot be Surrounded (becomes Ambush, and inactive Jet's EagleEyeRank=4 does NOT cancel Ambush!).
+                if (Wild3Battle.RollEncounterInitiative(0, 100, 0, 0, w112.Party, new Random(1), w112) != Wild3EncounterInitiative.Ambush)
+                    throw new InvalidOperationException("Wave 112: Solo active roster must downgrade Surrounded to Ambush and ignore inactive Drifters' Eagle Eye (0x001F7280/0x0018EE10).");
+                // Inactive Jet's InitiativeRank=4 must NOT upgrade Normal -> Preemptive when Virginia has InitiativeRank=0.
+                w112.Party[0].InitiativeRank = 0;
+                if (Wild3Battle.RollEncounterInitiative(100, 0, 0, 0, w112.Party, new Random(1), w112) != Wild3EncounterInitiative.Normal)
+                    throw new InvalidOperationException("Wave 112: RollEncounterInitiative must ignore inactive Drifters' #55 Initiative (0x0018EE10).");
+
+                // Sandcraft vehicle victory must only recharge +1 ECN (ignoring #43 ECN Gauge Charge per 0x0018EE48).
+                w112.EncounterGauge = 2;
+                var bVehEcn = new Wild3Battle(1, w112, [new Wild3Enemy("SandFoe", 1, 1, 0, 1, 1)], randomSeed: 1, formationCombatMode: Wild3FormationCombatMode.Sandcraft);
+                bVehEcn.PartyAttack(0, 0);
+                if (w112.EncounterGauge != 3)
+                    throw new InvalidOperationException($"Wave 112: Sandcraft victory must recharge +1 ECN only (0x0018EE48), got {w112.EncounterGauge}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

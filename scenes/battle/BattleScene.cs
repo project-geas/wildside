@@ -3789,6 +3789,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         BattleCameraFocusMode = "DefaultOrbit";
         BattleCameraShoulderShiftPs2 = 0f;
         _activeMember = 0;
+        for (int pi = 0; pi < _content.World.Party.Count; pi++)
+        {
+            if (Battle.IsPartyMemberOnField(pi) && _content.World.Party[pi].Hp > 0)
+            {
+                _activeMember = pi;
+                break;
+            }
+        }
         _selectedCommand = 0;
         _selectedEnemy = 0;
         _damagePopupTimer = 0f;
@@ -4538,7 +4546,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         for (int i = 1; i <= count; i++)
         {
             int next = (_activeMember + i) % count;
-            if (_content.World.Party[next].Hp > 0) { _activeMember = next; _selectedArcanaIndex = 0; return; }
+            if (_content.World.Party[next].Hp > 0 && (Battle is null || Battle.IsPartyMemberOnField(next))) { _activeMember = next; _selectedArcanaIndex = 0; return; }
         }
     }
 
