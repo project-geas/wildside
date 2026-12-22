@@ -17641,6 +17641,62 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 120: Manual non-Guard Attack with 50 FP must allow Inertia Cancel (-25 FP), got fp={w120c.Party[0].Fp}.");
             }
 
+            // Wave 121 SCUS_972.03 parity:
+            // 1) Retail Field Gem pickup SFX (0x400A), Grappling Hook latch SFX (0x4025), light crate shatter SFX (0x4005), Heavy crate dash lockout (0x001311B4..0x001311C4).
+            // 2) Field Gem ModelSlot 200..205 detection, 35u crate/chest obstruction check (0x0022F980..0x0022FA60), and thrown-crate Tool 100 AABB hit scan (0x00230B50..0x00230D94).
+            {
+                if (Wild3Executable.FieldGemPickupSfxId != 0x400A
+                    || Wild3Executable.GrappleHookLatchSfxId != 0x4025
+                    || Wild3Executable.CratePotShatterSfxId != 0x4005)
+                    throw new InvalidOperationException("Wave 121: Field Gem / Grapple Latch / Crate Shatter SFX constants mismatch.");
+
+                var lightPot121 = new Wild3StageActorDef(1, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0000);
+                var medCrate121 = new Wild3StageActorDef(2, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0008);
+                var heavyBoulder121 = new Wild3StageActorDef(3, 206, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0008);
+                if (!lightPot121.AllowsDashWhileCarrying(20) || !medCrate121.AllowsDashWhileCarrying(35) || heavyBoulder121.AllowsDashWhileCarrying(35))
+                    throw new InvalidOperationException("Wave 121: AllowsDashWhileCarrying (0x001311B4..0x001311C4) must forbid dash only for Heavy weight class 2.");
+
+                var gem202 = new Wild3StageActorDef(1, 202, 0, 0);
+                var gem200 = new Wild3StageActorDef(2, 200, 0, 0);
+                var notGem = new Wild3StageActorDef(3, 206, 0, 0);
+                if (!gem202.IsRetailFieldGem || !gem200.IsRetailFieldGem || notGem.IsRetailFieldGem)
+                    throw new InvalidOperationException("Wave 121: IsRetailFieldGem must match ModelSlot 200..205 only (0x0022FBF0..0x0022FC04).");
+
+                var gemDefs = new Wild3StageActorDef[]
+                {
+                    new(0, 0, 0, 0),
+                    new(1, 202, 0, 0),                                       // Blue Gem
+                    new(2, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 8),  // Crate covering gem (dist 20 < 35)
+                    new(3, 100, 0, 0, ContactFlags: 0x0000, EventFlags: 2),  // Thrown-crate switch target (ReactsToThrownObject)
+                    new(4, 100, 0, 0, ContactFlags: 0x0001, EventFlags: 2),  // ContactFlags & 1 (excluded from Tool 100 per 0x00230C40)
+                };
+                var gemPtsBlocked = new Wild3EventPoint[]
+                {
+                    new(1, 100, 0, 100, 0, 0, 0, 0, 20, -40, 20),
+                    new(2, 120, 0, 100, 0, 0, 0, 0, 35, -70, 35),
+                };
+                if (!Wild3StageActorDef.IsRetailFieldGemBlockedByActor(gemPtsBlocked[0], gemPtsBlocked, gemDefs, _ => 0))
+                    throw new InvalidOperationException("Wave 121: Crate within 35u (distSq < 1225) must block Field Gem pickup (0x0022F980).");
+                var gemPtsClear = new Wild3EventPoint[]
+                {
+                    new(1, 100, 0, 100, 0, 0, 0, 0, 20, -40, 20),
+                    new(2, 140, 0, 100, 0, 0, 0, 0, 35, -70, 35), // dist 40 >= 35
+                };
+                if (Wild3StageActorDef.IsRetailFieldGemBlockedByActor(gemPtsClear[0], gemPtsClear, gemDefs, _ => 0))
+                    throw new InvalidOperationException("Wave 121: Crate at >= 35u must NOT block Field Gem pickup (0x0022FA04).");
+
+                var thrownCrate = new Wild3EventPoint(2, 100, 0, 100, 0, 0, 0, 0, 35, -70, 35);
+                var hitPts = new Wild3EventPoint[]
+                {
+                    thrownCrate,
+                    new(3, 120, 0, 100, 0, 0, 0, 0, 20, -40, 20),
+                    new(4, 105, 0, 100, 0, 0, 0, 0, 20, -40, 20),
+                };
+                var thrownHits = Wild3StageActorDef.FindRetailThrownCrateHits(thrownCrate, hitPts, gemDefs, _ => 0);
+                if (thrownHits.Count != 1 || thrownHits[0].Entry != 3)
+                    throw new InvalidOperationException($"Wave 121: FindRetailThrownCrateHits (0x00230B50) expected only entry #3, got count={thrownHits.Count}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

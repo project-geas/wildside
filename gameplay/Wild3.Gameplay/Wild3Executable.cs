@@ -1208,6 +1208,12 @@ public sealed class Wild3Executable
 
     /// <summary>Retail field heavy crate / Mighty Gloves lift SFX ID (<c>SCUS_972.03 0x00130D24..0x00130D38</c>: <c>0x403D</c> / <c>16445</c>).</summary>
     public const int CrateLiftHeavySfxId = 0x403D;
+    /// <summary>Retail light pot/crate shatter SFX (<c>SCUS_972.03 0x00131C5C</c>, <c>16389</c>).</summary>
+    public const int CratePotShatterSfxId = 0x4005;
+    /// <summary>Retail dungeon Field Gem pickup chime SFX (<c>SCUS_972.03 0x0022FD68</c>, <c>16394</c>).</summary>
+    public const int FieldGemPickupSfxId = 0x400A;
+    /// <summary>Retail Grappling Hook anchor latch / solid bounce SFX (<c>SCUS_972.03 0x002303D4</c> / <c>0x00230450</c>, <c>16421</c>).</summary>
+    public const int GrappleHookLatchSfxId = 0x4025;
 
     /// <summary>
     /// Resolves the exact retail <c>SCUS_972.03 0x004D9EC0</c> (<c>0x00133E30..0x00138A14</c>) <c>STG/STGSE.BIN[104]</c>

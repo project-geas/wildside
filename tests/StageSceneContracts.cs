@@ -6731,6 +6731,86 @@ public partial class StageSceneContracts : Node
                     w119b.Party[0].SetMediumSlot(0, savedMed0);
                 }
 
+                // Wave 121 live StageScene parity:
+                // 1) Live dungeon Field Gem pickup (ModelSlot 200..205, SCUS_972.03 0x0022FBF0..0x0022FDD8): TryCollectTouchedFieldGems collects,
+                //    applies VIT/ECN, sets Flag1 when present, emits 0x400A SFX, and does not double-collect.
+                // 2) Live Grappling Hook (#8, 0x00230354..0x0023041C) on a real ReactsToGrapplePost anchor zips player, plays 0x4025, and skips Trigger 2003.
+                {
+                    Wild3World w121 = rcVeh.World;
+                    bool testedGem = false;
+                    bool testedGrapple = false;
+                    if (rcVeh.Interpreter is { } interp121)
+                    {
+                        foreach (var st in interp121.Stages)
+                        {
+                            if (testedGem && testedGrapple) break;
+                            if (st.Index <= 0 || !st.Name.StartsWith("d", StringComparison.OrdinalIgnoreCase)) continue;
+                            Wild3EventImage img121 = interp121.EventData.ImageAt(st.Index);
+                            bool hasGemDef = false, hasGrapDef = false;
+                            foreach (Wild3StageActorDef d in img121.ActorDefinitions)
+                            {
+                                if (!testedGem && d.IsRetailFieldGem && (d.ContactFlags & 0x8000) == 0) hasGemDef = true;
+                                if (!testedGrapple && d.ReactsToGrapplePost) hasGrapDef = true;
+                            }
+                            if (!hasGemDef && !hasGrapDef) continue;
+                            exScene.Load(st.Name);
+                            if (exScene.ScriptCutsceneActive || exScene.EventStatus is Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting) continue;
+                            var pts121 = exScene.EventPoints;
+                            Wild3EventPoint? gemTarget = null;
+                            Wild3EventPoint? grapTarget = null;
+                            foreach (Wild3EventPoint pt in pts121)
+                            {
+                                if (pt.Entry <= 0 || pt.Entry >= img121.ActorDefinitions.Count) continue;
+                                Wild3StageActorDef d = img121.ActorDefinitions[pt.Entry];
+                                if (!testedGem && gemTarget is null && d.IsRetailFieldGem && (d.ContactFlags & 0x8000) == 0
+                                    && !Wild3StageActorDef.IsRetailFieldGemBlockedByActor(pt, pts121, img121.ActorDefinitions, _ => 0))
+                                    gemTarget = pt;
+                                if (!testedGrapple && grapTarget is null && d.ReactsToGrapplePost && pt.Entry < img121.EventEntries.Count)
+                                    grapTarget = pt;
+                            }
+                            if (gemTarget is { } gp)
+                            {
+                                Wild3StageActorDef gd = img121.ActorDefinitions[gp.Entry];
+                                int savedGemFlag1 = gd.Flag1 >= 0 && gd.Flag1 < w121.ValueCount ? w121[gd.Flag1] : 0;
+                                if (gd.Flag1 >= 0 && gd.Flag1 < w121.ValueCount) w121[gd.Flag1] = 0;
+                                int savedVit0 = w121.Party[0].Vit;
+                                w121.Party[0].Hp = w121.Party[0].MaxHp;
+                                w121.Party[0].Vit = 50;
+                                int picked = exScene.TryCollectTouchedFieldGems(new Vector3(gp.X, 0f, -gp.Z));
+                                if (picked != 1 || exScene.LastCollectedFieldGemEntry != gp.Entry
+                                    || exScene.LastCollectedFieldGemSfxId != Wild3Executable.FieldGemPickupSfxId)
+                                    throw new InvalidOperationException($"Wave 121: Live dungeon Field Gem pickup failed on {st.Name} entry {gp.Entry}: picked={picked} sfx=0x{exScene.LastCollectedFieldGemSfxId:X}.");
+                                if (gd.Flag1 >= 0 && gd.Flag1 < w121.ValueCount && w121[gd.Flag1] != 1)
+                                    throw new InvalidOperationException($"Wave 121: Live Field Gem pickup must set Flag1 ({gd.Flag1}) per 0x0022FD74.");
+                                if (exScene.TryCollectTouchedFieldGems(new Vector3(gp.X, 0f, -gp.Z)) != 0)
+                                    throw new InvalidOperationException("Wave 121: Already-collected Field Gem must not double-collect.");
+                                if (gd.Flag1 >= 0 && gd.Flag1 < w121.ValueCount) w121[gd.Flag1] = savedGemFlag1;
+                                w121.Party[0].Vit = savedVit0;
+                                testedGem = true;
+                            }
+                            if (grapTarget is { } grp && exScene.Field is { } grapField && grapField.Actors.TryGetValue("0", out Node3D? gPlayer))
+                            {
+                                int savedF2003 = w121[Wild3EventVm.EventTriggerFlagFieldTool];
+                                w121[Wild3EventVm.EventTriggerFlagFieldTool] = 0;
+                                w121.SetActiveLeaderByDrifterId(2, requireInParty: false);
+                                w121.SetActiveToolSlot(2, 2); // Clive Grappling Hook (#8)
+                                gPlayer.Position = new Vector3(grp.X, gPlayer.Position.Y, -grp.Z + 120f);
+                                gPlayer.Rotation = new Vector3(0f, 0f, 0f); // facing -Z toward anchor (grp.X, -grp.Z)
+                                exScene.UseFieldTool();
+                                if (exScene.LastFieldToolHitEntry != grp.Entry
+                                    || exScene.LastFieldToolSfxId != Wild3Executable.GrappleHookLatchSfxId
+                                    || w121[Wild3EventVm.EventTriggerFlagFieldTool] != 0)
+                                    throw new InvalidOperationException($"Wave 121: Grappling Hook (#8) on Grapple Post {st.Name} entry {grp.Entry} must latch with 0x4025 and skip Trigger 2003 (0x00230364..0x0023041C): hit={exScene.LastFieldToolHitEntry} sfx=0x{exScene.LastFieldToolSfxId:X} f2003={w121[Wild3EventVm.EventTriggerFlagFieldTool]}.");
+                                w121[Wild3EventVm.EventTriggerFlagFieldTool] = savedF2003;
+                                w121.SetActiveLeaderByDrifterId(0, requireInParty: false);
+                                testedGrapple = true;
+                            }
+                        }
+                    }
+                    if (!testedGem || !testedGrapple)
+                        throw new InvalidOperationException($"Wave 121: Failed to locate live dungeon Field Gem / Grapple Post in retail disc (gem={testedGem}, grapple={testedGrapple}).");
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

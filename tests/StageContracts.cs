@@ -2217,6 +2217,18 @@ public partial class StageContracts : Node
                 Wild3EventImage t01Img = eventData.ImageAt(1);
                 if (!t01Img.ActorDefinitions[16].AcceptsKeyItem)
                     throw new InvalidOperationException("t01.bin actor 16 AcceptsKeyItem (+0x14 bit 2) contract failed.");
+                // Wave 121: verify real retail disc stages contain collectible Field Gems (ModelSlot 200..205, 0x0022FBF0) and Grapple Posts (EventFlags & 0x0010, 0x00230364).
+                int retailGemActors = 0, retailGrapplePosts = 0;
+                for (int si = 0; si < eventData.Images.Count; si++)
+                {
+                    foreach (Wild3StageActorDef def in eventData.ImageAt(si).ActorDefinitions)
+                    {
+                        if (def.IsRetailFieldGem) retailGemActors++;
+                        if (def.ReactsToGrapplePost) retailGrapplePosts++;
+                    }
+                }
+                if (retailGemActors < 10 || retailGrapplePosts < 5)
+                    throw new InvalidOperationException($"Wave 121: expected retail Field Gems and Grapple Posts across STG/STGEVTD.BIN (gems={retailGemActors}, grapple={retailGrapplePosts}).");
                 var rayPt = new Wild3EventPoint(69, 0, 0, -200, 0, 0, 0, 0, 30, -80, 30);
                 if (!rayPt.IsHitByRay(0f, 0f, 0f, -1f, 280f, 40f, out _)
                     || rayPt.IsHitByRay(0f, 0f, 0f, 1f, 280f, 40f, out _)

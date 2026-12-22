@@ -371,6 +371,54 @@ public partial class StageScene : Node3D
     public bool LastCrateLiftBlockedByWeight { get; private set; }
     /// <summary>Retail SFX ID emitted on the most recent crate lift (<c>0x403C</c> light/medium, <c>0x403D</c> heavy/Mighty Gloves, or <c>0</c>).</summary>
     public int LastCrateLiftSfxId { get; private set; }
+    private readonly HashSet<int> _collectedFieldGemEntries = [];
+    /// <summary>Stage actor entry of the most recently collected dungeon Field Gem (<c>ModelSlot 200..205</c>, <c>SCUS_972.03 0x0022FBF0..0x0022FDD8</c>), or -1.</summary>
+    public int LastCollectedFieldGemEntry { get; private set; } = -1;
+    /// <summary>Retail SFX ID emitted on the most recent dungeon Field Gem pickup (<c>0x400A</c> / <c>16394</c>, or <c>0</c>).</summary>
+    public int LastCollectedFieldGemSfxId { get; private set; }
+
+    /// <summary>
+    /// Scans active dungeon Field Gems (<c>ModelSlot 200..205</c>, <c>SCUS_972.03 0x0022FBF0..0x0022FDD8</c>) touched by
+    /// <paramref name="field"/>, skipping gems obstructed by a crate/chest within <c>35.0f</c> (<c>0x0022F980..0x0022FA60</c>),
+    /// applying VIT/ECN + Flag[2016]/CE 2011 via <see cref="Wild3World.CollectRetailFieldGem"/>, setting <c>Flag1</c> when
+    /// present (<c>0x0022FD74..0x0022FD90</c>), and playing SFX <c>0x400A</c>. Returns number of gems collected.
+    /// </summary>
+    public int TryCollectTouchedFieldGems(Vector3 field)
+    {
+        if (InOverworld || FieldEventRunning || _eventImage is not { } image || _eventPoints.Count == 0) return 0;
+        int collected = 0;
+        float px = field.X;
+        float pz = -field.Z;
+        for (int i = 0; i < _eventPoints.Count; i++)
+        {
+            Wild3EventPoint pt = _eventPoints[i];
+            if (pt.Entry <= 0 || pt.Entry >= image.ActorDefinitions.Count || _collectedFieldGemEntries.Contains(pt.Entry)) continue;
+            Wild3StageActorDef def = image.ActorDefinitions[pt.Entry];
+            if (!def.IsRetailFieldGem || (def.ContactFlags & 0x8000) != 0) continue;
+            Wild3ResolvedStageActorState st = def.ResolveRetailActorState(pt, flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
+            if (!st.Visible) continue;
+            float hx = MathF.Max(20f, MathF.Abs(st.HalfX));
+            float hz = MathF.Max(20f, MathF.Abs(st.HalfZ));
+            if (MathF.Abs(px - st.X) > hx || MathF.Abs(pz - st.Z) > hz) continue;
+            Wild3EventPoint resolvedPt = pt with { X = st.X, Y = st.Y, Z = st.Z, HalfX = st.HalfX, Height = st.Height, HalfZ = st.HalfZ };
+            if (Wild3StageActorDef.IsRetailFieldGemBlockedByActor(
+                resolvedPt, _eventPoints, image.ActorDefinitions,
+                flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0))
+                continue;
+            _collectedFieldGemEntries.Add(pt.Entry);
+            if (_field is not null && _field.Actors.TryGetValue(pt.Entry.ToString(), out Node3D? gemNode))
+                gemNode.Visible = false;
+            _content.World.CollectRetailFieldGem(def.ModelSlot);
+            if (def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount)
+                _content.World[def.Flag1] = 1;
+            LastCollectedFieldGemEntry = pt.Entry;
+            LastCollectedFieldGemSfxId = Wild3Executable.FieldGemPickupSfxId;
+            PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldGemPickupSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+            collected++;
+        }
+        if (collected > 0) RefreshEcnHud();
+        return collected;
+    }
 
     private Wild3EventPoint? FindToolTargetPoint(int retailToolId)
     {
@@ -1470,6 +1518,7 @@ public partial class StageScene : Node3D
         _eventPoints = _map is { } pointMap && StageSlice >= 0 && StageSlice < pointMap.Slices.Count
             ? pointMap.EventPoints(pointMap.Slices[StageSlice]) : [];
         _contactEntry = -1;
+        _collectedFieldGemEntries.Clear();
 
         // The stage's own area: the cells and the numbers the disc's map holds for it.
         Wild3MapSlice? area = null;
@@ -4020,18 +4069,27 @@ public partial class StageScene : Node3D
                 }
                 LastFieldToolHitEntry = target.Entry;
                 int sliceBefore = StageSlice;
-                int toolTriggerFlag = dispatchAction == Wild3EventVm.TriggerInteractionAction
-                    ? Wild3EventVm.EventTriggerFlagTalk
-                    : Wild3EventVm.EventTriggerFlagFieldTool;
-                RunEvent(target.Entry, dispatchAction, toolTriggerFlag);
-                // Grappling Hook (#8, SCUS_972.03 0x00230364..0x00230378): only zip player toward anchors with EventFlags & 0x0010.
-                bool isGrapplePost = _eventImage is { } grapImg && target.Entry >= 0 && target.Entry < grapImg.ActorDefinitions.Count
+                // Grappling Hook (#8, SCUS_972.03 0x00230354..0x0023041C): anchors with EventFlags & 0x0010 latch/zip and play
+                // SFX 0x4025 WITHOUT firing Event Trigger 2003; non-anchor targets (switches/bells) fire Trigger 2003 with V[125]=8.
+                bool isGrapplePost = retailToolId == 8 && _eventImage is { } grapImg && target.Entry >= 0 && target.Entry < grapImg.ActorDefinitions.Count
                     && grapImg.ActorDefinitions[target.Entry].ReactsToGrapplePost;
-                if (retailToolId == 8 && isGrapplePost && StageSlice == sliceBefore && _field is not null && _field.Actors.TryGetValue("0", out Node3D? grapPlayer))
+                if (isGrapplePost)
                 {
-                    Vector3 anchor = new(target.X, grapPlayer.Position.Y, -target.Z);
-                    if (_hasStaticRoomBounds) TryResolveRoomStep(grapPlayer.Position, anchor, out anchor);
-                    grapPlayer.Position = anchor;
+                    _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = 8;
+                    toolSfxOverride = Wild3Executable.GrappleHookLatchSfxId;
+                    if (StageSlice == sliceBefore && _field is not null && _field.Actors.TryGetValue("0", out Node3D? grapPlayer))
+                    {
+                        Vector3 anchor = new(target.X, grapPlayer.Position.Y, -target.Z);
+                        if (_hasStaticRoomBounds) TryResolveRoomStep(grapPlayer.Position, anchor, out anchor);
+                        grapPlayer.Position = anchor;
+                    }
+                }
+                else
+                {
+                    int toolTriggerFlag = dispatchAction == Wild3EventVm.TriggerInteractionAction
+                        ? Wild3EventVm.EventTriggerFlagTalk
+                        : Wild3EventVm.EventTriggerFlagFieldTool;
+                    RunEvent(target.Entry, dispatchAction, toolTriggerFlag);
                 }
                 _toolFeedback += $" [Hit #{target.Entry}]";
             }
@@ -8090,7 +8148,11 @@ public partial class StageScene : Node3D
                 StreamOverworldTerrainForPosition(playerNode.Position);
             }
             Vector3 pos = playerNode.Position;
-            if (!ScriptCutsceneActive && !InOverworld) StartTouchedEvent(pos, false);
+            if (!ScriptCutsceneActive && !InOverworld)
+            {
+                TryCollectTouchedFieldGems(pos);
+                StartTouchedEvent(pos, false);
+            }
             if (_lastPlayerPos is { } prev)
             {
                 float dist = prev.DistanceTo(pos);
