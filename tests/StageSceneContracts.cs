@@ -7410,6 +7410,51 @@ public partial class StageSceneContracts : Node
                         }
                     }
 
+                    // Wave 137: Live BattleScene #56 Reset Arcana aborts trailing queued party/enemy steps, skips EOR ticks, and restores battle-spent items (SCUS_972.03 0x0020EBCC -> 0x00232990)
+                    {
+                        for (int m = 0; m < rcVeh.World.Party.Count; m++)
+                        {
+                            rcVeh.World.Party[m].Hp = 1000;
+                            rcVeh.World.Party[m].Status = Wild3Status.None;
+                            rcVeh.World.Party[m].Bullets = rcVeh.World.Party[m].MaxBullets;
+                        }
+                        bool savedManualOrd137 = rcVeh.World.BattleManualActionOrder;
+                        rcVeh.World.BattleManualActionOrder = false;
+                        int savedRfx0 = rcVeh.World.Party[0].Rfx;
+                        int savedRfx1 = rcVeh.World.Party[1].Rfx;
+                        rcVeh.World.Party[0].Rfx = 250;
+                        rcVeh.World.Party[1].Rfx = 5;
+                        rcVeh.World.EquipMediumSlot(0, 0, 9); // Dan Dairam (#56 Reset at slot 3)
+                        rcVeh.World.EquipMediumSlot(0, 1, -1);
+                        rcVeh.World.EquipMediumSlot(0, 2, -1);
+                        rcVeh.World.SetItemCount(Wild3ItemIds.HealBerry, 7);
+                        b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, 1, [98]);
+                        b128Scene.RoundQueueMode = true;
+                        if (b128Scene.Battle is { } b137Live)
+                        {
+                            int initEnemyHp = b137Live.Enemies[0].MaxHp;
+                            b137Live.Enemies[0].AiRules = [];
+                            rcVeh.World.Party[0].Hp = 500;
+                            b137Live.PartyUseItem(Wild3ItemIds.HealBerry, 0, userMember: 0); // 7 -> 6
+                            rcVeh.World.Party[0].Fp = 100;
+                            b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.MediumArcana, 0, 3); // #56 Reset
+                            b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Attack, 0, 0); // Jet Attack (must be aborted!)
+                            for (int m = 2; m < rcVeh.World.Party.Count; m++)
+                                b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                            for (int f = 0; f < 420 && b128Scene.IsExecutingRound; f++) b128Scene._Process(0.05);
+                            rcVeh.World.Party[0].Rfx = savedRfx0;
+                            rcVeh.World.Party[1].Rfx = savedRfx1;
+                            rcVeh.World.BattleManualActionOrder = savedManualOrd137;
+                            if (!b137Live.LastBattleResetTriggered
+                                || b137Live.BattleRoundCount != 0
+                                || b137Live.Turn != 0
+                                || b137Live.Enemies[0].Hp != initEnemyHp
+                                || rcVeh.World.Party[1].Bullets != rcVeh.World.Party[1].MaxBullets
+                                || rcVeh.World.GetItemCount(Wild3ItemIds.HealBerry) != 7)
+                                throw new InvalidOperationException($"Wave 137: live BattleScene #56 Reset failed to abort trailing actions/restore inventory: trig={b137Live.LastBattleResetTriggered} rnd={b137Live.BattleRoundCount} turn={b137Live.Turn} eHp={b137Live.Enemies[0].Hp}/{initEnemyHp} jBul={rcVeh.World.Party[1].Bullets}/{rcVeh.World.Party[1].MaxBullets} hb={rcVeh.World.GetItemCount(Wild3ItemIds.HealBerry)}.");
+                        }
+                    }
+
                     RemoveChild(b128Scene);
                     b128Scene.Free();
                 }
