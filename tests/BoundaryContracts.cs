@@ -7563,15 +7563,24 @@ public partial class BoundaryContracts : Node
                 }
                 tw.Party[0].CritLevel = 0;
 
-                // F#75 Balazs (0x0024626C / 0x0024A08C): physical hit raises PhysicalImmune|MagicImmune, EOR lowers shell.
-                var balazs = new Wild3Enemy("Balazs", 5000, 40, 20, 100, 100, monsterId: 150);
-                var bBal = new Wild3Battle(75, tw, [balazs], randomSeed: 11, isBossBattle: true);
+                // F#75 Balazs (SCUS_972.03 0x0024626C..0x002462DC / 0x0024A08C): party physical hit does NOT raise shell;
+                // Balazs executing AI Slot 1 (#423 Outer World, SF=19) raises PhysicalImmune|MagicImmune until EOR lowers it.
+                var balActs = new Wild3ActionRecord[500];
+                balActs[423] = new Wild3ActionRecord(0, 0, 0, 0, 0, 1, 2, 0, SpecialFormula: 19, TargetScope: 1);
+                var balazs = new Wild3Enemy("Balazs", 5000, 40, 20, 100, 100, monsterId: 150)
+                {
+                    AiRules = [new(1, 423, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var bBal = new Wild3Battle(75, tw, [balazs], randomSeed: 11, isBossBattle: true, actions: balActs);
                 tw.Party[0].Bullets = 8; tw.Party[0].Fp = 100;
                 bBal.PartyAttack(0, 0);
+                if (balazs.IsPhysicalImmune || balazs.IsMagicImmune)
+                    throw new InvalidOperationException("F#75 Balazs must NOT raise shell on party physical hit (0x0024626C checks attacker==Enemy0 & Slot==1).");
+                bBal.EnemyTakeTurn(0, 0); // executes AI Slot 1 (#423 Outer World) -> raises shell!
                 if (!balazs.IsPhysicalImmune || !balazs.IsMagicImmune)
-                    throw new InvalidOperationException("F#75 Balazs must raise PhysicalImmune|MagicImmune after a physical hit.");
-                if (bBal.PartyArcana(0, 0, 10, Wild3Element.Fire) != 0)
-                    throw new InvalidOperationException("F#75 Balazs shell must block follow-up magic in the same round.");
+                    throw new InvalidOperationException("F#75 Balazs must raise PhysicalImmune|MagicImmune when Balazs executes AI Slot 1 (#423 Outer World).");
+                if (bBal.PartyArcana(0, 0, 10, Wild3Element.Fire) != 0 || bBal.PartyAttack(0, 0) != 0)
+                    throw new InvalidOperationException("F#75 Balazs shell must block follow-up magic and physical attacks in the same round.");
                 bBal.ExecuteEndOfRoundMonsterMechanics();
                 if (balazs.IsPhysicalImmune || balazs.IsMagicImmune)
                     throw new InvalidOperationException("F#75 Balazs must lower PhysicalImmune|MagicImmune at end of round.");
@@ -16439,6 +16448,55 @@ public partial class BoundaryContracts : Node
                     || w101.ResolveDungeonEncounterGroupIndex(52, 60) != 2
                     || w101.ResolveDungeonEncounterGroupIndex(52, 61) != 3)
                     throw new InvalidOperationException("Wave 101: Abyss depth encounter tier boundaries (<11/<31/<61) mismatch (0x001F713C).");
+            }
+
+            // Wave 102: F#74/F#76 Leehalt Gatling continuation accumulation vs non-Gatling overwrite (0x002461F0..0x00246244, 0x001507C0),
+            // F#90 Leehalt unconditional overwrite (0x00246650), and retail field hazard % HP damage (0x00230E88..0x00230F38).
+            {
+                var w102 = new Wild3World(256);
+                w102.Party.Clear();
+                w102.Party.Add(new Wild3PartyMember("Virginia", 30, 1200, 120, 20, 80) { Bullets = 6, MaxBullets = 6, Fp = 100, Aim = 999 });
+                var lee74 = new Wild3Enemy("Leehalt", 20000, 10, 10, 100, 100, magic: 10, magicDefense: 10, aim: 200, eva: 0, monsterId: 322)
+                {
+                    AiRules = [new(0, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var acts102 = new Wild3ActionRecord[16];
+                acts102[1] = new Wild3ActionRecord(0, 0, 0, 2, 0, 0, 0, 0, 0, TargetScope: 1);
+                var bLee74 = new Wild3Battle(74, w102, [lee74], randomSeed: 10201, actions: acts102);
+                int m1 = bLee74.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 8);
+                int m2 = bLee74.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 6);
+                if (m1 <= 0 || m2 <= 0 || bLee74.GetBattleCounter(1) != m2)
+                    throw new InvalidOperationException($"Wave 102: F#74 Leehalt non-Gatling magic must OVERWRITE BattleCounter[1] (0x00246214), got c1={bLee74.GetBattleCounter(1)} vs m1={m1}, m2={m2}.");
+                w102.Party[0].Bullets = 4;
+                w102.Party[0].Fp = 100;
+                int gatTotal = bLee74.PartyGatling(0, 0, fpCost: 25);
+                if (gatTotal <= 0 || bLee74.GetBattleCounter(1) != gatTotal)
+                    throw new InvalidOperationException($"Wave 102: F#74 Leehalt Gatling must reset on shot #1 & accumulate shots 2..N (0x0024621C/0x001507C0): c1={bLee74.GetBattleCounter(1)} vs gatTotal={gatTotal}.");
+                int hpBefore = w102.Party[0].Hp;
+                bLee74.EnemyTakeTurn(0, 0);
+                int echoed = hpBefore - w102.Party[0].Hp;
+                if (echoed != gatTotal)
+                    throw new InvalidOperationException($"Wave 102: F#74 Leehalt Slot 0 must echo full Gatling sum {gatTotal}, echoed {echoed}.");
+
+                // F#90 Leehalt (0x00246650): unconditional overwrite even on multi-shot Gatling (c1 < gatTotal for 4 bullets).
+                var lee90 = new Wild3Enemy("Leehalt", 20000, 10, 10, 100, 100, eva: 0, monsterId: 390);
+                var bLee90 = new Wild3Battle(90, w102, [lee90], randomSeed: 10202, actions: acts102);
+                w102.Party[0].Bullets = 4;
+                w102.Party[0].Fp = 100;
+                int gat90 = bLee90.PartyGatling(0, 0, fpCost: 25);
+                if (gat90 <= 0 || bLee90.GetBattleCounter(1) <= 0 || bLee90.GetBattleCounter(1) >= gat90)
+                    throw new InvalidOperationException($"Wave 102: F#90 Leehalt must overwrite c1 with last bullet only (0x00246650): c1={bLee90.GetBattleCounter(1)} vs gat90={gat90}.");
+
+                // Retail field hazard damage (SCUS_972.03 0x00230E88..0x00230F38): 5% HP, min 1 when HP>=2, non-lethal at 1 HP, dead 0 untouched.
+                var wHaz = new Wild3World(64);
+                wHaz.Party.Clear();
+                wHaz.Party.Add(new Wild3PartyMember("Virginia", 10, 200, 20, 10, 10) { Hp = 100 });
+                wHaz.Party.Add(new Wild3PartyMember("Jet", 10, 200, 20, 10, 10) { Hp = 10 });
+                wHaz.Party.Add(new Wild3PartyMember("Clive", 10, 200, 20, 10, 10) { Hp = 1 });
+                wHaz.Party.Add(new Wild3PartyMember("Gallows", 10, 200, 20, 10, 10) { Hp = 0 });
+                int leadHaz = wHaz.ApplyRetailFieldHazardDamage(5);
+                if (leadHaz != 5 || wHaz.Party[0].Hp != 95 || wHaz.Party[1].Hp != 9 || wHaz.Party[2].Hp != 1 || wHaz.Party[3].Hp != 0)
+                    throw new InvalidOperationException($"Wave 102: ApplyRetailFieldHazardDamage(5) mismatch (0x00230E88): lead={leadHaz} hp=[{wHaz.Party[0].Hp},{wHaz.Party[1].Hp},{wHaz.Party[2].Hp},{wHaz.Party[3].Hp}].");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

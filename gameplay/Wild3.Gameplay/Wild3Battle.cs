@@ -4836,7 +4836,7 @@ public sealed class Wild3Battle
         return -1;
     }
 
-    private int ApplyEnemyDamage(Wild3Enemy target, int damage, bool wakeSleep = false, bool isMagic = false, Wild3Element element = Wild3Element.None, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false, bool bypassPhysicalImmune = false, bool isGatling = false)
+    private int ApplyEnemyDamage(Wild3Enemy target, int damage, bool wakeSleep = false, bool isMagic = false, Wild3Element element = Wild3Element.None, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false, bool bypassPhysicalImmune = false, bool isGatling = false, bool isGatlingContinuation = false)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
@@ -4952,7 +4952,7 @@ public sealed class Wild3Battle
                 _log.Add($"{target.Name} shattered from Glass!");
             }
             if (shatterDmg > 0) target.HitsTakenCount++;
-            ApplyRetailBossPerHitOnEnemy(enemyIdx, target, shatterDmg, isMagic: false, element, isGatling: isGatling);
+            ApplyRetailBossPerHitOnEnemy(enemyIdx, target, shatterDmg, isMagic: false, element, isGatling: isGatling, isGatlingContinuation: isGatlingContinuation);
             return shatterDmg;
         }
         // SCUS_972.03 0x00245700 (F#34 non-Gatling), 0x002457E8 (F#35 non-magic), 0x00245DF0 (F#66 Round 1), 0x002463D0 (F#80):
@@ -4977,7 +4977,7 @@ public sealed class Wild3Battle
                 SetBattleCounter(slot, GetBattleCounter(slot) + 4);
             }
         }
-        ApplyRetailBossPerHitOnEnemy(enemyIdx, target, damage, isMagic, element, isGatling: isGatling);
+        ApplyRetailBossPerHitOnEnemy(enemyIdx, target, damage, isMagic, element, isGatling: isGatling, isGatlingContinuation: isGatlingContinuation);
         if (wakeSleep && damage > 0) target.Asleep = false;
         return damage;
     }
@@ -4990,7 +4990,7 @@ public sealed class Wild3Battle
     /// <c>F#165 Bamulvris</c> Fire/Ice scaling, <c>F#170 Death Mask</c> &lt;10% Form 1 shift,
     /// <c>F#313 Gespenst</c> Light flag clear, <c>F#122</c> 4-body opposite-element adaptation, and <c>F#124/125</c> escalation.
     /// </summary>
-    private void ApplyRetailBossPerHitOnEnemy(int enemyIdx, Wild3Enemy target, int damage, bool isMagic, Wild3Element element, bool isGatling = false)
+    private void ApplyRetailBossPerHitOnEnemy(int enemyIdx, Wild3Enemy target, int damage, bool isMagic, Wild3Element element, bool isGatling = false, bool isGatlingContinuation = false)
     {
         if (enemyIdx < 0) return;
         switch (FormationId)
@@ -5040,14 +5040,12 @@ public sealed class Wild3Battle
                 RecordBossGimmick(enemyIdx, $"{target.Name}'s barrier shattered!");
                 break;
             }
-            // F#74 / F#76 / F#90 / F#100 Leehalt (0x002461F0 / 0x00246650 / 0x00246A6C): records damage for Slot 0 counter echo.
+            // F#74 / F#76 Leehalt (SCUS_972.03 0x002461F0..0x00246244 & 0x001507C0):
+            // CommandType == 2 (Gatling) continuation bullets (68(s3) == 0) accumulate BattleCounter[1] += damage;
+            // Gatling shot #1 (68(s3) == 1) and all non-Gatling hits (physical or magic) overwrite BattleCounter[1] = damage.
+            // (F#75 Balazs shell trigger 0x0024626C..0x002462DC fires on Balazs executing AI Slot 1 in ApplyBossEnemyDamageModifiers.)
             case 74 or 76 when enemyIdx == 0 && damage > 0:
-                SetBattleCounter(1, isMagic ? GetBattleCounter(1) + damage : damage);
-                break;
-            // F#75 Balazs (SCUS_972.03 0x0024626C..0x002462CC): physical hit raises both PhysicalImmune (0x08) & MagicImmune (0x02) until end of round.
-            case 75 when enemyIdx == 0 && !isMagic && (!target.IsPhysicalImmune || !target.IsMagicImmune):
-                target.TraitFlags |= Wild3MonsterTraits.PhysicalImmune | Wild3MonsterTraits.MagicImmune;
-                RecordBossGimmick(enemyIdx, $"{target.Name} raised an impenetrable shell!");
+                SetBattleCounter(1, isGatling && isGatlingContinuation ? GetBattleCounter(1) + damage : damage);
                 break;
             case 90 or 100 when enemyIdx == 0 && damage > 0:
                 SetBattleCounter(1, damage);
@@ -5390,7 +5388,7 @@ public sealed class Wild3Battle
         return baseDamage + bonus;
     }
 
-    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true, int casterMemberIndex = -1, bool skipElementalZone = false, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false, bool isGatling = false)
+    private int ApplyElementalHit(int baseDamage, Wild3Element element, Wild3Enemy target, int weaknessRank = 0, bool wakeSleep = false, bool isMagic = true, int casterMemberIndex = -1, bool skipElementalZone = false, bool bypassMagicImmune = false, bool bypassFieldZonePenalty = false, bool isGatling = false, bool isGatlingContinuation = false)
     {
         if (target.ScriptedInvulnerable || target.Airborne) return 0;
         int enemyIdx = FindEnemyIndex(target);
@@ -5416,13 +5414,13 @@ public sealed class Wild3Battle
                     RecordPersonalSkillActivation(weakActor, 40);
                 int dmg = RetailWeaknessDamage(baseDamage, weaknessRank);
                 if (!skipElementalZone) dmg = ApplyElementalZoneMultiplier(dmg, element);
-                return ApplyEnemyDamage(target, dmg, wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling);
+                return ApplyEnemyDamage(target, dmg, wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling, isGatlingContinuation: isGatlingContinuation);
             }
             case Wild3Affinity.Resist:
             {
                 int dmg = baseDamage / 3;
                 if (!skipElementalZone) dmg = ApplyElementalZoneMultiplier(dmg, element);
-                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling);
+                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling, isGatlingContinuation: isGatlingContinuation);
             }
             case Wild3Affinity.Null:
                 ApplyRetailBossPerHitOnEnemy(enemyIdx, target, 0, isMagic, element);
@@ -5459,7 +5457,7 @@ public sealed class Wild3Battle
             default:
             {
                 int dmg = !skipElementalZone ? ApplyElementalZoneMultiplier(baseDamage, element) : baseDamage;
-                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling);
+                return ApplyEnemyDamage(target, Math.Max(0, dmg), wakeSleep, isMagic, element, bypassMagicImmune, bypassFieldZonePenalty, isGatling: isGatling, isGatlingContinuation: isGatlingContinuation);
             }
         }
     }
@@ -5705,7 +5703,7 @@ public sealed class Wild3Battle
     private int ResolvePartyGatlingShot(
         int memberIndex, Wild3PartyMember actor, int enemyIndex, Wild3Enemy target,
         int drifter, int pellets, int effAtk, int shotPower,
-        bool hyper, int sosRank, int valiantBonus, Wild3Element attached, ref int anyBulletLanded)
+        bool hyper, int sosRank, int valiantBonus, Wild3Element attached, ref int anyBulletLanded, bool isGatlingContinuation = false)
     {
         // SCUS_972.03 0x00149548..0x00149554: CommandType == 2 (Gatling) branches directly to 0x1496B4 (sh zero, 10464),
         // suppressing Critical Hit on every Gatling shot.
@@ -5718,14 +5716,14 @@ public sealed class Wild3Battle
         shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, IsInBattleSos(actor), valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
         if (attached != Wild3Element.None)
         {
-            shotDmg = ApplyElementalHit(shotDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex, isGatling: true);
+            shotDmg = ApplyElementalHit(shotDmg, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex, isGatling: true, isGatlingContinuation: isGatlingContinuation);
             if (!target.Alive)
             {
                 ushort killBits = ElementBitsOf(attached);
                 if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
             }
         }
-        else shotDmg = ApplyEnemyDamage(target, shotDmg, wakeSleep: true, isGatling: true);
+        else shotDmg = ApplyEnemyDamage(target, shotDmg, wakeSleep: true, isGatling: true, isGatlingContinuation: isGatlingContinuation);
         return shotDmg;
     }
 
@@ -5759,7 +5757,7 @@ public sealed class Wild3Battle
         int shotPower = AttackPower + attPlusRank;
         Wild3Element attached = GetAttachedElement(memberIndex);
         for (int s = 0; s < shots && target.Alive; s++)
-            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, enemyIndex, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded);
+            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, enemyIndex, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded, isGatlingContinuation: s > 0);
         if (anyBulletLanded == 0) LastAttackEvaded = true;
         TotalDamageDealt += totalDamage;
         TryAutoReload(actor);
@@ -5810,7 +5808,7 @@ public sealed class Wild3Battle
         int shotPower = AttackPower + attPlusRank;
         Wild3Element attached = GetAttachedElement(memberIndex);
         for (int s = 0; s < shots && target.Alive; s++)
-            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, enemyIndex, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded);
+            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, enemyIndex, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded, isGatlingContinuation: s > 0);
         if (anyBulletLanded == 0) LastAttackEvaded = true;
         // SCUS_972.03 0x002127B0..0x002128B4 & 0x00213AEC: 100 FP Gatling that empties the clip with #26 Finest Arts chains into Finest Arts!
         // Force Ability uses 100% FP scaling (0x00213AEC) and flows through Element Attachment (0x00213360..0x00213554).
@@ -8232,6 +8230,7 @@ public sealed class Wild3Battle
                     raw /= 2;
                 if (raw > 0 && ActiveFieldZone == Wild3BattleFieldZone.ResistanceField && (rec.Kind == 1 || rec.Kind == 3))
                     raw /= 5;
+                raw = ApplyBossEnemyDamageModifiers(enemyIndex, pm, raw);
                 int gravDmg = raw > 0 ? AbsorbWithBarrier(t, raw) : 0;
                 totalDamage += gravDmg;
                 if (IsVehicleBattle)
@@ -9811,6 +9810,15 @@ public sealed class Wild3Battle
         // F#74/76/90/100 Leehalt Slot 0 echo (0x00246254/0x00246680/0x00246A9C): overwrites damage even when base damage is 0.
         if (FormationId is 74 or 76 or 90 or 100 && enemyIndex == 0 && _lastEnemySlotIndex == 0 && GetBattleCounter(1) > 0)
             damage = GetBattleCounter(1);
+        // F#75 Balazs (SCUS_972.03 0x0024626C..0x002462DC): when Balazs (attacker slot 4 = Enemy 0) executes AI Slot 1
+        // (#423 Outer World), raises PhysicalImmune (0x08) | MagicImmune (0x02) until end of round (0x0024A08C).
+        if (FormationId == 75 && enemyIndex == 0 && _lastEnemySlotIndex == 1
+            && Enemies.Count > 0 && Enemies[0].Alive
+            && (!Enemies[0].IsPhysicalImmune || !Enemies[0].IsMagicImmune))
+        {
+            Enemies[0].TraitFlags |= Wild3MonsterTraits.PhysicalImmune | Wild3MonsterTraits.MagicImmune;
+            RecordBossGimmick(0, $"{Enemies[0].Name} raised an impenetrable shell!");
+        }
         if (damage <= 0) return damage;
         switch (FormationId)
         {
@@ -10001,6 +10009,15 @@ public sealed class Wild3Battle
         Wild3Enemy actor = Enemies[enemyIndex];
         if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) return 0;
         ClearLastEnemyTurnEffects();
+        _lastEnemySlotIndex = -1;
+        for (int ri = 0; ri < actor.AiRules.Count; ri++)
+        {
+            if (actor.AiRules[ri].ActionId == actionId)
+            {
+                _lastEnemySlotIndex = actor.AiRules[ri].SlotIndex;
+                break;
+            }
+        }
         LastEnemyActionId = actionId;
         LastEnemyActionName = _catalog is not null && actionId >= 0 && actionId < _catalog.SkillNames.Count
             ? _catalog.SkillNames[actionId]

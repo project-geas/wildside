@@ -3771,6 +3771,31 @@ public sealed class Wild3World(int valueCount)
         return dx * dx + dz * dz < 100f * 100f && MathF.Abs(lombY - actor50Y) < 100f;
     }
 
+    /// <summary>
+    /// Retail field hazard / dungeon trap percentage HP damage (<c>SCUS_972.03 0x00230E88..0x00230F38</c>):
+    /// deducts <c>max(1, hp * hpPercent / 100)</c> from each active party member with <c>hp &gt;= 2</c>
+    /// (leaving 1 HP untouched and clamping negative values to 1 HP). Returns the active leader's damage taken.
+    /// </summary>
+    public int ApplyRetailFieldHazardDamage(int hpPercent)
+    {
+        if (hpPercent <= 0) return 0;
+        int leaderDamage = 0;
+        int activeCount = Math.Min(4, _party.Count);
+        int leaderIdx = ActiveLeaderIndex;
+        for (int i = 0; i < activeCount; i++)
+        {
+            Wild3PartyMember m = _party[i];
+            int cur = m.Hp;
+            int dmg = cur * hpPercent / 100;
+            if (dmg == 0 && cur >= 2) dmg = 1;
+            int next = cur - dmg;
+            if (next < 0) next = 1;
+            m.Hp = next;
+            if (i == leaderIdx) leaderDamage = dmg;
+        }
+        return leaderDamage;
+    }
+
     /// <summary>Retail story flag (<c>SCUS_972.03 0x0018E23C / 0x0018EF38 / 0x001873D4</c>) unlocking MTC EXP gain, <c>#47 MTC Recovery</c>, and MTC HUD display.</summary>
     public const int RetailMtcUnlockedFlag = 3002;
 
