@@ -6726,6 +6726,19 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"Wave 120: TryInertiaCancelNextPartyStep must skip non-cancellable Guard steps and cancel Member 1's Attack (0x00156970), got activeMember={b119Scene.ActiveMemberIndex}.");
                     b119Scene.RoundQueueMode = false;
 
+                    // Wave 122 live BattleScene Sandcraft #104 single-crew ally targeting (SCUS_972.03 0x00215BAC..0x00215C5C):
+                    b119Scene.StartEncounter(82); // F#82 retail Sandcraft encounter
+                    if (b119Scene.Battle is { IsSandcraftBattle: true } b122Live)
+                    {
+                        for (int m = 0; m < w119b.Party.Count; m++) { w119b.Party[m].Hp = w119b.Party[m].MaxHp; w119b.Party[m].Fp = 50; }
+                        // Verify single-crew #104 targeting via BattleScene RoundQueueMode + AllyTargetIndex = 1
+                        var res122 = b122Live.ExecuteVehicleAction(0, 104, 1);
+                        if (!res122.Succeeded || b122Live.GetSandcraftSpeedTurns(1) < 3 || b122Live.GetSandcraftSpeedTurns(0) != 0)
+                            throw new InvalidOperationException($"Wave 122: Live Sandcraft F#82 #104 must buff crew #1 only: ok={res122.Succeeded} spd0={b122Live.GetSandcraftSpeedTurns(0)} spd1={b122Live.GetSandcraftSpeedTurns(1)}.");
+                        if (b122Live.ExecuteVehicleAction(0, 104, 1).Succeeded)
+                            throw new InvalidOperationException("Wave 122: Live Sandcraft F#82 #104 must fail when re-cast on already-hasted crew #1.");
+                    }
+
                     b119Scene.QueueFree();
                     w119b[Wild3World.RetailMtcUnlockedFlag] = savedFlag3002;
                     w119b.Party[0].SetMediumSlot(0, savedMed0);

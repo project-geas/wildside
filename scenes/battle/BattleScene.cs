@@ -5739,8 +5739,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Wild3ActionRecord? vRec = battle.GetActionRecord(vAid);
                     int vFp = Wild3Battle.RetailVehicleActionFpRequirement(vAid, vRec);
                     bool needsEnemy = vAid is 97 or 98 or 100;
+                    bool needsAlly = vAid == 104;
                     string fpTag = vFp > 0 ? $" [{vFp} FP]" : "";
-                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, RetailVehicleActionDescription(vAid, vName)));
+                    _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, RetailVehicleActionDescription(vAid, vName), NeedsAllyTarget: needsAlly));
                 }
             }
             else if (battle.IsLombardiaBattle)
@@ -7286,7 +7287,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 case Wild3BattleCommandKind.VehicleAction:
                 {
-                    Wild3VehicleActionOutcome vRes = battle.ExecuteVehicleAction(step.ActorIndex, step.Param, tgt);
+                    int vTgt = step.Param == 104
+                        ? (step.AllyTargetIndex >= 0 && step.AllyTargetIndex < _content.World.Party.Count ? step.AllyTargetIndex : step.ActorIndex)
+                        : tgt;
+                    Wild3VehicleActionOutcome vRes = battle.ExecuteVehicleAction(step.ActorIndex, step.Param, vTgt);
                     ShowActionName(vRes.Name);
                     if (vRes.Succeeded)
                     {
@@ -7315,7 +7319,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         string vFailPop = vRes.Summary.Contains("No bullets", StringComparison.OrdinalIgnoreCase)
                             ? RetailBattleCombatMessage(24, "No bullets!")
-                            : RetailBattleCombatMessage(16, "Insufficient FP!");
+                            : vRes.Summary.Contains("no effect", StringComparison.OrdinalIgnoreCase)
+                                ? "MISS!"
+                                : RetailBattleCombatMessage(16, "Insufficient FP!");
                         ShowProjectedPopup(vFailPop, new Color(1f, 0.55f, 0.35f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                         _logLabel.Text = vRes.Summary;
                     }
@@ -7381,9 +7387,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case Wild3BattleCommandKind.Wait:
                     ShowActionName("Wait");
                     battle.PartyWait(step.ActorIndex);
-                    ShowProjectedPopup("WAIT +20 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
+                    ShowProjectedPopup("WAIT +12 FP", new Color(0.55f, 0.88f, 1f), _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
                     PlayBattleSfx(0);
-                    _logLabel.Text = $"{actor.Name} waits to charge Force Points (+20 FP)!";
+                    _logLabel.Text = $"{actor.Name} waits to charge Force Points (+12 FP)!";
                     break;
                 case Wild3BattleCommandKind.Steal:
                 {

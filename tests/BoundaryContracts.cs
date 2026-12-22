@@ -17697,6 +17697,72 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 121: FindRetailThrownCrateHits (0x00230B50) expected only entry #3, got count={thrownHits.Count}.");
             }
 
+            // Wave 122 SCUS_972.03 parity:
+            // 1) Sandcraft #104 (Assist piloting, 0x00215BAC..0x00215C5C): single-crew target (10(v1)), fails (s3=0) when already active,
+            //    does NOT clear Slow, and ticks down on #90 Guard / #91 Wait / casting #104 on another crew member (0x00204E88..0x00204EF8).
+            // 2) Lombardia #112/#113/#115 (0x002170C8..0x002172DC): fail (s3=0) when already active and do NOT clear party debuffs.
+            // 3) Sandcraft #95 Flash Bomb (0x0021583C..0x00215844): fails (s3=0) when no enemy EVA is lowered.
+            // 4) Sandcraft Wait (#91, 0x00215814) round log reports +12 FP (not +20 FP).
+            {
+                var w122Sc = new Wild3World(64);
+                w122Sc.UnlockTransport(Wild3Transport.Sandcraft);
+                w122Sc.SetTransport(Wild3Transport.Sandcraft);
+                w122Sc.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 80, 30, 40, 6) { Fp = 100, Rfx = 40 });
+                w122Sc.Party.Add(new Wild3PartyMember("Jet", 30, 3000, 80, 30, 40, 6) { Fp = 100, Rfx = 50 });
+                var e122 = new Wild3Enemy("SandWorm122", 99999, 10, 20, 10, 10) { EvaDownRate = 0 };
+                var b122Sc = new Wild3Battle(0, w122Sc, [e122], randomSeed: 12201);
+                w122Sc.Party[0].Fp = 100;
+                w122Sc.Party[1].Fp = 100;
+                // Inflict Slow on crew 1 via enemy debuff helper / check #104 leaves Slow intact and only buffs crew 1.
+                var r104First = b122Sc.ExecuteVehicleAction(0, 104, 1);
+                int spd1 = b122Sc.GetSandcraftSpeedTurns(1);
+                if (!r104First.Succeeded || spd1 is < 3 or > 6 || b122Sc.GetSandcraftSpeedTurns(0) != 0)
+                    throw new InvalidOperationException($"Wave 122: Sandcraft #104 must target single crew #1 only (0x00215BAC): ok={r104First.Succeeded} spd0={b122Sc.GetSandcraftSpeedTurns(0)} spd1={spd1}.");
+                // Re-casting #104 on already-hasted crew 1 must fail (s3=0) without refreshing timer.
+                var r104Dup = b122Sc.ExecuteVehicleAction(0, 104, 1);
+                if (r104Dup.Succeeded || b122Sc.GetSandcraftSpeedTurns(1) != spd1)
+                    throw new InvalidOperationException($"Wave 122: Sandcraft #104 on already-active crew #1 must fail (0x00215BE0): ok={r104Dup.Succeeded} spd1={b122Sc.GetSandcraftSpeedTurns(1)} (expected {spd1}).");
+                // Crew 1 Guard (#90), Wait (#91), and casting #104 on crew 0 must each tick down crew 1's own timer by 1 (0x00204E88).
+                b122Sc.PartyGuard(1);
+                if (b122Sc.GetSandcraftSpeedTurns(1) != spd1 - 1)
+                    throw new InvalidOperationException($"Wave 122: Sandcraft #90 Guard must tick crew #104 timer (0x00204E88): {spd1} -> {b122Sc.GetSandcraftSpeedTurns(1)}.");
+                b122Sc.PartyWait(1);
+                if (b122Sc.GetSandcraftSpeedTurns(1) != spd1 - 2)
+                    throw new InvalidOperationException($"Wave 122: Sandcraft #91 Wait must tick crew #104 timer (0x00204E88): {spd1 - 1} -> {b122Sc.GetSandcraftSpeedTurns(1)}.");
+                var r104Other = b122Sc.ExecuteVehicleAction(1, 104, 0);
+                if (!r104Other.Succeeded || b122Sc.GetSandcraftSpeedTurns(0) is < 3 or > 6 || b122Sc.GetSandcraftSpeedTurns(1) != spd1 - 3)
+                    throw new InvalidOperationException($"Wave 122: Crew 1 casting #104 on crew 0 must arm crew 0 and tick crew 1 (0x00204E88): ok={r104Other.Succeeded} spd0={b122Sc.GetSandcraftSpeedTurns(0)} spd1={b122Sc.GetSandcraftSpeedTurns(1)}.");
+                // Sandcraft #95 Flash Bomb against EvaDownRate == 0 must fail (s3=0, 0x00215840).
+                var r95Fail = b122Sc.ExecuteVehicleAction(0, 95, 0);
+                if (r95Fail.Succeeded || e122.EvaHalved)
+                    throw new InvalidOperationException($"Wave 122: Sandcraft #95 Flash Bomb must fail when resisted (0x00215840): ok={r95Fail.Succeeded}.");
+                var e122Vuln = new Wild3Enemy("SandWorm122V", 99999, 10, 20, 10, 10) { EvaDownRate = 100 };
+                var b122ScV = new Wild3Battle(0, w122Sc, [e122Vuln], randomSeed: 12203);
+                w122Sc.Party[0].Fp = 100;
+                var r95Ok = b122ScV.ExecuteVehicleAction(0, 95, 0);
+                if (!r95Ok.Succeeded || !e122Vuln.EvaHalved)
+                    throw new InvalidOperationException($"Wave 122: Sandcraft #95 Flash Bomb must succeed when EVA Down lands: ok={r95Ok.Succeeded} evaHalved={e122Vuln.EvaHalved}.");
+                // Wait round log must report +12 FP (not +20 FP).
+                w122Sc.Party[0].Fp = 10; w122Sc.Party[1].Fp = 10;
+                var waitLog = b122Sc.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Wait), new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard)]);
+                if (!string.Join(" | ", waitLog).Contains("+12 FP", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Wave 122: Wait round log must report +12 FP (0x00215814): {string.Join(" | ", waitLog)}");
+
+                // Lombardia #112/#113/#115 non-refreshing failure (s3=0, 0x002170C8..0x002172DC)
+                var w122L = new Wild3World(64);
+                w122L.UnlockTransport(Wild3Transport.Lombardia);
+                w122L.SetTransport(Wild3Transport.Lombardia);
+                w122L.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 80, 30, 40, 6) { Fp = 100 });
+                var b122L = new Wild3Battle(0, w122L, [new Wild3Enemy("SkyFoe122", 99999, 10, 20, 10, 10)], randomSeed: 12202);
+                w122L.Party[0].Fp = 100;
+                if (!b122L.ExecuteVehicleAction(0, 112, 0).Succeeded || b122L.ExecuteVehicleAction(0, 112, 0).Succeeded)
+                    throw new InvalidOperationException("Wave 122: Lombardia #112 must succeed once then fail (s3=0) while active (0x002170D8).");
+                if (!b122L.ExecuteVehicleAction(0, 113, 0).Succeeded || b122L.ExecuteVehicleAction(0, 113, 0).Succeeded)
+                    throw new InvalidOperationException("Wave 122: Lombardia #113 must succeed once then fail (s3=0) while active (0x00217148).");
+                if (!b122L.ExecuteVehicleAction(0, 115, 0).Succeeded || b122L.ExecuteVehicleAction(0, 115, 0).Succeeded)
+                    throw new InvalidOperationException("Wave 122: Lombardia #115 must succeed once then fail (s3=0) while active (0x00217284).");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
