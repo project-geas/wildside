@@ -55,7 +55,8 @@ public readonly record struct Wild3StageActorDef(
     short ChestPayload = 0,
     short DynamicTexSlot = -1,
     short BehaviorId = 0,
-    short TransitionFlags = 0)
+    short TransitionFlags = 0,
+    short DetectorAltFlag = 0)
 {
     /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
     public bool StartsOnContact => (EventFlags & 1) != 0;
@@ -114,6 +115,19 @@ public readonly record struct Wild3StageActorDef(
     /// <c>ContactFlags &amp; 0x0020</c> or <c>Flags &amp; 0x0080</c>), carrying item/Gella loot in <see cref="ChestPayload"/>.
     /// </summary>
     public bool IsChest => (ContactFlags & 0x0020) != 0 || (Flags & 0x0080) != 0;
+
+    /// <summary>
+    /// True when Jet's Radar / Detector (<c>SCUS_972.03 0x001350F0..0x0013517C</c>) detects this actor:
+    /// either a chest (<c>ContactFlags +0x12 &amp; 0x20</c>) or a liftable/hidden-item object (<c>EventFlags +0x14 &amp; 0x40</c>).
+    /// </summary>
+    public bool IsRetailDetectorTarget => (ContactFlags & 0x0020) != 0 || (EventFlags & 0x0040) != 0;
+
+    /// <summary>
+    /// Resolves the retail collected/opened flag checked by Jet's Detector (<c>SCUS_972.03 0x00135198..0x001351D4</c>):
+    /// uses <see cref="DetectorAltFlag"/> (<c>+0x0E</c>) when non-zero and <c>ContactFlags &amp; 0x10</c> is set, otherwise <see cref="Flag1"/> (<c>+0x02</c>).
+    /// </summary>
+    public int ResolveRetailDetectorFlag() =>
+        DetectorAltFlag != 0 && (ContactFlags & 0x0010) != 0 ? DetectorAltFlag : Flag1;
 
     /// <summary>Retail item ID (<c>0..255</c>) inside this chest when <see cref="ChestPayload"/> is non-negative, else <c>-1</c>.</summary>
     public int ChestItemId => ChestPayload >= 0 ? (ChestPayload & 0xFF) : -1;
@@ -964,11 +978,12 @@ public sealed class Wild3EventImage
             short flags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 22, 2));
             short transitionFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 24, 2));
             short subFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 26, 2));
+            short detectorAltFlag = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 14, 2));
             short chestPayload = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 16, 2));
             short contactFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 18, 2));
             short eventFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 20, 2));
             short dynamicTexSlot = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 28, 2));
-            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags, flag0, flag1, chestPayload, dynamicTexSlot, behaviorId, transitionFlags));
+            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags, flag0, flag1, chestPayload, dynamicTexSlot, behaviorId, transitionFlags, detectorAltFlag));
         }
         return defs;
     }

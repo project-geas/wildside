@@ -16243,6 +16243,87 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 98: Hook 2121 endpoint mismatch: hooks={vm98.ActiveTimedHookCount}, move=({host98.LastMove.Actor},{host98.LastMove.X},{host98.LastMove.Z}).");
             }
 
+            // Wave 99 SCUS_972.03 parity:
+            // 1) Jet's Detector (0x001350F0..0x001351DC): (+0x12 & 0x20) || (+0x14 & 0x40) target filter + (+0x0E vs +0x02) flag resolution.
+            // 2) Overworld Vehicle Landing/Disembark Landmark Exclusion (0x002314F0..0x00231640): 420u (actor 41), 150u (185..194), 80u default.
+            // 3) Lombardia flight altitude & Demondor Pillar air barrier (0x001399DC..0x00139AC4) + Airborne Actor 50 spawn/repel (0x001C549C, 0x00139B90).
+            // 4) First-time Dash tutorial Flag[2015] -> Global Event 2010 (0x001392E8..0x00139310, 0x0013C428).
+            {
+                // 1) Jet's Detector
+                var detChestAlt = new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0x0030, EventFlags: 0, Flag0: 10, Flag1: 11, DetectorAltFlag: 777);
+                var detChestNormal = new Wild3StageActorDef(2, 0, 0, 0, ContactFlags: 0x0020, EventFlags: 0, Flag0: 10, Flag1: 12, DetectorAltFlag: 777);
+                var detCrate = new Wild3StageActorDef(3, 0, 0, 0, ContactFlags: 0, EventFlags: 0x0040, Flag0: 10, Flag1: 13, DetectorAltFlag: 0);
+                var detPlain = new Wild3StageActorDef(4, 0, 0, 0, ContactFlags: 0, EventFlags: 0x0001, Flag0: 10, Flag1: 14, DetectorAltFlag: 0);
+                if (!detChestAlt.IsRetailDetectorTarget || detChestAlt.ResolveRetailDetectorFlag() != 777)
+                    throw new InvalidOperationException("Wave 99: Detector chest with ContactFlags&0x10 and DetectorAltFlag!=0 must resolve +0x0E (0x135198).");
+                if (!detChestNormal.IsRetailDetectorTarget || detChestNormal.ResolveRetailDetectorFlag() != 12)
+                    throw new InvalidOperationException("Wave 99: Detector chest without ContactFlags&0x10 must resolve Flag1 +0x02 (0x1351C4).");
+                if (!detCrate.IsRetailDetectorTarget || detCrate.ResolveRetailDetectorFlag() != 13 || detPlain.IsRetailDetectorTarget)
+                    throw new InvalidOperationException("Wave 99: Detector must detect EventFlags&0x40 liftable/hidden targets and ignore plain actors (0x135174).");
+
+                // 2) Overworld landmark exclusion radii (0x002314F0)
+                if (Wild3World.RetailOverworldExclusionRadius(41) != 420f
+                    || Wild3World.RetailOverworldExclusionRadius(185) != 150f
+                    || Wild3World.RetailOverworldExclusionRadius(194) != 150f
+                    || Wild3World.RetailOverworldExclusionRadius(195) != 80f
+                    || Wild3World.RetailOverworldExclusionRadius(12) != 80f)
+                    throw new InvalidOperationException("Wave 99: RetailOverworldExclusionRadius mismatch (0x2315B0..0x2315E8).");
+                short vis = unchecked((short)0x8000);
+                var lms = new (int ActorId, float X, float Z, bool Active, short Flags)[]
+                {
+                    (41, 1000f, 1000f, false, vis),  // inactive actor 41 blocks Sandcraft (mode=2) but not Lombardia (mode=1)
+                    (185, 3000f, 3000f, true, vis),  // 150u town/port
+                    (12, 5000f, 5000f, true, vis),   // 80u standard landmark
+                    (100, 7000f, 7000f, true, vis),  // skipped for Lombardia (mode=1), blocks Horse (mode=0)
+                    (99, 9000f, 9000f, true, vis),   // always skipped
+                    (15, 11000f, 11000f, true, 0),   // invisible (0x8000 clear) -> skipped
+                };
+                if (!Wild3World.IsOverworldLandingBlockedByLandmark(1400f, 1000f, Wild3Transport.Sandcraft, lms)
+                    || Wild3World.IsOverworldLandingBlockedByLandmark(1400f, 1000f, Wild3Transport.Lombardia, lms)
+                    || Wild3World.IsOverworldLandingBlockedByLandmark(1425f, 1000f, Wild3Transport.Sandcraft, lms))
+                    throw new InvalidOperationException("Wave 99: Actor 41 (420u) Sandcraft vs Lombardia exclusion mismatch (0x23153C..0x2315C4).");
+                if (!Wild3World.IsOverworldLandingBlockedByLandmark(3140f, 3000f, Wild3Transport.Lombardia, lms)
+                    || Wild3World.IsOverworldLandingBlockedByLandmark(3155f, 3000f, Wild3Transport.Lombardia, lms)
+                    || !Wild3World.IsOverworldLandingBlockedByLandmark(5070f, 5000f, Wild3Transport.Lombardia, lms)
+                    || Wild3World.IsOverworldLandingBlockedByLandmark(5085f, 5000f, Wild3Transport.Lombardia, lms))
+                    throw new InvalidOperationException("Wave 99: 150u (185..194) and 80u default landmark exclusion mismatch (0x2315B0..0x2315E4).");
+                if (Wild3World.IsOverworldLandingBlockedByLandmark(7010f, 7000f, Wild3Transport.Lombardia, lms)
+                    || !Wild3World.IsOverworldLandingBlockedByLandmark(7010f, 7000f, Wild3Transport.Horse, lms)
+                    || Wild3World.IsOverworldLandingBlockedByLandmark(9010f, 9000f, Wild3Transport.Horse, lms)
+                    || Wild3World.IsOverworldLandingBlockedByLandmark(11010f, 11000f, Wild3Transport.Lombardia, lms))
+                    throw new InvalidOperationException("Wave 99: Actor 99/100/invisible exclusion skip rules mismatch (0x23155C..0x2315AC).");
+
+                // 3) Lombardia altitude clamping, Demondor Pillar air barrier, & Actor 50 spawn/repel
+                if (Wild3World.ClampRetailLombardiaAltitudePs2Y(1000f, 1000f, 0f) != -20f
+                    || Wild3World.ClampRetailLombardiaAltitudePs2Y(1000f, 1000f, -1200f) != -950f
+                    || Wild3World.ClampRetailLombardiaAltitudePs2Y(4500f, 19000f, -50f) != -100f
+                    || Wild3World.ClampRetailLombardiaAltitudePs2Y(4500f, 19000f, -500f) != -500f)
+                    throw new InvalidOperationException("Wave 99: Lombardia altitude / Demondor Pillar air barrier clamp mismatch (0x1399DC..0x139AC4).");
+                var w99 = new Wild3World(4096);
+                if (w99.IsAirborneActor50Spawned || w99.IsLombardiaRepelledByActor50(100f, -200f, 100f, 120f, -200f, 100f))
+                    throw new InvalidOperationException("Wave 99: Actor 50 must be inactive before Flag[123].");
+                w99[Wild3World.AirborneActor50StartFlag] = 1;
+                if (!w99.IsAirborneActor50Spawned
+                    || !w99.IsLombardiaRepelledByActor50(100f, -200f, 100f, 150f, -250f, 100f)
+                    || w99.IsLombardiaRepelledByActor50(100f, -200f, 100f, 150f, -310f, 100f)
+                    || w99.IsLombardiaRepelledByActor50(100f, -200f, 100f, 210f, -200f, 100f))
+                    throw new InvalidOperationException("Wave 99: Actor 50 spawn/repel proximity bounds (<100u XZ & <100u |dY|) mismatch (0x139B90..0x139C40).");
+                w99[Wild3World.AirborneActor50EndFlag] = 1;
+                if (w99.IsAirborneActor50Spawned)
+                    throw new InvalidOperationException("Wave 99: Flag[124] must disable Actor 50 spawn (0x1C54AC).");
+                w99[Wild3World.AirborneActor50ClearedFlag] = 1;
+                if (w99.IsLombardiaRepelledByActor50(100f, -200f, 100f, 110f, -200f, 100f))
+                    throw new InvalidOperationException("Wave 99: Flag[1908] must disable Actor 50 repel (0x139BA0).");
+
+                // 4) First-time Dash tutorial Flag[2015] -> Global Event 2010 (0x001392E8)
+                if (w99.HasCompletedFirstDashTutorial
+                    || w99.TryTriggerFirstDashTutorialEvent() != Wild3World.FirstDashTutorialEventId
+                    || !w99.HasCompletedFirstDashTutorial
+                    || w99[Wild3World.FirstDashTutorialFlag] != 1
+                    || w99.TryTriggerFirstDashTutorialEvent() != -1)
+                    throw new InvalidOperationException("Wave 99: First-dash tutorial Flag[2015] / Event 2010 one-shot trigger mismatch (0x1392E8..0x139310).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
