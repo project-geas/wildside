@@ -8137,6 +8137,79 @@ public partial class StageSceneContracts : Node
                     w145.Party[0].SetMediumSlot(2, savedM2);
                 }
 
+                // Wave 146: Live retail Field Dash/Skid inertia (0x00133820), FixCharacter facing lock, and Ledge Edge Brace (0x4007 / Flag[2015] -> 2010 / Circle drop).
+                {
+                    Wild3World w146 = rcVeh.World;
+                    int saved146_2015 = w146[Wild3World.FirstDashTutorialFlag];
+                    int saved146_2010 = w146[Wild3World.FirstDashTutorialEventId];
+                    exScene.Load("d01.bin", overrideSlice: 11);
+                    exScene.ClearCarriedCrateState();
+                    w146.SetTransport(Wild3Transport.Foot);
+                    Node3D p146 = exScene.Field!.Actors["0"];
+
+                    // 1) 60Hz Dash ramp (17 frames -> 9.0f) & Skid inertia on release
+                    p146.Position = new Vector3(128.3f, 245.0f, -81.7f);
+                    p146.Rotation = Vector3.Zero;
+                    for (int f = 0; f < 17; f++)
+                        exScene.StepFieldMovementForTick(Vector3.Forward, dashPressed: true, fixFacing: false, 1f / 60f);
+                    if (!exScene.IsFieldDashFullSpeed || MathF.Abs(exScene.FieldDashSpeedPs2 - 9.0f) > 0.01f)
+                        throw new InvalidOperationException($"Wave 146: 17 frames of live Dash must hit 9.0f full speed, got full={exScene.IsFieldDashFullSpeed} spd={exScene.FieldDashSpeedPs2}.");
+                    exScene.StepFieldMovementForTick(Vector3.Zero, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (!exScene.IsFieldSkidding || exScene.FieldDashState != Wild3FieldDashState.Skidding)
+                        throw new InvalidOperationException($"Wave 146: Releasing Dash at full speed must enter Skidding state (0x00133A58), got st={exScene.FieldDashState} spd={exScene.FieldDashSpeedPs2}.");
+                    exScene.ResetFieldDashState();
+
+                    // 2) FixCharacter strafe lock preserves facing yaw while moving sideways
+                    p146.Position = new Vector3(128.3f, 245.0f, -81.7f);
+                    p146.Rotation = new Vector3(0f, 0.25f, 0f);
+                    exScene.StepFieldMovementForTick(Vector3.Right, dashPressed: false, fixFacing: true, 1f / 60f);
+                    if (!exScene.LastFieldFacingLocked || MathF.Abs(p146.Rotation.Y - 0.25f) > 0.001f)
+                        throw new InvalidOperationException($"Wave 146: FixCharacter must lock facing yaw (0.25) while strafing, got locked={exScene.LastFieldFacingLocked} yaw={p146.Rotation.Y}.");
+                    exScene.StepFieldMovementForTick(Vector3.Right, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (exScene.LastFieldFacingLocked || MathF.Abs(p146.Rotation.Y - MathF.PI / 2f) > 0.01f)
+                        throw new InvalidOperationException($"Wave 146: Releasing FixCharacter must resume turning toward +X (PI/2), got yaw={p146.Rotation.Y}.");
+
+                    // 3) Ledge Edge Brace (4 walk frames -> IsLedgeBracing + 0x4007 + Flag[2015]=1 -> Event 2010), Circle confirms drop (0x4020)
+                    w146[Wild3World.FirstDashTutorialFlag] = 0;
+                    w146[Wild3World.FirstDashTutorialEventId] = 0;
+                    p146.Position = new Vector3(128.3f, 350.0f, -81.7f);
+                    p146.Rotation = new Vector3(0f, 0.85f, 0f);
+                    for (int f = 0; f < 3; f++)
+                    {
+                        exScene.StepFieldMovementForTick(Vector3.Forward, dashPressed: false, fixFacing: false, 1f / 60f);
+                        if (exScene.IsLedgeBracing)
+                            throw new InvalidOperationException($"Wave 146: Must wait 4 walk frames before Edge Brace (0x0013C4B0), braced early at frame {f + 1}.");
+                    }
+                    exScene.StepFieldMovementForTick(Vector3.Forward, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (!exScene.IsLedgeBracing
+                        || exScene.LastLedgeBraceSfxId != Wild3Executable.FieldSlideSfxId
+                        || MathF.Abs(p146.Rotation.Y - MathF.PI / 4f) > 0.01f
+                        || w146[Wild3World.FirstDashTutorialFlag] != 1
+                        || w146.LastTriggeredCommonEventFlag != Wild3World.FirstDashTutorialEventId)
+                        throw new InvalidOperationException($"Wave 146: 4th walk frame at ledge must enter Edge Brace (0x4007, 8-way yaw, Flag[2015]=1 -> Event 2010): brace={exScene.IsLedgeBracing} sfx=0x{exScene.LastLedgeBraceSfxId:X4} yaw={p146.Rotation.Y} f2015={w146[Wild3World.FirstDashTutorialFlag]} evt={w146.LastTriggeredCommonEventFlag}.");
+
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                    if (exScene.IsLedgeBracing
+                        || exScene.LastFieldFallKind != 1
+                        || exScene.LastFieldFallSfxId != Wild3Executable.FieldLandSfxId
+                        || MathF.Abs(p146.Position.Y - 245.0f) > 2f)
+                        throw new InvalidOperationException($"Wave 146: Circle press during Edge Brace must hop down to Y=245 with 0x4020 (0x001337A4): brace={exScene.IsLedgeBracing} kind={exScene.LastFieldFallKind} sfx=0x{exScene.LastFieldFallSfxId:X4} pos={p146.Position}.");
+
+                    // 4) Full-speed Dash after Flag[2015]==1 auto-leaps directly off the ledge without bracing (0x0013C428..0x0013C460)
+                    p146.Position = new Vector3(128.3f, 245.0f, -81.7f);
+                    for (int f = 0; f < 17; f++)
+                        exScene.StepFieldMovementForTick(Vector3.Forward, dashPressed: true, fixFacing: false, 1f / 60f);
+                    p146.Position = new Vector3(128.3f, 350.0f, -81.7f);
+                    exScene.StepFieldMovementForTick(Vector3.Forward, dashPressed: true, fixFacing: false, 1f / 60f);
+                    if (exScene.IsLedgeBracing || MathF.Abs(p146.Position.Y - 245.0f) > 2f)
+                        throw new InvalidOperationException($"Wave 146: Full-speed Dash with Flag[2015]==1 must auto-leap off ledge directly (0x0013C428): brace={exScene.IsLedgeBracing} pos={p146.Position}.");
+
+                    exScene.ResetFieldDashState();
+                    exScene.CancelLedgeBrace();
+                    w146[Wild3World.FirstDashTutorialFlag] = saved146_2015;
+                    w146[Wild3World.FirstDashTutorialEventId] = saved146_2010;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }
