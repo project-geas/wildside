@@ -14865,6 +14865,64 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 85: d39.bin chain/solve SFX IDs did not match 0x10171..0x10179.");
             }
 
+            // Wave 86: SCUS_972.03 Field Gem KO-skip & Flag[2016] (0x18E464/0x22FD94), Call Whistle foot-only gate (0x225550),
+            // #29 Tracker dungeon-only stage gate & Flag[2035] toggle (0x2254E0/0x25E9A0), & Overworld first-ride vehicle tutorial flags (0x13A9B8/0x13A234).
+            {
+                // 1) CollectRetailFieldGem skips KO'd party members (0x0018E464..0x0018E470) and sets Flag[2016] (0x0022FD94..0x0022FDB4).
+                var wGem = new Wild3World(Wild3World.RetailFlagCount);
+                wGem.Party.Add(new Wild3PartyMember("Virginia", 10, 300, 0, 20, 15) { Hp = 300, Vit = 40 });
+                wGem.Party.Add(new Wild3PartyMember("Jet", 10, 300, 0, 20, 15) { Hp = 0, Vit = 40 }); // KO'd!
+                if (wGem[Wild3World.RetailFirstFieldGemFlag] != 0)
+                    throw new InvalidOperationException("Wave 86: Flag[2016] should start 0.");
+                if (wGem.CollectRetailFieldGem(202) != 5 || wGem.Party[0].Vit != 45 || wGem.Party[1].Vit != 40
+                    || wGem[Wild3World.RetailFirstFieldGemFlag] != 1)
+                    throw new InvalidOperationException($"Wave 86: Gem 202 must skip KO'd member and set Flag[2016]: v0={wGem.Party[0].Vit}, v1={wGem.Party[1].Vit}, f2016={wGem[Wild3World.RetailFirstFieldGemFlag]}.");
+                if (wGem.CollectRetailFieldGem(201) <= 0 || wGem.Party[0].Vit != 50 || wGem.Party[1].Vit != 40)
+                    throw new InvalidOperationException($"Wave 86: Dual Gem 201 must skip KO'd member: v0={wGem.Party[0].Vit}, v1={wGem.Party[1].Vit}.");
+
+                // 2) #32 Call Whistle requires Foot (0x00225550..0x0022556C rejects Sandcraft & Lombardia as well as Horse).
+                var wWh = new Wild3World(Wild3World.RetailFlagCount);
+                wWh.UnlockTransport(Wild3Transport.Horse);
+                wWh.UnlockTransport(Wild3Transport.Sandcraft);
+                wWh.UnlockTransport(Wild3Transport.Lombardia);
+                wWh.SetItemCount(Wild3ItemIds.CallWhistle, 3);
+                wWh.SetTransport(Wild3Transport.Sandcraft);
+                if (wWh.UseCallWhistle() || wWh.GetItemCount(Wild3ItemIds.CallWhistle) != 3)
+                    throw new InvalidOperationException("Wave 86: Call Whistle must fail while riding Sandcraft (0x0022555C).");
+                wWh.SetTransport(Wild3Transport.Lombardia);
+                if (wWh.UseCallWhistle() || wWh.GetItemCount(Wild3ItemIds.CallWhistle) != 3)
+                    throw new InvalidOperationException("Wave 86: Call Whistle must fail while flying Lombardia (0x00225550).");
+                wWh.SetTransport(Wild3Transport.Foot);
+                if (!wWh.UseCallWhistle() || wWh.ActiveTransport != Wild3Transport.Horse || wWh.GetItemCount(Wild3ItemIds.CallWhistle) != 2)
+                    throw new InvalidOperationException("Wave 86: Call Whistle on Foot must mount Horse and consume 1 whistle.");
+
+                // 3) #29 Tracker retail stage gate (0x0025E9A0..0x0025E9DC) & Flag[2035] toggle (0x002254F8..0x00225524).
+                if (Wild3World.CanUseTrackerInStage(0) || Wild3World.CanUseTrackerInStage(1) || Wild3World.CanUseTrackerInStage(13)
+                    || Wild3World.CanUseTrackerInStage(51) || Wild3World.CanUseTrackerInStage(52)
+                    || !Wild3World.CanUseTrackerInStage(14) || !Wild3World.CanUseTrackerInStage(53))
+                    throw new InvalidOperationException("Wave 86: CanUseTrackerInStage did not match 0x0025E9A0 (reject 0, 1..13, 51, 52; allow 14..50, 53+).");
+                var wTr = new Wild3World(Wild3World.RetailFlagCount);
+                wTr.SetItemCount(Wild3ItemIds.Tracker, 1);
+                if (wTr.TryToggleRetailTracker(1) || wTr.TryToggleRetailTracker(51) || wTr.TryToggleRetailTracker(52) || wTr.IsTrackerActive)
+                    throw new InvalidOperationException("Wave 86: TryToggleRetailTracker must reject Towns/Millennium Puzzles/Abyss.");
+                if (!wTr.TryToggleRetailTracker(14) || !wTr.IsTrackerActive || wTr[Wild3World.RetailTrackerActiveFlag] != 1)
+                    throw new InvalidOperationException("Wave 86: TryToggleRetailTracker(14) did not toggle Flag[2035] ON.");
+                if (!wTr.TryToggleRetailTracker(14) || wTr.IsTrackerActive || wTr[Wild3World.RetailTrackerActiveFlag] != 0)
+                    throw new InvalidOperationException("Wave 86: Second TryToggleRetailTracker(14) did not toggle Flag[2035] OFF.");
+
+                // 4) Overworld first-ride vehicle tutorial flags/events (0x0013A9B8 Horse 1992->1989, 0x0013A234 Sandcraft 1993->1990).
+                var wRide = new Wild3World(Wild3World.RetailFlagCount);
+                if (wRide.TryTriggerFirstRideTutorialEvent(Wild3Transport.Foot) != -1
+                    || wRide.TryTriggerFirstRideTutorialEvent(Wild3Transport.Lombardia) != -1
+                    || wRide.TryTriggerFirstRideTutorialEvent(Wild3Transport.Horse) != 1989
+                    || wRide[Wild3World.FirstHorseRideFlag] != 1
+                    || wRide.TryTriggerFirstRideTutorialEvent(Wild3Transport.Horse) != -1
+                    || wRide.TryTriggerFirstRideTutorialEvent(Wild3Transport.Sandcraft) != 1990
+                    || wRide[Wild3World.FirstSandcraftRideFlag] != 1
+                    || wRide.TryTriggerFirstRideTutorialEvent(Wild3Transport.Sandcraft) != -1)
+                    throw new InvalidOperationException("Wave 86: First-ride Overworld tutorial flags/events (1992->1989, 1993->1990) mismatch.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

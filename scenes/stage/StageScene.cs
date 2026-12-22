@@ -3209,6 +3209,8 @@ public partial class StageScene : Node3D
         _encounterFormation = -1;
         _encounterWarningActive = false;
         _encounterWarningTimer = 0f;
+        // SCUS_972.03 0x001F82E4: cancelling an encounter resets the step-pass accumulator (28294(0x57) = 0).
+        _encounterPasses = 0;
         _encounterCancelBannerTimer = 1.25f;
         LastEncounterSfxId = Wild3Executable.EncounterCancelSfxId;
         PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterCancelSfxId));
@@ -5128,13 +5130,19 @@ public partial class StageScene : Node3D
         if (itemId == Wild3ItemIds.WarpStar) return UseCampWarpStar();
         if (itemId == Wild3ItemIds.Tracker)
         {
-            if (!_content.World.IsCampItemUsable(Wild3ItemIds.Tracker, InOverworld))
+            // SCUS_972.03 0x002254E0..0x00225534 & 0x0025E9A0..0x0025E9DC: Tracker is allowed only in dungeons (rejects Overworld, Towns 1..13, d39.bin 51, d40.bin 52) and toggles Flag[2035].
+            bool stageAllowed = Stage is { Index: >= 0 } st
+                ? Wild3World.CanUseTrackerInStage(st.Index)
+                : _content.World.IsCampItemUsable(Wild3ItemIds.Tracker, InOverworld);
+            if (!_content.World.IsCampItemUsable(Wild3ItemIds.Tracker, InOverworld) || !stageAllowed)
             {
-                _campStatus = "Tracker can only be used inside a dungeon or town.";
+                _campStatus = "Tracker can only be used inside a dungeon.";
                 PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
                 RefreshCampMenu();
                 return false;
             }
+            if (Wild3World.RetailTrackerActiveFlag < _content.World.ValueCount)
+                _content.World[Wild3World.RetailTrackerActiveFlag] = _content.World.IsTrackerActive ? 0 : 1;
             _campStatus = _content.World.FormatTrackerRouteSummary();
             PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
@@ -5684,7 +5692,9 @@ public partial class StageScene : Node3D
         {
             _campStatus = _content.World.ActiveTransport == Wild3Transport.Horse
                 ? "Already riding Horse."
-                : "Cannot use Call Whistle (need Call Whistle and unlocked Horse).";
+                : _content.World.ActiveTransport != Wild3Transport.Foot
+                    ? "Dismount before using Call Whistle."
+                    : "Cannot use Call Whistle (need Call Whistle and unlocked Horse).";
             PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
             RefreshCampMenu();
             return false;
@@ -8469,8 +8479,11 @@ public partial class StageScene : Node3D
         int[] monsters = StageEncounterFormation(out int formation, init);
         if (monsters.Length > 0)
         {
-            // SCUS_972.03 0x001F81C8 -> 0x0018C710(0): random encounter start rolls party-wide Mode-0 Luck shift.
-            _content.World.RerollPartyLuck(0, _encounterRandom);
+            // SCUS_972.03 0x001F817C..0x001F81D0 vs 0x001F8250..0x001F8294: only Red Forced "!" (0x10000000) calls 0x0018C710(0)
+            // for a party-wide Mode-0 Luck shift; White/Green encounters launch without rolling Luck.
+            int formLevel = _content.Executable?.FormationLevel(formation) ?? 0;
+            if (_content.World.EvaluateEncounterTier(formLevel, init) == Wild3EncounterTier.RedForced)
+                _content.World.RerollPartyLuck(0, _encounterRandom);
             StartBattleOverlay(init, monsters, formation, -1);
         }
     }

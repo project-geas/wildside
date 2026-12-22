@@ -3318,12 +3318,15 @@ public sealed class Wild3World(int valueCount)
     public void RechargeEncounterGauge(int amount) =>
         EncounterGauge = Math.Clamp(EncounterGauge + amount, 0, EncounterGaugeLimit);
 
+    /// <summary>Retail first Field Gem pickup tutorial flag (<c>SCUS_972.03 0x0022FD94..0x0022FDB4</c>, sets Flag <c>2016</c> and triggers Event <c>2011</c>).</summary>
+    public const int RetailFirstFieldGemFlag = 2016;
+
     /// <summary>
-    /// Applies a retail dungeon Field Gem pickup (<c>SCUS_972.03 0x001AD35C..0x001AD3D4</c>, <c>0x0022FCC0..0x0022FD64</c>):
-    /// object <c>202</c> (Large Blue Gem) adds <c>+5</c> VIT and <c>205</c> (Small Blue Gem) adds <c>+1</c> VIT to all party members
-    /// via <c>0x0018E420</c> (capped at 100); object <c>200</c> (Large White Gem) adds <c>10%</c> of <see cref="EncounterGaugeLimit"/>
-    /// and <c>203</c> (Small White Gem) adds <c>1%</c> of <see cref="EncounterGaugeLimit"/> via <c>0x0018E4B0</c>;
-    /// object <c>201</c> (<c>0x0022FD40..0x0022FD64</c>) grants both <c>+5</c> VIT and <c>+10%</c> ECN.
+    /// Applies a retail dungeon Field Gem pickup (<c>SCUS_972.03 0x001AD35C..0x001AD3D4</c>, <c>0x0022FCC0..0x0022FDB4</c>):
+    /// object <c>202</c> (Large Blue Gem) adds <c>+5</c> VIT and <c>205</c> (Small Blue Gem) adds <c>+1</c> VIT to all living party members
+    /// via <c>0x0018E420</c> (skipping KO'd members at <c>0x0018E464..0x0018E470</c>, capped at 100); object <c>200</c> (Large White Gem) adds
+    /// <c>10%</c> of <see cref="EncounterGaugeLimit"/> and <c>203</c> (Small White Gem) adds <c>1%</c> via <c>0x0018E4B0</c>;
+    /// object <c>201</c> (<c>0x0022FD40..0x0022FD64</c>) grants both <c>+5</c> VIT and <c>+10%</c> ECN. Also sets <see cref="RetailFirstFieldGemFlag"/>.
     /// Returns the applied VIT/ECN delta, or <c>-1</c> if <paramref name="gemObjectId"/> is not a retail Field Gem.
     /// </summary>
     public int CollectRetailFieldGem(int gemObjectId)
@@ -3335,7 +3338,11 @@ public sealed class Wild3World(int valueCount)
             {
                 int vitAdd = gemObjectId == 202 ? 5 : 1;
                 foreach (Wild3PartyMember m in _party)
+                {
+                    if (m.Hp <= 0) continue; // SCUS_972.03 0x0018E464..0x0018E470: skip KO'd party members
                     m.Vit = Math.Min(100, m.Vit + vitAdd);
+                }
+                if (RetailFirstFieldGemFlag < _values.Length) _values[RetailFirstFieldGemFlag] = 1;
                 return vitAdd;
             }
             case 200:
@@ -3344,14 +3351,19 @@ public sealed class Wild3World(int valueCount)
                 int pct = gemObjectId == 200 ? 10 : 1;
                 int ecnAdd = EncounterGaugeLimit * pct / 100;
                 RechargeEncounterGauge(ecnAdd);
+                if (RetailFirstFieldGemFlag < _values.Length) _values[RetailFirstFieldGemFlag] = 1;
                 return ecnAdd;
             }
             case 201:
             {
                 foreach (Wild3PartyMember m in _party)
+                {
+                    if (m.Hp <= 0) continue; // SCUS_972.03 0x0018E464..0x0018E470: skip KO'd party members
                     m.Vit = Math.Min(100, m.Vit + 5);
+                }
                 int ecnAdd = EncounterGaugeLimit * 10 / 100;
                 RechargeEncounterGauge(ecnAdd);
+                if (RetailFirstFieldGemFlag < _values.Length) _values[RetailFirstFieldGemFlag] = 1;
                 return 5 + ecnAdd;
             }
             default:
@@ -5304,13 +5316,71 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Retail Filgaia Overworld coordinates of the most recent <see cref="UseWarpStar"/> destination.</summary>
     public (int WorldX, int WorldZ) LastWarpStarWorldCoords { get; private set; }
 
+    /// <summary>Retail <c>#29 Tracker</c> active trail toggle flag (<c>SCUS_972.03 0x002254F8..0x00225524</c>, <c>Flag[2035]</c>).</summary>
+    public const int RetailTrackerActiveFlag = 2035;
+    /// <summary>Retail first Horseback ride tutorial flag (<c>SCUS_972.03 0x0013A9B8..0x0013A9E0</c>, triggers Global Event <c>1989</c>).</summary>
+    public const int FirstHorseRideFlag = 1992;
+    /// <summary>Retail first Horseback ride Global Event ID (<c>SCUS_972.03 0x0013A9DC</c>).</summary>
+    public const int FirstHorseRideEventId = 1989;
+    /// <summary>Retail first Sandcraft ride tutorial flag (<c>SCUS_972.03 0x0013A234..0x0013A258</c>, triggers Global Event <c>1990</c>).</summary>
+    public const int FirstSandcraftRideFlag = 1993;
+    /// <summary>Retail first Sandcraft ride Global Event ID (<c>SCUS_972.03 0x0013A258</c>).</summary>
+    public const int FirstSandcraftRideEventId = 1990;
+
+    /// <summary>True while retail <c>#29 Tracker</c> dungeon footprint tracking is toggled ON (<c>Flag[2035] != 0</c>).</summary>
+    public bool IsTrackerActive => RetailTrackerActiveFlag < _values.Length && _values[RetailTrackerActiveFlag] != 0;
+
     /// <summary>
-    /// Consumes 1 retail <c>#32 Call Whistle</c> (<c>0x002DFB88</c>: "Call a horse from anywhere with this whistle. Consumable.")
-    /// when Horse transport is unlocked, immediately mounting <see cref="Wild3Transport.Horse"/>.
+    /// Returns whether retail <c>#29 Tracker</c> can be toggled in <paramref name="stageModule"/>
+    /// (<c>SCUS_972.03 0x0018CAC0</c> &amp; <c>0x0025E9A0..0x0025E9DC</c>): rejects Filgaia Overworld (<c>0</c>),
+    /// Towns (<c>1..13</c>), Millennium Puzzles (<c>51</c>, <c>d39.bin</c>), and The Abyss (<c>52</c>, <c>d40.bin</c>);
+    /// allows standard dungeons (<c>14..50</c>, <c>53+</c>).
+    /// </summary>
+    public static bool CanUseTrackerInStage(int stageModule) =>
+        stageModule > 0 && stageModule is not (>= 1 and <= 13) && stageModule != 51 && stageModule != 52;
+
+    /// <summary>
+    /// Toggles retail <c>#29 Tracker</c> (<c>Flag[2035]</c>) in <paramref name="stageModule"/> matching
+    /// <c>SCUS_972.03 0x002254E0..0x00225534</c> &amp; <c>0x0025E9A0..0x0025E9DC</c>.
+    /// </summary>
+    public bool TryToggleRetailTracker(int stageModule)
+    {
+        if (!HasTracker || !CanUseTrackerInStage(stageModule)) return false;
+        if (RetailTrackerActiveFlag < _values.Length)
+            _values[RetailTrackerActiveFlag] = _values[RetailTrackerActiveFlag] != 0 ? 0 : 1;
+        return true;
+    }
+
+    /// <summary>
+    /// Evaluates retail Overworld first-ride vehicle tutorial triggers (<c>SCUS_972.03 0x0013A9B8..0x0013A9E0</c> for Horse,
+    /// <c>0x0013A234..0x0013A258</c> for Sandcraft): sets <c>Flag[1992]</c>/<c>Flag[1993]</c> once and returns Global Event
+    /// <c>1989</c>/<c>1990</c>, or <c>-1</c> if already seen or not applicable.
+    /// </summary>
+    public int TryTriggerFirstRideTutorialEvent(Wild3Transport transport)
+    {
+        if (transport == Wild3Transport.Horse)
+        {
+            if (FirstHorseRideFlag >= _values.Length || _values[FirstHorseRideFlag] != 0) return -1;
+            _values[FirstHorseRideFlag] = 1;
+            return FirstHorseRideEventId;
+        }
+        if (transport == Wild3Transport.Sandcraft)
+        {
+            if (FirstSandcraftRideFlag >= _values.Length || _values[FirstSandcraftRideFlag] != 0) return -1;
+            _values[FirstSandcraftRideFlag] = 1;
+            return FirstSandcraftRideEventId;
+        }
+        return -1;
+    }
+
+    /// <summary>
+    /// Consumes 1 retail <c>#32 Call Whistle</c> (<c>SCUS_972.03 0x00225538..0x00225594</c>: "Call a horse from anywhere with this whistle. Consumable.")
+    /// when on Foot (<c>0x00225550..0x0022556C</c> rejects Horse, Sandcraft, and Lombardia) and Horse transport is unlocked,
+    /// immediately mounting <see cref="Wild3Transport.Horse"/>.
     /// </summary>
     public bool UseCallWhistle()
     {
-        if (!IsTransportUnlocked(Wild3Transport.Horse) || ActiveTransport == Wild3Transport.Horse) return false;
+        if (!IsTransportUnlocked(Wild3Transport.Horse) || ActiveTransport != Wild3Transport.Foot) return false;
         if (!TryConsumeItem(Wild3ItemIds.CallWhistle)) return false;
         ActiveTransport = Wild3Transport.Horse;
         return true;
@@ -5839,7 +5909,9 @@ public sealed class Wild3World(int valueCount)
                 return false;
             case Wild3ItemIds.CallWhistle:
                 if (UseCallWhistle()) { outcome = "Call Whistle sounded! Mounted Horse!"; return true; }
-                outcome = ActiveTransport == Wild3Transport.Horse ? "Already riding Horse." : "Horse is not yet unlocked.";
+                outcome = ActiveTransport == Wild3Transport.Horse ? "Already riding Horse."
+                    : ActiveTransport != Wild3Transport.Foot ? "Dismount before using Call Whistle."
+                    : "Horse is not yet unlocked.";
                 return false;
             case Wild3ItemIds.GrowthEgg:
                 if (hasMember && UseGrowthEgg(memberIndex)) { outcome = $"{who}'s MTC rose to {m.Mtc}/{m.MaxMtc}!"; return true; }
