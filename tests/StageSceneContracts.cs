@@ -6231,6 +6231,23 @@ public partial class StageSceneContracts : Node
                     w111Scene[611] = saved611;
                 }
 
+                // Wave 112 live StageScene contract: Abyss d40.bin encounter group reads live floor register V[21] (0x001F7148) rather than overriding with AbyssFloorsCleared.
+                if (rcVeh.World is { } w112Scene)
+                {
+                    int savedV21 = 21 < w112Scene.ScriptRegisters.Count ? w112Scene.ScriptRegisters[21] : 0;
+                    exScene.Load("d40.bin");
+                    w112Scene.ScriptRegisters[21] = 1;
+                    if (exScene.ActiveDungeonEncounterGroupIndex() != 0)
+                        throw new InvalidOperationException($"Wave 112: d40.bin V[21]=1 must select Abyss encounter group 0 (0x001F7148), got {exScene.ActiveDungeonEncounterGroupIndex()}.");
+                    w112Scene.ScriptRegisters[21] = 25;
+                    if (exScene.ActiveDungeonEncounterGroupIndex() != 1)
+                        throw new InvalidOperationException($"Wave 112: d40.bin V[21]=25 must select Abyss encounter group 1 (0x001F7168), got {exScene.ActiveDungeonEncounterGroupIndex()}.");
+                    w112Scene.ScriptRegisters[21] = 75;
+                    if (exScene.ActiveDungeonEncounterGroupIndex() != 3)
+                        throw new InvalidOperationException($"Wave 112: d40.bin V[21]=75 must select Abyss encounter group 3 (0x001F7174), got {exScene.ActiveDungeonEncounterGroupIndex()}.");
+                    w112Scene.ScriptRegisters[21] = savedV21;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

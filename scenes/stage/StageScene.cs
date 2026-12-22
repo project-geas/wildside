@@ -8779,6 +8779,18 @@ public partial class StageScene : Node3D
     /// Draws one retail formation ID for the active field slice or Filgaia Overworld quad/transport
     /// (<c>SCUS_972.03 0x001F6D90</c> / <c>0x001F7520</c>); <c>-1</c> when encounter-free.
     /// </summary>
+    /// <summary>
+    /// Resolves the retail dungeon encounter sub-table index (<c>SCUS_972.03 0x001F7100..0x001F718C</c>) for the active
+    /// stage, using active party count on stage <c>45</c> and live Abyss floor register <c>V[21]</c> on <c>d40.bin</c> (<c>52</c>).
+    /// </summary>
+    public int ActiveDungeonEncounterGroupIndex()
+    {
+        int stageMod = string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase)
+            ? 52
+            : (Stage?.Index ?? _content.World.StageModule);
+        return _content.World.ResolveDungeonEncounterGroupIndex(stageMod);
+    }
+
     private int DrawEncounterFormation(Wild3EncounterInitiative initiative = Wild3EncounterInitiative.Normal)
     {
         if (_map is not { } map) return -1;
@@ -8796,12 +8808,7 @@ public partial class StageScene : Node3D
         if (StageSlice < 0 || StageSlice >= map.Slices.Count) return -1;
         // SCUS_972.03 0x001F71C4..0x001F71EC: Flag[128] != 0 && Flag[2474] == 0 suppresses dungeon random encounters.
         if (_content.World.AreDungeonEncountersSuppressed) return -1;
-        int stageMod = Stage?.Index ?? _content.World.StageModule;
-        int abyssFloor = string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase)
-            ? Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100)
-            : -1;
-        int groupIndex = _content.World.ResolveDungeonEncounterGroupIndex(
-            abyssFloor >= 1 ? 52 : stageMod, abyssFloor);
+        int groupIndex = ActiveDungeonEncounterGroupIndex();
         if (map.EncounterGroup(map.Slices[StageSlice], groupIndex) is { } group)
             return group.DrawFormation(initiative, _encounterRandom, _content.World);
         IReadOnlyList<int> formations = map.EncounterFormations(map.Slices[StageSlice], groupIndex);

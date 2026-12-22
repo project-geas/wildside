@@ -1310,6 +1310,7 @@ public sealed class Wild3Battle
     public bool IsPartyMemberOnField(int memberIndex)
     {
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        if (!World.IsPartyMemberInActiveSlots(memberIndex)) return false;
         return SurroundedVictimIndex < 0 || memberIndex == SurroundedVictimIndex;
     }
 
@@ -3580,7 +3581,8 @@ public sealed class Wild3Battle
             int initCount = 0;
             for (int i = 0; i < Math.Min(4, party.Count); i++)
             {
-                // SCUS_972.03 0x0018EE10(55) -> 0x0018EE60: party PS sum includes all 4 active party slots (even KO'd members).
+                if (world is not null && !world.IsPartyMemberInActiveSlots(i)) continue;
+                // SCUS_972.03 0x0018EE10(55) -> 0x0018EE60: party PS sum includes all active party slots (even KO'd members).
                 int ir = world is not null ? world.GetEffectivePersonalSkillRank(party[i], Wild3PersonalSkill.Initiative) : party[i].InitiativeRank;
                 if (ir > 0) initCount += ir;
             }
@@ -3592,11 +3594,13 @@ public sealed class Wild3Battle
         Wild3EncounterInitiative code;
         if (roll < normalWeight + enemyFirstWeight)
         {
-            if (party.Count >= 4)
+            int activeCount = world is not null ? world.ActivePartySlotCount : Math.Min(4, party.Count);
+            if (activeCount >= 4)
             {
                 bool anyWithoutEagleEye = false;
                 for (int i = 0; i < Math.Min(4, party.Count); i++)
                 {
+                    if (world is not null && !world.IsPartyMemberInActiveSlots(i)) continue;
                     int er = world is not null ? world.GetEffectivePersonalSkillRank(party[i], Wild3PersonalSkill.EagleEye) : party[i].EagleEyeRank;
                     if (er <= 0) { anyWithoutEagleEye = true; break; }
                 }
@@ -3617,7 +3621,8 @@ public sealed class Wild3Battle
         int eagleEyeCount = 0;
         for (int i = 0; i < Math.Min(4, party.Count); i++)
         {
-            // SCUS_972.03 0x0018EE10(53) -> 0x0018EE60: party PS sum includes all 4 active party slots (even KO'd members).
+            if (world is not null && !world.IsPartyMemberInActiveSlots(i)) continue;
+            // SCUS_972.03 0x0018EE10(53) -> 0x0018EE60: party PS sum includes all active party slots (even KO'd members).
             int er = world is not null ? world.GetEffectivePersonalSkillRank(party[i], Wild3PersonalSkill.EagleEye) : party[i].EagleEyeRank;
             if (er > 0) eagleEyeCount += er;
         }
@@ -6471,7 +6476,7 @@ public sealed class Wild3Battle
                     {
                         enemy.Hp = 0;
                         koCount++;
-                        Wild3World.AddMtcExp(actor, enemy.Level);
+                        World.AwardMtcExp(actor, enemy.Level);
                         _log.Add($"{enemy.Name} fell to Justine Attack!");
                     }
                 }
@@ -6544,7 +6549,7 @@ public sealed class Wild3Battle
                 {
                     int mqDmg = RetailMercilessQueenDamage(enemy.MaxHp, spent, effMag);
                     totalDamage += ApplyEnemyDamage(enemy, mqDmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true);
-                    if (!enemy.Alive) Wild3World.AddMtcExp(actor, enemy.Level);
+                    if (!enemy.Alive) World.AwardMtcExp(actor, enemy.Level);
                 }
                 continue;
             }
@@ -6561,7 +6566,7 @@ public sealed class Wild3Battle
             // and 0x1FF998..0x1FFD80 drops the matching Elemental Gem (98..105).
             if (!enemy.Alive)
             {
-                Wild3World.AddMtcExp(actor, enemy.Level);
+                World.AwardMtcExp(actor, enemy.Level);
                 // In 0x00468950 only summons #10,#11,#12,#13,#15,#21 carry ElementBits; #14,#16..#20 are non-elemental (0).
                 ushort killBits = GetActionRecord(summonActionId) is { } sr
                     ? sr.ElementBits
@@ -14499,7 +14504,7 @@ public sealed class Wild3Battle
         }
         // SCUS_972.03 0x001E057C -> 0x00172820(5): battle entry advances V[104]/V[103] timers & 8-plot Secret Garden by +5 ticks even on Escape.
         World.AdvanceRetailWorldTimers(5);
-        World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge());
+        World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge(IsSandcraftBattle || IsLombardiaBattle));
         ClearBattleOnlyStatuses();
     }
 
@@ -15151,6 +15156,11 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x0023F7B0 -> 0x00185D70 -> 0x00233EE8..0x00234014: each Drifter's Bonus EXP tenths
             // starts at 0 (x 1.0 when no Personal Skills triggered, matching early longplay battles) and rises +0.1x per PS trigger.
             int leaderSlot = IsSurroundedSoloBattle ? SurroundedVictimIndex : 0;
+            if (!IsSurroundedSoloBattle && !IsPartyMemberOnField(leaderSlot))
+            {
+                for (int mi = 0; mi < World.Party.Count; mi++)
+                    if (IsPartyMemberOnField(mi)) { leaderSlot = mi; break; }
+            }
             int leaderBonusTenths = GetBonusTenths(leaderSlot);
             BonusMultiplier = Math.Min(99, 10 + leaderBonusTenths) / 10.0f;
             int gellaBoostHolders = 0, maxExpBoostRank = 0;
@@ -15191,7 +15201,7 @@ public sealed class Wild3Battle
                     _newBestiaryEntries.Add(e.Name);
             }
             World.AdvanceGardenGrowth();
-            World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge());
+            World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge(IsSandcraftBattle || IsLombardiaBattle));
             _hpVitBeforeRecovery.Clear();
             _lastGainedExpPerMember.Clear();
             _lastBonusMultiplierPerMember.Clear();
