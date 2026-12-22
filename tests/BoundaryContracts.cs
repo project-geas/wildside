@@ -4977,7 +4977,7 @@ public partial class BoundaryContracts : Node
                 wAuto.Party.Clear();
                 wAuto.Party.Add(new Wild3PartyMember("Virginia", 15, 600, 45, 25, 25) { Fp = 30, Bullets = 6, MaxBullets = 6 });
                 wAuto.Party.Add(new Wild3PartyMember("Jet", 15, 600, 50, 25, 28) { Fp = 0, Bullets = 0, MaxBullets = 4 });
-                wAuto.Party.Add(new Wild3PartyMember("Clive", 15, 600, 60, 30, 18) { Fp = 100, Bullets = 0, MaxBullets = 2 });
+                wAuto.Party.Add(new Wild3PartyMember("Clive", 15, 600, 60, 30, 18) { Fp = 100, Bullets = 0, MaxBullets = 2, FinestArtsRank = 1 });
                 wAuto.Party.Add(new Wild3PartyMember("Gallows", 15, 600, 40, 25, 22) { Fp = 30, Bullets = 4, MaxBullets = 4 });
                 wAuto.Party[0].SetMediumSlot(0, 0); // Schturdark (Water/Heal)
                 wAuto.Party[3].SetMediumSlot(0, 1); // Moor Gault (Fire/Cremate)
@@ -18666,6 +18666,32 @@ public partial class BoundaryContracts : Node
                     || sellInv140.Stock[0].ItemId != Wild3ItemIds.HealBerry || sellInv140.Stock[0].SellPrice != 25
                     || sellInv140.Stock[1].ItemId != Wild3ItemIds.Moonstone || sellInv140.Stock[1].SellPrice != 1000)
                     throw new InvalidOperationException($"Wave 140: CreateRetailSellInventory must include only sellable held items at Price/2: cnt={sellInv140.Stock.Count}.");
+            }
+
+            // Wave 141: Retail #26 Finest Arts PS gating in PlanAutoBattleRound (SCUS_972.03 0x0015AA38 & 0x002127D8)
+            {
+                var w141 = new Wild3World(256);
+                w141.Party.Clear();
+                w141.Party.Add(new Wild3PartyMember("Virginia", 15, 600, 45, 25, 25) { Fp = 100, Bullets = 0, MaxBullets = 6, FinestArtsRank = 0 });
+                w141.Party.Add(new Wild3PartyMember("Clive", 15, 600, 60, 30, 18) { Fp = 100, Bullets = 0, MaxBullets = 2, FinestArtsRank = 2 });
+                w141.AutoBattleEnabled = true;
+                w141.AutoBattleMode = Wild3AutoBattleMode.AllOutAttack;
+                var b141 = new Wild3Battle(2, w141, [new Wild3Enemy("Gob", 5, 500, 5, 10, 10)], randomSeed: 141);
+                w141.Party[0].Fp = 100;
+                w141.Party[1].Fp = 100;
+                var plan141All = b141.PlanAutoBattleRound();
+                if (plan141All.Count != 2
+                    || plan141All[0].Kind == Wild3BattleCommandKind.FinestArts
+                    || plan141All[1].Kind != Wild3BattleCommandKind.FinestArts)
+                    throw new InvalidOperationException($"Wave 141: AllOutAttack PlanAutoBattleRound must gate FinestArts on PS #26 (0x0015AA38): p0={plan141All[0].Kind}, p1={plan141All[1].Kind}.");
+                w141.AutoBattleMode = Wild3AutoBattleMode.BalancedAttack;
+                w141.SetAutoBattleTactic(0, Wild3AutoBattleTactic.ForceAbility);
+                w141.SetAutoBattleTactic(1, Wild3AutoBattleTactic.ForceAbility);
+                var plan141Force = b141.PlanAutoBattleRound();
+                if (plan141Force.Count != 2
+                    || plan141Force[0].Kind == Wild3BattleCommandKind.FinestArts
+                    || plan141Force[1].Kind != Wild3BattleCommandKind.FinestArts)
+                    throw new InvalidOperationException($"Wave 141: ForceAbility PlanAutoBattleRound must gate FinestArts on PS #26 (0x0015AA38): p0={plan141Force[0].Kind}, p1={plan141Force[1].Kind}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
