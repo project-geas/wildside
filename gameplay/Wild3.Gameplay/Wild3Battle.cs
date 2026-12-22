@@ -1245,6 +1245,8 @@ public sealed class Wild3Battle
 
     /// <summary>Retail Battle Core SFX ID played when Sandcraft launches Harpoon (<c>ActionId == 97</c>, <c>SCUS_972.03 0x001FCF64..0x001FCF98</c>: <c>0x4000</c>).</summary>
     public const int RetailSandcraftHarpoonSfxId = 0x4000;
+    /// <summary>Retail Lombardia aerial &amp; Sandcraft crew weapon fire SFX (<c>SCUS_972.03 0x0025D5FC / 0x0025D9C4</c>: <c>0x4010</c>).</summary>
+    public const int RetailVehicleWeaponFireSfxId = 0x4010;
 
     /// <summary>Resolves the retail physical melee hit impact SFX ID (<c>SCUS_972.03 0x00148F98..0x00149018</c>: <c>0x4000</c>, <c>0x4001</c>, or <c>0x4002</c>).</summary>
     public static int ResolveMeleeHitSfxId(int variant) => RetailMeleeHitBaseSfxId + (Math.Abs(variant) % 3);
