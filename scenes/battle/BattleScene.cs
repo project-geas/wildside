@@ -5160,27 +5160,24 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (entry.Kind == Wild3BattleCommandKind.VehicleAction && Battle is { } vehBtl
                         && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
                     {
-                        Wild3PartyMember vActor = _content.World.Party[_activeMember];
-                        int vReqFp = entry.Param == 117 ? 1 : (vehBtl.GetActionRecord(entry.Param)?.FpMin ?? 0);
-                        if (vActor.Fp < vReqFp)
+                        if (entry.Param == 101 && vehBtl.IsSandcraftBattle && !_content.World.HasAnySandcraftShell)
                         {
-                            _logLabel.Text = $"{vActor.Name} needs {vReqFp} FP for {entry.Label}!";
+                            _logLabel.Text = RetailBattleNotice(1, "No elements available.");
+                            PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                            GetViewport().SetInputAsHandled();
+                            return;
+                        }
+                        if (!vehBtl.IsVehicleActionEnabled(_activeMember, entry.Param, out string? vDisabledReason))
+                        {
+                            _logLabel.Text = vDisabledReason ?? "Action unavailable.";
                             PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                             GetViewport().SetInputAsHandled();
                             return;
                         }
                         if (entry.Param == 101 && vehBtl.IsSandcraftBattle)
                         {
-                            if (!_content.World.HasAnySandcraftShell)
-                            {
-                                _logLabel.Text = RetailBattleNotice(1, "No elements available.");
-                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
-                            }
-                            else
-                            {
-                                PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
-                                OpenSandcraftShellSubMenu();
-                            }
+                            PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
+                            OpenSandcraftShellSubMenu();
                             GetViewport().SetInputAsHandled();
                             return;
                         }
@@ -5580,7 +5577,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     string vName = _content.Catalog is { SkillNames: { } vSn } && forceAid < vSn.Count && vSn[forceAid].Length > 0
                         ? vSn[forceAid] : $"Vehicle Action #{forceAid}";
-                    int vFp = battle.GetActionRecord(forceAid)?.FpMin ?? 25;
+                    int vFp = Wild3Battle.RetailVehicleActionFpRequirement(forceAid, battle.GetActionRecord(forceAid));
                     bool needsEnemy = forceAid is 96 or 99;
                     _subMenuItems.Add(new SubMenuEntry($"{vName} [{vFp} FP]", Wild3BattleCommandKind.VehicleAction, forceAid, needsEnemy, RetailVehicleActionDescription(forceAid, vName)));
                 }
@@ -5595,7 +5592,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
                         ? vSn[vAid] : $"Vehicle Action #{vAid}";
-                    int vFp = battle.GetActionRecord(vAid)?.FpMin ?? 0;
+                    int vFp = Wild3Battle.RetailVehicleActionFpRequirement(vAid, battle.GetActionRecord(vAid));
                     string fpCostLbl = _content.Executable is { ForceAbilityMenuLabels.Count: > 2 } && _content.Executable.ForceAbilityMenuLabels[1].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[1] : "FP Cost";
                     string fpAllLbl = _content.Executable is { ForceAbilityMenuLabels.Count: > 2 } && _content.Executable.ForceAbilityMenuLabels[2].Length > 0 ? _content.Executable.ForceAbilityMenuLabels[2] : "All";
                     string fpTag = vAid == 117 ? $" [{fpCostLbl}: {fpAllLbl}]" : (vFp > 0 ? $" [{vFp} FP]" : "");
@@ -5680,7 +5677,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
                         ? vSn[vAid] : $"Vehicle Action #{vAid}";
                     Wild3ActionRecord? vRec = battle.GetActionRecord(vAid);
-                    int vFp = vRec?.FpMin ?? 0;
+                    int vFp = Wild3Battle.RetailVehicleActionFpRequirement(vAid, vRec);
                     bool needsEnemy = vAid is 97 or 98 or 100;
                     string fpTag = vFp > 0 ? $" [{vFp} FP]" : "";
                     _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, needsEnemy, RetailVehicleActionDescription(vAid, vName)));
@@ -5693,7 +5690,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string vName = _content.Catalog is { SkillNames: { } vSn } && vAid < vSn.Count && vSn[vAid].Length > 0
                         ? vSn[vAid] : $"Vehicle Action #{vAid}";
                     Wild3ActionRecord? vRec = battle.GetActionRecord(vAid);
-                    int vFp = vRec?.FpMin ?? 0;
+                    int vFp = Wild3Battle.RetailVehicleActionFpRequirement(vAid, vRec);
                     string fpTag = vFp > 0 ? $" [{vFp} FP]" : "";
                     _subMenuItems.Add(new SubMenuEntry($"{vName}{fpTag}", Wild3BattleCommandKind.VehicleAction, vAid, false, RetailVehicleActionDescription(vAid, vName)));
                 }
