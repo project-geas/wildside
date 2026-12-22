@@ -5966,6 +5966,37 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
+    /// <summary>Combined available EX File Keys (<see cref="ExFileKeys"/> plus held Item <c>#97 EX File Key</c>).</summary>
+    public int TotalExFileKeys => Math.Max(0, ExFileKeys) + GetItemCount(Wild3ItemIds.ExFileKey);
+
+    /// <summary>
+    /// Unlocks <paramref name="extra"/> using its exact retail <c>SCUS_972.03 0x004DF3C0</c> EX File Key cost
+    /// (<c>1/8/4/2</c> for Sound Test / Event Theater / Art Gallery / New Game EX; <c>1</c> for extended extras),
+    /// consuming held Item <c>#97 EX File Key</c> first (<c>0x002A7240..0x002A728C</c>), then <see cref="ExFileKeys"/>,
+    /// and setting retail <c>Flag[3932..3935]</c> (<c>0x002A72C8</c>).
+    /// </summary>
+    public bool TryUnlockRetailExExtra(Wild3ExUnlock extra)
+    {
+        if (extra == Wild3ExUnlock.None || UnlockedExExtras.HasFlag(extra)) return false;
+        int slot = RetailExSlotForExtra(extra);
+        if (slot >= 0 && ExFileUnlockFlagBase + slot < _values.Length && _values[ExFileUnlockFlagBase + slot] != 0)
+        {
+            UnlockedExExtras |= extra;
+            return false;
+        }
+        int cost = RetailExFileKeyCost(extra);
+        if (cost <= 0 || TotalExFileKeys < cost) return false;
+        int heldItems = GetItemCount(Wild3ItemIds.ExFileKey);
+        int fromItems = Math.Min(heldItems, cost);
+        if (fromItems > 0) SetItemCount(Wild3ItemIds.ExFileKey, heldItems - fromItems);
+        int fromLegacy = cost - fromItems;
+        if (fromLegacy > 0) ExFileKeys -= fromLegacy;
+        UnlockedExExtras |= extra;
+        if (slot >= 0 && ExFileUnlockFlagBase + slot < _values.Length)
+            _values[ExFileUnlockFlagBase + slot] = 1;
+        return true;
+    }
+
     /// <summary>Spends 1 EX File Key (or 1 held Item <c>#97 EX File Key</c>) to unlock <paramref name="extra"/> in the EX File menu and sets its retail <c>Flag[3932..3935]</c>.</summary>
     public bool UnlockExExtra(Wild3ExUnlock extra)
     {

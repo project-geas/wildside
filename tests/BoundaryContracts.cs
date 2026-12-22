@@ -18860,6 +18860,28 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 149: EvaluateRetailHorseJumpArc mismatch: f0=({y0},{l0}) f16=({y16},{l16}) f32=({y32},{l32}).");
             }
 
+            // Wave 150: Retail EX File Key 1/8/4/2 unlock costs with Item #97 consumption (SCUS_972.03 0x004DF3C0 & 0x002A7240..0x002A72D0).
+            {
+                var w150 = new Wild3World(4096);
+                w150.SetItemCount(Wild3ItemIds.ExFileKey, 3);
+                // ArtGallery costs 4 keys -> rejected with only 3 held
+                if (w150.TryUnlockRetailExExtra(Wild3ExUnlock.ArtGallery) || w150.GetItemCount(Wild3ItemIds.ExFileKey) != 3)
+                    throw new InvalidOperationException("Wave 150: ArtGallery (4 EX Keys) must reject when only 3 Item #97 held.");
+                // NewGamePlus costs 2 keys -> consumes 2 Item #97, leaves 1, sets Flag[3935]=1
+                if (!w150.TryUnlockRetailExExtra(Wild3ExUnlock.NewGamePlus)
+                    || w150.GetItemCount(Wild3ItemIds.ExFileKey) != 1
+                    || w150[Wild3World.ExFileUnlockFlagBase + 3] != 1
+                    || !w150.UnlockedExExtras.HasFlag(Wild3ExUnlock.NewGamePlus))
+                    throw new InvalidOperationException($"Wave 150: NewGamePlus (2 EX Keys) unlock mismatch: item97={w150.GetItemCount(Wild3ItemIds.ExFileKey)} f3935={w150[Wild3World.ExFileUnlockFlagBase + 3]}.");
+                // Add 7 legacy keys + 1 remaining Item #97 = 8 total -> unlocks EventTheater (8 keys), sets Flag[3933]=1
+                w150.AwardExFileKey(7);
+                if (w150.TotalExFileKeys != 8
+                    || !w150.TryUnlockRetailExExtra(Wild3ExUnlock.EventTheater)
+                    || w150.TotalExFileKeys != 0
+                    || w150[Wild3World.ExFileUnlockFlagBase + 1] != 1)
+                    throw new InvalidOperationException($"Wave 150: EventTheater (8 EX Keys) unlock mismatch: total={w150.TotalExFileKeys} f3933={w150[Wild3World.ExFileUnlockFlagBase + 1]}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

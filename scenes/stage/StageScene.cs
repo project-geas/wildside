@@ -5816,8 +5816,39 @@ public partial class StageScene : Node3D
         return "";
     }
 
+    /// <summary>Most recent Overworld actor entry discovered within the retail <c>315.0f</c> PS2 Search radius (<c>SCUS_972.03 0x00231318</c>), or <c>-1</c>.</summary>
+    public int LastOverworldSearchHitActor { get; private set; } = -1;
+
+    /// <summary>
+    /// Scans active Overworld actors within the retail <c>315.0f</c> PS2 Euclidean Search radius (<c>SCUS_972.03 0x00231318..0x00231368</c>)
+    /// using <see cref="Wild3World.IsWithinRetailOverworldSearchRadius"/>, returning the nearest matching actor entry (or <c>-1</c>).
+    /// </summary>
+    public int FindNearestOverworldSearchActor()
+    {
+        if (!InOverworld || _eventImage is not { } owImg || _eventPoints.Count == 0) return -1;
+        (float px, float pz) = CurrentOverworldPs2Position();
+        int bestEntry = -1;
+        float bestDistSq = float.MaxValue;
+        foreach (Wild3EventPoint pt in _eventPoints)
+        {
+            if (pt.Entry <= 0 || pt.Entry >= owImg.ActorDefinitions.Count) continue;
+            if (!Wild3World.IsWithinRetailOverworldSearchRadius(px, pz, pt.X, pt.Z)) continue;
+            Wild3StageActorDef def = owImg.ActorDefinitions[pt.Entry];
+            if (def.Flag0 >= 0 && def.Flag0 < _content.World.ValueCount && _content.World[def.Flag0] != 0) continue;
+            float dx = pt.X - px, dz = pt.Z - pz;
+            float d2 = dx * dx + dz * dz;
+            if (d2 < bestDistSq)
+            {
+                bestDistSq = d2;
+                bestEntry = pt.Entry;
+            }
+        }
+        return bestEntry;
+    }
+
     public string PingFilgaiaSearch()
     {
+        LastOverworldSearchHitActor = FindNearestOverworldSearchActor();
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
         {
             if (!_content.World.IsLocationDiscovered(i))
@@ -6042,7 +6073,7 @@ public partial class StageScene : Node3D
     /// <summary>Starts an EX File New Game+ cycle carrying over Gella, Bestiary, Migrant Lv, and EX Keys.</summary>
     public bool StartCampNewGamePlus()
     {
-        if (_content.World.ExFileKeys <= 0)
+        if (_content.World.TotalExFileKeys <= 0 && !_content.World.UnlockedExExtras.HasFlag(Wild3ExUnlock.NewGamePlus))
         {
             _campStatus = "Earn at least 1 EX File Key to unlock New Game+!";
             PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
@@ -6173,26 +6204,14 @@ public partial class StageScene : Node3D
         if (itemId == Wild3ItemIds.Tracker)
         {
             // SCUS_972.03 0x002254E0..0x00225534 & 0x0025E9A0..0x0025E9DC: Tracker is allowed only in dungeons (rejects Overworld, Towns 1..13, d39.bin 51, d40.bin 52) and toggles Flag[2035].
-            bool campUsable = _content.World.IsCampItemUsable(Wild3ItemIds.Tracker, InOverworld);
-            bool stageAllowed = Stage is { Index: >= 0 } st
-                ? Wild3World.CanUseTrackerInStage(st.Index)
-                : campUsable;
-            if (!campUsable || !stageAllowed)
+            int stageMod = InOverworld ? 0 : (Stage is { Index: >= 0 } st ? st.Index : _content.World.StageModule);
+            if (!_content.World.TryToggleRetailTracker(stageMod))
             {
-                // SCUS_972.03 0x002252A8 & 0x00225528: when selectable in Camp (non-Overworld) but rejected by 0x0025E9A0, write V[125]=29 and dispatch Common Event 2030.
-                if (campUsable && !stageAllowed)
-                {
-                    if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
-                        _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = Wild3ItemIds.Tracker;
-                    _content.World.TriggerRetailCommonEvent(2030, StageSlice);
-                }
                 _campStatus = "Tracker can only be used inside a dungeon.";
                 PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
                 RefreshCampMenu();
                 return false;
             }
-            if (Wild3World.RetailTrackerActiveFlag < _content.World.ValueCount)
-                _content.World[Wild3World.RetailTrackerActiveFlag] = _content.World.IsTrackerActive ? 0 : 1;
             _campStatus = _content.World.FormatTrackerRouteSummary();
             PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
             RefreshCampMenu();
