@@ -404,8 +404,8 @@ public partial class TitleSequence : Control
         {
             1 => "Advanced Wind (Opening Theme)",
             Wild3BgmArchive.TitleTrack => "Western Wind (Title)",
-            Wild3BgmArchive.OverworldFootTrack => "Filgaia Overworld (Foot)",
-            Wild3BgmArchive.OverworldHorseTrack => "Crossing Over the Plains (Horse / Sandcraft)",
+            Wild3BgmArchive.OverworldFootTrack => "Filgaia Overworld (Foot / Horse)",
+            Wild3BgmArchive.OverworldSandcraftTrack => "Sea of Sand (Sandcraft)",
             Wild3BgmArchive.OverworldLombardiaTrack => "Wings of Lombardia (Flight)",
             Wild3BgmArchive.NormalBattleTrack => "Gunmetal Action (Normal Battle)",
             Wild3BgmArchive.AmbushBattleTrack => "Ambush / Pinched Battle",

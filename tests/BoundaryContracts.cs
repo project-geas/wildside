@@ -14789,6 +14789,82 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 84: Overworld special formation intercepts (154/157/155/63 -> 2028/2026/2027/2029 + Flag[1970]) mismatch.");
             }
 
+            // Wave 85: SCUS_972.03 Shop sell 9,999,999 Gella cap (0x2990E0..0x299144), UnlockNextExExtra held Item #97 support (0x2A7240),
+            // Overworld terrain disembark/landing/jump masks (0x139D04/0x13B108/0x13ADA0/0x13A49C), & d39.bin 3D vertical-stack Millennium Puzzle matching (0x8b0658..0x8b06dc).
+            {
+                // 1) Shop MaxSellable quantity-picker ceiling (0x002990E0..0x00299144) & Sell Gella clamp (0x002993C8).
+                var wShop = new Wild3World(Wild3World.RetailFlagCount);
+                Wild3Shop shop85 = Wild3Shop.CreateDefaultTownShop();
+                var itemRecs = new Wild3ItemRecord[Wild3Catalog.ItemCount];
+                itemRecs[Wild3ItemIds.HealBerry] = new Wild3ItemRecord(0, 0, 0, 50, 0u, 0u); // sell = 25G
+                itemRecs[Wild3ItemIds.WarpStar] = new Wild3ItemRecord(0, 0, 0, 200, 0u, 0u); // unsellable at 0x298BF4
+                wShop.SetItemCount(Wild3ItemIds.HealBerry, 10);
+                wShop.SetItemCount(Wild3ItemIds.WarpStar, 3);
+                wShop.Gella = Wild3EventVm.MaxGella;
+                if (shop85.MaxSellable(wShop, Wild3ItemIds.HealBerry, itemRecs) != 0
+                    || shop85.MaxSellable(wShop, Wild3ItemIds.WarpStar, itemRecs) != 0)
+                    throw new InvalidOperationException("Wave 85: MaxSellable must be 0 at 9,999,999 Gella and for unsellable #106 Warp Star (0x2990E0/0x298BF4).");
+                wShop.Gella = Wild3EventVm.MaxGella - 60; // room for 2 * 25 = 50G
+                if (shop85.MaxSellable(wShop, Wild3ItemIds.HealBerry, itemRecs) != 2)
+                    throw new InvalidOperationException($"Wave 85: MaxSellable expected 2 at MaxGella-60, got {shop85.MaxSellable(wShop, Wild3ItemIds.HealBerry, itemRecs)}.");
+                int sold = shop85.Sell(wShop, Wild3ItemIds.HealBerry, 2, itemRecs);
+                if (sold != 50 || wShop.Gella != Wild3EventVm.MaxGella - 10 || wShop.GetItemCount(Wild3ItemIds.HealBerry) != 8)
+                    throw new InvalidOperationException($"Wave 85: Shop Sell x2 within Gella cap failed: sold={sold}, gella={wShop.Gella}, count={wShop.GetItemCount(Wild3ItemIds.HealBerry)}.");
+                if (shop85.MaxSellable(wShop, Wild3ItemIds.HealBerry, itemRecs) != 0)
+                    throw new InvalidOperationException("Wave 85: MaxSellable must drop to 0 with only 10G room for a 25G item.");
+                // Retail 0x0029917C / 0x002993C8: single-unit sale still succeeds and clamps Gella at 9,999,999.
+                int soldLast = shop85.Sell(wShop, Wild3ItemIds.HealBerry, 1, itemRecs);
+                if (soldLast != 25 || wShop.Gella != Wild3EventVm.MaxGella || wShop.GetItemCount(Wild3ItemIds.HealBerry) != 7)
+                    throw new InvalidOperationException($"Wave 85: Single-unit sale at MaxGella-10 must clamp Gella to 9,999,999: sold={soldLast}, gella={wShop.Gella}.");
+
+                // 2) UnlockNextExExtra held Item #97 EX File Key support (0x002A7240..0x002A72D0).
+                var wEx = new Wild3World(Wild3World.RetailFlagCount);
+                wEx.SetItemCount(Wild3ItemIds.ExFileKey, 1);
+                Wild3ExUnlock exGot = wEx.UnlockNextExExtra();
+                if (exGot != Wild3ExUnlock.SoundTest || wEx.GetItemCount(Wild3ItemIds.ExFileKey) != 0
+                    || wEx[Wild3World.ExFileUnlockFlagBase] != 1 || wEx.UnlockNextExExtra() != Wild3ExUnlock.None)
+                    throw new InvalidOperationException($"Wave 85: UnlockNextExExtra with held Item #97 failed: got={exGot}, keys={wEx.GetItemCount(Wild3ItemIds.ExFileKey)}, flag3932={wEx[Wild3World.ExFileUnlockFlagBase]}.");
+
+                // 3) Overworld terrain disembark/landing/jump bitmasks (0x00139D04, 0x0013B108, 0x0013ADA0, 0x0013A49C).
+                var rockyHighland = new Wild3OverworldTerrainSample(0x010C, 0f, true);
+                var sandbar = new Wild3OverworldTerrainSample(0x0208, 0f, true);
+                var horseGap = new Wild3OverworldTerrainSample(0x0090, 0f, true);
+                if (rockyHighland.CanLandLombardia || !rockyHighland.CanDisembarkHorse || !rockyHighland.CanDisembarkSandcraft)
+                    throw new InvalidOperationException($"Wave 85: 0x010C rocky highland must block Lombardia landing (& 0x0101) while allowing Horse/Sandcraft disembark: {rockyHighland}.");
+                if (sandbar.CanDisembarkHorse || !sandbar.CanLandLombardia || !sandbar.CanDisembarkSandcraft)
+                    throw new InvalidOperationException($"Wave 85: 0x0208 shore sandbar must block Horse disembark (& 0x0241) while allowing Lombardia (& 0x0101): {sandbar}.");
+                if (!horseGap.IsHorseJumpableGap || rockyHighland.IsHorseJumpableGap)
+                    throw new InvalidOperationException("Wave 85: IsHorseJumpableGap must match bit 0x0080 (0x0013ADA0).");
+
+                // 4) d39.bin 3D vertical-stack Millennium Puzzle matching & chain cascade (0x8b0658..0x8b06dc, 0x8b0854..0x8b08fc, 0x8b0b24).
+                var verticalDropPuzzle = Wild3MillenniumPuzzle.FromBlocks(5, 3, [
+                    new Wild3RetailPuzzleBlock(1, 1, 0, Wild3PuzzleCell.Blue),
+                    new Wild3RetailPuzzleBlock(1, 1, 1, Wild3PuzzleCell.Red),
+                    new Wild3RetailPuzzleBlock(2, 1, 0, Wild3PuzzleCell.Red),
+                ]);
+                if (!verticalDropPuzzle.PushBlock(1, 1, 1, 0) || verticalDropPuzzle.RemainingBlocks != 1 || verticalDropPuzzle.LastChainCount != 1
+                    || verticalDropPuzzle.CellAt(2, 1) != Wild3PuzzleCell.Empty || verticalDropPuzzle.CellAt(1, 1) != Wild3PuzzleCell.Blue)
+                    throw new InvalidOperationException($"Wave 85: 3D vertical same-color stack clear failed: remaining={verticalDropPuzzle.RemainingBlocks}, chain={verticalDropPuzzle.LastChainCount}.");
+
+                var chainPuzzle = Wild3MillenniumPuzzle.FromBlocks(5, 3, [
+                    new Wild3RetailPuzzleBlock(1, 1, 0, Wild3PuzzleCell.Red),
+                    new Wild3RetailPuzzleBlock(1, 1, 1, Wild3PuzzleCell.Blue),
+                    new Wild3RetailPuzzleBlock(1, 1, 2, Wild3PuzzleCell.Red),
+                    new Wild3RetailPuzzleBlock(2, 1, 0, Wild3PuzzleCell.Yellow),
+                    new Wild3RetailPuzzleBlock(3, 1, 0, Wild3PuzzleCell.Green),
+                    new Wild3RetailPuzzleBlock(3, 1, 1, Wild3PuzzleCell.Blue),
+                ]);
+                // Push (3,1) top Blue left onto (2,1): Wave 1 horizontal Blue match at layer 1, then top Red drops onto bottom Red -> Wave 2 vertical Red match!
+                if (!chainPuzzle.PushBlock(3, 1, -1, 0) || chainPuzzle.RemainingBlocks != 2 || chainPuzzle.LastChainCount != 2
+                    || chainPuzzle.StackHeightAt(1, 1) != 0 || chainPuzzle.CellAt(2, 1) != Wild3PuzzleCell.Yellow || chainPuzzle.CellAt(3, 1) != Wild3PuzzleCell.Green)
+                    throw new InvalidOperationException($"Wave 85: 3D vertical drop chain clear failed: remaining={chainPuzzle.RemainingBlocks}, chain={chainPuzzle.LastChainCount}, h11={chainPuzzle.StackHeightAt(1, 1)}.");
+                if (Wild3MillenniumPuzzle.RetailChainClearSfxId(1) != 0x10171
+                    || Wild3MillenniumPuzzle.RetailChainClearSfxId(8) != 0x10178
+                    || Wild3MillenniumPuzzle.RetailChainClearSfxId(12) != 0x10178
+                    || Wild3MillenniumPuzzle.RetailSolvedSfxId != 0x10179)
+                    throw new InvalidOperationException("Wave 85: d39.bin chain/solve SFX IDs did not match 0x10171..0x10179.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

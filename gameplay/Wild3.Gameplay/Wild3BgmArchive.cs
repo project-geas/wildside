@@ -60,14 +60,14 @@ public sealed class Wild3BgmArchive
     /// <summary>Retail Filgaia Overworld on-foot BGM (<c>SCUS_972.03 0x00139F9C</c>/<c>0x0013A740</c>, <c>FIELD_01</c>).</summary>
     public const int OverworldFootTrack = 9;
 
-    /// <summary>Retail Filgaia Overworld horseback BGM (<c>SCUS_972.03 0x001397C4</c>, <c>FIELD_03</c>).</summary>
-    public const int OverworldHorseTrack = 10;
+    /// <summary>Retail Filgaia Overworld horseback BGM (<c>SCUS_972.03 0x0013A7D0..0x0013B4E0</c> keeps <c>FIELD_01</c> Track 9).</summary>
+    public const int OverworldHorseTrack = 9;
 
-    /// <summary>Retail Filgaia Overworld Sandcraft BGM (<c>FIELD_03</c>).</summary>
-    public const int OverworldSandcraftTrack = 10;
+    /// <summary>Retail Filgaia Overworld Sandcraft BGM (<c>SCUS_972.03 0x0013A220</c>, <c>FIELD_02</c>).</summary>
+    public const int OverworldSandcraftTrack = 58;
 
-    /// <summary>Retail Filgaia Overworld Lombardia flight BGM (<c>SCUS_972.03 0x0013A220</c>, <c>FIELD_02</c>).</summary>
-    public const int OverworldLombardiaTrack = 58;
+    /// <summary>Retail Filgaia Overworld Lombardia flight BGM (<c>SCUS_972.03 0x001397C4</c>, <c>FIELD_03</c>).</summary>
+    public const int OverworldLombardiaTrack = 10;
 
     /// <summary>Retail default normal battle BGM (<c>SCUS_972.03 0x0016582C</c>, <c>BATTLE_01</c>).</summary>
     public const int NormalBattleTrack = 85;

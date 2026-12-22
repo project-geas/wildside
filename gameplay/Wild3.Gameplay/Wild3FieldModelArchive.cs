@@ -15,7 +15,8 @@ public readonly record struct Wild3StageObjectEntry(int Index, int ByteOffset, i
 /// <summary>
 /// One retail Filgaia Overworld walkmesh sample decoded from <c>STG/STGOUT.BIN sub[6]</c> (<c>"215"</c>,
 /// 103,158 collision triangles across all 256 tiles) matching <c>SCUS_972.03 0x0013B5F4</c>,
-/// <c>0x0013A49C</c> (Sandcraft disembark <c>&amp; 0x0041</c>), <c>0x0013B108</c> (Lombardia landing <c>&amp; 0x0241</c>),
+/// <c>0x0013A49C</c> (Sandcraft disembark <c>&amp; 0x0041</c>), <c>0x0013B108</c> (Horseback disembark <c>&amp; 0x0241</c>),
+/// <c>0x00139D04</c> (Lombardia landing <c>&amp; 0x0101</c>), <c>0x0013ADA0</c> (Horseback jump gap <c>&amp; 0x0080</c>),
 /// and <c>0x00262770</c> (miasma/special overlay <c>&amp; 0x0400</c>).
 /// </summary>
 public readonly record struct Wild3OverworldTerrainSample(ushort Attribute, float Ps2Y, bool ExactHit)
@@ -26,6 +27,8 @@ public readonly record struct Wild3OverworldTerrainSample(ushort Attribute, floa
     public int Biome => Valid ? ((Attribute & 0x003C) >> 2) : -1;
     /// <summary>True on the Sea of Sand (<c>Attribute &amp; 0x0040</c>, Sandcraft cruising surface).</summary>
     public bool IsSeaOfSand => Valid && (Attribute & 0x0040) != 0;
+    /// <summary>True on jumpable chasm/gap edges crossed by a galloping Horse (<c>SCUS_972.03 0x0013ADA0 &amp; 0x0080</c>).</summary>
+    public bool IsHorseJumpableGap => Valid && (Attribute & 0x0080) != 0;
     /// <summary>True on steep cliffs, mountains, or impassable barriers (<c>Attribute &amp; 0x8003</c>).</summary>
     public bool IsImpassable => !Valid || (Attribute & 0x8003) != 0;
     /// <summary>True on special highland/miasma surfaces (<c>SCUS_972.03 0x00262770 &amp; 0x0400</c>).</summary>
@@ -34,10 +37,12 @@ public readonly record struct Wild3OverworldTerrainSample(ushort Attribute, floa
     public bool CanWalkFootOrHorse => Valid && !IsImpassable && !IsSeaOfSand;
     /// <summary>True when the Sandcraft can sail on this surface (Sea of Sand or shallow shore sandbar <c>0x0308</c>).</summary>
     public bool CanSailSandcraft => Valid && !IsImpassable && (IsSeaOfSand || ((Attribute & 0x0200) != 0 && Biome == 2));
-    /// <summary>True when the Sandcraft can disembark Drifters onto adjacent land (<c>SCUS_972.03 0x0013A49C: (attr &amp; 0x41) == 0</c>).</summary>
+    /// <summary>True when the Sandcraft can disembark Drifters onto adjacent land (<c>SCUS_972.03 0x0013A49C: (attr &amp; 0x41) == 0</c>, blocked fires Event 1960).</summary>
     public bool CanDisembarkSandcraft => Valid && (Attribute & 0x0041) == 0 && (Attribute & 0x8002) == 0;
-    /// <summary>True when Lombardia can land here (<c>SCUS_972.03 0x0013B108: (attr &amp; 0x0241) == 0</c> and non-cliff).</summary>
-    public bool CanLandLombardia => Valid && (Attribute & 0x0241) == 0 && (Attribute & 0x8002) == 0;
+    /// <summary>True when Horseback riders can dismount here (<c>SCUS_972.03 0x0013B108: (attr &amp; 0x0241) == 0</c>, blocked fires Event 1951).</summary>
+    public bool CanDisembarkHorse => Valid && (Attribute & 0x0241) == 0 && (Attribute & 0x8002) == 0;
+    /// <summary>True when Lombardia can land here (<c>SCUS_972.03 0x00139D04: (attr &amp; 0x0101) == 0</c>, blocked fires Event 1963).</summary>
+    public bool CanLandLombardia => Valid && (Attribute & 0x0101) == 0 && (Attribute & 0x8002) == 0;
     /// <summary>Returns whether <paramref name="transport"/> can traverse this Filgaia terrain sample.</summary>
     public bool AllowsTransport(Wild3Transport transport) => transport switch
     {

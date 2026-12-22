@@ -3158,13 +3158,14 @@ public partial class StageScene : Node3D
         return false;
     }
 
-    /// <summary>Returns whether the active transport can legally disembark/land at the current Overworld position (<c>SCUS_972.03 0x0013A49C</c> / <c>0x0013B108</c>).</summary>
+    /// <summary>Returns whether the active transport can legally disembark/land at the current Overworld position (<c>SCUS_972.03 0x0013A49C</c> / <c>0x0013B108</c> / <c>0x00139D04</c>).</summary>
     public bool CanDisembarkOrLandAtCurrentOverworldPosition()
     {
         Wild3OverworldTerrainSample s = CurrentOverworldTerrainSample;
         if (!s.Valid) return true;
         return _content.World.ActiveTransport switch
         {
+            Wild3Transport.Horse => s.CanDisembarkHorse,
             Wild3Transport.Sandcraft => s.CanDisembarkSandcraft,
             Wild3Transport.Lombardia => s.CanLandLombardia,
             _ => true,
@@ -4167,12 +4168,15 @@ public partial class StageScene : Node3D
         return earned;
     }
 
-    /// <summary>Sells up to <paramref name="maxCount"/> units of the selected Shop item back for <see cref="Wild3World.Gella"/>.</summary>
+    /// <summary>Sells up to <paramref name="maxCount"/> units of the selected Shop item back for <see cref="Wild3World.Gella"/>, honoring retail <c>0x002990E0..0x00299144</c> Gella-room picker cap.</summary>
     public int SellSelectedShopBulk(int maxCount = 5)
     {
         if (_activeShop is not { } shop || maxCount <= 0 || _selectedShopIndex < 0 || _selectedShopIndex >= shop.Stock.Count) return 0;
         int itemId = shop.Stock[_selectedShopIndex].ItemId;
-        int qty = Math.Min(maxCount, _content.World.GetItemCount(itemId));
+        int held = _content.World.GetItemCount(itemId);
+        int pickerCap = shop.MaxSellable(_content.World, itemId, _content.Executable?.ItemRecords);
+        // SCUS_972.03 0x002990E0..0x00299180: quantity picker starts at 1 and increments up to MaxSellable; 0x002993C8 clamps Gella at 9,999,999.
+        int qty = held > 0 ? Math.Min(held, Math.Min(maxCount, Math.Max(1, pickerCap))) : 0;
         int earned = qty > 0 ? shop.Sell(_content.World, itemId, qty, _content.Executable?.ItemRecords) : 0;
         _shopStatus = earned > 0 ? $"Sold x{qty} for +{earned} Gella!" : "You do not hold any of that item to sell.";
         PlayRetailUiSfx(earned > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);

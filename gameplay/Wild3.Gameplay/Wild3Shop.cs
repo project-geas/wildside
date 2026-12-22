@@ -284,8 +284,36 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         IsRetailSellable(itemId, items) ? items[itemId].Price / 2 : 0;
 
     /// <summary>
+    /// Returns the maximum number of units of <paramref name="itemId"/> the player can currently sell
+    /// (<c>SCUS_972.03 0x002990E0..0x00299144</c>): capped by held stock, 99, and <c>(9_999_999 - Gella) / sellPrice</c>
+    /// so retail shops never destroy items above the 9,999,999 Gella cap.
+    /// </summary>
+    public int MaxSellable(Wild3World world, int itemId, IReadOnlyList<Wild3ItemRecord>? items = null)
+    {
+        int owned = world.GetItemCount(itemId);
+        if (owned <= 0) return 0;
+        int unitPrice;
+        if (items is { Count: > 0 })
+        {
+            if (!IsRetailSellable(itemId, items)) return 0;
+            unitPrice = RetailSellPrice(itemId, items);
+        }
+        else
+        {
+            unitPrice = 25;
+            foreach (Wild3ShopEntry entry in Stock)
+                if (entry.ItemId == itemId) { unitPrice = entry.SellPrice; break; }
+        }
+        int cappedOwned = Math.Min(owned, 99);
+        if (unitPrice <= 0) return cappedOwned;
+        int gellaRoom = Math.Max(0, Wild3EventVm.MaxGella - world.Gella);
+        return Math.Min(cappedOwned, gellaRoom / unitPrice);
+    }
+
+    /// <summary>
     /// Sells <paramref name="quantity"/> units of <paramref name="itemId"/> from <paramref name="world"/> at retail half price.
-    /// When <paramref name="items"/> (<c>SCUS_972.03</c> <c>0x002E7A88</c>) is supplied, enforces retail sellability and exact <c>Price / 2</c>.
+    /// When <paramref name="items"/> (<c>SCUS_972.03</c> <c>0x002E7A88</c>) is supplied, enforces retail sellability,
+    /// exact <c>Price / 2</c>, and the retail <c>9,999,999</c> Gella cap (<c>0x002990E0..0x00299144</c>).
     /// </summary>
     public int Sell(Wild3World world, int itemId, int quantity = 1, IReadOnlyList<Wild3ItemRecord>? items = null)
     {

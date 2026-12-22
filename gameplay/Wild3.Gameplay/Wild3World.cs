@@ -5203,10 +5203,10 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Spends 1 EX File Key to unlock the next locked retail EX File extra in order, returning it (or <see cref="Wild3ExUnlock.None"/>).</summary>
+    /// <summary>Spends 1 EX File Key (or 1 held Item <c>#97 EX File Key</c>) to unlock the next locked retail EX File extra in order, returning it (or <see cref="Wild3ExUnlock.None"/>).</summary>
     public Wild3ExUnlock UnlockNextExExtra()
     {
-        if (ExFileKeys <= 0) return Wild3ExUnlock.None;
+        if (ExFileKeys <= 0 && GetItemCount(Wild3ItemIds.ExFileKey) <= 0) return Wild3ExUnlock.None;
         ReadOnlySpan<Wild3ExUnlock> order = [
             Wild3ExUnlock.SoundTest, Wild3ExUnlock.MonsterEncyclopedia, Wild3ExUnlock.ArtGallery, Wild3ExUnlock.EventTheater,
             Wild3ExUnlock.MiniGames, Wild3ExUnlock.ExtraBosses, Wild3ExUnlock.NewGamePlus, Wild3ExUnlock.Costumes
