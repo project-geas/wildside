@@ -16381,6 +16381,66 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 100: ClearBattleLocalRegisters (0x001E0388..0x001E03FC) did not zero V[45..59] cleanly.");
             }
 
+            // Wave 101: STG/STGEVTP.BIN d40.bin The Abyss 100-floor deck shuffle & milestone hooks 1/2/9 (0x8b0080..0x8b0338)
+            // + Abyss depth tier boundaries (<11/<31/<61 at 0x001F713C).
+            {
+                var w101 = new Wild3World(Wild3World.RetailFlagCount);
+                // Before Hook 1 init, Hook 9 returns Entrance event 96.
+                if (w101.AbyssDeckInitialized || w101.ResolveRetailAbyssNextEvent() != 96)
+                    throw new InvalidOperationException("Wave 101: d40.bin hook 9 must return event 96 before deck init (0x8b02bc).");
+                w101.InitializeRetailAbyssDeck(new Random(101));
+                if (!w101.AbyssDeckInitialized || w101.AbyssFloorStep != 0 || w101.AbyssFloorDeck.Length != 100)
+                    throw new InvalidOperationException("Wave 101: InitializeRetailAbyssDeck did not initialize 100-floor deck (0x8b0080).");
+                // Verify exact permutation of 1..100 and fixed milestone rooms F1=96, F10=97, F30=98, F60=99, F100=100.
+                var seen = new bool[101];
+                bool anyShuffled = false;
+                for (int i = 0; i < 100; i++)
+                {
+                    byte ev = w101.AbyssFloorDeck[i];
+                    if (ev < 1 || ev > 100 || seen[ev])
+                        throw new InvalidOperationException($"Wave 101: Abyss deck is not a valid permutation of 1..100 (dup/oob={ev} at {i}).");
+                    seen[ev] = true;
+                    if (i is not (0 or 9 or 29 or 59 or 99) && ev != i + 1) anyShuffled = true;
+                }
+                if (!anyShuffled
+                    || w101.AbyssFloorDeck[0] != 96
+                    || w101.AbyssFloorDeck[9] != 97
+                    || w101.AbyssFloorDeck[29] != 98
+                    || w101.AbyssFloorDeck[59] != 99
+                    || w101.AbyssFloorDeck[99] != 100)
+                    throw new InvalidOperationException("Wave 101: Abyss deck milestones (F1=96, F10=97, F30=98, F60=99, F100=100) or shuffle mismatch (0x8b01a8..0x8b0228).");
+                // Hook 2 (AdvanceRetailAbyssFloor) & Hook 9 (ResolveRetailAbyssNextEvent):
+                if (w101.AdvanceRetailAbyssFloor() != 96 || w101.ScriptRegisters[21] != 1 || w101.AbyssFloorStep != 1)
+                    throw new InvalidOperationException("Wave 101: d40.bin hook 2 Floor 1 must increment V[21]=1 and queue event 96 (0x8b0240).");
+                int expectedF2 = w101.AbyssFloorDeck[1];
+                if (w101.ResolveRetailAbyssNextEvent() != expectedF2)
+                    throw new InvalidOperationException("Wave 101: d40.bin hook 9 with V[29]==0 must queue deck[AbyssFloorStep] (0x8b0308).");
+                w101.ScriptRegisters[29] = 1;
+                if (w101.ResolveRetailAbyssNextEvent() != 101)
+                    throw new InvalidOperationException("Wave 101: d40.bin hook 9 with V[29]!=0 must queue clear event 101 (0x8b02f0).");
+                w101.ScriptRegisters[29] = 0;
+                w101.ScriptRegisters[21] = 9;
+                if (w101.AdvanceRetailAbyssFloor() != 97 || w101.ScriptRegisters[21] != 10)
+                    throw new InvalidOperationException("Wave 101: d40.bin hook 2 Floor 10 must queue milestone event 97.");
+                w101.ScriptRegisters[21] = 29;
+                if (w101.AdvanceRetailAbyssFloor() != 98 || w101.ScriptRegisters[21] != 30)
+                    throw new InvalidOperationException("Wave 101: d40.bin hook 2 Floor 30 must queue milestone event 98.");
+                w101.ScriptRegisters[21] = 59;
+                if (w101.AdvanceRetailAbyssFloor() != 99 || w101.ScriptRegisters[21] != 60)
+                    throw new InvalidOperationException("Wave 101: d40.bin hook 2 Floor 60 must queue milestone event 99.");
+                w101.ScriptRegisters[21] = 99;
+                if (w101.AdvanceRetailAbyssFloor() != 100 || w101.ScriptRegisters[21] != 100)
+                    throw new InvalidOperationException("Wave 101: d40.bin hook 2 Floor 100 must queue Ragu O Ragla event 100.");
+                // Abyss encounter group boundaries (<11/<31/<61):
+                if (w101.ResolveDungeonEncounterGroupIndex(52, 10) != 0
+                    || w101.ResolveDungeonEncounterGroupIndex(52, 11) != 1
+                    || w101.ResolveDungeonEncounterGroupIndex(52, 30) != 1
+                    || w101.ResolveDungeonEncounterGroupIndex(52, 31) != 2
+                    || w101.ResolveDungeonEncounterGroupIndex(52, 60) != 2
+                    || w101.ResolveDungeonEncounterGroupIndex(52, 61) != 3)
+                    throw new InvalidOperationException("Wave 101: Abyss depth encounter tier boundaries (<11/<31/<61) mismatch (0x001F713C).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

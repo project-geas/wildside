@@ -4234,6 +4234,18 @@ public partial class StageScene
             }
             return;
         }
+        if (stage == "d39.bin" && hook == 2)
+        {
+            // STG/STGEVTP.BIN d39.bin hook 2 (0x8b0b70..0x8b0dc8): Millennium Puzzle crystal actor alpha fade
+            // (V[1]=actor, V[2]=mode, V[3]=startAlpha, V[4]=endAlpha, V[5]=frames, V[6]=delayFrames; requires Flags&0x8000).
+            if (_eventImage is { } d39FadeImg && a1 >= 0 && a1 < d39FadeImg.ActorDefinitions.Count
+                && (d39FadeImg.ActorDefinitions[a1].Flags & 0x8000) != 0)
+            {
+                int targetAlpha = a2 == 0 ? 128 : Math.Clamp(a4, 0, 255);
+                HandleScriptActorAlpha(a1, targetAlpha);
+            }
+            return;
+        }
         if (stage == "d39.bin" && hook == 6)
         {
             // STG/STGEVTP.BIN d39.bin hook 6 (0x8b1c40 / 0x8b1c90, 40 calls across all 20 Millennium Puzzle chambers):
@@ -4311,10 +4323,18 @@ public partial class StageScene
         }
         if (stage == "d40.bin")
         {
-            if (hook == 2)
+            if (hook == 1)
             {
-                // STG/STGEVTP.BIN d40.bin hook 2 (0x8b0240, Abyss): increment step byte V[21].
-                WriteScriptRegister(21, (ReadScriptRegister(21) + 1) & 0xFF);
+                // STG/STGEVTP.BIN d40.bin hook 1 (0x8b0080..0x8b023C, Abyss): initialize & shuffle 100-floor event deck
+                // with fixed milestones at F1=96, F10=97, F30=98, F60=99, F100=100.
+                _content.World.InitializeRetailAbyssDeck(_encounterRandom);
+            }
+            else if (hook == 2)
+            {
+                // STG/STGEVTP.BIN d40.bin hook 2 (0x8b0240..0x8b02A4, Abyss): increment step byte V[21] & queue deck[step - 1].
+                _content.World.ScriptRegisters[21] = ReadScriptRegister(21);
+                _content.World.AdvanceRetailAbyssFloor();
+                WriteScriptRegister(21, _content.World.AbyssFloorStep);
             }
             else if (hook == 3)
             {
@@ -4330,12 +4350,10 @@ public partial class StageScene
             }
             else if (hook == 9)
             {
-                // STG/STGEVTP.BIN d40.bin hook 9 (0x8b02b0 -> 0x1774a0): Abyss BGM selector (101 boss/deep when V[29]!=0, else 96).
-                int bgmTrack = ReadScriptRegister(29) != 0 ? 101 : 96;
-                WriteScriptRegister(Wild3World.StageBgmRegister, bgmTrack);
-                _content.World.UnlockMusicBoxTrack(bgmTrack);
-                if (_audio is not null && _content.LoadBgmTrack(bgmTrack, maxSeconds: 0) is { } abyssBgm)
-                    _audio.PlayMusic(abyssBgm, $"bgm:{bgmTrack}", _content.EffectiveBgmVolumeLinear);
+                // STG/STGEVTP.BIN d40.bin hook 9 (0x8b02b0..0x8b0338 -> 0x1774a0): queue Abyss event 96 (uninitialized),
+                // 101 (V[29] != 0 clear/exit), or deck[AbyssFloorStep] (next floor).
+                _content.World.ScriptRegisters[29] = ReadScriptRegister(29);
+                _content.World.ResolveRetailAbyssNextEvent();
             }
             else if (hook == 11)
             {

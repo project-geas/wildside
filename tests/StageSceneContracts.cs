@@ -1900,6 +1900,7 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[21] != 5)
                     throw new InvalidOperationException($"d40.bin hook 2 expected V[21]=5, got {overlayContent.World.ScriptRegisters[21]}.");
+                overlayContent.World.ScriptRegisters[21] = 0;
                 scene.Load("d20.bin");
                 scene.EventVm?.SetActorAnimState(55, 0);
                 scene.HandleLocalStageHook(25, 55, 0, 0, 0, 0, 0);
@@ -2163,14 +2164,18 @@ public partial class StageSceneContracts : Node
                 overlayContent.World.ScriptRegisters[0] = 1;
                 scene.HandleLocalStageHook(8, 1, 0, 0, 0, 0, 0);
                 scene.Load("d40.bin");
+                // Wave 101 (STG/STGEVTP.BIN d40.bin 0x8b0080..0x8b0338): Hook 1 shuffles 100-floor deck, Hook 2 advances floor & queues deck[step-1], Hook 9 queues 96/101/deck[step].
                 overlayContent.World.ScriptRegisters[29] = 0;
+                scene.HandleLocalStageHook(1, 0, 0, 0, 0, 0, 0);
+                if (!overlayContent.World.AbyssDeckInitialized || overlayContent.World.AbyssFloorDeck[0] != 96 || overlayContent.World.AbyssFloorDeck[99] != 100)
+                    throw new InvalidOperationException("d40.bin hook 1 did not initialize retail 100-floor Abyss deck (0x8b0080).");
                 scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
-                if (overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister] != 96)
-                    throw new InvalidOperationException($"d40.bin hook 9 expected Abyss BGM 96 when V[29]==0, got {overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister]}.");
+                if (overlayContent.World.LastAbyssQueuedEventId != 96)
+                    throw new InvalidOperationException($"d40.bin hook 9 at step 0 expected event 96, got {overlayContent.World.LastAbyssQueuedEventId}.");
                 overlayContent.World.ScriptRegisters[29] = 1;
                 scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
-                if (overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister] != 101)
-                    throw new InvalidOperationException($"d40.bin hook 9 expected Abyss BGM 101 when V[29]!=0, got {overlayContent.World.ScriptRegisters[Wild3World.StageBgmRegister]}.");
+                if (overlayContent.World.LastAbyssQueuedEventId != 101)
+                    throw new InvalidOperationException($"d40.bin hook 9 with V[29]!=0 expected event 101, got {overlayContent.World.LastAbyssQueuedEventId}.");
                 overlayContent.World.ScriptRegisters[29] = 0;
                 scene.Load("d25.bin");
                 scene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
@@ -2447,9 +2452,15 @@ public partial class StageSceneContracts : Node
                 scene.Load("d40.bin");
                 if (scene.FieldFloorLabelText != "FLOOR:001")
                     throw new InvalidOperationException($"The Abyss (d40.bin) expected FieldFloorLabelText 'FLOOR:001', got '{scene.FieldFloorLabelText}'.");
+                // Wave 101 (SCUS_972.03 0x00262894..0x002628CC): #29 Tracker (Flag[2035]) shows FLOOR:%03d in standard dungeons (d01.bin), hidden in Towns (t01.bin).
+                overlayContent.World[Wild3World.RetailTrackerActiveFlag] = 1;
+                scene.Load("d01.bin", 7);
+                if (!scene.FieldFloorLabelText.StartsWith("FLOOR:", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Gob's Hideout (d01.bin) with Tracker Flag[2035]=1 expected FLOOR:%03d HUD, got '{scene.FieldFloorLabelText}'.");
                 scene.Load("t01.bin");
                 if (scene.FieldFloorLabelText.Length != 0)
-                    throw new InvalidOperationException($"Boot Hill (t01.bin) should not display Abyss FLOOR counter, got '{scene.FieldFloorLabelText}'.");
+                    throw new InvalidOperationException($"Boot Hill (t01.bin) should not display FLOOR counter even with Tracker ON, got '{scene.FieldFloorLabelText}'.");
+                overlayContent.World[Wild3World.RetailTrackerActiveFlag] = 0;
                 _ = keysBefore;
             }
             // Phase 69: Retail Chapter Intermission anime FMV (BGM/STOP01.PSS) playback & clean StopActiveMovie() contract

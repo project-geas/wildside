@@ -747,15 +747,22 @@ public partial class StageScene : Node3D
         string time = $"{Math.Min(999, seconds / 3600):000}:{seconds / 60 % 60:00}:{seconds % 60:00}";
         int ecnLimit = Math.Max(10, _content.World.EncounterGaugeLimit);
         int ecn = Math.Clamp(_content.World.EncounterGauge, 0, ecnLimit), level = Math.Clamp(_content.World.EffectiveMigrantLevel, 0, 99);
-        bool showAbyssFloor = string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase);
-        int floorNum = showAbyssFloor ? Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100) : StageFloorNumber;
+        bool isAbyss = string.Equals(StageName, "d40.bin", StringComparison.OrdinalIgnoreCase);
+        int stageMod = Stage?.Index ?? _content.World.StageModule;
+        // SCUS_972.03 0x00262894..0x002628CC: #29 Tracker (Flag[2035]) displays FLOOR:%03d in standard dungeons (0x25e9a0).
+        bool showTrackerFloor = !isAbyss && !InOverworld && _content.World.IsTrackerActive && Wild3World.CanUseTrackerInStage(stageMod) && StageFloorNumber > 0;
+        bool showFloorHud = isAbyss || showTrackerFloor;
+        int abyssLiveFloor = 21 < _content.World.ScriptRegisters.Count && _content.World.ScriptRegisters[21] > 0
+            ? Math.Clamp(_content.World.ScriptRegisters[21], 1, 100)
+            : Math.Clamp(_content.World.AbyssFloorsCleared + 1, 1, 100);
+        int floorNum = isAbyss ? abyssLiveFloor : StageFloorNumber;
         if (_floorCounterLabel is not null)
         {
-            _floorCounterLabel.Visible = showAbyssFloor && floorNum > 0;
+            _floorCounterLabel.Visible = showFloorHud && floorNum > 0;
             if (_floorCounterLabel.Visible)
                 _floorCounterLabel.Text = $"FLOOR:{floorNum:D3}";
         }
-        string key = $"{gella}|{time}|{ecn}|{ecnLimit}|{level}|{showAbyssFloor}|{floorNum}";
+        string key = $"{gella}|{time}|{ecn}|{ecnLimit}|{level}|{showFloorHud}|{floorNum}";
         if (key == _countersShown) return;
         _countersShown = key;
         EnsureEcnGauge();
@@ -8765,6 +8772,8 @@ public partial class StageScene : Node3D
 
     /// <summary>Currently active Filgaia Millennium Puzzle chamber, if any.</summary>
     public Wild3MillenniumPuzzle? ActivePuzzle { get; private set; }
+    /// <summary>Most recent retail <c>d39.bin</c> Millennium Puzzle chain/solve SFX ID (<c>0x10171..0x10179</c>), or <c>-1</c>.</summary>
+    public int LastPuzzleSfxId { get; private set; } = -1;
 
     /// <summary>Automatically activates live 3D Millennium Puzzle block state whenever entering one of the 20 retail <c>d39.bin</c> chamber slices (<c>439..477</c>).</summary>
     private void InitLiveMillenniumPuzzleChamber()
@@ -8822,11 +8831,20 @@ public partial class StageScene : Node3D
         if (puzzle.Solved)
         {
             puzzle.ClaimReward(_content.World);
-            PlayRetailUiSfx(Wild3Executable.ItemGetSfxId);
+            // STG/STGEVTP.BIN d39.bin 0x8b0b24: puzzle-cleared fanfare SFX 0x10179.
+            LastPuzzleSfxId = Wild3MillenniumPuzzle.RetailSolvedSfxId;
+            PlaySfxClip(_content.ResolveRetailSfxClip(Wild3MillenniumPuzzle.RetailSolvedSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        }
+        else if (clearedAny)
+        {
+            // STG/STGEVTP.BIN d39.bin 0x8b0854..0x8b08fc: escalating chain-clear SFX 0x10171..0x10178.
+            int chainSfx = Wild3MillenniumPuzzle.RetailChainClearSfxId(Math.Max(1, puzzle.LastChainCount));
+            LastPuzzleSfxId = chainSfx;
+            PlaySfxClip(_content.ResolveRetailSfxClip(chainSfx, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
         }
         else
         {
-            PlayRetailUiSfx(clearedAny ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiCursorSfxId);
+            PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         }
         if (PuzzleOverlayOpen) RefreshMillenniumPuzzleOverlay();
         return true;
@@ -8889,7 +8907,14 @@ public partial class StageScene : Node3D
                 if (puzzle.Solved)
                 {
                     puzzle.ClaimReward(_content.World);
-                    PlayRetailUiSfx(Wild3Executable.ItemGetSfxId);
+                    LastPuzzleSfxId = Wild3MillenniumPuzzle.RetailSolvedSfxId;
+                    PlaySfxClip(_content.ResolveRetailSfxClip(Wild3MillenniumPuzzle.RetailSolvedSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                }
+                else if (puzzle.LastChainCount > 0)
+                {
+                    int chainSfx = Wild3MillenniumPuzzle.RetailChainClearSfxId(puzzle.LastChainCount);
+                    LastPuzzleSfxId = chainSfx;
+                    PlaySfxClip(_content.ResolveRetailSfxClip(chainSfx, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
                 }
                 else
                 {
@@ -8986,7 +9011,8 @@ public partial class StageScene : Node3D
         };
         if (formationId < 0 && _map is not null && abyssSlice < _map.Slices.Count)
         {
-            int tier = clamped < 10 ? 0 : (clamped < 30 ? 1 : (clamped < 60 ? 2 : 3));
+            // SCUS_972.03 0x001F713C..0x001F7178: Abyss depth tiers partition at <11, <31, <61 (1..10, 11..30, 31..60, 61..100).
+            int tier = _content.World.ResolveDungeonEncounterGroupIndex(52, clamped);
             if (_map.EncounterGroup(_map.Slices[abyssSlice], tier) is { } group)
                 formationId = group.DrawFormation(Wild3EncounterInitiative.Normal, _encounterRandom);
             if (formationId < 0)
