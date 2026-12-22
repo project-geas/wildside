@@ -14499,8 +14499,8 @@ public sealed class Wild3Battle
                 member.Hp = 1;
             }
         }
-        // SCUS_972.03 0x001E057C -> 0x00172820(5): battle entry advances retail 8-plot Secret Garden by +5 ticks even on Escape.
-        World.AdvanceRetailGarden(5);
+        // SCUS_972.03 0x001E057C -> 0x00172820(5): battle entry advances V[104]/V[103] timers & 8-plot Secret Garden by +5 ticks even on Escape.
+        World.AdvanceRetailWorldTimers(5);
         World.RechargeEncounterGauge(World.RetailPostBattleEcnRecharge());
         ClearBattleOnlyStatuses();
     }
@@ -15241,12 +15241,14 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x00234070..0x002340A8 runs before Level-Up MaxHP delta (0x0018E1E8), so sync post-battle VehicleHp first.
             SyncVehicleHpToWorld();
             if (_leveledUpMembers.Count > 0) World.SyncVehicleMaxHp();
-            // SCUS_972.03 0x00234A24..0x00234BC8: post-battle VIT recovery iterates ALL active party slots (0x6648A0[0..3] != -1),
-            // NOT just on-field Surrounded actors, and runs AFTER KO'd Drifters revive to 1 HP.
+            // SCUS_972.03 0x00234A24..0x00234BC8: post-battle VIT recovery iterates active party slots 0x6648A0[0..3] != -1
+            // AFTER KO'd Drifters revive to 1 HP. Under Surrounded (0x0016DB90..0x0016DBA8), 0x6648A0[1..3] remain -1 until
+            // state-99 fade-out (0x00234F10..0x00234F74), so only the lone on-field victim spends VIT/heals HP.
             if (!hasCorpseRingVictory)
             {
                 for (int mi = 0; mi < World.Party.Count; mi++)
                 {
+                    if (!IsPartyMemberOnField(mi)) continue;
                     Wild3PartyMember member = World.Party[mi];
                     int vitEffMax = EffectiveBattleMaxHp(member);
                     if (member.Hp < vitEffMax && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))
@@ -15263,8 +15265,8 @@ public sealed class Wild3Battle
                 if (World.Party[mi].Status.HasFlag(Wild3Status.Glass) || IsPartyFullyBronzed(mi))
                     _chestTrapImmuneMembers.Add(mi);
             ClearBattleOnlyStatuses();
-            // SCUS_972.03 0x00233774..0x0023378C: Bosses (formation[1]&1) and Vehicle battles (battleFlags & 0x8018: Sandcraft/Lombardia) never spawn battle chests.
-            if (!IsBossBattle && !IsLinearCorridorBattle && !IsSandcraftBattle && !IsLombardiaBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
+            // SCUS_972.03 0x00233774..0x0023378C: Bosses (formation[1]&1) and Vehicle/Horseback battles (battleFlags & 0x8018: Sandcraft 0x08 / Lombardia 0x10 / Horseback 0x8000) never spawn battle chests.
+            if (!IsBossBattle && !IsLinearCorridorBattle && !IsSandcraftBattle && !IsLombardiaBattle && !IsHorsebackBattle && _droppedItems.Count > 0 && ChestTrapRate > 0 && _random.Next(100) < ChestTrapRate)
                 HasPendingBattleChest = true;
             return;
         }

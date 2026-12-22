@@ -308,11 +308,11 @@ public partial class StageScene : Node3D
             if (!point.IsFacedBy(field.X, -field.Z, MathF.Sin(yaw), -MathF.Cos(yaw)))
                 return false;
         }
-        // SCUS_972.03 0x001781E4..0x0017821C: actors with TransitionFlags (+0x18) & 0x02 advance Secret Garden by +1 (SubFlags==0) or +10 (SubFlags!=0).
+        // SCUS_972.03 0x001781E4..0x0017821C -> 0x00172820: actors with TransitionFlags (+0x18) & 0x02 advance world timers & Secret Garden by +1 (SubFlags==0) or +10 (SubFlags!=0).
         if (hasDef)
         {
             int gardenTicks = image.ActorDefinitions[point.Entry].RetailGardenInteractionTicks;
-            if (gardenTicks > 0) _content.World.AdvanceRetailGarden(gardenTicks);
+            if (gardenTicks > 0) _content.World.AdvanceRetailWorldTimers(gardenTicks);
         }
         RunEvent(point.Entry, Wild3EventVm.TriggerInteractionAction);
         return true;

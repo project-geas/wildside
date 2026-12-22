@@ -484,7 +484,10 @@ public sealed record Wild3MapSlice(int Index, long Offset, long Length, IReadOnl
 /// place and its half sizes (the height runs up from the place, so it is negative).
 /// </summary>
 public readonly record struct Wild3EventPoint(int Entry, short X, short Y, short Z, short Heading,
-    short OffsetX, short OffsetY, short OffsetZ, short HalfX, short Height, short HalfZ)
+    short OffsetX, short OffsetY, short OffsetZ, short HalfX, short Height, short HalfZ,
+    short RotX = 0, short RotZ = 0,
+    short AltX = 0, short AltY = 0, short AltZ = 0,
+    short AltRotX = 0, short AltRotY = 0, short AltRotZ = 0)
 {
     /// <summary>The forward ray length 0x177BC0 casts (-1000.0, 0xC47A0000 in PS2 local -Z).</summary>
     public const float FacingRayLength = 1000f;
@@ -1364,7 +1367,12 @@ public sealed class Wild3Map
             if (entry <= 0) continue;
             short Half(int field) => entry * 16 + 16 <= boxes.Length ? BinaryPrimitives.ReadInt16LittleEndian(boxes.AsSpan(entry * 16 + field * 2)) : (short)0;
             short Point(int field) => BinaryPrimitives.ReadInt16LittleEndian(points.AsSpan(at + field * 2));
-            result.Add(new Wild3EventPoint(entry, Point(1), Point(2), Point(3), Point(5), Half(0), Half(1), Half(2), Half(3), Half(4), Half(5)));
+            result.Add(new Wild3EventPoint(
+                entry, Point(1), Point(2), Point(3), Point(5),
+                Half(0), Half(1), Half(2), Half(3), Half(4), Half(5),
+                RotX: Point(4), RotZ: Point(6),
+                AltX: Point(7), AltY: Point(8), AltZ: Point(9),
+                AltRotX: Point(10), AltRotY: Point(11), AltRotZ: Point(12)));
         }
         return result;
     }
