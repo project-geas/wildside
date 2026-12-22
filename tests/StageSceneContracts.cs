@@ -1858,16 +1858,30 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"d27.bin hook 8 equipped Medium count mismatch: got {overlayContent.World.ScriptRegisters[20]}.");
 
                 scene.Load("outmap.bin");
-                overlayContent.World.PlayTimeSeconds = 2 * 3600 + 25 * 60; // 2h25m (minTens=20, hours=2)
+                // Wave 105 (STG/STGEVTP.BIN outmap.bin hook 9, 0x8b2f10..0x8b3218):
+                // seconds = totalSec % 60 -> secOnes = seconds % 10, secTens = (seconds / 10) * 10; sets Flag[1905]=1 on match.
+                int savedF2150 = overlayContent.World[2150], savedF2301 = overlayContent.World[2301];
+                overlayContent.World.PlayTimeSeconds = 2 * 3600 + 25 * 60 + 25; // seconds=25 -> secTens=20, secOnes=5
                 overlayContent.World[2150] = 1;
-                overlayContent.World.ScriptRegisters[0] = 1;
-                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
-                if (overlayContent.World[1905] != 1)
-                    throw new InvalidOperationException("outmap.bin hook 9 case 1 expected Flag[1905]=1 at 2h25m with Flag[2150]=1.");
-                overlayContent.World.ScriptRegisters[0] = 4; // minTens==20 clears Flag[1905]
+                overlayContent.World[2301] = 1;
+                overlayContent.World.ScriptRegisters[0] = 1; // secOnes=5 != 0 && Flag[2150]=1 -> Flag[1905]=0
                 scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World[1905] != 0)
-                    throw new InvalidOperationException("outmap.bin hook 9 case 4 expected Flag[1905]=0 when minTens==20.");
+                    throw new InvalidOperationException("Wave 105: outmap.bin hook 9 case 1 expected Flag[1905]=0 at sec=25 with Flag[2150]=1.");
+                overlayContent.World.ScriptRegisters[0] = 4; // secTens==20 -> SetFlag(1905)=1
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[1905] != 1)
+                    throw new InvalidOperationException("Wave 105: outmap.bin hook 9 case 4 expected Flag[1905]=1 when secTens==20.");
+                overlayContent.World.ScriptRegisters[0] = 6; // secOnes==5 -> SetFlag(1905)=1
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[1905] != 1)
+                    throw new InvalidOperationException("Wave 105: outmap.bin hook 9 case 6 expected Flag[1905]=1 when secOnes==5.");
+                overlayContent.World.ScriptRegisters[0] = 0; // mode 0 jumps to 0x8b3208 -> leaves Flag[1905]=0
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World[1905] != 0)
+                    throw new InvalidOperationException("Wave 105: outmap.bin hook 9 mode 0 expected Flag[1905]=0.");
+                overlayContent.World[2150] = savedF2150;
+                overlayContent.World[2301] = savedF2301;
                 scene.HandleLocalStageHook(20, 0, 0, 0, 0, 0, 0);
                 int rx = overlayContent.World.ScriptRegisters[37], rz = overlayContent.World.ScriptRegisters[38];
                 if (rx < 5600 || rx >= 20000 || rz < 5600 || rz >= 20000)
@@ -2268,6 +2282,32 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(3, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.Party[0].Hp != 91 || scene.FieldKnockbackState != 1)
                     throw new InvalidOperationException($"Wave 104: d35.bin hook 3 (0x230de0(5,-1,0)) failed: hp={overlayContent.World.Party[0].Hp} kb={scene.FieldKnockbackState}.");
+                scene.ClearFieldKnockbackState();
+                // Wave 105: d02:28 (Flag[2037] gated), d31:2, and d32:2 directional 0x230de0(5, ...) field hazards
+                int savedF2037 = overlayContent.World[2037];
+                overlayContent.World.Party[0].Hp = 100;
+                scene.Load("d02.bin");
+                overlayContent.World[2037] = 1;
+                scene.HandleLocalStageHook(28, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.Party[0].Hp != 100 || scene.FieldKnockbackState != 0)
+                    throw new InvalidOperationException($"Wave 105: d02.bin hook 28 must skip hazard when Flag[2037]==1: hp={overlayContent.World.Party[0].Hp} kb={scene.FieldKnockbackState}.");
+                overlayContent.World[2037] = 0;
+                scene.HandleLocalStageHook(28, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.Party[0].Hp != 95 || scene.FieldKnockbackState != 1)
+                    throw new InvalidOperationException($"Wave 105: d02.bin hook 28 (0x230de0(5,-1,0)) failed: hp={overlayContent.World.Party[0].Hp} kb={scene.FieldKnockbackState}.");
+                overlayContent.World[2037] = savedF2037;
+                scene.ClearFieldKnockbackState();
+                overlayContent.World.Party[0].Hp = 100;
+                scene.Load("d31.bin");
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.Party[0].Hp != 95 || scene.FieldKnockbackState != 1)
+                    throw new InvalidOperationException($"Wave 105: d31.bin hook 2 (0x230de0(5,0,0)) failed: hp={overlayContent.World.Party[0].Hp} kb={scene.FieldKnockbackState}.");
+                scene.ClearFieldKnockbackState();
+                overlayContent.World.Party[0].Hp = 100;
+                scene.Load("d32.bin");
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.Party[0].Hp != 95 || scene.FieldKnockbackState != 1)
+                    throw new InvalidOperationException($"Wave 105: d32.bin hook 2 (0x230de0(5,0,0)) failed: hp={overlayContent.World.Party[0].Hp} kb={scene.FieldKnockbackState}.");
                 scene.ClearFieldKnockbackState();
                 overlayContent.World[Wild3World.FieldHazardCommonEventFlag] = savedF2014;
                 overlayContent.World[Wild3World.FirstFieldHazardSeenFlag] = savedF2019;

@@ -2458,26 +2458,29 @@ public partial class StageScene
             }
             else if (hook == 9)
             {
-                // STG/STGEVTP.BIN outmap.bin hook 9 (0x8b2f10, 10 calls): Filgaia play-time/story-flag gate -> Flag 1905.
+                // STG/STGEVTP.BIN outmap.bin hook 9 (0x8b2f10..0x8b3218, jump table 0x8b89a0):
+                // ClearFlag(1905), then derive seconds = (playTimeFrames/60) % 60 -> secOnes = seconds % 10, secTens = (seconds / 10) * 10.
+                // Sets Flag[1905] = 1 when the mode 1..10 condition matches (mode == 0 or >= 11 leaves Flag[1905] = 0).
                 int mode = ReadScriptRegister(0);
                 int totalSec = Math.Max(0, (int)_content.World.PlayTimeSeconds);
-                int hours = totalSec / 3600;
-                int minTens = ((totalSec / 60) % 60 / 10) * 10;
-                bool keep = mode switch
+                int seconds = totalSec % 60;
+                int secOnes = seconds % 10;
+                int secTens = (seconds / 10) * 10;
+                bool setFlag = mode switch
                 {
-                    1 => hours != 0 && _content.World[2150] != 0,
-                    2 => minTens != 0 && hours != 1,
-                    3 => minTens != 10 && hours != 2 && _content.World[2270] != 0,
-                    4 => minTens != 20 && hours != 3 && _content.World[2301] != 0,
-                    5 => hours != 4 && _content.World[2350] != 0,
-                    6 => hours != 5 && _content.World[2373] != 0,
-                    7 => minTens != 30 && hours != 6 && _content.World[2412] != 0,
-                    8 => minTens != 40 && hours != 7 && _content.World[2451] != 0,
-                    9 => hours != 8 && _content.World[2475] != 0,
-                    10 => minTens != 50 && hours != 9 && _content.World[2514] != 0,
-                    _ => true,
+                    1 => secOnes == 0 || _content.World[2150] == 0,
+                    2 => secTens == 0 || secOnes == 1,
+                    3 => secTens == 10 || secOnes == 2 || _content.World[2270] == 0,
+                    4 => secTens == 20 || secOnes == 3 || _content.World[2301] == 0,
+                    5 => secOnes == 4 || _content.World[2350] == 0,
+                    6 => secOnes == 5 || _content.World[2373] == 0,
+                    7 => secTens == 30 || secOnes == 6 || _content.World[2412] == 0,
+                    8 => secTens == 40 || secOnes == 7 || _content.World[2451] == 0,
+                    9 => secOnes == 8 || _content.World[2475] == 0,
+                    10 => secTens == 50 || secOnes == 9 || _content.World[2514] == 0,
+                    _ => false,
                 };
-                _content.World[1905] = keep ? 1 : 0;
+                _content.World[1905] = setFlag ? 1 : 0;
             }
             else if (hook == 10)
             {
@@ -3232,6 +3235,12 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d02.bin hook 8 (0x8b6880/0x8b68d0 -> 0x171970): Clive's Prologue Shrine puzzle sets Flag[25] = 1.
                 _content.World[25] = 1;
             }
+            else if (hook == 28)
+            {
+                // STG/STGEVTP.BIN d02.bin hook 28 (0x8b37d0/0x8b3860 -> 0x230de0(5, -1, 0)): Temple of Memory laser hazard gated by Flag[2037] == 0.
+                if (_content.World[2037] == 0)
+                    TriggerRetailFieldHazard(5, -1, forceReapply: false);
+            }
             else if (hook == 46)
             {
                 // STG/STGEVTP.BIN d02.bin hook 46 (0x8b3570): 1-indexed bit clear V[V[1]] &= ~(1 << (V[2] - 1)).
@@ -3944,6 +3953,12 @@ public partial class StageScene
             }
             return;
         }
+        if (stage == "d31.bin" && hook == 2)
+        {
+            // STG/STGEVTP.BIN d31.bin hook 2 (0x8b0420 -> 0x230de0(5, 0/2/4/6, 0)): retail 5% HP directional knockback hazard.
+            TriggerRetailFieldHazard(5, 0, forceReapply: false);
+            return;
+        }
         if (stage == "d31.bin" && hook == 5)
         {
             // STG/STGEVTP.BIN d31.bin hook 5 (0x8b1200 -> 0x230de0(5, -2, 0)): retail 5% HP hazard damage without knockback (dir=-2).
@@ -4114,7 +4129,12 @@ public partial class StageScene
         }
         if (stage == "d32.bin")
         {
-            if (hook is 7 or 9)
+            if (hook == 2)
+            {
+                // STG/STGEVTP.BIN d32.bin hook 2 (0x8b05e0 -> 0x230de0(5, 0/2/4/6, 0)): retail 5% HP directional knockback hazard.
+                TriggerRetailFieldHazard(5, 0, forceReapply: false);
+            }
+            else if (hook is 7 or 9)
             {
                 // STG/STGEVTP.BIN d32.bin hooks 7 (0x8b1490) & 9 (0x8b2340): read actor V[1] state halfword -> V[9].
                 WriteScriptRegister(9, _eventVm?.ActorAnimationId(a1) ?? 0);

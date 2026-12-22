@@ -61,8 +61,11 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
     public bool StartsOnContact => (EventFlags & 1) != 0;
 
-    /// <summary>Projectile/hit Field Tool trigger (<c>+0x14</c> bit 1: Tindercrest/Galecrest/Boomerang/Bomb/Grappling Hook/Freezer/Thrown Crate).</summary>
-    public bool ReactsToProjectileTool => (EventFlags & 0x0002) != 0;
+    /// <summary>Projectile/hit Field Tool trigger (<c>SCUS_972.03 0x0022FB04..0x002304A4</c>: <c>+0x12 &amp; 0x8000 == 0</c> and <c>+0x14 &amp; 0x0002 != 0</c>).</summary>
+    public bool ReactsToProjectileTool => (ContactFlags & 0x8000) == 0 && (EventFlags & 0x0002) != 0;
+
+    /// <summary>Thrown crate/object impact trigger (<c>SCUS_972.03 0x00230C38..0x00230D58</c>: <c>+0x12 &amp; 0x8001 == 0</c> and <c>+0x14 &amp; 0x0002 != 0</c>).</summary>
+    public bool ReactsToThrownObject => (ContactFlags & 0x8001) == 0 && (EventFlags & 0x0002) != 0;
 
     /// <summary>Key Item / Duplicator trigger (<c>+0x14</c> bit 2, <c>SCUS_972.03 0x2255E0</c>: Duplicator #26, Name Tag #35, Ark Scepter #128).</summary>
     public bool AcceptsKeyItem => (EventFlags & 0x0004) != 0;
@@ -70,14 +73,14 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>Clive Bomb blast trigger (<c>SCUS_972.03 0x002306C8..0x002309D8</c>: <c>+0x12 &amp; 0x8000 == 0</c>, <c>+0x14 &amp; 0x0008 != 0</c>, and <c>+0x14 &amp; 0x0002 != 0</c>).</summary>
     public bool ReactsToBomb => (ContactFlags & 0x8000) == 0 && (EventFlags & 0x0008) != 0 && ReactsToProjectileTool;
 
-    /// <summary>Grappling Hook anchor post zip trigger (<c>+0x14</c> bit 4, <c>SCUS_972.03 0x00230344..0x0023036C</c>, requires <c>+0x14 &amp; 0x0002</c>).</summary>
+    /// <summary>Grappling Hook anchor post zip trigger (<c>+0x14</c> bit 4, <c>SCUS_972.03 0x00230344..0x0023036C</c>, requires <c>+0x12 &amp; 0x8000 == 0</c> &amp; <c>+0x14 &amp; 0x0002</c>).</summary>
     public bool ReactsToGrapplePost => ReactsToProjectileTool && (EventFlags & 0x0010) != 0;
 
-    /// <summary>Changecrest gem/crystal transform trigger (<c>+0x14</c> bit 5, <c>SCUS_972.03 0x230018</c>).</summary>
-    public bool ReactsToChangeCrest => (EventFlags & 0x0020) != 0;
+    /// <summary>Changecrest gem/crystal transform trigger (<c>SCUS_972.03 0x0022FB04..0x00230018</c>: <c>+0x12 &amp; 0x8000 == 0</c> and <c>+0x14 &amp; 0x0020 != 0</c>).</summary>
+    public bool ReactsToChangeCrest => (ContactFlags & 0x8000) == 0 && (EventFlags & 0x0020) != 0;
 
-    /// <summary>Mighty Gloves lift/carry trigger (<c>+0x14</c> bits 6/8, <c>SCUS_972.03 0x135174/0x1389EC</c>).</summary>
-    public bool ReactsToMightyGloves => (EventFlags & 0x0140) != 0;
+    /// <summary>Mighty Gloves push/lift/carry trigger (<c>SCUS_972.03 0x001389E8..0x00138AAC</c>: <c>+0x14 &amp; 0x0180 != 0</c> or <c>+0x12 &amp; 0x0010 != 0</c>).</summary>
+    public bool ReactsToMightyGloves => (EventFlags & 0x0180) != 0 || (ContactFlags & 0x0010) != 0;
 
     /// <summary>Steady Doll remote interaction trigger (<c>SCUS_972.03 0x00177E40..0x00177E6C</c>: <c>+0x14 &amp; 0x0200 != 0</c> or <c>+0x12 &amp; 0x0022 != 0</c>).</summary>
     public bool ReactsToSteadyDoll => (EventFlags & 0x0200) != 0 || (ContactFlags & 0x0022) != 0;
@@ -91,13 +94,15 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>True when retail Field Tool ID <paramref name="retailToolId"/> (<c>0..11</c> or <c>100</c> thrown crate) matches this actor's <c>+0x12/+0x14</c> retail mask.</summary>
     public bool MatchesRetailTool(int retailToolId) => retailToolId switch
     {
-        0 or 1 or 3 or 8 or 9 or 100 => ReactsToProjectileTool,
+        0 or 1 or 3 or 8 or 9 => ReactsToProjectileTool,
         2 => ReactsToChangeCrest,
+        4 => IsRetailDetectorTarget,
         5 => ReactsToRadicalSneakers,
         6 => ReactsToBomb,
         7 => ReactsToMightyGloves || ReactsToProjectileTool,
         10 => ReactsToSteadyDoll,
         11 => ReactsToKramerDolls,
+        100 => ReactsToThrownObject,
         _ => false,
     };
 
