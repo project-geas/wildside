@@ -1209,6 +1209,24 @@ public sealed class Wild3Executable
     /// <summary>Retail Filgaia Overworld <c>Square</c> Radar Search pulse SFX ID (<c>SCUS_972.03 0x001EACAC</c>: <c>0x2000</c> / <c>8192</c>).</summary>
     public const int OverworldSearchSfxId = 0x2000;
 
+    /// <summary>Retail Filgaia Overworld Horse jump/leap SFX ID (<c>SCUS_972.03 0x0013C4D4..0x0013C4DC</c>: <c>0x2005</c> / <c>8197</c>).</summary>
+    public const int HorseJumpSfxId = 0x2005;
+
+    /// <summary>Retail Filgaia Overworld Sandcraft cruise engine loop SFX ID (<c>SCUS_972.03 0x0013A5F4..0x0013A5F8</c>: <c>0x2006</c> / <c>8198</c>).</summary>
+    public const int SandcraftEngineSfxId = 0x2006;
+
+    /// <summary>Retail Filgaia Overworld Lombardia flight loop SFX ID (<c>SCUS_972.03 0x00139B7C..0x00139B80</c>: <c>0x2007</c> / <c>8199</c>).</summary>
+    public const int LombardiaFlightLoopSfxId = 0x2007;
+
+    /// <summary>Retail Filgaia Overworld Lombardia takeoff SFX ID (<c>SCUS_972.03 0x001396DC..0x00139704</c>: <c>0x2008</c> / <c>8200</c>).</summary>
+    public const int LombardiaTakeoffSfxId = 0x2008;
+
+    /// <summary>Retail Filgaia Overworld Lombardia landing descent SFX ID (<c>SCUS_972.03 0x00139DA8..0x00139DAC</c>: <c>0x2009</c> / <c>8201</c>).</summary>
+    public const int LombardiaLandSfxId = 0x2009;
+
+    /// <summary>Retail Filgaia Overworld Lombardia touchdown completion SFX ID (<c>SCUS_972.03 0x00139EF4..0x00139EF8</c>: <c>0x200A</c> / <c>8202</c>).</summary>
+    public const int LombardiaTouchdownSfxId = 0x200A;
+
     /// <summary>Retail Filgaia Overworld Lombardia homing Dragon Cannon fire SFX ID (<c>SCUS_972.03 0x001ECE30</c>: <c>0x2011</c> / <c>8209</c>).</summary>
     public const int LombardiaShotFireSfxId = 0x2011;
 

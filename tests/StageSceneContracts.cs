@@ -7558,6 +7558,130 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"Wave 136: closing WorldMap from Mode 2 with #30 MapScope must drop to Mode 1 (0x00260AF8..0x00260B54), got mode={exScene.OverworldMapMode}, open={exScene.WorldMapOpen}.");
                 }
 
+                // Wave 139: Live Filgaia Overworld vehicle disembark/land/board, blocked Common Events 1951/1960/1963,
+                // Lombardia 0x2008/0x2009 SFX, first-ride tutorials 1989/1990, and Lombardia Actor 50 contact repel
+                {
+                    Wild3World owW139 = rcVeh.World;
+                    owW139.UnlockTransport(Wild3Transport.Horse);
+                    owW139.UnlockTransport(Wild3Transport.Sandcraft);
+                    owW139.UnlockTransport(Wild3Transport.Lombardia);
+                    owW139.SetTransport(Wild3Transport.Foot);
+                    if (Wild3World.FirstHorseRideFlag < owW139.ValueCount) owW139[Wild3World.FirstHorseRideFlag] = 0;
+                    if (Wild3World.FirstSandcraftRideFlag < owW139.ValueCount) owW139[Wild3World.FirstSandcraftRideFlag] = 0;
+
+                    // 1) Call Whistle on Overworld mounts Horse & dispatches first-ride tutorial 1989 (Flag[1992]=1)
+                    owW139.SetItemCount(Wild3ItemIds.CallWhistle, 2);
+                    if (!exScene.UseCampCallWhistle() || owW139.ActiveTransport != Wild3Transport.Horse
+                        || owW139[Wild3World.FirstHorseRideFlag] != 1 || owW139.LastTriggeredCommonEventFlag != Wild3World.FirstHorseRideEventId)
+                        throw new InvalidOperationException($"Wave 139: Call Whistle must mount Horse and trigger Event 1989: tr={owW139.ActiveTransport} f1992={owW139[Wild3World.FirstHorseRideFlag]} ev={owW139.LastTriggeredCommonEventFlag}.");
+
+                    // 2) Position on clear mainland -> Cancel (ps_cross) dismounts Horse, parks it, and Confirm (ps_circle) boards it back
+                    Node3D owPlayer139 = exScene.Field!.Actors["0"];
+                    Vector3 clearPos = owPlayer139.Position;
+                    bool foundClear = exScene.CanDisembarkOrLandAtCurrentOverworldPosition();
+                    for (int gz = 4000; gz <= 22000 && !foundClear; gz += 800)
+                    {
+                        for (int gx = 4000; gx <= 22000 && !foundClear; gx += 800)
+                        {
+                            Wild3OverworldTerrainSample smp = rcVeh.SampleOverworldTerrain(gx, gz);
+                            if (smp.Valid && smp.CanDisembarkHorse && smp.CanLandLombardia)
+                            {
+                                owPlayer139.Position = exScene.OverworldPs2ToScenePosition(gx, gz);
+                                if (exScene.CanDisembarkOrLandAtCurrentOverworldPosition())
+                                {
+                                    clearPos = owPlayer139.Position;
+                                    foundClear = true;
+                                }
+                            }
+                        }
+                    }
+                    if (!foundClear)
+                        throw new InvalidOperationException("Wave 139: failed to locate clear Filgaia mainland coordinate for Horse/Lombardia landing test.");
+                    owPlayer139.Position = clearPos;
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                    if (owW139.ActiveTransport != Wild3Transport.Foot || !owW139.TryGetParkedOverworldVehiclePosition(Wild3Transport.Horse, out _, out _))
+                        throw new InvalidOperationException($"Wave 139: Overworld ps_cross on clear mainland must dismount & park Horse: tr={owW139.ActiveTransport}.");
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                    if (owW139.ActiveTransport != Wild3Transport.Horse)
+                        throw new InvalidOperationException($"Wave 139: Overworld ps_circle near parked Horse must board Horse: tr={owW139.ActiveTransport}.");
+
+                    // 3) CycleFieldTransport onto Sandcraft triggers first-ride tutorial 1990 (Flag[1993]=1); onto Lombardia plays 0x2008 takeoff SFX
+                    if (exScene.CycleFieldTransport() != Wild3Transport.Sandcraft
+                        || owW139[Wild3World.FirstSandcraftRideFlag] != 1 || owW139.LastTriggeredCommonEventFlag != Wild3World.FirstSandcraftRideEventId)
+                        throw new InvalidOperationException($"Wave 139: Sandcraft mount must trigger Event 1990: tr={owW139.ActiveTransport} f1993={owW139[Wild3World.FirstSandcraftRideFlag]} ev={owW139.LastTriggeredCommonEventFlag}.");
+                    if (exScene.CycleFieldTransport() != Wild3Transport.Lombardia || exScene.LastOverworldVehicleSfxId != Wild3Executable.LombardiaTakeoffSfxId)
+                        throw new InvalidOperationException($"Wave 139: Lombardia mount must play takeoff SFX 0x2008: tr={owW139.ActiveTransport} sfx=0x{exScene.LastOverworldVehicleSfxId:X4}.");
+
+                    // 4) Allowed Lombardia landing via ps_cross plays 0x2009 and switches to Foot
+                    owPlayer139.Position = clearPos;
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                    if (owW139.ActiveTransport != Wild3Transport.Foot || exScene.LastOverworldVehicleSfxId != Wild3Executable.LombardiaLandSfxId)
+                        throw new InvalidOperationException($"Wave 139: allowed Lombardia landing via ps_cross must play 0x2009 and switch to Foot: tr={owW139.ActiveTransport} sfx=0x{exScene.LastOverworldVehicleSfxId:X4}.");
+
+                    // 5) Blocked disembark/land over Sea of Sand / no-land tiles keeps transport and fires retail Common Events 1960 / 1951 / 1963
+                    bool testedBlockedLomb = false, testedBlockedHorse = false, testedBlockedSand = false;
+                    owW139.SetTransport(Wild3Transport.Sandcraft);
+                    for (int gz = 4000; gz <= 22000 && !testedBlockedSand; gz += 1200)
+                    {
+                        for (int gx = 4000; gx <= 22000 && !testedBlockedSand; gx += 1200)
+                        {
+                            Wild3OverworldTerrainSample smp = rcVeh.SampleOverworldTerrain(gx, gz);
+                            if (smp.Valid && smp.IsSeaOfSand && !smp.CanDisembarkSandcraft)
+                            {
+                                owPlayer139.Position = exScene.OverworldPs2ToScenePosition(gx, gz);
+                                bool ok = exScene.TryDisembarkOrLandOverworldTransport();
+                                if (ok || owW139.ActiveTransport != Wild3Transport.Sandcraft || owW139.LastTriggeredCommonEventFlag != Wild3World.OverworldSandcraftDisembarkBlockedEventId)
+                                    throw new InvalidOperationException($"Wave 139: Sandcraft disembark on Sea of Sand must be blocked with Event 1960: ok={ok} tr={owW139.ActiveTransport} ev={owW139.LastTriggeredCommonEventFlag}.");
+                                testedBlockedSand = true;
+
+                                owW139.SetTransport(Wild3Transport.Horse);
+                                bool okH = exScene.TryDisembarkOrLandOverworldTransport();
+                                if (okH || owW139.ActiveTransport != Wild3Transport.Horse || owW139.LastTriggeredCommonEventFlag != Wild3World.OverworldHorseDismountBlockedEventId)
+                                    throw new InvalidOperationException($"Wave 139: Horse dismount on Sea of Sand must be blocked with Event 1951: ok={okH} tr={owW139.ActiveTransport} ev={owW139.LastTriggeredCommonEventFlag}.");
+                                testedBlockedHorse = true;
+                            }
+                        }
+                    }
+                    owW139.SetTransport(Wild3Transport.Lombardia);
+                    for (int gz = 2000; gz <= 24000 && !testedBlockedLomb; gz += 1000)
+                    {
+                        for (int gx = 2000; gx <= 24000 && !testedBlockedLomb; gx += 1000)
+                        {
+                            Wild3OverworldTerrainSample smp = rcVeh.SampleOverworldTerrain(gx, gz);
+                            if (smp.Valid && !smp.CanLandLombardia)
+                            {
+                                owPlayer139.Position = exScene.OverworldPs2ToScenePosition(gx, gz);
+                                bool okL = exScene.TryDisembarkOrLandOverworldTransport();
+                                if (okL || owW139.ActiveTransport != Wild3Transport.Lombardia || owW139.LastTriggeredCommonEventFlag != Wild3World.OverworldLombardiaLandBlockedEventId)
+                                    throw new InvalidOperationException($"Wave 139: Lombardia landing on no-land tile must be blocked with Event 1963: ok={okL} tr={owW139.ActiveTransport} ev={owW139.LastTriggeredCommonEventFlag}.");
+                                testedBlockedLomb = true;
+                            }
+                        }
+                    }
+                    if (!testedBlockedSand || !testedBlockedHorse || !testedBlockedLomb)
+                        throw new InvalidOperationException($"Wave 139: failed to locate retail Filgaia test tiles (sand={testedBlockedSand} horse={testedBlockedHorse} lomb={testedBlockedLomb}).");
+
+                    // 6) Flying Lombardia body-contact repel against Actor 50 (Demondor Pillar, SCUS_972.03 0x00139B90..0x00139C68)
+                    Wild3EventPoint? a50Pt139 = null;
+                    foreach (Wild3EventPoint pt in exScene.EventPoints)
+                        if (pt.Entry == 50) { a50Pt139 = pt; break; }
+                    if (a50Pt139 is { } a50p)
+                    {
+                        exScene.ClearFieldKnockbackState();
+                        owW139.SetTransport(Wild3Transport.Lombardia);
+                        owW139[123] = 1;
+                        owW139[1908] = 0;
+                        owPlayer139.Position = exScene.OverworldPs2ToScenePosition(a50p.X, a50p.Z);
+                        bool repelled = exScene.CheckLombardiaOverworldBarrierContact();
+                        if (!repelled || exScene.FieldKnockbackState != 1 || exScene.LastEncounterSfxId != Wild3World.LombardiaRepelSfxId)
+                            throw new InvalidOperationException($"Wave 139: Lombardia contact with Actor 50 (Flag[123]=1, Flag[1908]=0) must trigger 0x230DE0 knockback & 0x4009 SFX: repelled={repelled} kb={exScene.FieldKnockbackState} sfx=0x{exScene.LastEncounterSfxId:X4}.");
+                        exScene.ClearFieldKnockbackState();
+                        owW139[1908] = 1;
+                        if (exScene.CheckLombardiaOverworldBarrierContact())
+                            throw new InvalidOperationException("Wave 139: Lombardia contact with Actor 50 must NOT repel once Flag[1908] != 0.");
+                    }
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

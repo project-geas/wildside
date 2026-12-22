@@ -3298,6 +3298,12 @@ public partial class StageScene : Node3D
         return (fx, fz);
     }
 
+    /// <summary>Inverse of <see cref="SceneToOverworldPs2Position"/>: maps Filgaia Overworld PS2 coordinates (<c>0..25600</c>) to Godot scene space.</summary>
+    public Vector3 OverworldPs2ToScenePosition(float worldX, float worldZ, float sceneY = 0f) =>
+        new(_overworldOrigin.X + (worldX - OverworldStartPs2X) * OverworldSceneScale,
+            sceneY,
+            _overworldOrigin.Z + (worldZ - OverworldStartPs2Z) * OverworldSceneScale);
+
     /// <summary>Current Filgaia Overworld PS2 coordinates (<c>0..25600</c>) mapped from the player's live field position.</summary>
     public (float WorldX, float WorldZ) CurrentOverworldPs2Position()
     {
@@ -3394,6 +3400,106 @@ public partial class StageScene : Node3D
                 return false;
         }
         return true;
+    }
+
+    /// <summary>Most recent retail Filgaia Overworld vehicle SFX ID played (<c>0x2008</c> takeoff, <c>0x2009</c> land, <c>0x2005</c> horse jump), or <c>-1</c>.</summary>
+    public int LastOverworldVehicleSfxId { get; private set; } = -1;
+
+    private void PlayOverworldVehicleSfx(int sfxId)
+    {
+        LastOverworldVehicleSfxId = sfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(sfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+    }
+
+    private void ApplyOverworldTransportMountSideEffects(Wild3Transport mounted)
+    {
+        if (!InOverworld) return;
+        if (mounted == Wild3Transport.Lombardia)
+            PlayOverworldVehicleSfx(Wild3Executable.LombardiaTakeoffSfxId);
+        int firstRideEvent = _content.World.TryTriggerFirstRideTutorialEvent(mounted);
+        if (firstRideEvent >= 0)
+            _content.World.TriggerRetailCommonEvent(firstRideEvent, StageSlice);
+    }
+
+    /// <summary>
+    /// Attempts to disembark/dismount/land the active Filgaia Overworld vehicle via <c>Cancel</c> (<c>X</c>)
+    /// (<c>SCUS_972.03 0x00139C6C..0x00139DC4</c> Lombardia, <c>0x0013A4C8..0x0013A560</c> Sandcraft, <c>0x0013AFC4..0x0013B1E4</c> Horse):
+    /// checks <see cref="CanDisembarkOrLandAtCurrentOverworldPosition"/>; when blocked dispatches retail Common Event
+    /// <c>1951</c> (Horse) / <c>1960</c> (Sandcraft) / <c>1963</c> (Lombardia); when allowed parks the vehicle at the
+    /// current PS2 coordinates, plays <c>0x2009</c> on Lombardia landing, and switches to <see cref="Wild3Transport.Foot"/>.
+    /// </summary>
+    public bool TryDisembarkOrLandOverworldTransport()
+    {
+        if (!InOverworld || _encounterWarningActive) return false;
+        Wild3Transport prev = _content.World.ActiveTransport;
+        if (prev == Wild3Transport.Foot) return false;
+        if (!CanDisembarkOrLandAtCurrentOverworldPosition())
+        {
+            int blockedEvent = Wild3World.ResolveOverworldDisembarkBlockedEventId(prev);
+            if (blockedEvent >= 0)
+                _content.World.TriggerRetailCommonEvent(blockedEvent, StageSlice);
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            _toolFeedback = prev == Wild3Transport.Lombardia
+                ? "Cannot land Lombardia here."
+                : prev == Wild3Transport.Sandcraft
+                    ? "Cannot disembark Sandcraft here."
+                    : "Cannot dismount Horse here.";
+            _toolFeedbackTimer = 2.0f;
+            RefreshEcnHud();
+            return false;
+        }
+        (float wx, float wz) = CurrentOverworldPs2Position();
+        _content.World.SetParkedOverworldVehiclePosition(prev, wx, wz);
+        if (prev == Wild3Transport.Lombardia)
+            PlayOverworldVehicleSfx(Wild3Executable.LombardiaLandSfxId);
+        _content.World.SetTransport(Wild3Transport.Foot);
+        SyncFieldTransportVisual();
+        PlayOverworldTransportBgm(Wild3Transport.Foot);
+        RefreshEcnHud();
+        return true;
+    }
+
+    /// <summary>
+    /// Boards the nearest parked Filgaia Overworld vehicle within <paramref name="maxDistance"/> PS2 units when on Foot,
+    /// firing retail Lombardia takeoff SFX (<c>0x2008</c>) and first-ride Horse/Sandcraft tutorial events (<c>1989</c>/<c>1990</c>).
+    /// </summary>
+    public bool TryBoardNearbyParkedOverworldVehicle(float maxDistance = 90f)
+    {
+        if (!InOverworld || _content.World.ActiveTransport != Wild3Transport.Foot) return false;
+        (float wx, float wz) = CurrentOverworldPs2Position();
+        Wild3Transport nearby = _content.World.FindNearbyParkedOverworldVehicle(wx, wz, maxDistance);
+        if (nearby == Wild3Transport.Foot || !_content.World.SetTransport(nearby)) return false;
+        SyncFieldTransportVisual();
+        ApplyOverworldTransportMountSideEffects(nearby);
+        PlayOverworldTransportBgm(nearby);
+        RefreshEcnHud();
+        return true;
+    }
+
+    /// <summary>
+    /// Checks retail flying Lombardia body-contact repel against Overworld Actor 50 (Demondor Pillar barrier,
+    /// <c>SCUS_972.03 0x00139B90..0x00139C68</c>): active when <c>Flag[123] != 0 &amp;&amp; Flag[1908] == 0</c> and horizontal
+    /// &amp; vertical distances to Actor 50 are each <c>&lt; 100.0f</c> PS2 units; triggers <c>0x230DE0(0, -1, 1)</c> knockback &amp; <c>0x4009</c> SFX.
+    /// </summary>
+    public bool CheckLombardiaOverworldBarrierContact()
+    {
+        if (!InOverworld || _content.World.ActiveTransport != Wild3Transport.Lombardia) return false;
+        if (123 >= _content.World.ValueCount || _content.World[123] == 0) return false;
+        if (1908 < _content.World.ValueCount && _content.World[1908] != 0) return false;
+        if (_fieldHazardInvulnTimer > 0f) return false;
+        (float px, float pz) = CurrentOverworldPs2Position();
+        foreach (Wild3EventPoint pt in _eventPoints)
+        {
+            if (pt.Entry != 50) continue;
+            float dx = px - pt.X;
+            float dz = pz - pt.Z;
+            if (dx * dx + dz * dz < 100f * 100f)
+            {
+                TriggerRetailFieldHazard(hpPercent: 0, knockbackDir: -1, forceReapply: true);
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Active Slice 204 Block 4 Filgaia Overworld encounter region (<c>1..51</c>), or <c>-1</c> outside the Overworld.</summary>
@@ -4731,7 +4837,11 @@ public partial class StageScene : Node3D
             if (_content.World.SetTransport(next))
             {
                 SyncFieldTransportVisual();
-                if (InOverworld) PlayOverworldTransportBgm(next);
+                if (InOverworld)
+                {
+                    ApplyOverworldTransportMountSideEffects(next);
+                    PlayOverworldTransportBgm(next);
+                }
                 RefreshEcnHud();
                 return next;
             }
@@ -6305,6 +6415,9 @@ public partial class StageScene : Node3D
         if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
             _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = Wild3ItemIds.CallWhistle;
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
+        SyncFieldTransportVisual();
+        ApplyOverworldTransportMountSideEffects(Wild3Transport.Horse);
+        PlayOverworldTransportBgm(Wild3Transport.Horse);
         _campStatus = "Call Whistle sounded! Mounted Horse!";
         if (_campPanel is not null) _campPanel.Visible = false;
         RefreshEcnHud();
@@ -8150,6 +8263,11 @@ public partial class StageScene : Node3D
                     }
                     bool sprintOnFoot = _content.World.ActiveTransport == Wild3Transport.Foot
                         && (Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift));
+                    if (sprintOnFoot && !_content.World.HasCompletedFirstDashTutorial)
+                    {
+                        int dashEvent = _content.World.TryTriggerFirstDashTutorialEvent();
+                        if (dashEvent >= 0) _content.World.TriggerRetailCommonEvent(dashEvent, StageSlice);
+                    }
                     float speed = 90f * _content.World.TransportSpeedMultiplier * (sprintOnFoot ? 1.45f : 1f) * (_acceleratorTimer > 0f ? 1.8f : 1f);
                     Vector3 next = playerNode.Position + dir * speed * (float)delta;
                     if (_isDynamicVehicleStage)
@@ -8273,6 +8391,8 @@ public partial class StageScene : Node3D
             {
                 _field.SetCameraScriptMode(false);
                 StreamOverworldTerrainForPosition(playerNode.Position);
+                if (!ScriptCutsceneActive && _content.World.ActiveTransport == Wild3Transport.Lombardia)
+                    CheckLombardiaOverworldBarrierContact();
             }
             Vector3 pos = playerNode.Position;
             if (!ScriptCutsceneActive && !InOverworld)
@@ -8968,6 +9088,17 @@ public partial class StageScene : Node3D
         if (_encounterWarningActive && (IsFieldActionPressed(@event, Wild3ControllerAction.Confirm) || IsFieldActionPressed(@event, Wild3ControllerAction.Cancel)))
         {
             HandleEncounterWarningCancelPress();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (InOverworld && !_encounterWarningActive && _content.World.ActiveTransport != Wild3Transport.Foot && IsFieldActionPressed(@event, Wild3ControllerAction.Cancel))
+        {
+            TryDisembarkOrLandOverworldTransport();
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (InOverworld && _content.World.ActiveTransport == Wild3Transport.Foot && IsFieldActionPressed(@event, Wild3ControllerAction.Confirm) && TryBoardNearbyParkedOverworldVehicle())
+        {
             GetViewport().SetInputAsHandled();
             return;
         }

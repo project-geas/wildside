@@ -18609,6 +18609,41 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 138: Extension #56 Reset must keep Turn=0, battle-start FP=28, and abort trailing Jet Attack: trig={b138r.LastBattleResetTriggered} turn={b138r.Turn} rnd={b138r.BattleRoundCount} fp={p138r.Fp} eHp={e138r.Hp} jBul={p138r2.Bullets}.");
             }
 
+            // Wave 139: Retail Filgaia Overworld vehicle SFX constants, disembark-blocked Common Events (1951/1960/1963), and parked vehicle tracking (SCUS_972.03 0x001396DC..0x0013B368)
+            {
+                if (Wild3Executable.HorseJumpSfxId != 0x2005
+                    || Wild3Executable.SandcraftEngineSfxId != 0x2006
+                    || Wild3Executable.LombardiaFlightLoopSfxId != 0x2007
+                    || Wild3Executable.LombardiaTakeoffSfxId != 0x2008
+                    || Wild3Executable.LombardiaLandSfxId != 0x2009
+                    || Wild3Executable.LombardiaTouchdownSfxId != 0x200A)
+                    throw new InvalidOperationException("Wave 139: Overworld vehicle SFX constants must match SCUS_972.03 0x2005..0x200A.");
+
+                if (Wild3World.ResolveOverworldDisembarkBlockedEventId(Wild3Transport.Foot) != -1
+                    || Wild3World.ResolveOverworldDisembarkBlockedEventId(Wild3Transport.Horse) != 1951
+                    || Wild3World.ResolveOverworldDisembarkBlockedEventId(Wild3Transport.Sandcraft) != 1960
+                    || Wild3World.ResolveOverworldDisembarkBlockedEventId(Wild3Transport.Lombardia) != 1963)
+                    throw new InvalidOperationException("Wave 139: Overworld disembark-blocked Common Event IDs must be 1951/1960/1963.");
+
+                var w139 = new Wild3World(2500);
+                w139.UnlockTransport(Wild3Transport.Horse);
+                w139.UnlockTransport(Wild3Transport.Lombardia);
+                w139.SetParkedOverworldVehiclePosition(Wild3Transport.Horse, 1000f, 2000f);
+                w139.SetParkedOverworldVehiclePosition(Wild3Transport.Sandcraft, 1010f, 2000f); // locked -> must be ignored
+                w139.SetParkedOverworldVehiclePosition(Wild3Transport.Lombardia, 1040f, 2000f);
+                if (!w139.TryGetParkedOverworldVehiclePosition(Wild3Transport.Horse, out float hx, out float hz) || hx != 1000f || hz != 2000f)
+                    throw new InvalidOperationException("Wave 139: TryGetParkedOverworldVehiclePosition failed for Horse.");
+                if (w139.FindNearbyParkedOverworldVehicle(1012f, 2000f, 90f) != Wild3Transport.Horse)
+                    throw new InvalidOperationException("Wave 139: FindNearbyParkedOverworldVehicle must skip locked Sandcraft and pick nearest unlocked Horse.");
+                if (w139.FindNearbyParkedOverworldVehicle(1035f, 2000f, 90f) != Wild3Transport.Lombardia)
+                    throw new InvalidOperationException("Wave 139: FindNearbyParkedOverworldVehicle must pick nearest unlocked Lombardia.");
+                if (w139.FindNearbyParkedOverworldVehicle(2000f, 2000f, 90f) != Wild3Transport.Foot)
+                    throw new InvalidOperationException("Wave 139: FindNearbyParkedOverworldVehicle must return Foot outside maxDistance.");
+                w139.StartNewGamePlus();
+                if (w139.TryGetParkedOverworldVehiclePosition(Wild3Transport.Horse, out _, out _))
+                    throw new InvalidOperationException("Wave 139: StartNewGamePlus must clear parked Overworld vehicles.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

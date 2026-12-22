@@ -1820,6 +1820,7 @@ public sealed class Wild3World(int valueCount)
         ActiveLeaderIndex = 0;
         ActiveTransport = Wild3Transport.Foot;
         UnlockedTransports = 1; // Foot only (0x0012F2C0)
+        _parkedOverworldVehicles.Clear();
         _hasScriptPartySlots = false;
         for (int i = 0; i < 4; i++)
         {
@@ -6103,6 +6104,64 @@ public sealed class Wild3World(int valueCount)
     public const int FirstDashTutorialFlag = 2015;
     /// <summary>Retail first Dash / Sprint tutorial Global Event ID (<c>SCUS_972.03 0x0013930C</c>).</summary>
     public const int FirstDashTutorialEventId = 2010;
+    /// <summary>Retail Horse dismount blocked Common Event ID (<c>SCUS_972.03 0x0013B1D8: jal 0x177650(0, 0x79F)</c>).</summary>
+    public const int OverworldHorseDismountBlockedEventId = 1951;
+    /// <summary>Retail Sandcraft disembark blocked Common Event ID (<c>SCUS_972.03 0x0013A4FC: jal 0x177650(0, 0x7A8)</c>).</summary>
+    public const int OverworldSandcraftDisembarkBlockedEventId = 1960;
+    /// <summary>Retail Lombardia landing blocked Common Event ID (<c>SCUS_972.03 0x00139DB8: jal 0x177650(0, 0x7AB)</c>).</summary>
+    public const int OverworldLombardiaLandBlockedEventId = 1963;
+
+    /// <summary>Resolves the retail Overworld disembark/landing blocked Common Event ID (<c>1951</c> Horse, <c>1960</c> Sandcraft, <c>1963</c> Lombardia).</summary>
+    public static int ResolveOverworldDisembarkBlockedEventId(Wild3Transport transport) => transport switch
+    {
+        Wild3Transport.Horse => OverworldHorseDismountBlockedEventId,
+        Wild3Transport.Sandcraft => OverworldSandcraftDisembarkBlockedEventId,
+        Wild3Transport.Lombardia => OverworldLombardiaLandBlockedEventId,
+        _ => -1,
+    };
+
+    private readonly Dictionary<Wild3Transport, (float WorldX, float WorldZ)> _parkedOverworldVehicles = new();
+
+    /// <summary>Records the parked Filgaia Overworld PS2 coordinates for <paramref name="transport"/> on disembark/landing (<c>SCUS_972.03 0x00139F58</c> / <c>0x0013A6F0</c> / <c>0x0013B2D0</c>).</summary>
+    public void SetParkedOverworldVehiclePosition(Wild3Transport transport, float worldX, float worldZ)
+    {
+        if (transport == Wild3Transport.Foot) return;
+        _parkedOverworldVehicles[transport] = (worldX, worldZ);
+    }
+
+    /// <summary>Retrieves the parked Filgaia Overworld PS2 coordinates for <paramref name="transport"/> if previously parked.</summary>
+    public bool TryGetParkedOverworldVehiclePosition(Wild3Transport transport, out float worldX, out float worldZ)
+    {
+        if (_parkedOverworldVehicles.TryGetValue(transport, out (float WorldX, float WorldZ) pos))
+        {
+            worldX = pos.WorldX;
+            worldZ = pos.WorldZ;
+            return true;
+        }
+        worldX = 0f;
+        worldZ = 0f;
+        return false;
+    }
+
+    /// <summary>Returns the nearest unlocked parked Filgaia Overworld vehicle within <paramref name="maxDistance"/> PS2 units, or <see cref="Wild3Transport.Foot"/> if none.</summary>
+    public Wild3Transport FindNearbyParkedOverworldVehicle(float worldX, float worldZ, float maxDistance = 90f)
+    {
+        Wild3Transport best = Wild3Transport.Foot;
+        float bestDistSq = maxDistance * maxDistance;
+        foreach (KeyValuePair<Wild3Transport, (float WorldX, float WorldZ)> kv in _parkedOverworldVehicles)
+        {
+            if (kv.Key == Wild3Transport.Foot || !IsTransportUnlocked(kv.Key)) continue;
+            float dx = kv.Value.WorldX - worldX;
+            float dz = kv.Value.WorldZ - worldZ;
+            float d2 = dx * dx + dz * dz;
+            if (d2 <= bestDistSq)
+            {
+                bestDistSq = d2;
+                best = kv.Key;
+            }
+        }
+        return best;
+    }
 
     /// <summary>True once retail first Dash tutorial (<c>Flag[2015]</c>, <c>SCUS_972.03 0x0013C428</c>) is completed, enabling dash-ram hit state.</summary>
     public bool HasCompletedFirstDashTutorial => ReadFlagSafe(FirstDashTutorialFlag);
