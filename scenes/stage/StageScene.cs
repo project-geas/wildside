@@ -330,8 +330,31 @@ public partial class StageScene : Node3D
             if (!point.IsFacedBy(field.X, -field.Z, MathF.Sin(yaw), -MathF.Cos(yaw)))
                 return false;
         }
+        // SCUS_972.03 0x001783F0..0x00178400 -> 0x001308A0: liftable crates (ContactFlags & 0x0010) resolve stack-top
+        // (0x001306D0) and weight class (0x00130A58..0x00130AE8); Heavy crates (class 2) require Mighty Gloves (#7).
+        if (!onContact && hasDef && image.ActorDefinitions[point.Entry].IsLiftableCrate)
+        {
+            Wild3EventPoint topPoint = Wild3StageActorDef.ResolveRetailCrateStackTop(
+                point, _eventPoints, image.ActorDefinitions,
+                flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
+            if (topPoint.Entry >= 0 && topPoint.Entry < image.ActorDefinitions.Count)
+            {
+                Wild3StageActorDef topDef = image.ActorDefinitions[topPoint.Entry];
+                if (topDef.RequiresMightyGlovesToLift(topPoint.HalfX))
+                {
+                    LastCrateLiftSfxId = 0;
+                    LastCrateLiftBlockedByWeight = true;
+                    PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+                    return false;
+                }
+                point = topPoint;
+                LastCrateLiftBlockedByWeight = false;
+                LastCrateLiftSfxId = Wild3Executable.CrateLiftLightSfxId;
+                PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.CrateLiftLightSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+            }
+        }
         // SCUS_972.03 0x001781E4..0x0017821C -> 0x00172820: actors with TransitionFlags (+0x18) & 0x02 advance world timers & Secret Garden by +1 (SubFlags==0) or +10 (SubFlags!=0).
-        if (hasDef)
+        if (hasDef && point.Entry < image.ActorDefinitions.Count)
         {
             int gardenTicks = image.ActorDefinitions[point.Entry].RetailGardenInteractionTicks;
             if (gardenTicks > 0) _content.World.AdvanceRetailWorldTimers(gardenTicks);
@@ -344,6 +367,10 @@ public partial class StageScene : Node3D
     public int LastFieldToolHitEntry { get; private set; } = -1;
     /// <summary>True when the most recent <see cref="UseFieldTool"/> call was blocked by a retail gate (<c>SCUS_972.03 0x00138330 / 0x00138614 / 0x001386E0</c>).</summary>
     public bool LastFieldToolBlocked { get; private set; }
+    /// <summary>True when the most recent bare-hand lift attempt was rejected by a Heavy crate requiring Mighty Gloves (<c>SCUS_972.03 0x00130A58..0x00130AE8</c>).</summary>
+    public bool LastCrateLiftBlockedByWeight { get; private set; }
+    /// <summary>Retail SFX ID emitted on the most recent crate lift (<c>0x403C</c> light/medium, <c>0x403D</c> heavy/Mighty Gloves, or <c>0</c>).</summary>
+    public int LastCrateLiftSfxId { get; private set; }
 
     private Wild3EventPoint? FindToolTargetPoint(int retailToolId)
     {
@@ -3959,6 +3986,7 @@ public partial class StageScene : Node3D
         }
         if (StageSlice >= 0) _content.World.DiscoverLocation(StageSlice % 64);
         LastFieldToolHitEntry = -1;
+        int toolSfxOverride = 0;
         if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar && tool != Wild3Tool.Detector)
         {
             int dispatchAction = retailToolId;
@@ -3975,6 +4003,21 @@ public partial class StageScene : Node3D
             }
             if (hit is { } target)
             {
+                // SCUS_972.03 0x00138A54..0x00138ABC -> 0x001306D0/0x001308A0: Mighty Gloves (#7) lifts stack-top crate and plays 0x403D (heavy) or 0x403C (light/medium).
+                if (retailToolId == 7 && _eventImage is { } liftImg && target.Entry >= 0 && target.Entry < liftImg.ActorDefinitions.Count
+                    && liftImg.ActorDefinitions[target.Entry].IsLiftableCrate)
+                {
+                    target = Wild3StageActorDef.ResolveRetailCrateStackTop(
+                        target, _eventPoints, liftImg.ActorDefinitions,
+                        flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
+                    if (target.Entry >= 0 && target.Entry < liftImg.ActorDefinitions.Count)
+                    {
+                        bool heavy = liftImg.ActorDefinitions[target.Entry].RequiresMightyGlovesToLift(target.HalfX);
+                        toolSfxOverride = heavy ? Wild3Executable.CrateLiftHeavySfxId : Wild3Executable.CrateLiftLightSfxId;
+                        LastCrateLiftBlockedByWeight = false;
+                        LastCrateLiftSfxId = toolSfxOverride;
+                    }
+                }
                 LastFieldToolHitEntry = target.Entry;
                 int sliceBefore = StageSlice;
                 int toolTriggerFlag = dispatchAction == Wild3EventVm.TriggerInteractionAction
@@ -4001,7 +4044,7 @@ public partial class StageScene : Node3D
         }
         _toolFeedbackTimer = 2.0f;
         SpawnFieldToolEffect(tool);
-        int toolSfxId = Wild3Executable.ResolveFieldToolSfxId(retailToolId);
+        int toolSfxId = toolSfxOverride != 0 ? toolSfxOverride : Wild3Executable.ResolveFieldToolSfxId(retailToolId);
         LastFieldToolSfxId = toolSfxId;
         AudioStreamWav? toolClip = _content.ResolveRetailSfxClip(toolSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank)
             ?? _content.ResolveRetailSfxClip(0x4022, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank);

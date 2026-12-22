@@ -5284,14 +5284,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             GetViewport().SetInputAsHandled();
                             return;
                         }
-                        if (entry.Kind is Wild3BattleCommandKind.Gatling or Wild3BattleCommandKind.LockOn or Wild3BattleCommandKind.FinestArts && Battle is { IsArmJammed: true })
+                        // SCUS_972.03 0x00223058..0x00223084: Gremlin #122 ARM Jam only blocks Gatling when Bullets > 0.
+                        if (Battle is { IsArmJammed: true } && (entry.Kind is Wild3BattleCommandKind.LockOn or Wild3BattleCommandKind.FinestArts || (entry.Kind == Wild3BattleCommandKind.Gatling && fActor.Bullets > 0)))
                         {
                             _logLabel.Text = RetailBattleNotice(5, "The ARM is jammed!");
                             PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                             GetViewport().SetInputAsHandled();
                             return;
                         }
-                        if (entry.Kind is Wild3BattleCommandKind.Gatling or Wild3BattleCommandKind.LockOn && fActor.Bullets <= 0)
+                        // SCUS_972.03 0x00222624..0x00222648: Horseback forbids unarmed Gatling slots; Lock On always requires bullets.
+                        if ((entry.Kind == Wild3BattleCommandKind.LockOn || (entry.Kind == Wild3BattleCommandKind.Gatling && Battle is { IsHorsebackBattle: true })) && fActor.Bullets <= 0)
                         {
                             _logLabel.Text = RetailBattleNotice(9, "You need to reload!");
                             PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
@@ -5302,10 +5304,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         {
                             int dIdx = DrifterMeshIndex(fActor);
                             int fpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, fActor.WeightLevel);
-                            int maxShots = Wild3Battle.RetailGatlingShotCount(fActor.Fp, fActor.Bullets, dIdx, fActor.WeightLevel);
+                            bool isHb = Battle is { IsHorsebackBattle: true };
+                            int maxShots = Wild3Battle.RetailGatlingShotCount(fActor.Fp, fActor.Bullets, dIdx, fActor.WeightLevel, isHb);
                             if (maxShots <= 0)
                             {
-                                _logLabel.Text = $"{fActor.Name} needs {fpPer} FP per Gatling shot!";
+                                int minFp = fActor.Bullets > 0 ? fpPer : Wild3Battle.RetailGatlingMeleeFpCost;
+                                _logLabel.Text = $"{fActor.Name} needs {minFp} FP per Gatling shot!";
                                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                                 GetViewport().SetInputAsHandled();
                                 return;
@@ -5563,7 +5567,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 else if (actor.Bullets <= 0)
                 {
-                    QueueInteractiveCommand(Wild3BattleCommandKind.Reload, 0, 0);
+                    // SCUS_972.03 0x002228C0..0x00222930: On Foot at 0 bullets, Cell 0 switches to unarmed melee "Attack" (Action #2).
+                    if (Battle.LivingEnemyCount > 1)
+                    {
+                        _pendingKind = Wild3BattleCommandKind.UnarmedAttack;
+                        _pendingParam = 0;
+                        _targetReturnMode = BattleUiMode.CrossWheel;
+                        _uiMode = BattleUiMode.TargetSelect;
+                        RefreshInteractiveUi();
+                    }
+                    else
+                    {
+                        QueueInteractiveCommand(Wild3BattleCommandKind.UnarmedAttack, _selectedEnemy, 0);
+                    }
                 }
                 else if (Battle.LivingEnemyCount > 1)
                 {
@@ -5668,13 +5684,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         break;
                 }
                 int gatFpPer = Wild3Battle.RetailGatlingFpPerBullet(drifterIdx, actor.WeightLevel);
-                int gatShots = Wild3Battle.RetailGatlingShotCount(actor.Fp, actor.Bullets, drifterIdx, actor.WeightLevel);
-                string gatLabel = gatShots > 0 ? $"Gatling [{gatShots}b, {gatShots * gatFpPer} FP]" : $"Gatling [{gatFpPer} FP/b, {actor.Bullets}b]";
+                var (gatLoaded, gatUnarmed, gatTotalFp) = Wild3Battle.RetailGatlingShotBreakdown(actor.Fp, actor.Bullets, drifterIdx, actor.WeightLevel, battle.IsHorsebackBattle);
+                int gatShots = gatLoaded + gatUnarmed;
+                string gatLabel = gatShots > 0
+                    ? (gatUnarmed > 0 ? $"Gatling [{gatLoaded}b+{gatUnarmed}m, {gatTotalFp} FP]" : $"Gatling [{gatShots}b, {gatTotalFp} FP]")
+                    : $"Gatling [{gatFpPer} FP/b, {actor.Bullets}b]";
                 _subMenuItems.Add(new SubMenuEntry(gatLabel, Wild3BattleCommandKind.Gatling, gatShots, true,
                     RetailMenuHelp(20, "Continuously perform Shoot (Attack).")));
                 _subMenuItems.Add(new SubMenuEntry("Full Guard [25 FP]", Wild3BattleCommandKind.FullGuard, 25, false,
                     RetailMenuHelp(9, "Reduce damage received.")));
-                if (actor.Fp >= 1)
+                // SCUS_972.03 0x00223118..0x002231A8: Force Summon requires !SystemChronosActive (0x2000), FP >= 1, and Flag[3002] != 0 on full flag arrays.
+                bool summonUnlocked = _content.World.ValueCount <= Wild3World.RetailMtcUnlockedFlag || _content.World.IsMtcSystemUnlocked;
+                if (actor.Fp >= 1 && !battle.SystemChronosActive && summonUnlocked)
                 {
                     string summonHint = RetailMenuHelp(21, "Summon guardian. Its power is relative to current FP.");
                     for (int slot = 0; slot < 3; slot++)
@@ -6882,6 +6903,27 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     else
                     {
                         TriggerEnemyHitFx(tgt, dmg, battle.LastAttackCritical, $"{actor.Name} shoots {battle.Enemies[tgt].Name} for {dmg}!");
+                    }
+                    break;
+                }
+                case Wild3BattleCommandKind.UnarmedAttack:
+                {
+                    int dmg = battle.PartyUnarmedAttack(step.ActorIndex, tgt);
+                    if (dmg == 0 && battle.LastAttackNullifiedByTrait)
+                    {
+                        TriggerGuardShieldFx(tPos);
+                        ShowProjectedPopup("IMMUNE!", new Color(0.65f, 0.72f, 0.85f), tPos);
+                        PlayBattleSfx(0);
+                        _logLabel.Text = $"{battle.Enemies[tgt].Name} nullified {actor.Name}'s physical attack!";
+                    }
+                    else if (dmg == 0 && battle.LastAttackEvaded)
+                    {
+                        ShowProjectedPopup("MISS!", new Color(0.85f, 0.88f, 0.95f), tPos);
+                        _logLabel.Text = $"{battle.Enemies[tgt].Name} evaded {actor.Name}'s attack!";
+                    }
+                    else
+                    {
+                        TriggerEnemyHitFx(tgt, dmg, battle.LastAttackCritical, $"{actor.Name} attacks {battle.Enemies[tgt].Name} for {dmg}!");
                     }
                     break;
                 }
@@ -8275,11 +8317,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             Wild3Enemy tgt = Battle.Enemies[Math.Clamp(_selectedEnemy, 0, Battle.Enemies.Count - 1)];
             int dIdx = DrifterMeshIndex(actor);
-            int fpPer = Wild3Battle.RetailGatlingFpPerBullet(dIdx, actor.WeightLevel);
+            int queuedFp = Wild3Battle.RetailGatlingCumulativeFpCost(_gatlingShotTargets.Count, actor.Bullets, dIdx, actor.WeightLevel);
             string[] lines =
             [
                 $"► {tgt.Name}  (Shot {_gatlingShotTargets.Count + 1} / {_gatlingMaxShots})",
-                $"  Queued: {_gatlingShotTargets.Count}b ({_gatlingShotTargets.Count * fpPer} FP)   Remaining: {_gatlingMaxShots - _gatlingShotTargets.Count}b",
+                $"  Queued: {_gatlingShotTargets.Count} ({queuedFp} FP)   Remaining: {_gatlingMaxShots - _gatlingShotTargets.Count}",
                 $"  [O] Add Shot   [Sq] {RetailMenuHelp(34, "End Gatling selection.")}",
                 $"  [X] Undo Shot / Back",
             ];
@@ -8318,7 +8360,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 + new string('○', Math.Max(0, actor.MaxBullets - actor.Bullets));
             string[] lines =
             [
-                (_crossDir == 0 ? "► " : "  ") + (actor.Bullets <= 0 ? "▲ Reload ARM" : $"▲ Shoot ({actor.Bullets}/{actor.MaxBullets})"),
+                (_crossDir == 0 ? "► " : "  ") + (actor.Bullets <= 0 ? (Battle is { IsHorsebackBattle: true } ? "▲ Reload ARM" : "▲ Attack") : $"▲ Shoot ({actor.Bullets}/{actor.MaxBullets})"),
                 (_crossDir == 1 ? "► " : "  ") + $"▶ Force / Arcana (FP {actor.Fp})",
                 (_crossDir == 2 ? "► " : "  ") + "▼ Defend (Reload +20 FP)",
                 (_crossDir == 3 ? "► " : "  ") + "◀ Use Item",
@@ -8414,6 +8456,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         return kind switch
         {
             Wild3BattleCommandKind.Attack => "Shoot",
+            Wild3BattleCommandKind.UnarmedAttack => "Attack",
             Wild3BattleCommandKind.FullGuard => "Full Guard",
             Wild3BattleCommandKind.LockOn => "Lock On",
             Wild3BattleCommandKind.FinestArts => "Finest Arts",

@@ -1203,6 +1203,12 @@ public sealed class Wild3Executable
     /// <summary>Retail Filgaia Overworld Lombardia shot impact SFX ID on Actor 50 / Actor 196 (<c>SCUS_972.03 0x001ECC7C / 0x001ECCE4</c>: <c>0x2010</c> / <c>8208</c>).</summary>
     public const int LombardiaShotHitSpecialSfxId = 0x2010;
 
+    /// <summary>Retail field light/medium crate lift SFX ID (<c>SCUS_972.03 0x00130D30..0x00130D44</c>: <c>0x403C</c> / <c>16444</c>).</summary>
+    public const int CrateLiftLightSfxId = 0x403C;
+
+    /// <summary>Retail field heavy crate / Mighty Gloves lift SFX ID (<c>SCUS_972.03 0x00130D24..0x00130D38</c>: <c>0x403D</c> / <c>16445</c>).</summary>
+    public const int CrateLiftHeavySfxId = 0x403D;
+
     /// <summary>
     /// Resolves the exact retail <c>SCUS_972.03 0x004D9EC0</c> (<c>0x00133E30..0x00138A14</c>) <c>STG/STGSE.BIN[104]</c>
     /// (<c>0x40xx</c>) or indirect stage (<c>0x00010144</c>) SFX ID for retail Field Tool <paramref name="retailToolId"/> (<c>0..11</c>).

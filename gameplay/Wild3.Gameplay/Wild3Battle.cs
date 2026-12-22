@@ -72,6 +72,7 @@ public enum Wild3BattleCommandKind
     FullGuard,
     EnemyPower,
     Wait,
+    UnarmedAttack,
 }
 
 /// <summary>Result of opening or leaving a retail post-battle treasure chest (<c>SCUS_972.03 0x002319B0..0x00232904</c>, <c>0x004DBA90</c>).</summary>
@@ -1340,6 +1341,19 @@ public sealed class Wild3Battle
     {
         if (GetPartyBronzeStage(memberIndex) >= 4) return 0;
         int aim = actor.Aim + MediumBonus(actor).Aim;
+        if (_partyAimHalved.ContainsKey(memberIndex)) aim /= 2;
+        return aim;
+    }
+
+    /// <summary>
+    /// Retail party unarmed AIM for <c>Action #2</c> (<c>Attack</c> melee strike, <c>SCUS_972.03 0x0018DA20..0x0018DA38</c>,
+    /// <c>0x0020425C..0x002042C4</c>, <c>0x00208700..0x0020875C</c>): excludes <see cref="Wild3PartyMember.ArmAim"/>,
+    /// zeroes at Bronze stage &gt;= 4, and halves under AIM Down.
+    /// </summary>
+    private int EffectivePartyUnarmedAimWithMedium(int memberIndex, Wild3PartyMember actor)
+    {
+        if (GetPartyBronzeStage(memberIndex) >= 4) return 0;
+        int aim = Math.Max(0, actor.Aim - actor.ArmAim) + MediumBonus(actor).Aim;
         if (_partyAimHalved.ContainsKey(memberIndex)) aim /= 2;
         return aim;
     }
@@ -2949,6 +2963,20 @@ public sealed class Wild3Battle
                         }
                         break;
                     }
+                    case Wild3BattleCommandKind.UnarmedAttack:
+                    {
+                        if (enemyTarget < 0) break;
+                        if (IsArmJammed)
+                            roundLog.Add($"{actor.Name}: The ARM is jammed!");
+                        else if (IsHorsebackBattle)
+                            roundLog.Add($"{actor.Name}: Melee attacks are not possible from horseback!");
+                        else
+                        {
+                            int dmg = PartyUnarmedAttack(turnActor.Index, enemyTarget);
+                            roundLog.Add($"{actor.Name} attacked {Enemies[enemyTarget].Name} for {dmg}!");
+                        }
+                        break;
+                    }
                     case Wild3BattleCommandKind.Guard:
                         PartyGuard(turnActor.Index);
                         roundLog.Add($"{actor.Name} took a defensive stance.");
@@ -2989,7 +3017,7 @@ public sealed class Wild3Battle
                         }
                         else
                         {
-                            roundLog.Add(IsHeartbroken(actor) ? $"{actor.Name}: Heartbroken..." : IsArmJammed ? $"{actor.Name}: The ARM is jammed!" : (actor.Bullets <= 0 ? $"{actor.Name}: No bullets!" : $"{actor.Name}: Insufficient FP!"));
+                            roundLog.Add(IsHeartbroken(actor) ? $"{actor.Name}: Heartbroken..." : (IsArmJammed && actor.Bullets > 0) ? $"{actor.Name}: The ARM is jammed!" : (IsHorsebackBattle && actor.Bullets <= 0 ? $"{actor.Name}: No bullets!" : $"{actor.Name}: Insufficient FP!"));
                         }
                         break;
                     }
@@ -3672,14 +3700,45 @@ public sealed class Wild3Battle
         return Math.Max(1, baseFp - Math.Clamp(weightLevel, 0, 15));
     }
 
+    /// <summary>Retail FP cost per empty-ARM unarmed melee Gatling strike (<c>SCUS_972.03 0x002EF6B0[drifter*4 + 1]</c> = 20 FP).</summary>
+    public const int RetailGatlingMeleeFpCost = 20;
+
     /// <summary>
-    /// Maximum bullets fireable in one retail Gatling burst given <paramref name="availableFp"/>,
-    /// loaded <paramref name="bullets"/>, and <see cref="RetailGatlingFpPerBullet"/>.
+    /// Retail Gatling 32-slot queue breakdown (<c>SCUS_972.03 0x002224F0..0x00222668</c>): fires loaded ARM bullets
+    /// at <see cref="RetailGatlingFpPerBullet"/> FP each, then continues on Foot (<c>!isHorseback</c>) with unarmed
+    /// melee <c>Attack</c> (<c>Action #2</c>) strikes at <see cref="RetailGatlingMeleeFpCost"/> (20 FP) each up to 32 total hits.
+    /// Horseback (<c>BattleFlags &amp; 0x8000</c>) forbids unarmed melee slots (<c>type == 1</c>).
     /// </summary>
-    public static int RetailGatlingShotCount(int availableFp, int bullets, int drifterIndex, int weightLevel)
+    public static (int LoadedShots, int UnarmedShots, int TotalFpCost) RetailGatlingShotBreakdown(
+        int availableFp, int bullets, int drifterIndex, int weightLevel, bool isHorseback = false)
     {
+        int fp = Math.Max(0, availableFp);
         int perBullet = RetailGatlingFpPerBullet(drifterIndex, weightLevel);
-        return Math.Min(Math.Max(0, bullets), Math.Max(0, availableFp) / perBullet);
+        int loaded = Math.Min(Math.Min(32, Math.Max(0, bullets)), fp / perBullet);
+        int fpSpent = loaded * perBullet;
+        int unarmed = isHorseback ? 0 : Math.Min(32 - loaded, (fp - fpSpent) / RetailGatlingMeleeFpCost);
+        return (loaded, unarmed, fpSpent + unarmed * RetailGatlingMeleeFpCost);
+    }
+
+    /// <summary>
+    /// Cumulative FP cost of firing <paramref name="totalShots"/> Gatling hits given loaded <paramref name="bullets"/>.
+    /// </summary>
+    public static int RetailGatlingCumulativeFpCost(int totalShots, int bullets, int drifterIndex, int weightLevel)
+    {
+        int shots = Math.Clamp(totalShots, 0, 32);
+        int loaded = Math.Min(shots, Math.Max(0, bullets));
+        int unarmed = shots - loaded;
+        return loaded * RetailGatlingFpPerBullet(drifterIndex, weightLevel) + unarmed * RetailGatlingMeleeFpCost;
+    }
+
+    /// <summary>
+    /// Maximum total hits fireable in one retail Gatling burst given <paramref name="availableFp"/>,
+    /// loaded <paramref name="bullets"/>, <see cref="RetailGatlingFpPerBullet"/>, and Foot unarmed melee continuation.
+    /// </summary>
+    public static int RetailGatlingShotCount(int availableFp, int bullets, int drifterIndex, int weightLevel, bool isHorseback = false)
+    {
+        var (loaded, unarmed, _) = RetailGatlingShotBreakdown(availableFp, bullets, drifterIndex, weightLevel, isHorseback);
+        return loaded + unarmed;
     }
 
     /// <summary>
@@ -5507,6 +5566,108 @@ public sealed class Wild3Battle
 
     public int PartyAttack(int memberIndex, int enemyIndex) => PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: false);
 
+    /// <summary>
+    /// Retail Foot empty-ARM unarmed melee <c>Attack</c> (<c>Action #2</c>, <c>SCUS_972.03 0x002228C0..0x00222930</c>,
+    /// <c>0x002124A4..0x00212508</c>, <c>0x0020425C..0x002042C4</c>): spends 0 bullets and 0 FP, uses unarmed character
+    /// ATT (excluding <see cref="Wild3PartyMember.ArmPower"/>) and bare character AIM (excluding <see cref="Wild3PartyMember.ArmAim"/>),
+    /// grants +6 FP, and is forbidden on Horseback (<c>BattleFlags &amp; 0x8000</c>).
+    /// </summary>
+    public int PartyUnarmedAttack(int memberIndex, int enemyIndex)
+    {
+        LastAttackCritical = false;
+        LastAttackEvaded = false;
+        LastAttackHitsLanded = 0;
+        LastAttackDefNull = false;
+        LastAutoReloadTriggered = false;
+        LastAttackNullifiedByTrait = false;
+        LastAttackCriticalInstantKo = false;
+        LastDrainBackfireDamage = 0;
+        ClearLastEnemyCounter();
+        ClearLastBossIntercept();
+        if (IsArmJammed || IsHorsebackBattle) return 0;
+        TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
+        if (IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
+        target.LastAttackerMemberIndex = memberIndex;
+        _invisible.Remove(memberIndex);
+        if (actor.Status.HasFlag(Wild3Status.Confusion) && _random.Next(100) < 50) { Turn++; return 0; }
+        bool isAccelerated = _accelerated.Remove(memberIndex);
+        int drifter = ResolveDrifterIndex(actor, memberIndex);
+        int luckTier = LuckTierOf(actor);
+        int critThreshold = (luckTier - 2) * 2 + 5 + RetailArmCritBonus(drifter, actor.CritLevel);
+        bool critSuppressed = SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle
+            || actor.Status.HasFlag(Wild3Status.Confusion)
+            || target.Status.HasFlag(Wild3Status.Glass)
+            || target.IsFullyBronzed
+            || IsEnemyPhysicallyImmune(target);
+        bool rolledCrit = !critSuppressed && _random.Next(48) < critThreshold;
+        bool targetIncapacitated = target.Asleep
+            || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+            || target.IsFullyBronzed;
+        bool hit;
+        if (rolledCrit || SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle || targetIncapacitated)
+        {
+            hit = true;
+        }
+        else
+        {
+            int effActorAim = EffectivePartyUnarmedAimWithMedium(memberIndex, actor);
+            int hitPct = RetailHitPercent(effActorAim, target.EffectiveEva);
+            hit = hitPct >= 100 || (hitPct > 0 && _random.Next(100) < hitPct);
+        }
+        LastAttackHitsLanded = hit ? 1 : 0;
+        if (!hit)
+        {
+            LastAttackEvaded = true;
+            _log.Add($"{target.Name} evaded {actor.Name}'s attack!");
+            if (!isAccelerated) GainForcePoints(actor, 6);
+            TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, GetAttachedElement(memberIndex), incomingActionId: 2, hitLanded: false);
+            Turn++;
+            EvaluateOutcome();
+            return 0;
+        }
+        int effAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor);
+        int effDef = (isAccelerated || TryRollDefNull(actor)) ? 0 : target.EffectiveDefense;
+        int attPlusRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Attacker));
+        if (attPlusRank > 0) RecordPersonalSkillActivation(memberIndex, 46);
+        int atkPower = AttackPower + attPlusRank;
+        int baseDmg = effAtk <= 0 ? 0 : Math.Max(0, effAtk * atkPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
+        int damage = baseDmg;
+        if (rolledCrit)
+        {
+            damage = RetailCriticalDamage(baseDmg, SkillRank(actor, Wild3PersonalSkill.CriticalHit), IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosCritical) : 0);
+            RecordCriticalPsActivations(memberIndex, actor);
+            LastAttackCritical = true;
+        }
+        bool hyper = _hyper.ContainsKey(memberIndex);
+        damage = ApplyArmDamageModifiers(memberIndex, actor, damage, hyper);
+        Wild3Element attached = GetAttachedElement(memberIndex);
+        if (damage > 0 && attached != Wild3Element.None)
+        {
+            damage = ApplyElementalHit(damage, attached, target, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex);
+            if (!target.Alive)
+            {
+                ushort killBits = ElementBitsOf(attached);
+                if (killBits != 0) _elementalKillBits[enemyIndex] = killBits;
+            }
+        }
+        else damage = ApplyEnemyDamage(target, damage, wakeSleep: true);
+        TotalDamageDealt += damage;
+        _log.Add($"{actor.Name} attacks {target.Name} for {damage}");
+        if (!isAccelerated) GainForcePoints(actor, 6);
+        int turnBefore = Turn;
+        if (target.Alive)
+        {
+            if (target.AiRules.Count > 0 || target.MonsterId == NegaFilgaiaFinalMonsterId)
+                TryTriggerEnemyCounter(enemyIndex, memberIndex, incomingCategory: 0, attached, incomingActionId: 2, hitLanded: damage > 0);
+            else if (target.Countering)
+                EnemyAttack(enemyIndex, memberIndex);
+        }
+        Turn = turnBefore + 1;
+        EvaluateOutcome();
+        return damage;
+    }
+
     private int PartyAttackCore(int memberIndex, int enemyIndex, bool ignoreConfusionSkip, bool isCounterattack = false)
     {
         LastAttackCritical = false;
@@ -5708,16 +5869,33 @@ public sealed class Wild3Battle
     private int ResolvePartyGatlingShot(
         int memberIndex, Wild3PartyMember actor, int enemyIndex, Wild3Enemy target,
         int drifter, int pellets, int effAtk, int shotPower,
-        bool hyper, int sosRank, int valiantBonus, Wild3Element attached, ref int anyBulletLanded, bool isGatlingContinuation = false)
+        bool hyper, int sosRank, int valiantBonus, Wild3Element attached, ref int anyBulletLanded, bool isGatlingContinuation = false, bool isUnarmedMelee = false)
     {
         // SCUS_972.03 0x00149548..0x00149554: CommandType == 2 (Gatling) branches directly to 0x1496B4 (sh zero, 10464),
         // suppressing Critical Hit on every Gatling shot.
-        int landed = RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
+        int landed;
+        if (isUnarmedMelee)
+        {
+            bool targetIncap = target.Asleep
+                || (target.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+                || target.IsFullyBronzed;
+            if (SystemChronosActive || IsSandcraftBattle || IsLombardiaBattle || targetIncap)
+                landed = 1;
+            else
+            {
+                int hitPct = RetailHitPercent(EffectivePartyUnarmedAimWithMedium(memberIndex, actor), target.EffectiveEva);
+                landed = hitPct >= 100 || (hitPct > 0 && _random.Next(100) < hitPct) ? 1 : 0;
+            }
+        }
+        else
+        {
+            landed = RollPartyArmPelletsLanded(memberIndex, actor, target, drifter);
+        }
         if (landed <= 0) return 0;
         anyBulletLanded++;
         int effDef = TryRollDefNull(actor) ? 0 : target.EffectiveDefense;
-        int shotDmg = Math.Max(0, effAtk * shotPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
-        if (landed < pellets) shotDmg = RetailScalePelletDamage(drifter, shotDmg, landed);
+        int shotDmg = effAtk <= 0 ? 0 : Math.Max(0, effAtk * shotPower * EnemyShieldMult(target) / 16 - effDef) * (80 + _random.Next(40)) / 100;
+        if (!isUnarmedMelee && landed < pellets) shotDmg = RetailScalePelletDamage(drifter, shotDmg, landed);
         shotDmg = RetailAdditiveDamageBonus(shotDmg, hyper, sosRank, IsInBattleSos(actor), valiantBonus, GetElementNullBoostTurns(memberIndex) > 0, GetElementAbsorbBoostTurns(memberIndex) > 0, attackerFp: 100);
         if (attached != Wild3Element.None)
         {
@@ -5782,14 +5960,18 @@ public sealed class Wild3Battle
     public int PartyRetailGatling(int memberIndex, int enemyIndex, int? requestedShots = null)
     {
         ClearLastBossIntercept();
-        if (IsArmJammed) return 0;
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
-        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
+        // SCUS_972.03 0x00223058..0x00223084: Gremlin #122 ARM Jam only blocks Gatling when Bullets > 0; empty-ARM Foot Gatling is unarmed melee.
+        if (IsArmJammed && actor.Bullets > 0) return 0;
         int drifter = ResolveDrifterIndex(actor, memberIndex);
-        int fpPerBullet = RetailGatlingFpPerBullet(drifter, actor.WeightLevel);
-        int maxShots = RetailGatlingShotCount(actor.Fp, actor.Bullets, drifter, actor.WeightLevel);
+        var (maxLoaded, maxUnarmed, _) = RetailGatlingShotBreakdown(actor.Fp, actor.Bullets, drifter, actor.WeightLevel, IsHorsebackBattle);
+        int maxShots = maxLoaded + maxUnarmed;
         int shots = requestedShots.HasValue ? Math.Min(Math.Max(0, requestedShots.Value), maxShots) : maxShots;
         if (shots <= 0) return 0;
+        int loadedToFire = Math.Min(shots, maxLoaded);
+        int unarmedToFire = shots - loadedToFire;
+        int fpSpent = loadedToFire * RetailGatlingFpPerBullet(drifter, actor.WeightLevel) + unarmedToFire * RetailGatlingMeleeFpCost;
         _invisible.Remove(memberIndex);
         LastAttackEvaded = false;
         LastAttackCritical = false;
@@ -5798,9 +5980,10 @@ public sealed class Wild3Battle
         LastFinestArtsTriggered = false;
         int pellets = RetailPelletCount(drifter);
         bool startedAtFullFp = actor.Fp >= 100;
-        actor.Bullets -= shots;
-        actor.Fp -= shots * fpPerBullet;
+        actor.Bullets -= loadedToFire;
+        actor.Fp -= fpSpent;
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
+        int unarmedAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
         int sosRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
@@ -5813,7 +5996,10 @@ public sealed class Wild3Battle
         int shotPower = AttackPower + attPlusRank;
         Wild3Element attached = GetAttachedElement(memberIndex);
         for (int s = 0; s < shots && target.Alive; s++)
-            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, enemyIndex, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded, isGatlingContinuation: s > 0);
+        {
+            bool isMelee = s >= loadedToFire;
+            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, enemyIndex, target, drifter, pellets, isMelee ? unarmedAtk : effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded, isGatlingContinuation: s > 0, isUnarmedMelee: isMelee);
+        }
         if (anyBulletLanded == 0) LastAttackEvaded = true;
         // SCUS_972.03 0x002127B0..0x002128B4 & 0x00213AEC: 100 FP Gatling that empties the clip with #26 Finest Arts chains into Finest Arts!
         // Force Ability uses 100% FP scaling (0x00213AEC) and flows through Element Attachment (0x00213360..0x00213554).
@@ -5856,16 +6042,20 @@ public sealed class Wild3Battle
     public int PartyRetailGatlingTargets(int memberIndex, IReadOnlyList<int> targetEnemyIndices)
     {
         ClearLastBossIntercept();
-        if (IsArmJammed) return 0;
         if (targetEnemyIndices is null || targetEnemyIndices.Count == 0) return 0;
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor) || actor.Bullets <= 0) return 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsHeartbroken(actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
+        // SCUS_972.03 0x00223058..0x00223084: Gremlin #122 ARM Jam only blocks Gatling when Bullets > 0.
+        if (IsArmJammed && actor.Bullets > 0) return 0;
         int firstLiving = FirstLivingEnemyIndex();
         if (firstLiving < 0) return 0;
         int drifter = ResolveDrifterIndex(actor, memberIndex);
-        int fpPerBullet = RetailGatlingFpPerBullet(drifter, actor.WeightLevel);
-        int maxShots = RetailGatlingShotCount(actor.Fp, actor.Bullets, drifter, actor.WeightLevel);
+        var (maxLoaded, maxUnarmed, _) = RetailGatlingShotBreakdown(actor.Fp, actor.Bullets, drifter, actor.WeightLevel, IsHorsebackBattle);
+        int maxShots = maxLoaded + maxUnarmed;
         int shots = Math.Min(targetEnemyIndices.Count, maxShots);
         if (shots <= 0) return 0;
+        int loadedToFire = Math.Min(shots, maxLoaded);
+        int unarmedToFire = shots - loadedToFire;
+        int fpSpent = loadedToFire * RetailGatlingFpPerBullet(drifter, actor.WeightLevel) + unarmedToFire * RetailGatlingMeleeFpCost;
 
         _invisible.Remove(memberIndex);
         LastAttackEvaded = false;
@@ -5875,10 +6065,11 @@ public sealed class Wild3Battle
         LastFinestArtsTriggered = false;
         int pellets = RetailPelletCount(drifter);
         bool startedAtFullFp = actor.Fp >= 100;
-        actor.Bullets -= shots;
-        actor.Fp -= shots * fpPerBullet;
+        actor.Bullets -= loadedToFire;
+        actor.Fp -= fpSpent;
 
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
+        int unarmedAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
         int sosRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
@@ -5899,7 +6090,8 @@ public sealed class Wild3Battle
             TryResolveBossCoverIntercept(ref tIdx, isPhysical: true);
             lastTargetIdx = tIdx;
             Wild3Enemy target = Enemies[tIdx];
-            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, tIdx, target, drifter, pellets, effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded);
+            bool isMelee = s >= loadedToFire;
+            totalDamage += ResolvePartyGatlingShot(memberIndex, actor, tIdx, target, drifter, pellets, isMelee ? unarmedAtk : effAtk, shotPower, hyper, sosRank, valiantBonus, attached, ref anyBulletLanded, isGatlingContinuation: s > 0, isUnarmedMelee: isMelee);
             target.LastAttackerMemberIndex = memberIndex;
         }
         if (anyBulletLanded == 0) LastAttackEvaded = true;

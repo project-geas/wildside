@@ -17478,6 +17478,90 @@ public partial class BoundaryContracts : Node
                 _ = mach118;
             }
 
+            // Wave 119 retail SCUS_972.03 parity contracts:
+            // 1) Foot empty-ARM unarmed Attack (Action #2, 0x002228C0 / 0x002124A4 / 0x0020425C): unarmed ATT & bare AIM, +6 FP, Horseback-forbidden.
+            // 2) Retail Gatling 32-slot Foot unarmed melee continuation (0x002224F0..0x00222668, 20 FP/melee), Horseback cap, & Gremlin #122 empty-ARM bypass (0x00223058..0x00223084).
+            // 3) Field crate lift weight class (0x00130A58..0x00130AE8, SFX 0x403C/0x403D) & recursive stack-top resolver (0x001306D0..0x0013085C).
+            {
+                // 1. PartyUnarmedAttack (Action #2): excludes ArmPower & ArmAim, grants +6 FP, blocked on Horseback & Gremlin ARM jam.
+                var w119 = new Wild3World(4096);
+                w119.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 0, 120, 20, maxBullets: 5) { Drifter = 0, ArmPower = 80, Aim = 90, ArmAim = 60, Bullets = 0, Fp = 10 });
+                var b119 = new Wild3Battle(0, w119, [new Wild3Enemy("Target", 5000, 10, 0, 10, 10, eva: 10)], randomSeed: 7);
+                w119.Party[0].Fp = 10;
+                int uaDmg = b119.PartyUnarmedAttack(0, 0);
+                // Unarmed ATT = 120 - 80 = 40, Power = 2 -> base ~80 * (0.8..1.19) = 64..95 (well below armed ATT 120 -> ~192..285)
+                if (uaDmg <= 0 || uaDmg > 150 || w119.Party[0].Bullets != 0 || w119.Party[0].Fp != 16)
+                    throw new InvalidOperationException($"Wave 119: PartyUnarmedAttack (Action #2) mismatch: dmg={uaDmg} blt={w119.Party[0].Bullets} fp={w119.Party[0].Fp}.");
+                // Bare AIM check: actor.Aim=90, ArmAim=90 -> bare AIM = 0 -> must miss non-zero EVA enemy!
+                w119.Party[0].ArmAim = 90;
+                int uaMiss = b119.PartyUnarmedAttack(0, 0);
+                if (uaMiss != 0 || !b119.LastAttackEvaded)
+                    throw new InvalidOperationException($"Wave 119: Action #2 bare AIM (0x0020425C) must exclude ArmAim: dmg={uaMiss} evaded={b119.LastAttackEvaded}.");
+                w119.Party[0].ArmAim = 10;
+                // Horseback forbids Action #2 unarmed melee
+                var b119Hb = new Wild3Battle(0, w119, [new Wild3Enemy("Target", 5000, 10, 0, 10, 10, eva: 10)], randomSeed: 7, formationCombatMode: Wild3FormationCombatMode.Horseback);
+                if (b119Hb.PartyUnarmedAttack(0, 0) != 0)
+                    throw new InvalidOperationException("Wave 119: Horseback battle must forbid PartyUnarmedAttack (0x00222848).");
+
+                // 2. Gatling Foot unarmed melee continuation (20 FP/melee), Horseback cap, & Gremlin #122 empty-ARM bypass
+                var bdFoot = Wild3Battle.RetailGatlingShotBreakdown(availableFp: 90, bullets: 2, drifterIndex: 0, weightLevel: 0, isHorseback: false);
+                if (bdFoot != (2, 2, 80))
+                    throw new InvalidOperationException($"Wave 119: Foot Gatling breakdown (90 FP, 2b, WGT 0) expected (2,2,80), got {bdFoot}.");
+                var bdHb = Wild3Battle.RetailGatlingShotBreakdown(availableFp: 90, bullets: 2, drifterIndex: 0, weightLevel: 0, isHorseback: true);
+                if (bdHb != (2, 0, 40))
+                    throw new InvalidOperationException($"Wave 119: Horseback Gatling breakdown must forbid unarmed melee slots, got {bdHb}.");
+                var bdEmptyFoot = Wild3Battle.RetailGatlingShotBreakdown(availableFp: 65, bullets: 0, drifterIndex: 2, weightLevel: 0, isHorseback: false);
+                if (bdEmptyFoot != (0, 3, 60))
+                    throw new InvalidOperationException($"Wave 119: Foot 0-bullet Gatling breakdown (65 FP) expected (0,3,60), got {bdEmptyFoot}.");
+                // Execute Foot 0-bullet Gatling against Gremlin #122 (ARM Jam bypassed at 0 bullets per 0x00223064!)
+                var wGrem = new Wild3World(4096);
+                wGrem.Party.Add(new Wild3PartyMember("Clive", 20, 600, 0, 120, 20, maxBullets: 2) { Drifter = 2, ArmPower = 70, Aim = 90, ArmAim = 10, Bullets = 0, Fp = 60 });
+                var bGrem = new Wild3Battle(0, wGrem, [new Wild3Enemy("Gremlin", 5000, 10, 0, 10, 10, eva: 10, monsterId: Wild3Battle.GremlinMonsterId)], randomSeed: 5);
+                wGrem.Party[0].Fp = 60; // 3 unarmed melee hits * 20 FP = 60 FP
+                int gremUnarmedGat = bGrem.PartyRetailGatling(0, 0);
+                if (gremUnarmedGat <= 0 || wGrem.Party[0].Fp != 0)
+                    throw new InvalidOperationException($"Wave 119: Foot 0-bullet Gatling must bypass Gremlin #122 ARM Jam (0x00223064): dmg={gremUnarmedGat} fp={wGrem.Party[0].Fp}.");
+                // With Bullets > 0, Gremlin #122 DOES block Gatling!
+                wGrem.Party[0].Bullets = 1;
+                wGrem.Party[0].Fp = 60;
+                if (bGrem.PartyRetailGatling(0, 0) != 0 || wGrem.Party[0].Fp != 60)
+                    throw new InvalidOperationException("Wave 119: Loaded-ARM Gatling must remain blocked by Gremlin #122 (0x00223070).");
+                // Horseback 0-bullet Gatling is forbidden
+                w119.Party[0].Bullets = 0;
+                w119.Party[0].Fp = 60;
+                if (b119Hb.PartyRetailGatling(0, 0) != 0 || w119.Party[0].Fp != 60)
+                    throw new InvalidOperationException("Wave 119: Horseback 0-bullet Gatling must be blocked (0x00222624).");
+
+                // 3. Crate lift weight class (0x00130A58..0x00130AE8) & recursive stack-top resolver (0x001306D0..0x0013085C)
+                if (Wild3Executable.CrateLiftLightSfxId != 0x403C || Wild3Executable.CrateLiftHeavySfxId != 0x403D)
+                    throw new InvalidOperationException("Wave 119: Crate lift SFX constants must be 0x403C / 0x403D.");
+                var lightPot = new Wild3StageActorDef(1, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0000);
+                var medCrate = new Wild3StageActorDef(2, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0008);
+                var heavyBoulder = new Wild3StageActorDef(3, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0000);
+                var heavyModel206 = new Wild3StageActorDef(4, 206, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0008);
+                if (lightPot.ResolveRetailCrateWeightClass(20) != 0 || lightPot.RequiresMightyGlovesToLift(20)
+                    || medCrate.ResolveRetailCrateWeightClass(35) != 1 || medCrate.RequiresMightyGlovesToLift(35)
+                    || heavyBoulder.ResolveRetailCrateWeightClass(35) != 2 || !heavyBoulder.RequiresMightyGlovesToLift(35)
+                    || heavyModel206.ResolveRetailCrateWeightClass(35) != 2 || !heavyModel206.RequiresMightyGlovesToLift(35))
+                    throw new InvalidOperationException("Wave 119: ResolveRetailCrateWeightClass (0x00130A58..0x00130AE8) mismatch.");
+                var stackDefs = new Wild3StageActorDef[]
+                {
+                    new(0, 0, 0, 0),
+                    new(1, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0008),
+                    new(2, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0008),
+                    new(3, 100, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0000),
+                };
+                var stackPts = new Wild3EventPoint[]
+                {
+                    new(1, 100, 0, 100, 0, 0, 0, 0, 0, 0, 35, -70, 35),
+                    new(2, 100, -70, 100, 0, 0, 0, 0, 0, 0, 35, -70, 35),
+                    new(3, 100, -140, 100, 0, 0, 0, 0, 0, 0, 35, -70, 35),
+                };
+                Wild3EventPoint topStack = Wild3StageActorDef.ResolveRetailCrateStackTop(stackPts[0], stackPts, stackDefs, _ => 0);
+                if (topStack.Entry != 3)
+                    throw new InvalidOperationException($"Wave 119: ResolveRetailCrateStackTop expected top entry #3, got #{topStack.Entry}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

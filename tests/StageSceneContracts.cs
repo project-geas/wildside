@@ -5680,14 +5680,16 @@ public partial class StageSceneContracts : Node
                 ]);
                 if (!string.Join(" | ", lockLog).Contains("ARM not loaded!", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Empty-clip Lock On did not emit retail ARM not loaded!: {string.Join(" | ", lockLog)}");
+                // SCUS_972.03 0x00222520: On Foot at 0 bullets with < 20 FP, Gatling emits retail "Insufficient FP!" (Horseback "No bullets!" and Foot >=20 FP unarmed Gatling verified in Wave 119).
+                rcVeh.World.Party[0].Fp = 10;
                 var gatLog = qBattle.ExecuteFullPartyRound([
                     new Wild3QueuedCommand(0, Wild3BattleCommandKind.Gatling, 0, 0),
                     new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
                     new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
                     new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
                 ]);
-                if (!string.Join(" | ", gatLog).Contains("No bullets!", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Empty-clip Gatling did not emit retail No bullets!: {string.Join(" | ", gatLog)}");
+                if (!string.Join(" | ", gatLog).Contains("Insufficient FP!", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Low-FP empty-clip Foot Gatling did not emit retail Insufficient FP!: {string.Join(" | ", gatLog)}");
                 rcVeh.World.Party[0].Fp = 0;
                 var fgLog = qBattle.ExecuteFullPartyRound([
                     new Wild3QueuedCommand(0, Wild3BattleCommandKind.Accelerator, 0, 99),
@@ -6610,6 +6612,93 @@ public partial class StageSceneContracts : Node
                     w118s[Wild3EventVm.EventTriggerFlagSpecial] = saved2006;
                     w118s[Wild3World.RetailOverworldSearchUnlockedFlag] = saved2163;
                     w118s.SetActiveLeaderByDrifterId(0, requireInParty: false);
+                }
+
+                // Wave 119 live BattleScene parity contracts:
+                // 1) Foot Cell 0 at 0 bullets queues UnarmedAttack (Action #2) instead of Reload.
+                // 2) Foot 0-bullet Gatling enters GatlingTargetSelect even against Gremlin #122 (0x00223064).
+                // 3) Force Summon menu entries gated by Flag[3002] != 0 and !SystemChronosActive (0x00223118..0x002231A8).
+                {
+                    Wild3World w119b = rcVeh.World;
+                    int savedFlag3002 = w119b[Wild3World.RetailMtcUnlockedFlag];
+                    int savedMed0 = w119b.Party[0].GetMediumSlot(0);
+                    w119b.SetTransport(Wild3Transport.Foot);
+                    w119b.Party[0].SetMediumSlot(0, 9); // Dan Dairam
+                    w119b.Party[0].Mtc = 5;
+                    w119b[Wild3World.RetailMtcUnlockedFlag] = 0;
+                    bool savedCmdFixed = w119b.BattleCommandFixed;
+                    w119b.BattleCommandFixed = false;
+                    foreach (var pm in w119b.Party) { pm.Hp = pm.MaxHp; pm.Status = Wild3Status.None; }
+                    var b119Scene = exScene.StartBattleOverlay(98);
+                    b119Scene.StartEncounter(98);
+                    int act119 = b119Scene.ActiveMemberIndex;
+                    w119b.Party[act119].SetMediumSlot(0, 9);
+                    w119b.Party[act119].Mtc = 5;
+                    w119b.Party[act119].Bullets = 0;
+                    w119b.Party[act119].Fp = 50;
+                    // Open ForceSubMenu with Flag[3002]==0: Summon must NOT be offered
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Fight
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Cell 4 = Force
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open ForceSubMenu
+                    if (b119Scene.ActiveBattleUiModeName != "ForceSubMenu")
+                        throw new InvalidOperationException($"Wave 119: expected ForceSubMenu, got {b119Scene.ActiveBattleUiModeName} (log='{b119Scene.BattleLogText}').");
+                    int forceItemsLocked = b119Scene.SubMenuItemCount;
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });  // Back to CrossWheel (still on Cell 4)
+                    w119b[Wild3World.RetailMtcUnlockedFlag] = 1;
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Re-open ForceSubMenu with Flag[3002]==1
+                    int forceItemsUnlocked = b119Scene.SubMenuItemCount;
+                    if (forceItemsUnlocked <= forceItemsLocked)
+                        throw new InvalidOperationException($"Wave 119: Force Summon must be hidden when Flag[3002]==0 and shown when Flag[3002]==1 (0x00223180): locked={forceItemsLocked} unlocked={forceItemsUnlocked}.");
+                    // Close ForceSubMenu, press ps_right from Cell 4 (Force) -> Cell 0 (Attack at 0 bullets on Foot) -> must queue UnarmedAttack, not Reload!
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                    if (b119Scene.QueuedCommands.Count < 1 || b119Scene.QueuedCommands[0].Kind != Wild3BattleCommandKind.UnarmedAttack)
+                        throw new InvalidOperationException($"Wave 119: Foot Cell 0 at 0 bullets must queue UnarmedAttack (0x002228C0), got {(b119Scene.QueuedCommands.Count > 0 ? b119Scene.QueuedCommands[0].Kind.ToString() : "none")} (mode={b119Scene.ActiveBattleUiModeName}).");
+                    w119b.BattleCommandFixed = savedCmdFixed;
+                    // Live Gremlin #122 empty-ARM Foot GatlingTargetSelect entry
+                    b119Scene.StartEncounter(Wild3EncounterInitiative.Normal, 854, [Wild3Battle.GremlinMonsterId]);
+                    w119b.Party[0].Bullets = 0;
+                    w119b.Party[0].Fp = 60; // 3 unarmed melee hits (20 FP each)
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Fight
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Force
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open ForceSubMenu
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Highlight Gatling
+                    b119Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Enter GatlingTargetSelect
+                    if (b119Scene.ActiveBattleUiModeName != "GatlingTargetSelect" || b119Scene.GatlingMaxShots != 3)
+                        throw new InvalidOperationException($"Wave 119: Foot 0-bullet Gatling vs Gremlin #122 must enter GatlingTargetSelect with 3 hits (0x00223064): mode={b119Scene.ActiveBattleUiModeName} max={b119Scene.GatlingMaxShots} log={b119Scene.BattleLogText}.");
+                    // Live Horseback empty-clip Gatling emits retail "No bullets!" (0x00222624)
+                    w119b.UnlockTransport(Wild3Transport.Horse);
+                    w119b.SetTransport(Wild3Transport.Horse);
+                    b119Scene.StartEncounter(98);
+                    w119b.Party[0].Bullets = 0;
+                    w119b.Party[0].Fp = 50;
+                    b119Scene.RoundQueueMode = false;
+                    var hbGatLog = b119Scene.ExecuteFullPartyRound([
+                        new Wild3QueuedCommand(0, Wild3BattleCommandKind.Gatling, 0, 0),
+                        new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
+                    ]);
+                    if (!string.Join(" | ", hbGatLog).Contains("No bullets!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Wave 119: Horseback empty-clip Gatling must emit retail No bullets! (0x00222624): {string.Join(" | ", hbGatLog)}");
+                    w119b.SetTransport(Wild3Transport.Foot);
+                    b119Scene.StartEncounter(98);
+                    if (b119Scene.Battle is { Enemies.Count: > 0 }) b119Scene.Battle.Enemies[0].Hp = 99999;
+                    w119b.Party[0].Bullets = 0;
+                    w119b.Party[0].Fp = 50;
+                    b119Scene.RoundQueueMode = false;
+                    var footGatLog = b119Scene.ExecuteFullPartyRound([
+                        new Wild3QueuedCommand(0, Wild3BattleCommandKind.Gatling, 0, 0),
+                        new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(2, Wild3BattleCommandKind.Guard),
+                        new Wild3QueuedCommand(3, Wild3BattleCommandKind.Guard),
+                    ]);
+                    if (!string.Join(" | ", footGatLog).Contains("Gatling", StringComparison.Ordinal) || w119b.Party[0].Fp >= 50)
+                        throw new InvalidOperationException($"Wave 119: Foot empty-clip 50-FP Gatling must execute 2x20 FP unarmed melee (0x00222520): fp={w119b.Party[0].Fp} log={string.Join(" | ", footGatLog)}");
+                    b119Scene.QueueFree();
+                    w119b[Wild3World.RetailMtcUnlockedFlag] = savedFlag3002;
+                    w119b.Party[0].SetMediumSlot(0, savedMed0);
                 }
 
                 RemoveChild(exScene);
