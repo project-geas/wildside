@@ -1832,7 +1832,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         else
         {
-            PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            // SCUS_972.03 0x0026F0B0..0x0026F0CC & 0x0026F6EC: Traps 0..10 play 0x401B; Trap 11 (Exploded) plays 0x401C.
+            PlayBattleUiSfx(outcome.Exploded ? Wild3Battle.RetailBattleChestExplodeSfxId : Wild3Battle.RetailBattleChestTrapSfxId);
             if (_victoryChestMesh3D is not null && _impactBurst3D is not null)
             {
                 _impactBurst3D.Position = _victoryChestMesh3D.Position + new Vector3(0f, 3.0f, 0f);
@@ -6618,7 +6619,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     continue;
                 var livingParty = new List<int>();
                 for (int pi = 0; pi < _content.World.Party.Count; pi++)
-                    if (_content.World.Party[pi].Hp > 0) livingParty.Add(pi);
+                    if (battle.IsPartyMemberOnField(pi) && _content.World.Party[pi].Hp > 0 && !battle.IsPartyFullyBronzed(pi))
+                        livingParty.Add(pi);
+                if (livingParty.Count == 0)
+                    for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                        if (battle.IsPartyMemberOnField(pi) && _content.World.Party[pi].Hp > 0)
+                            livingParty.Add(pi);
                 if (livingParty.Count == 0) continue;
                 int victim = livingParty[_cfRng.Next(livingParty.Count)];
                 _execCurrent = next with { TargetIndex = victim };
@@ -6672,13 +6678,37 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     eorNotice = $"{eName}: {eor.ActionName}";
                 }
             }
+            battle.ResetEndOfRoundSfxFlags();
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
-                if (_content.World.Party[pi].Hp > 0)
-                    battle.ApplyEndOfTurnStatus(pi);
+            {
+                if (!battle.IsPartyMemberOnField(pi) || _content.World.Party[pi].Hp <= 0) continue;
+                int pTick = battle.ApplyEndOfTurnStatus(pi);
+                if (pTick > 0 && eorNotice.Length == 0)
+                    eorNotice = $"{_content.World.Party[pi].Name} took {pTick} poison damage.";
+            }
+            // SCUS_972.03 0x002053B0..0x00205B1C: EOR Poison (MaxHP/5+1) & Burning Afro (MaxHP/20+1) tick across enemy slots 4..15.
+            if (battle.Outcome == Wild3BattleOutcome.Ongoing)
+            {
+                for (int ei = 0; ei < battle.Enemies.Count; ei++)
+                {
+                    if (!battle.Enemies[ei].Alive) continue;
+                    bool ePoison = battle.Enemies[ei].Status.HasFlag(Wild3Status.Poison);
+                    int eTick = battle.ApplyEnemyEndOfTurnStatus(ei);
+                    if (eTick > 0)
+                    {
+                        Vector3 ePos = ei < _cfEnemyPos.Count ? _cfEnemyPos[ei] : new Vector3(0f, 0f, EnemyLine);
+                        ShowProjectedPopup($"-{eTick}", new Color(0.75f, 0.35f, 0.95f), ePos);
+                        if (eorNotice.Length == 0)
+                            eorNotice = ePoison ? $"{battle.Enemies[ei].Name} took {eTick} poison damage." : $"{battle.Enemies[ei].Name} took {eTick} burn damage.";
+                    }
+                }
+            }
+            if (battle.LastPoisonTicked)
+                PlayBattleUiSfx(Wild3Battle.RetailPoisonTickSfxId);
             if (!battle.SystemChronosActive && battle.Outcome == Wild3BattleOutcome.Ongoing)
             {
                 for (int pi = 0; pi < _content.World.Party.Count; pi++)
-                    if (_content.World.Party[pi].Hp > 0)
+                    if (battle.IsPartyMemberOnField(pi) && _content.World.Party[pi].Hp > 0)
                         battle.TickBuffDurations(pi);
                 IReadOnlyList<string> statusTicks = battle.TickEndOfRoundStatusDurations();
                 if (battle.LastBronzeCountdownTicked)
@@ -6686,7 +6716,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (statusTicks.Count > 0 && eorNotice.Length == 0)
                     eorNotice = statusTicks[0];
             }
-            if (battle.Outcome == Wild3BattleOutcome.Defeat)
+            if (battle.Outcome == Wild3BattleOutcome.Victory)
+            {
+                _logLabel.Text = FormatVictoryText(eorNotice.Length > 0 ? eorNotice : "Enemy succumbed to poison!");
+            }
+            else if (battle.Outcome == Wild3BattleOutcome.Defeat)
             {
                 PlayBgmTrack(Wild3BgmArchive.DefeatTrack, updateCombatTrack: false);
                 _logLabel.Text = eorNotice.Length > 0 ? eorNotice : "DEFEAT!";
@@ -9736,7 +9770,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private void PlayBattleUiSfx(int retailSfxId)
     {
         LastBattleUiSfxId = retailSfxId;
-        if (_content?.ResolveRetailSfxClip(retailSfxId) is { } clip)
+        if (_content?.ResolveRetailSfxClip(retailSfxId, inBattle: true) is { } clip)
         {
             _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
             return;
