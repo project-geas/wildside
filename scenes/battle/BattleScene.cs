@@ -2145,14 +2145,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private float _actionBannerTimer;
 
     /// <summary>Names the action being taken in the banner, for as long as the action plays.</summary>
-    private void ShowActionName(string name)
+    internal void ShowActionName(string name)
     {
         if (_actionBanner is null || _actionBannerLabel is null) return;
-        if (!_actionBanner.Visible || _actionBannerLabel.Text != name)
+        bool isNewBanner = !_actionBanner.Visible || _actionBannerLabel.Text != name;
+        if (isNewBanner)
         {
             // a new action: its hits are counted afresh
             _hitsThisAction = 0;
             if (_hitCounter is not null) _hitCounter.Visible = false;
+            if (!string.IsNullOrWhiteSpace(name))
+                PlayBattleBannerSfx(name);
         }
         _actionBannerLabel.Text = name;
         _actionBanner.Visible = true;
@@ -3805,6 +3808,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _focusCameraOrbit = 0f;
         BattleCameraFocusMode = "DefaultOrbit";
         BattleCameraShoulderShiftPs2 = 0f;
+        Array.Clear(_drifterGunshotCounter);
+        LastBattleBannerSfxId = -1;
+        LastDrifterGunshotSfxId = -1;
         _activeMember = 0;
         for (int pi = 0; pi < _content.World.Party.Count; pi++)
         {
@@ -4270,10 +4276,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 else
                 {
+                    int fpBeforeGuard = actor.Fp;
                     battle.PartyGuard(_activeMember);
+                    int fpGained = actor.Fp - fpBeforeGuard;
                     ShowDamagePopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f));
                     TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
-                    CounterAttack($"{actor.Name} guards (+20 FP)!");
+                    CounterAttack(fpGained > 0 ? $"{actor.Name} guards (+{fpGained} FP)!" : $"{actor.Name} guards & reloads!");
                 }
                 AdvanceMember();
                 RefreshView();
@@ -4438,7 +4446,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 else
                 {
                     ShowDamagePopup($"-{gatDmg} GATLING!", new Color(1f, 0.80f, 0.22f));
-                    PlayBattleSfx(0);
+                    PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                     if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} unleashes Gatling for {gatDmg}!");
                     else { EnsureLivingTarget(); CounterAttack($"{actor.Name} unleashes Gatling for {gatDmg}!"); AdvanceMember(); }
                 }
@@ -4485,7 +4493,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     string crit = battle.LastAttackCritical ? " CRITICAL!" : "";
                     ShowDamagePopup($"-{dmg}{crit}", battle.LastAttackCritical ? new Color(1f, 0.90f, 0.25f) : new Color(1f, 0.42f, 0.30f));
-                    PlayBattleSfx(0);
+                    PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                     if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} shoots for {dmg}!{crit}");
                     else { EnsureLivingTarget(); CounterAttack($"{actor.Name} shoots for {dmg}!{crit}"); AdvanceMember(); }
                 }
@@ -6945,7 +6953,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         TriggerGuardShieldFx(tPos);
                         ShowProjectedPopup("IMMUNE!", new Color(0.65f, 0.72f, 0.85f), tPos);
-                        PlayBattleSfx(0);
+                        PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                         _logLabel.Text = $"{battle.Enemies[tgt].Name} nullified {actor.Name}'s physical attack!";
                     }
                     else if (dmg == 0 && actor.Bullets == 0)
@@ -6956,11 +6964,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else if (battle.LastAttackCriticalInstantKo)
                     {
+                        PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                         TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} scored a Critical Instant KO on {battle.Enemies[tgt].Name}!");
                         ShowProjectedPopup("INSTANT KO!", new Color(1f, 0.90f, 0.25f), tPos);
                     }
                     else
                     {
+                        PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                         TriggerEnemyHitFx(tgt, dmg, battle.LastAttackCritical, $"{actor.Name} shoots {battle.Enemies[tgt].Name} for {dmg}!");
                     }
                     break;
@@ -6993,6 +7003,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         : battle.PartyRetailGatling(step.ActorIndex, tgt, step.Param > 0 ? step.Param : null);
                     if (dmg > 0)
                     {
+                        PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                         if (battle.LastFinestArtsTriggered)
                         {
                             ShowActionName("Finest Arts");
@@ -7017,7 +7028,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 case Wild3BattleCommandKind.LockOn:
                 {
                     int dmg = battle.PartyLockOn(step.ActorIndex, tgt);
-                    if (dmg > 0) TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} locks on to {battle.Enemies[tgt].Name} for {dmg}!");
+                    if (dmg > 0)
+                    {
+                        PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
+                        TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} locks on to {battle.Enemies[tgt].Name} for {dmg}!");
+                    }
                     else
                     {
                         string failMsg = actor.Bullets <= 0
@@ -8426,7 +8441,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             [
                 (_crossDir == 0 ? "► " : "  ") + (actor.Bullets <= 0 ? (Battle is { IsHorsebackBattle: true } ? "▲ Reload ARM" : "▲ Attack") : $"▲ Shoot ({actor.Bullets}/{actor.MaxBullets})"),
                 (_crossDir == 1 ? "► " : "  ") + $"▶ Force / Arcana (FP {actor.Fp})",
-                (_crossDir == 2 ? "► " : "  ") + "▼ Defend (Reload +20 FP)",
+                (_crossDir == 2 ? "► " : "  ") + "▼ Defend (Reload)",
                 (_crossDir == 3 ? "► " : "  ") + "◀ Use Item",
                 $"  ARM: {pips}",
                 "  [L1/R1] Aim  [L2] Escape",
@@ -9767,10 +9782,40 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>Most recent retail <c>SCUS_972.03 SYS[12]</c> Battle UI SFX ID played (<c>0x8001..0x8011</c>).</summary>
     public int LastBattleUiSfxId { get; private set; } = -1;
 
+    /// <summary>Most recent retail <c>SCUS_972.03 0x0023DA10..0x0023DC54</c> Battle Banner SFX ID played (<c>0x4015..0x4017</c> / <c>0x402A..0x402C</c>).</summary>
+    public int LastBattleBannerSfxId { get; private set; } = -1;
+
+    /// <summary>Most recent retail <c>SCUS_972.03 0x00148DE0..0x00148F04</c> per-Drifter ARM gunshot SFX ID played (<c>0x400F..0x4014</c> / <c>0x4017</c>).</summary>
+    public int LastDrifterGunshotSfxId { get; private set; } = -1;
+
+    private readonly int[] _drifterGunshotCounter = new int[4];
+
     private void PlayBattleUiSfx(int retailSfxId)
     {
         LastBattleUiSfxId = retailSfxId;
         if (_content?.ResolveRetailSfxClip(retailSfxId, inBattle: true) is { } clip)
+        {
+            _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
+            return;
+        }
+        PlayBattleSfx(0);
+    }
+
+    private void PlayBattleBannerSfx(string bannerText)
+    {
+        int sfxId = Wild3Battle.ResolveBattleBannerSfxId(bannerText, Battle?.IsVehicleBattle ?? false);
+        LastBattleBannerSfxId = sfxId;
+        if (_content?.ResolveRetailSfxClip(sfxId, inBattle: true) is { } clip)
+            _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
+    }
+
+    private void PlayDrifterArmGunshotSfx(int drifterIndex)
+    {
+        int d = Math.Clamp(drifterIndex, 0, 3);
+        int shot = _drifterGunshotCounter[d]++;
+        int sfxId = Wild3Battle.ResolveDrifterArmGunshotSfxId(d, shot);
+        LastDrifterGunshotSfxId = sfxId;
+        if (_content?.ResolveRetailSfxClip(sfxId, inBattle: true) is { } clip)
         {
             _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
             return;

@@ -17966,6 +17966,79 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 127: Active Burning Afro (0x271B) must suppress 0x401E Poison SFX flag (0x002055BC): burning={bAfro.IsEnemyBurningAfro(0)} poisonSfx={bAfro.LastPoisonTicked}.");
             }
 
+            // Wave 128 (SCUS_972.03 0x0014CCB8..0x0014CFB8, 0x0023DA10..0x0023DC54, 0x00148DE0..0x00148F04):
+            // 1) #25 Defender must NOT trigger during enemy counter-actions (cmd[+0x14] == 2) or System Chronos Time Stop (0x58E340 & 0x2000).
+            {
+                var w128 = new Wild3World(2500);
+                var vir128 = new Wild3PartyMember("Virginia", 20, 500, 40, 10, 20) { Hp = 500, Bullets = 6, Fp = 100, Mtc = 2, Luck = Wild3Luck.Worst };
+                var jet128 = new Wild3PartyMember("Jet", 20, 500, 40, 10, 20) { Hp = 500, Bullets = 6, Luck = Wild3Luck.Best, DefenderRank = 10 }; // (4-2)+10*3 = 32 -> 100% when eligible
+                w128.Party.Add(vir128);
+                w128.Party.Add(jet128);
+
+                // Action 1: normal single-target physical counter (Kind==0, TargetScope==1, NameId==0)
+                var actions128 = new Wild3ActionRecord[]
+                {
+                    new(0, 0, 0, 100, 0, 0, 0, 0, 0, TargetScope: 1),
+                    new(0, 0, 0, 100, 0, 0, 0, 0, 0, TargetScope: 1),
+                };
+                var counterEnemy = new Wild3Enemy("CounterTest", 5000, 80, 1, 0, 0, aim: 100, eva: 0, monsterId: 1)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 1, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0)],
+                };
+                var b128 = new Wild3Battle(1, w128, [counterEnemy], actions: actions128, randomSeed: 42);
+
+                // Baseline: normal single-target EnemyAttack MUST trigger Jet's #25 Defender (100% threshold).
+                b128.EnemyAttack(0, 0);
+                if (b128.LastDefenderCoverIndex != 1)
+                    throw new InvalidOperationException($"Wave 128: Normal single-target physical EnemyAttack must trigger #25 Defender (got {b128.LastDefenderCoverIndex}).");
+
+                // Enemy counter-action (cmd[+0x14] == 2 at 0x0014CCB8..0x0014CCCC): MUST suppress #25 Defender.
+                vir128.Hp = 500; jet128.Hp = 500;
+                int virBeforeCounter = vir128.Hp;
+                int jetBeforeCounter = jet128.Hp;
+                b128.PartyAttack(0, 0);
+                if (b128.LastEnemyCounterDamage <= 0)
+                    throw new InvalidOperationException($"Wave 128: Expected enemy physical counter to fire, got dmg={b128.LastEnemyCounterDamage}.");
+                if (b128.LastDefenderCoverIndex != -1 || vir128.Hp >= virBeforeCounter || jet128.Hp != jetBeforeCounter)
+                    throw new InvalidOperationException($"Wave 128: #25 Defender must NOT trigger on enemy counter-actions (0x0014CCB8): cover={b128.LastDefenderCoverIndex}, virHp={vir128.Hp}/{virBeforeCounter}, jetHp={jet128.Hp}/{jetBeforeCounter}.");
+
+                // System Chronos Time Stop (0x58E340 & 0x2000 at 0x0014CFAC..0x0014CFB8): MUST suppress #25 Defender.
+                vir128.Hp = 500; jet128.Hp = 500;
+                vir128.SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                vir128.Fp = 100;
+                b128.PartySummonGuardian(0, 0);
+                if (!b128.SystemChronosActive)
+                    throw new InvalidOperationException("Wave 128: Expected SystemChronosActive after summoning Dan Dairam.");
+                b128.EnemyAttack(0, 0);
+                if (b128.LastDefenderCoverIndex != -1)
+                    throw new InvalidOperationException($"Wave 128: #25 Defender must NOT trigger during System Chronos (0x0014CFAC), got cover={b128.LastDefenderCoverIndex}.");
+            }
+            // 2) Retail Battle Banner SFX resolver (0x0023DA10..0x0023DC54)
+            {
+                if (Wild3Battle.ResolveBattleBannerSfxId("Quick", isVehicleBattle: false) != 0x402C
+                    || Wild3Battle.ResolveBattleBannerSfxId("ATK increased!", isVehicleBattle: false) != 0x402A
+                    || Wild3Battle.ResolveBattleBannerSfxId("DEF decreased!", isVehicleBattle: false) != 0x402B
+                    || Wild3Battle.ResolveBattleBannerSfxId("Main Cannon", isVehicleBattle: true) != 0x4017
+                    || Wild3Battle.ResolveBattleBannerSfxId("Power increased!", isVehicleBattle: true) != 0x4015
+                    || Wild3Battle.ResolveBattleBannerSfxId("Armor decreased!", isVehicleBattle: true) != 0x4016)
+                    throw new InvalidOperationException("Wave 128: ResolveBattleBannerSfxId mismatch vs SCUS_972.03 0x0023DA10..0x0023DC54.");
+            }
+            // 3) Retail per-Drifter ARM gunshot SFX resolver (0x00148DE0..0x00148F04)
+            {
+                if (Wild3Battle.ResolveDrifterArmGunshotSfxId(0, 0) != 0x400F
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(0, 1) != 0x4010
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(0, 2) != 0x400F
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(1, 0) != 0x4011
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(1, 1) != 0x4012
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(1, 2) != 0x4013
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(1, 3) != 0x4011
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(2, 0) != 0x4014
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(2, 5) != 0x4014
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(3, 0) != 0x4017
+                    || Wild3Battle.ResolveDrifterArmGunshotSfxId(3, 5) != 0x4017)
+                    throw new InvalidOperationException("Wave 128: ResolveDrifterArmGunshotSfxId mismatch vs SCUS_972.03 0x00148DE0..0x00148F04.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
