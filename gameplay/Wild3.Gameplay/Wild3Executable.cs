@@ -1212,6 +1212,10 @@ public sealed class Wild3Executable
     /// <summary>Retail Filgaia Overworld Horse jump/leap SFX ID (<c>SCUS_972.03 0x0013C4D4..0x0013C4DC</c>: <c>0x2005</c> / <c>8197</c>).</summary>
     public const int HorseJumpSfxId = 0x2005;
 
+    /// <summary>Retail Filgaia Overworld Horseback chasm jump launch SFX ID (<c>SCUS_972.03 0x0013AFBC</c>: <c>0x2002</c> / <c>8194</c>).</summary>
+    public const int HorseJumpLaunchSfxId = 0x2002;
+    /// <summary>Retail Filgaia Overworld Horseback chasm jump landing SFX ID (<c>SCUS_972.03 0x0013B270</c>: <c>0x2003</c> / <c>8195</c>).</summary>
+    public const int HorseJumpLandSfxId = 0x2003;
     /// <summary>Retail Filgaia Overworld Sandcraft cruise engine loop SFX ID (<c>SCUS_972.03 0x0013A5F4..0x0013A5F8</c>: <c>0x2006</c> / <c>8198</c>).</summary>
     public const int SandcraftEngineSfxId = 0x2006;
 
