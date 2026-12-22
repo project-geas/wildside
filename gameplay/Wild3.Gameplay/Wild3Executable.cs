@@ -1221,19 +1221,37 @@ public sealed class Wild3Executable
     /// </summary>
     public static int ResolveFieldToolSfxId(int retailToolId) => retailToolId switch
     {
-        0 => 0x4013,      // Tindercrest (0x133e30)
-        1 => 0x4048,      // Galecrest (0x138874 / 0x1341e0 0x4014)
-        2 => 0x4011,      // Changecrest (0x134500)
-        3 => 0x4019,      // Boomerang (0x135054)
-        4 => 0x401C,      // Radar / Detector (0x1350f0)
-        5 => 0x401E,      // Radical Sneakers / Accelerator dash start (0x135ad0; wall ram 0x4020)
-        6 => 0x4021,      // Bomb place (0x135d7c; blast 0x4022)
-        7 => 0x00010144,  // Mighty Gloves lift/throw (0x138a14, fallback 0x4022)
-        8 => 0x4024,      // Grappling Hook fire (0x136868)
+        0 => 0x4011,      // Tindercrest cast/launch (0x133f94; impact 0x4013 at 0x13416c)
+        1 => 0x4048,      // Galecrest activate (0x138888; wind burst 0x4014 at 0x134314)
+        2 => 0x4011,      // Changecrest cast (0x134620; hit 0x4016 at 0x1347ac)
+        3 => 0x4018,      // Boomerang throw/flight loop (0x1349dc; hit/impact 0x4019 at 0x135054)
+        4 => 0x401C,      // Radar / Detector scan (0x135268; chest ping 0x401d at 0x135460)
+        5 => 0x401E,      // Radical Sneakers / Accelerator dash start (0x135ad0; wall/target ram 0x4020 at 0x135be4)
+        6 => 0x4021,      // Bomb place (0x135d7c; detonation/hit 0x4022 at 0x1362f4)
+        7 => 0x00010144,  // Mighty Gloves shove (0x138a14; crate lift 0x403c/0x403d)
+        8 => 0x4024,      // Grappling Hook fire (0x136868; anchor latch 0x4025 at 0x2303d4)
         9 => 0x4026,      // Freeze Ray (0x1371e8 / 0x137328)
-        10 => 0x4047,     // Steady Doll (0x137400)
-        11 => 0x4045,     // Kramer Dolls (0x137da0)
+        10 => 0x4029,     // Steady Doll deploy (0x1374f8; remote interact/recall 0x4047 at 0x137ab8/0x137be8)
+        11 => 0x4045,     // Kramer Dolls (0x137eb4)
         _ => 0x401C,
+    };
+
+    /// <summary>
+    /// Resolves the exact retail <c>SCUS_972.03 0x00133D80..0x00138C00</c> secondary hit, chest-ping, ram-impact,
+    /// detonation, or remote-interact SFX ID for retail Field Tool <paramref name="retailToolId"/> (<c>0..11</c>).
+    /// </summary>
+    public static int ResolveFieldToolHitSfxId(int retailToolId) => retailToolId switch
+    {
+        0 => 0x4013,      // Tindercrest impact (0x13416c)
+        1 => 0x4014,      // Galecrest wind burst (0x134314)
+        2 => 0x4016,      // Changecrest hit/transform (0x1347ac)
+        3 => 0x4019,      // Boomerang hit/impact (0x135054)
+        4 => 0x401D,      // Radar / Detector chest detected ping (0x135460)
+        5 => 0x4020,      // Radical Sneakers wall/target ram (0x135be4 / 0x135cd4)
+        6 => 0x4022,      // Bomb blast/hit (0x1362f4)
+        8 => GrappleHookLatchSfxId, // Grappling Hook anchor latch (0x4025 at 0x2303d4)
+        10 => 0x4047,     // Steady Doll remote interact/recall (0x137ab8 / 0x137be8)
+        _ => ResolveFieldToolSfxId(retailToolId),
     };
 
     /// <summary>

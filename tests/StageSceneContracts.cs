@@ -6824,6 +6824,72 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"Wave 121: Failed to locate live dungeon Field Gem / Grapple Post in retail disc (gem={testedGem}, grapple={testedGrapple}).");
                 }
 
+                // Wave 123: Verify all 12 Field Tool Hit/Ping/Ram/Blast/Recall SFX decode from STG/STGSE.BIN[104]
+                // and verify live StageScene Detector 0x401D (chest found) vs 0x401C (empty room) & Steady Doll 0x4029 deploy SFX.
+                {
+                    for (int tid = 0; tid < 12; tid++)
+                    {
+                        int hitSfx = Wild3Executable.ResolveFieldToolHitSfxId(tid);
+                        if (hitSfx != 0x00010144 && rcVeh.ResolveRetailSfxClip(hitSfx) is null)
+                            throw new InvalidOperationException($"Wave 123: Field Tool #{tid} hit SFX 0x{hitSfx:X4} did not decode from STG/STGSE.BIN[104].");
+                    }
+                    Wild3World w123 = rcVeh.World;
+                    if (w123.Party.Count < 4 && rcVeh.Catalog is { } cat123) w123.ConvergeFullParty(cat123);
+                    bool testedDetectorPing = false;
+                    if (rcVeh.Interpreter is { } interp123)
+                    {
+                        foreach (var st123 in interp123.Stages)
+                        {
+                            if (testedDetectorPing) break;
+                            if (st123.Index <= 0 || !st123.Name.StartsWith("d", StringComparison.OrdinalIgnoreCase)) continue;
+                            Wild3EventImage img123 = interp123.EventData.ImageAt(st123.Index);
+                            var detFlags = new System.Collections.Generic.List<int>();
+                            foreach (Wild3StageActorDef def123 in img123.ActorDefinitions)
+                            {
+                                if (!def123.IsRetailDetectorTarget && !def123.IsChest) continue;
+                                int f123 = def123.ResolveRetailDetectorFlag();
+                                if (f123 >= 0 && f123 < w123.ValueCount && !detFlags.Contains(f123)) detFlags.Add(f123);
+                            }
+                            if (detFlags.Count == 0) continue;
+                            exScene.Load(st123.Name);
+                            if (exScene.ScriptCutsceneActive || exScene.EventStatus is Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting) continue;
+                            // Ensure at least one EventPoint in this loaded slice is a Detector target
+                            bool hasActiveDetPt = false;
+                            foreach (Wild3EventPoint pt123 in exScene.EventPoints)
+                            {
+                                if (pt123.Entry <= 0 || pt123.Entry >= img123.ActorDefinitions.Count) continue;
+                                Wild3StageActorDef d123 = img123.ActorDefinitions[pt123.Entry];
+                                if (d123.IsRetailDetectorTarget || d123.IsChest) { hasActiveDetPt = true; break; }
+                            }
+                            if (!hasActiveDetPt) continue;
+                            int[] savedFlags = new int[detFlags.Count];
+                            for (int i = 0; i < detFlags.Count; i++) { savedFlags[i] = w123[detFlags[i]]; w123[detFlags[i]] = 0; }
+                            w123.SetActiveLeaderByDrifterId(1, requireInParty: false); // Jet
+                            w123.SetActiveToolSlot(1, 2); // Detector (#4)
+                            exScene.UseFieldTool();
+                            if (exScene.LastFieldToolSfxId != 0x401D)
+                                throw new InvalidOperationException($"Wave 123: Detector with unopened chest(s) in {st123.Name} must emit 0x401D (0x135460), got 0x{exScene.LastFieldToolSfxId:X4} ({exScene.LastDetectorPingSummary}).");
+                            for (int i = 0; i < detFlags.Count; i++) w123[detFlags[i]] = 1;
+                            exScene.UseFieldTool();
+                            if (exScene.LastFieldToolSfxId != 0x401C)
+                                throw new InvalidOperationException($"Wave 123: Detector with 0 unopened chests in {st123.Name} must emit 0x401C (0x135268), got 0x{exScene.LastFieldToolSfxId:X4} ({exScene.LastDetectorPingSummary}).");
+                            for (int i = 0; i < detFlags.Count; i++) w123[detFlags[i]] = savedFlags[i];
+                            // Steady Doll (#10) deploy with no remote target must emit 0x4029 (0x1374F8)
+                            w123.SetActiveLeaderByDrifterId(3, requireInParty: false); // Gallows
+                            w123.SetActiveToolSlot(3, 1); // Steady Doll (#10)
+                            if (exScene.Field is { } dollField && dollField.Actors.TryGetValue("0", out Node3D? dollPlayer))
+                                dollPlayer.Position = new Vector3(9999f, dollPlayer.Position.Y, 9999f);
+                            exScene.UseFieldTool();
+                            if (exScene.LastFieldToolHitEntry >= 0 || exScene.LastFieldToolSfxId != 0x4029)
+                                throw new InvalidOperationException($"Wave 123: Steady Doll deploy (no hit) must emit 0x4029 (0x1374F8), got hit={exScene.LastFieldToolHitEntry} sfx=0x{exScene.LastFieldToolSfxId:X4}.");
+                            w123.SetActiveLeaderByDrifterId(0, requireInParty: false);
+                            testedDetectorPing = true;
+                        }
+                    }
+                    if (!testedDetectorPing)
+                        throw new InvalidOperationException("Wave 123: Failed to locate a retail dungeon room with a Detector target.");
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

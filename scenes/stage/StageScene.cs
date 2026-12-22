@@ -3970,6 +3970,7 @@ public partial class StageScene : Node3D
             11 => $"{leader} plays {toolName}!",
             _ => $"{leader} uses {toolName}!",
         };
+        bool detectorFoundUnopened = false;
         if ((tool == Wild3Tool.Detector || tool == Wild3Tool.Radar) && _eventImage is { } detImg && _field is not null && _field.Actors.TryGetValue("0", out Node3D? detPlayer))
         {
             float px = detPlayer.Position.X, pz = -detPlayer.Position.Z;
@@ -3995,6 +3996,7 @@ public partial class StageScene : Node3D
             }
             if (roomUnopened > 0)
             {
+                detectorFoundUnopened = true;
                 string[] dirs = ["E", "NE", "N", "NW", "W", "SW", "S", "SE"];
                 int oct = ((int)MathF.Round(MathF.Atan2(-bestDz, bestDx) / (MathF.PI / 4f)) % 8 + 8) % 8;
                 int dist = (int)MathF.Round(MathF.Sqrt(bestDistSq));
@@ -4035,7 +4037,7 @@ public partial class StageScene : Node3D
         }
         if (StageSlice >= 0) _content.World.DiscoverLocation(StageSlice % 64);
         LastFieldToolHitEntry = -1;
-        int toolSfxOverride = 0;
+        int toolSfxOverride = detectorFoundUnopened ? Wild3Executable.ResolveFieldToolHitSfxId(4) : 0;
         if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar && tool != Wild3Tool.Detector)
         {
             int dispatchAction = retailToolId;
@@ -4090,6 +4092,8 @@ public partial class StageScene : Node3D
                         ? Wild3EventVm.EventTriggerFlagTalk
                         : Wild3EventVm.EventTriggerFlagFieldTool;
                     RunEvent(target.Entry, dispatchAction, toolTriggerFlag);
+                    if (toolSfxOverride == 0 && retailToolId is 0 or 1 or 2 or 3 or 5 or 6 or 10)
+                        toolSfxOverride = Wild3Executable.ResolveFieldToolHitSfxId(retailToolId);
                 }
                 _toolFeedback += $" [Hit #{target.Entry}]";
             }
