@@ -3569,8 +3569,8 @@ public partial class BoundaryContracts : Node
                 wHb.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 0, 20, 20) { Rfx = 45 });
                 var bHb = new Wild3Battle(0, wHb, [new Wild3Enemy("Bandit", 100, 10, 10, 10, 10, reflex: 10)]);
                 int hbRfx = bHb.GetTurnOrder()[0].Reflex;
-                if (hbRfx != Wild3Battle.RetailHorsebackStat(45 + 15))
-                    throw new InvalidOperationException($"Horseback 1.25x RFX (0x207B98) expected {Wild3Battle.RetailHorsebackStat(60)}, got {hbRfx}.");
+                if (hbRfx != Wild3Battle.RetailHorsebackStat(45))
+                    throw new InvalidOperationException($"Horseback 1.25x RFX (0x207B98) expected {Wild3Battle.RetailHorsebackStat(45)}, got {hbRfx}.");
             }
             // Wave 21: Retail Event VM 0x22 (leader/Inn cost), 0x26 (item held/give/take + ACC return), 0x21 clamp ACC, 0x14 (-1/-2 actor flags & 8192 flags).
             {
@@ -4729,8 +4729,11 @@ public partial class BoundaryContracts : Node
                 if (Wild3Battle.RetailVanishChance(100, vulnFoe, isBoss: false) != 50)
                     throw new InvalidOperationException($"FallenRate == 50 expected 50% Vanish chance, got {Wild3Battle.RetailVanishChance(100, vulnFoe, false)}.");
                 vulnFoe.Cursed = true;
-                if (Wild3Battle.RetailVanishChance(100, vulnFoe, isBoss: false) != 100)
-                    throw new InvalidOperationException("Curse must double non-zero FallenRate (50% -> 100%) on Vanish.");
+                // SCUS_972.03 0x00208284..0x00208638: Curse doubles ONLY BTLMON +0x66..+0x76 (special arcana), NOT FallenRate (+0x86).
+                if (Wild3Battle.RetailVanishChance(100, vulnFoe, isBoss: false) != 50)
+                    throw new InvalidOperationException("Curse must NOT double FallenRate (+0x86); Vanish chance must stay 50%.");
+                if (vulnFoe.EffectiveVulnerability(50) != 100)
+                    throw new InvalidOperationException("Curse must double +0x66..+0x76 special-arcana rates (50% -> 100%).");
                 if (bv.PartyAimDownArcana(0, 0) || immuneFoe.AimHalved || !bv.PartyAimDownArcana(0, 1) || !vulnFoe.AimHalved)
                     throw new InvalidOperationException("PartyAimDownArcana did not honor BTLMON.BIN AimDownRate.");
                 if (bv.PartyEvaDownArcana(0, 0) || immuneFoe.EvaHalved || !bv.PartyEvaDownArcana(0, 1) || !vulnFoe.EvaHalved)
@@ -5509,6 +5512,8 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Enemy Reflect did not bounce PartyArcana persistently: ok={bounceRes.Succeeded} bounced={bMat.LastPartyArcanaReflectedDamage} refl={e1.Reflecting}");
 
                 // Party debuffs (#765 Fragile, #770 FeebleMind, #759 Decelerate) cancel opposite buffs (Protect/Quicken), & Eraser (#772) dispels remaining buffs (Turbulence)
+                // Worst Luck => 100% stat-debuff susceptibility (SCUS_972.03 0x00206244) so all 3 land deterministically for buff-cancel verification.
+                wMat.Party[0].Luck = Wild3Luck.Worst;
                 wMat.Party[0].Fp = 90;
                 bMat.PartyProtectArcana(0);
                 bMat.PartyQuickArcana(0, 0);
@@ -15072,6 +15077,116 @@ public partial class BoundaryContracts : Node
                 int d110Zero = bL88Dmg.ExecuteVehicleAction(0, 110, 1).Magnitude;
                 if (d110 is < 1200 or > 1785 || d114 is < 1920 or > 2856 || d118 is < 3600 or > 5356 || d110Zero != 0)
                     throw new InvalidOperationException($"Wave 88: Lombardia #110/#114/#118/zero-clamp retail bounds failed: #110={d110}, #114={d114}, #118={d118}, zero={d110Zero}.");
+            }
+
+            // Wave 89: SCUS_972.03 exact Curse scope (+0x66..+0x76 only, 0x00208284..0x00208638),
+            // party stat-debuff Luck resistance (100 - LuckTier*25/4, 0x00206244..0x002062D8 & 0x0020AA80..0x0020AED8),
+            // single per-target ActionSlot +0x3C status roll (0x0020B260..0x0020B2FC), and exact Horseback 1.25f RFX (0x00207B98).
+            {
+                // (a) Party stat-debuff susceptibility table: Worst=100, Bad=94, Normal=88, Good=82, Best=75.
+                int[] expectedRates = [100, 94, 88, 82, 75];
+                for (int lt = 0; lt <= 4; lt++)
+                {
+                    int actual = Wild3Battle.RetailPartyStatDebuffSusceptibility(lt);
+                    if (actual != expectedRates[lt])
+                        throw new InvalidOperationException($"Wave 89: LuckTier {lt} party stat-debuff susceptibility expected {expectedRates[lt]}, got {actual}.");
+                }
+                // Best Luck (75%) must resist enemy stat debuffs ~25% of the time across trials, whereas Worst Luck (100%) never resists,
+                // and Curse (0x0080) / Luck Down (0x0040) apply unconditionally even at Best Luck.
+                int bestResists = 0, bestHits = 0, worstResists = 0;
+                var debuffAction = new Wild3ActionRecord(0, 0, 0, 1, 0x01, 0x00, 0, 0, SpecialFormula: 0, DebuffBits: 0x0002);
+                var curseAndLuckDownAction = new Wild3ActionRecord(0, 0, 0, 1, 0x01, 0x00, 0, 0, SpecialFormula: 0, DebuffBits: 0x00C0);
+                var wave89Actions = new Wild3ActionRecord[] { debuffAction, curseAndLuckDownAction };
+                for (int trial = 0; trial < 40; trial++)
+                {
+                    var wBest = new Wild3World(16);
+                    wBest.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 0, 30, 20) { Luck = Wild3Luck.Best });
+                    var foeBest = new Wild3Enemy("Mage", 500, 20, 10, 10, 10) { ActionIds = [0] };
+                    var bBest = new Wild3Battle(0, wBest, [foeBest], actions: wave89Actions, randomSeed: 8900 + trial);
+                    bBest.ExecuteEnemyAction(0, 0, 0);
+                    if (bBest.IsPartyFragile(0)) bestHits++; else bestResists++;
+
+                    var wWorst = new Wild3World(16);
+                    wWorst.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 0, 30, 20) { Luck = Wild3Luck.Worst });
+                    var foeWorst = new Wild3Enemy("Mage", 500, 20, 10, 10, 10) { ActionIds = [0] };
+                    var bWorst = new Wild3Battle(0, wWorst, [foeWorst], actions: wave89Actions, randomSeed: 8900 + trial);
+                    bWorst.ExecuteEnemyAction(0, 0, 0);
+                    if (!bWorst.IsPartyFragile(0)) worstResists++;
+                }
+                if (bestResists == 0 || bestHits == 0 || worstResists != 0)
+                    throw new InvalidOperationException($"Wave 89: Party stat-debuff Luck roll failed: bestHits={bestHits}, bestResists={bestResists}, worstResists={worstResists}.");
+                var wUncond = new Wild3World(16);
+                wUncond.Party.Add(new Wild3PartyMember("Jet", 20, 600, 0, 30, 20) { Luck = Wild3Luck.Best });
+                var bUncond = new Wild3Battle(0, wUncond, [new Wild3Enemy("Witch", 500, 20, 10, 10, 10) { ActionIds = [1] }], actions: wave89Actions, randomSeed: 8950);
+                bUncond.ExecuteEnemyAction(0, 0, 1);
+                if (!bUncond.IsPartyCursed(0) || bUncond.GetMemberLuckDelta(0) != -1 || (bUncond.LastEnemyAppliedDebuffBits & 0x00C0) != 0x00C0)
+                    throw new InvalidOperationException($"Wave 89: Enemy DebuffBits 0x0080 (Curse) and 0x0040 (Luck Down) must apply unconditionally: cursed={bUncond.IsPartyCursed(0)}, luckMod={bUncond.GetMemberLuckDelta(0)}, bits=0x{bUncond.LastEnemyAppliedDebuffBits:X}.");
+
+                // (b) Exact retail Curse scope (SCUS_972.03 0x00208284..0x00208638):
+                // Curse doubles Grav/Lifedrain/Undead/Weaken (+0x66..+0x76), NOT Fallen/Sleep/Poison (+0x78..+0x8C) or DefDown (+0x58..+0x64).
+                var wCurse89 = new Wild3World(16);
+                wCurse89.Party.Add(new Wild3PartyMember("Virginia", 30, 800, 100, 40, 20) { Magic = 60, Fp = 100 });
+                var foe89 = new Wild3Enemy("TestGolem", 2000, 20, 10, 10, 10)
+                {
+                    GravRate = 50,
+                    DefDownRate = 50,
+                    SleepRate = 50,
+                    FallenRate = 50,
+                    PoisonRate = 50,
+                    Cursed = true,
+                };
+                if (foe89.EffectiveVulnerability(foe89.GravRate) != 100)
+                    throw new InvalidOperationException($"Wave 89: Curse must double +0x6C GravRate 50 -> 100, got {foe89.EffectiveVulnerability(foe89.GravRate)}.");
+                if (foe89.EffectiveStatusVulnerability(Wild3Status.Poison) != 50 || foe89.EffectiveStatusVulnerability(Wild3Status.Sleep) != 50)
+                    throw new InvalidOperationException($"Wave 89: Curse must NOT double +0x78..+0x8C status rates: poison={foe89.EffectiveStatusVulnerability(Wild3Status.Poison)}, sleep={foe89.EffectiveStatusVulnerability(Wild3Status.Sleep)}.");
+                if (Wild3Battle.RetailVanishChance(100, foe89, isBoss: false) != 50)
+                    throw new InvalidOperationException($"Wave 89: Curse must NOT double +0x86 FallenRate on Vanish: got {Wild3Battle.RetailVanishChance(100, foe89, false)}.");
+                // Verify statistical resistance on Cursed enemy with 50% DefDownRate and 50% SleepRate (if Curse doubled them to 100%, 0 resists would occur!).
+                int defDownResists = 0, sleepResists = 0;
+                for (int trial = 0; trial < 30; trial++)
+                {
+                    var wc = new Wild3World(16);
+                    wc.Party.Add(new Wild3PartyMember("Virginia", 30, 800, 100, 40, 20) { Fp = 100 });
+                    var fc = new Wild3Enemy("Golem", 2000, 20, 10, 10, 10) { DefDownRate = 50, SleepRate = 50, Cursed = true };
+                    var bc = new Wild3Battle(0, wc, [fc], randomSeed: 8960 + trial);
+                    if (!bc.PartyFragileArcana(0, 0, fpCost: 0)) defDownResists++;
+                    if (!bc.PartySleepArcana(0, 0, fpCost: 0)) sleepResists++;
+                }
+                if (defDownResists == 0 || sleepResists == 0)
+                    throw new InvalidOperationException($"Wave 89: Curse wrongly doubled DefDownRate or SleepRate to 100%: defDownResists={defDownResists}, sleepResists={sleepResists}.");
+
+                // (c) Single per-target ActionSlot +0x3C StatusChancePercent roll (SCUS_972.03 0x0020B260..0x0020B2FC):
+                // When an enemy action carries BOTH Poison and Paralysis with StatusChancePercent=50% on a 100%-susceptible Drifter,
+                // either BOTH statuses land together or NEITHER lands (never only one of them).
+                var dualStatusAction = new Wild3ActionRecord(0, 0, 0, 1, 0x01, 0x00, 0, 0, SpecialFormula: 0, StatusBits: 0x0820); // Poison (0x0020) + Paralysis (0x0800)
+                var dualActions = new Wild3ActionRecord[] { default, dualStatusAction };
+                var slotRule50 = new Wild3MonsterAiRule(0, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, ApproachMode: 0, AnimId: 0, AimBonusPercent: 0, StatusChancePercent: 50);
+                int bothLanded = 0, neitherLanded = 0, splitLanded = 0;
+                for (int trial = 0; trial < 30; trial++)
+                {
+                    var ws = new Wild3World(16);
+                    ws.Party.Add(new Wild3PartyMember("Clive", 20, 600, 0, 30, 20));
+                    var fs = new Wild3Enemy("Moth", 500, 20, 10, 10, 10) { ActionIds = [1], AiRules = [slotRule50] };
+                    var bs = new Wild3Battle(0, ws, [fs], actions: dualActions, randomSeed: 8990 + trial);
+                    bs.ExecuteEnemyAction(0, 0, 1);
+                    bool p = ws.Party[0].Status.HasFlag(Wild3Status.Poison);
+                    bool par = ws.Party[0].Status.HasFlag(Wild3Status.Paralysis);
+                    if (p && par) bothLanded++;
+                    else if (!p && !par) neitherLanded++;
+                    else splitLanded++;
+                }
+                if (splitLanded != 0 || bothLanded == 0 || neitherLanded == 0)
+                    throw new InvalidOperationException($"Wave 89: ActionSlot +0x3C StatusChancePercent must roll once per target: both={bothLanded}, neither={neitherLanded}, split={splitLanded}.");
+
+                // (d) Exact retail Horseback RFX (SCUS_972.03 0x00207B98): base * 1.25f with NO synthetic +15 offset.
+                var wHb89 = new Wild3World(16);
+                wHb89.UnlockTransport(Wild3Transport.Horse);
+                wHb89.SetTransport(Wild3Transport.Horse);
+                wHb89.Party.Add(new Wild3PartyMember("Gallows", 15, 500, 0, 25, 20) { Rfx = 40 });
+                var bHb89 = new Wild3Battle(0, wHb89, [new Wild3Enemy("Rider", 200, 10, 10, 10, 10, reflex: 10)]);
+                int hb89Rfx = bHb89.GetTurnOrder()[0].Reflex;
+                if (hb89Rfx != 50) // 40 * 1.25f = 50 (old buggy code produced (40+15)*1.25 = 68)
+                    throw new InvalidOperationException($"Wave 89: Exact retail Horseback RFX for base 40 expected 50 (40*1.25f), got {hb89Rfx}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

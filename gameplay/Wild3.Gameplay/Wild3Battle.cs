@@ -618,8 +618,12 @@ public sealed class Wild3Enemy(
         Wild3Status.Fallen => FallenRate,
         _ => 0,
     };
-    /// <summary>Applies retail <c>Curse</c> doubling (capped at 100%) to <see cref="StatusVulnerabilityRate"/>.</summary>
-    public int EffectiveStatusVulnerability(Wild3Status status) => EffectiveVulnerability(StatusVulnerabilityRate(status));
+    /// <summary>
+    /// Returns the enemy's retail status-ailment susceptibility (<c>BTLMON.BIN +0x78..+0x8C</c>, <c>0..100%</c>).
+    /// Per <c>SCUS_972.03 0x00208284..0x00208638</c>, <c>Curse</c> (<c>+0x2708</c>) doubles only the 9 special-arcana
+    /// vulnerabilities (<c>+0x66..+0x76</c>), NOT status-ailment susceptibilities (<c>+0x78..+0x8C</c>).
+    /// </summary>
+    public int EffectiveStatusVulnerability(Wild3Status status) => Math.Clamp(StatusVulnerabilityRate(status), 0, 100);
     /// <summary>Retail debuff vulnerability rates from <c>BTLMON.BIN</c> sub-block 7 <c>+0x58..+0x64</c> (<c>0x20AAE8..0x20AE34</c>).</summary>
     public int AttDownRate { get; init; } = 100;
     public int DefDownRate { get; init; } = 100;
@@ -658,7 +662,11 @@ public sealed class Wild3Enemy(
     public bool ExploderArmed { get; set; }
     /// <summary>Retail Instant Death / Fallen vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x86</c> (<c>0x2099DC</c>).</summary>
     public int FallenRate { get; init; } = 100;
-    /// <summary>Applies retail <c>Curse</c> (<c>0x2082E4..0x208364</c>): doubles <paramref name="baseRate"/> capped at 100%.</summary>
+    /// <summary>
+    /// Applies retail <c>Curse</c> (<c>SCUS_972.03 0x00208284..0x00208638</c>) to the 9 <c>BTLMON.BIN +0x66..+0x76</c>
+    /// special-arcana vulnerabilities (Undead/Eraser/Grav/Weaken/CopyAbility/Synchronizer/Exploder/Lifedrain):
+    /// doubles <paramref name="baseRate"/> capped at 100%.
+    /// </summary>
     public int EffectiveVulnerability(int baseRate) =>
         Math.Clamp(Cursed ? baseRate * 2 : baseRate, 0, 100);
     public bool Enraged => Alive && MaxHp >= 1000 && Hp <= MaxHp / 4;
@@ -3215,7 +3223,7 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0018DD34..0x0018DD4C & 0x002075A4: Lombardia replaces crew RFX from 0x002E8DAE[EffectiveMigrantLevel - 1] (326..466).
         int rfx = IsLombardiaBattle
             ? Wild3World.ResolveRetailLombardiaCombatStats(World.EffectiveMigrantLevel).Rfx
-            : m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0);
+            : m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? World.HorseStaminaLevel * 5 : 0);
         if (IsHorsebackBattle) rfx = RetailHorsebackStat(rfx); // SCUS_972.03 0x00207B44..0x00207BD4
         if (IsInBattleSos(m) && SkillRank(m, Wild3PersonalSkill.SosRfxBoost) > 0) rfx = RetailSosRfx(rfx, SkillRank(m, Wild3PersonalSkill.SosRfxBoost));
         if (_hasted.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaSpeedTurns > 0) || (IsSandcraftBattle && _sandcraftSpeedTurns.ContainsKey(memberIndex))) rfx = rfx * 3 / 2;
@@ -3748,8 +3756,17 @@ public sealed class Wild3Battle
     {
         _ = casterFp;
         if (isBoss || isSynchronized || systemChronosActive || target.Status.HasFlag(Wild3Status.Glass) || target.IsFullyBronzed) return 0;
-        return Math.Clamp(target.EffectiveVulnerability(target.FallenRate), 0, 100);
+        // SCUS_972.03 0x002093FC reads +10094 (FallenRate, BTLMON +0x86), which is outside Curse's +10062..+10078 (+0x66..+0x76) doubling range.
+        return Math.Clamp(target.FallenRate, 0, 100);
     }
+
+    /// <summary>
+    /// Retail party stat-debuff susceptibility (<c>SCUS_972.03 0x00206244..0x002062D8</c>, <c>+0x2740..+0x274C</c>):
+    /// <c>100 - (luckTier * 25) / 4</c> (<c>100% / 94% / 88% / 82% / 75%</c> for Worst..Best Luck) for the 7 stat debuffs
+    /// (ATT/DEF/MAG/MGR/AIM/EVA/RFX Down). <c>Luck Down</c> (<c>0x0040</c>) and <c>Curse</c> (<c>0x0080</c>) skip this roll.
+    /// </summary>
+    public static int RetailPartyStatDebuffSusceptibility(int luckTier) =>
+        100 - (Math.Clamp(luckTier, 0, 4) * 25) / 4;
 
     /// <summary>
     /// Retail party-target <c>Fallen</c> instant-death probability (<c>SCUS_972.03</c> <c>0x002099BC..0x00209C08</c>):
@@ -6384,7 +6401,7 @@ public sealed class Wild3Battle
                 foreach (Wild3Enemy e in _enemies)
                 {
                     if (!e.Alive || e.EvaHalved || e.StatusLocked || IsEnemyBlockedByGlassOrFullBronze(e)) continue;
-                    int rate = e.EffectiveVulnerability(e.EvaDownRate);
+                    int rate = Math.Clamp(e.EvaDownRate, 0, 100);
                     if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
                     {
                         e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
@@ -6410,7 +6427,7 @@ public sealed class Wild3Battle
                     Wild3Enemy te = _enemies[targetIdx];
                     if (!te.EvaHalved && !te.StatusLocked && !IsEnemyBlockedByGlassOrFullBronze(te))
                     {
-                        int rate = te.EffectiveVulnerability(te.EvaDownRate);
+                        int rate = Math.Clamp(te.EvaDownRate, 0, 100);
                         if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
                         {
                             te.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
@@ -8292,6 +8309,8 @@ public sealed class Wild3Battle
             {
                 if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0) continue;
                 if (slotStatusChance <= 0) continue;
+                // SCUS_972.03 0x0020B260..0x0020B2FC: BTLMON ActionSlot +0x3C StatusChancePercent is rolled ONCE per target before all status checks.
+                if (slotStatusChance < 100 && _random.Next(100) >= slotStatusChance) continue;
                 if (inflictMask.HasFlag(Wild3Status.Fallen))
                 {
                     Wild3PartyMember pm = World.Party[t];
@@ -8304,7 +8323,7 @@ public sealed class Wild3Battle
                         RecordPersonalSkillActivation(t, 56);
                         fallenBlocked = true;
                     }
-                    if (!fallenBlocked && (slotStatusChance >= 100 || _random.Next(100) < slotStatusChance))
+                    if (!fallenBlocked)
                     {
                         int fallenSusc = EffectiveStatusSusceptibility(pm, Wild3Status.Fallen);
                         if (fallenSusc <= 0 || (fallenSusc < 100 && _random.Next(100) >= fallenSusc))
@@ -8325,33 +8344,36 @@ public sealed class Wild3Battle
                 foreach (Wild3Status st in allStatuses)
                 {
                     if (!inflictMask.HasFlag(st)) continue;
-                    if (slotStatusChance < 100 && _random.Next(100) >= slotStatusChance) continue;
                     if (EnemyInflictStatus(enemyIndex, t, st))
                         LastEnemyInflictedStatus |= st;
                 }
             }
         }
 
-        // Retail party stat debuffs (SCUS_972.03 0x0020AA54..0x0020AE98, +0x12 DebuffBits):
-        // 0x0001 ATT, 0x0002 DEF, 0x0004 MAG, 0x0008 MGR, 0x0010 EVA, 0x0020 RFX, 0x0040 LCK, 0x0100 AIM (#407 Thumbing).
-        // Each debuff rolls a 3..6 turn duration (0x206B90) only if not already active, and clears its opposite buff.
-        ushort statDebuffs = (ushort)(rec.DebuffBits & 0x017F);
+        // Retail party stat debuffs & Curse (SCUS_972.03 0x00206244..0x002062D8 & 0x0020AA80..0x0020AED8, +0x12 DebuffBits):
+        // 0x0001 ATT, 0x0002 DEF, 0x0004 MAG, 0x0008 MGR, 0x0010 EVA, 0x0020 RFX, 0x0100 AIM (#407 Thumbing) roll
+        // rand()%100 < 100 - (LuckTier * 25) / 4; 0x0040 LCK (0x20AE48) and 0x0080 Curse (0x20AE98) apply unconditionally.
+        ushort statDebuffs = (ushort)(rec.DebuffBits & 0x01FF);
         if (statDebuffs != 0 && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
         {
+            ushort appliedDebuffs = 0;
             foreach (int t in targets)
             {
                 if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(t)) continue;
-                if ((statDebuffs & 0x0001) != 0 && !_partyAtkHalved.ContainsKey(t)) { SetTimedDebuff(_partyAtkHalved, t); _hyper.Remove(t); }
-                if ((statDebuffs & 0x0002) != 0 && !_partyFragile.ContainsKey(t)) { SetTimedDebuff(_partyFragile, t); _shielded.Remove(t); }
-                if ((statDebuffs & 0x0004) != 0 && !_partyMagHalved.ContainsKey(t)) { SetTimedDebuff(_partyMagHalved, t); _inspired.Remove(t); }
-                if ((statDebuffs & 0x0008) != 0 && !_partyFeebleMind.ContainsKey(t)) { SetTimedDebuff(_partyFeebleMind, t); _protected.Remove(t); }
-                if ((statDebuffs & 0x0010) != 0 && !_partyEvaHalved.ContainsKey(t)) { SetTimedDebuff(_partyEvaHalved, t); _turbulence.Remove(t); }
-                if ((statDebuffs & 0x0020) != 0 && !_partySlowed.ContainsKey(t)) { SetTimedDebuff(_partySlowed, t); _hasted.Remove(t); }
-                if ((statDebuffs & 0x0040) != 0 && !_partyLuckDownTurns.ContainsKey(t)) { SetTimedDebuff(_partyLuckDownTurns, t); _partyLuckUpTurns.Remove(t); }
-                if ((statDebuffs & 0x0100) != 0 && !_partyAimHalved.ContainsKey(t)) { SetTimedDebuff(_partyAimHalved, t); }
+                int debuffRate = RetailPartyStatDebuffSusceptibility(LuckTierOf(World.Party[t]));
+                bool RollStatDebuff() => debuffRate >= 100 || _random.Next(100) < debuffRate;
+                if ((statDebuffs & 0x0001) != 0 && !_partyAtkHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAtkHalved, t); _hyper.Remove(t); appliedDebuffs |= 0x0001; }
+                if ((statDebuffs & 0x0002) != 0 && !_partyFragile.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyFragile, t); _shielded.Remove(t); appliedDebuffs |= 0x0002; }
+                if ((statDebuffs & 0x0004) != 0 && !_partyMagHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyMagHalved, t); _inspired.Remove(t); appliedDebuffs |= 0x0004; }
+                if ((statDebuffs & 0x0008) != 0 && !_partyFeebleMind.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyFeebleMind, t); _protected.Remove(t); appliedDebuffs |= 0x0008; }
+                if ((statDebuffs & 0x0010) != 0 && !_partyEvaHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyEvaHalved, t); _turbulence.Remove(t); appliedDebuffs |= 0x0010; }
+                if ((statDebuffs & 0x0020) != 0 && !_partySlowed.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partySlowed, t); _hasted.Remove(t); appliedDebuffs |= 0x0020; }
+                if ((statDebuffs & 0x0040) != 0 && !_partyLuckDownTurns.ContainsKey(t)) { SetTimedDebuff(_partyLuckDownTurns, t); _partyLuckUpTurns.Remove(t); appliedDebuffs |= 0x0040; }
+                if ((statDebuffs & 0x0080) != 0 && !_partyCursed.ContainsKey(t)) { SetTimedDebuff(_partyCursed, t); appliedDebuffs |= 0x0080; }
+                if ((statDebuffs & 0x0100) != 0 && !_partyAimHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAimHalved, t); appliedDebuffs |= 0x0100; }
                 SyncDrifterStateToBoundEnemies(t);
             }
-            LastEnemyAppliedDebuffBits = statDebuffs;
+            LastEnemyAppliedDebuffBits = appliedDebuffs;
         }
 
         if (totalDamage == 0 && !LastAttackEvaded && !LastAttackBlocked && LastReflectedDamage == 0)
@@ -10655,16 +10677,18 @@ public sealed class Wild3Battle
             RecordPersonalSkillActivation(partyTarget, 44);
             return;
         }
+        int partyDebuffRate = RetailPartyStatDebuffSusceptibility(LuckTierOf(victim));
+        bool RollPartyDebuff() => partyDebuffRate >= 100 || _random.Next(100) < partyDebuffRate;
         switch (debuffKind)
         {
-            case 0: SetTimedDebuff(_partyAtkHalved, partyTarget); _hyper.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); break;
-            case 1: SetTimedDebuff(_partyFragile, partyTarget); _shielded.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); break;
-            case 2: SetTimedDebuff(_partyMagHalved, partyTarget); _inspired.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); break;
-            case 3: SetTimedDebuff(_partyFeebleMind, partyTarget); _protected.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); break;
-            case 4: SetTimedDebuff(_partyEvaHalved, partyTarget); _turbulence.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); break;
-            case 5: SetTimedDebuff(_partySlowed, partyTarget); _hasted.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); break;
-            case 6: SetTimedDebuff(_partyAimHalved, partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); break;
-            case 7: SetTimedDebuff(_partyCursed, partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); break;
+            case 0: if (!_partyAtkHalved.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyAtkHalved, partyTarget); _hyper.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 1: if (!_partyFragile.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyFragile, partyTarget); _shielded.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 2: if (!_partyMagHalved.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyMagHalved, partyTarget); _inspired.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 3: if (!_partyFeebleMind.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyFeebleMind, partyTarget); _protected.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 4: if (!_partyEvaHalved.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyEvaHalved, partyTarget); _turbulence.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 5: if (!_partySlowed.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partySlowed, partyTarget); _hasted.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 6: if (!_partyAimHalved.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyAimHalved, partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 7: if (!_partyCursed.ContainsKey(partyTarget)) { SetTimedDebuff(_partyCursed, partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
             case 8: TryApplyContactStatusToParty(partyTarget, Wild3Status.Sleep); break;
             case 9: _partyExploderArmed.Add(partyTarget); break;
             case 10:
@@ -10706,7 +10730,7 @@ public sealed class Wild3Battle
         if (target.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
         // SCUS_972.03 0x0020AF50 & 0x0020F9C0..0x0020FA9C: Synchronized, Glass, or Full Bronze skips debuff application.
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(target)) { Turn++; return false; }
-        int rate = target.EffectiveVulnerability(target.DefDownRate);
+        int rate = Math.Clamp(target.DefDownRate, 0, 100);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         target.DefenseHalved = true;
         target.DefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
@@ -10991,7 +11015,7 @@ public sealed class Wild3Battle
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 3); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
-        int rate = e.EffectiveVulnerability(e.MgrDownRate);
+        int rate = Math.Clamp(e.MgrDownRate, 0, 100);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.MagicDefenseHalved = true; e.MagicDefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicDefenseBoosted = false; e.MagicDefenseBoostedTurns = 0; Turn++; return true;
     }
@@ -11006,7 +11030,7 @@ public sealed class Wild3Battle
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 5); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
-        int rate = e.EffectiveVulnerability(e.RfxDownRate);
+        int rate = Math.Clamp(e.RfxDownRate, 0, 100);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.SpeedHalved = true; e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.SpeedBoosted = false; e.SpeedBoostedTurns = 0; Turn++; return true;
     }
@@ -11022,7 +11046,7 @@ public sealed class Wild3Battle
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 0); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
-        int rate = e.EffectiveVulnerability(e.AttDownRate);
+        int rate = Math.Clamp(e.AttDownRate, 0, 100);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.AttackHalved = true; e.AttackHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.Charged = false; e.ChargedTurns = 0; Turn++; return true;
     }
@@ -11038,7 +11062,7 @@ public sealed class Wild3Battle
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 2); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
-        int rate = e.EffectiveVulnerability(e.MagDownRate);
+        int rate = Math.Clamp(e.MagDownRate, 0, 100);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.MagicHalved = true; e.MagicHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicBoosted = false; e.MagicBoostedTurns = 0; Turn++; return true;
     }
@@ -11054,7 +11078,7 @@ public sealed class Wild3Battle
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 6); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
-        int rate = e.EffectiveVulnerability(e.AimDownRate);
+        int rate = Math.Clamp(e.AimDownRate, 0, 100);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.AimHalved = true; e.AimHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.AimBoosted = false; e.AimBoostedTurns = 0; Turn++; return true;
     }
@@ -11070,7 +11094,7 @@ public sealed class Wild3Battle
         if (e.Reflecting) { ReflectPartyDebuffArcana(memberIndex, e, 4); Turn++; return false; }
         if (e.IsMagicImmune) { LastAttackNullifiedByTrait = true; Turn++; return false; }
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
-        int rate = e.EffectiveVulnerability(e.EvaDownRate);
+        int rate = Math.Clamp(e.EvaDownRate, 0, 100);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
         e.EvaHalved = true; e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.EvaBoosted = false; e.EvaBoostedTurns = 0; Turn++; return true;
     }
@@ -11212,7 +11236,7 @@ public sealed class Wild3Battle
             Turn++;
             return false;
         }
-        int rate = e.EffectiveVulnerability(e.SleepRate);
+        int rate = Math.Clamp(e.SleepRate, 0, 100);
         if (rate <= 0 || _random.Next(100) >= rate)
         {
             Turn++;
@@ -12104,7 +12128,7 @@ public sealed class Wild3Battle
                 }
                 if (rec.Value.Kind == 1 && e.IsMagicImmune) { LastAttackNullifiedByTrait = true; continue; }
                 bool hitAny = false;
-                bool Roll(int baseRate) { int r = e.EffectiveVulnerability(baseRate); return r > 0 && (r >= 100 || _random.Next(100) < r); }
+                bool Roll(int baseRate) { int r = Math.Clamp(baseRate, 0, 100); return r > 0 && (r >= 100 || _random.Next(100) < r); }
                 if ((db & 0x0001) != 0 && !e.AttackHalved && Roll(e.AttDownRate)) { e.AttackHalved = true; e.AttackHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.Charged = false; e.ChargedTurns = 0; hitAny = true; }
                 if ((db & 0x0002) != 0 && !e.DefenseHalved && Roll(e.DefDownRate)) { e.DefenseHalved = true; e.DefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.DefenseBoosted = false; e.DefenseBoostedTurns = 0; hitAny = true; }
                 if ((db & 0x0004) != 0 && !e.MagicHalved && Roll(e.MagDownRate)) { e.MagicHalved = true; e.MagicHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicBoosted = false; e.MagicBoostedTurns = 0; hitAny = true; }
@@ -12340,7 +12364,7 @@ public sealed class Wild3Battle
             {
                 if (IsHorsebackBattle || e.Asleep || e.Status.HasFlag(Wild3Status.Glass) || e.IsFullyBronzed) continue;
                 if (e.StatusLocked) { LastEnemyStatusBlockedByLock = true; continue; }
-                int rate = e.EffectiveVulnerability(e.SleepRate);
+                int rate = Math.Clamp(e.SleepRate, 0, 100);
                 if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
                 {
                     e.Asleep = true;
