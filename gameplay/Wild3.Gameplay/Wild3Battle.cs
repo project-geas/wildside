@@ -1286,6 +1286,18 @@ public sealed class Wild3Battle
     /// <summary>Retail SFX ID played on each Bronze countdown tick (<c>SCUS_972.03 0x00205A9C</c>: <c>16415 = 0x401F</c>).</summary>
     public const int RetailBronzeCountdownTickSfxId = 0x401F;
 
+    /// <summary>Retail Battle Core SFX ID played on Inertia Cancel (<c>SCUS_972.03 0x00156BB4 -> 0x00194CAC -> 0x00251F84</c>: <c>0x4020</c>).</summary>
+    public const int RetailInertiaCancelSfxId = 0x4020;
+
+    /// <summary>Retail Battle Core SFX ID played on <c>#68 Exploder</c> detonation (<c>SCUS_972.03 0x00157308 -> 0x00193E90 -> 0x001E2ACC -> 0x0023C184</c>: <c>0x4021</c>).</summary>
+    public const int RetailExploderDetonateSfxId = 0x4021;
+
+    /// <summary>Retail Battle Core SFX ID played on Reflect bounce (<c>SCUS_972.03 0x0014DD18 -> 0x00193F10 -> 0x001E22FC -> 0x0024B670</c>: <c>0x4022</c>).</summary>
+    public const int RetailReflectSfxId = 0x4022;
+
+    /// <summary>Retail Battle Core SFX ID played when Distortion Barrier absorbs damage (<c>SCUS_972.03 0x00213EF4..0x00213F8C -> 0x0023FCAC</c>: <c>0x4023</c>).</summary>
+    public const int RetailDistortionBarrierAbsorbSfxId = 0x4023;
+
     /// <summary>Retail Battle Core SFX IDs for the action/stat-change banner (<c>SCUS_972.03 0x0023DA10..0x0023DC54</c>).</summary>
     public const int RetailBattleBannerVehicleStatUpSfxId = 0x4015;
     public const int RetailBattleBannerVehicleStatDownSfxId = 0x4016;
@@ -2236,6 +2248,8 @@ public sealed class Wild3Battle
     public int LastReflectedDamage { get; private set; }
     /// <summary>Damage bounced back when hitting an enemy with <see cref="Wild3Enemy.Reflecting"/>.</summary>
     public int LastPartyArcanaReflectedDamage { get; private set; }
+    /// <summary>Damage absorbed by Distortion Barrier (<c>+0x2796</c>) during the most recent action (<c>SCUS_972.03 0x00213EF4..0x00213F8C</c>, triggers <c>0x4023</c> VFX/SFX).</summary>
+    public int LastDistortionBarrierAbsorbed { get; private set; }
     /// <summary>True when <c>M#186 Scarecrow</c> random-target Reflect (<c>SCUS_972.03 0x0014DA78..0x0014DBA8</c>) redirected a reflected spell onto an enemy instead of a party member.</summary>
     public bool LastReflectedTargetWasEnemy { get; private set; }
     /// <summary>Target index (party or enemy) struck by the most recent reflected party spell, or <c>-1</c>.</summary>
@@ -2553,6 +2567,7 @@ public sealed class Wild3Battle
         LastEnemyEjectedParty = false;
         LastArcanaDisasterHitCount = 0;
         LastEnemyFriendlyFireDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         LastEnemyCuredPartyStatus = Wild3Status.None;
         LastEnemyDeathReactionName = "";
         LastEnemyDeathDrainedExp = 0;
@@ -3091,11 +3106,9 @@ public sealed class Wild3Battle
                 Wild3QueuedCommand cmd = queued[turnActor.Index]
                     ?? new Wild3QueuedCommand(turnActor.Index, Wild3BattleCommandKind.Attack, FirstLivingEnemyIndex());
                 // SCUS_972.03 0x00157250..0x00157308: Exploder-armed (+0x279A) party member detonates on turn start unless Reloading at full ammo.
-                if (_partyExploderArmed.Contains(turnActor.Index)
-                    && !(cmd.Kind == Wild3BattleCommandKind.Reload && actor.Bullets >= actor.MaxBullets))
+                if (TryDetonateArmedPartyExploder(turnActor.Index, cmd.Kind))
                 {
-                    int blast = DetonateExploderOnParty(turnActor.Index);
-                    roundLog.Add($"{actor.Name}'s fighting fury explodes! ({blast} damage to allies)");
+                    roundLog.Add($"{actor.Name}'s fighting fury explodes! ({LastExploderBlastDamage} damage to allies)");
                     continue;
                 }
                 int enemyTarget = ResolveLivingEnemyTarget(cmd.TargetIndex);
@@ -4305,11 +4318,13 @@ public sealed class Wild3Battle
         if (damage <= 0 || !_barrierHp.TryGetValue(memberIndex, out int barrier) || barrier <= 0) return damage;
         if (barrier >= damage)
         {
+            LastDistortionBarrierAbsorbed += damage;
             barrier -= damage;
             if (barrier > 0) _barrierHp[memberIndex] = barrier;
             else _barrierHp.Remove(memberIndex);
             return 0;
         }
+        LastDistortionBarrierAbsorbed += barrier;
         _barrierHp.Remove(memberIndex);
         return damage - barrier;
     }
@@ -7922,6 +7937,7 @@ public sealed class Wild3Battle
         LastDefenderCoverIndex = -1;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         // SCUS_972.03 0x0014F110..0x0014F180 & 0x00219134..0x00219160: #36 SOS Invisible redirects single-target hits (NOT AoE) to a visible living ally when one exists
         if (allowInvisibleRedirect) memberIndex = RedirectInvisibleSingleTarget(memberIndex);
         bool manuallyCovered = memberIndex < _coveredBy.Length && _coveredBy[memberIndex] >= 0 && _coveredBy[memberIndex] < World.Party.Count && World.Party[_coveredBy[memberIndex]].Hp > 0;
@@ -8149,6 +8165,7 @@ public sealed class Wild3Battle
         LastSosSupportTriggered = false;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         // SCUS_972.03 0x0014D8AC..0x0014DC20: Reflect (+0x26F8) re-targets Kind==1 Arcana (without +0x0A&0x04) back at the caster BEFORE Arcana Blocker (0x203C98),
         // persists for its full 3..6 turn duration (NOT consumed on single bounce), and resolves through full magic/elemental rules.
         if (reflectable && _reflecting.ContainsKey(memberIndex))
@@ -9044,12 +9061,9 @@ public sealed class Wild3Battle
                     pm.Status &= ~Wild3Status.Glass;
                     _partyStatusTurns.Remove((t, Wild3Status.Glass));
                 }
-                else if (dealt > 0 && _barrierHp.TryGetValue(t, out int barHp) && barHp > 0)
+                else if (dealt > 0)
                 {
-                    int absorbed = Math.Min(barHp, dealt);
-                    dealt -= absorbed;
-                    if (barHp - absorbed <= 0) _barrierHp.Remove(t);
-                    else _barrierHp[t] = barHp - absorbed;
+                    dealt = AbsorbWithBarrier(t, dealt);
                 }
                 if (dealt <= 0) continue;
                 if (IsVehicleBattle)
@@ -9090,6 +9104,7 @@ public sealed class Wild3Battle
             ];
             int disasterPow = Math.Max(1, (int)rec.Power);
             int strikes = 0;
+            int disasterBarrierAbsorbed = 0;
             foreach (Wild3Element strikeElem in allElements)
             {
                 if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
@@ -9099,8 +9114,10 @@ public sealed class Wild3Battle
                 if (living.Count == 0) break;
                 int picked = living[_random.Next(living.Count)];
                 totalDamage += EnemyMagicAttack(enemyIndex, picked, disasterPow, strikeElem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1);
+                disasterBarrierAbsorbed += LastDistortionBarrierAbsorbed;
                 strikes++;
             }
+            LastDistortionBarrierAbsorbed = disasterBarrierAbsorbed;
             LastArcanaDisasterHitCount = strikes;
             _log.Add($"{actor.Name} unleashes {(string.IsNullOrEmpty(LastEnemyActionName) ? "Arcana Disaster" : LastEnemyActionName)} ({strikes} elemental strikes)!");
         }
@@ -9132,6 +9149,7 @@ public sealed class Wild3Battle
                 // SCUS_972.03 0x00213E9C (caster Disease) & 0x0015CC34 (#146 Corpse Ring) zero HP-draining damage and heal.
                 bool drainBlocked = rec.DrainsHp && (actor.Status.HasFlag(Wild3Status.Disease) || World.GetItemCount(Wild3ItemIds.CorpseRing) > 0);
                 int totalDrainCap = 0;
+                int actionBarrierAbsorbed = 0;
                 foreach (int t in targets)
                 {
                     if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
@@ -9141,9 +9159,11 @@ public sealed class Wild3Battle
                     int dealt = isMagic
                         ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9, allowInvisibleRedirect: !effectiveTargetsAll, elementBits: rec.ElementBits)
                         : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !effectiveTargetsAll, isPhysicalKind: rec.Kind == 0, allowPhysicalReflex: rec.Kind == 0 && rec.NameId == 0, elementBits: rec.ElementBits);
+                    actionBarrierAbsorbed += LastDistortionBarrierAbsorbed;
                     totalDamage += dealt;
                     if (rec.DrainsHp) totalDrainCap += Math.Min(dealt, preHp);
                 }
+                LastDistortionBarrierAbsorbed = actionBarrierAbsorbed;
                 if (wasCharged && actor.ChargedTurns <= 0) actor.Charged = false;
                 if (rec.DrainsHp && totalDrainCap > 0 && actor.Alive && !drainBlocked)
                 {
@@ -10738,6 +10758,11 @@ public sealed class Wild3Battle
         Wild3Enemy actor = Enemies[enemyIndex];
         if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) return 0;
         ClearLastEnemyTurnEffects();
+        LastAttackEvaded = false;
+        LastAttackBlocked = false;
+        LastAttackBlockedByArcana = false;
+        LastCounterDamage = 0;
+        LastReflectedDamage = 0;
         LastExploderDetonated = false;
         LastExploderBlastDamage = 0;
         if (actor.Asleep || (actor.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None || actor.IsFullyBronzed)
@@ -10997,6 +11022,7 @@ public sealed class Wild3Battle
         LastElementalAffinity = Wild3Affinity.Normal;
         LastAttackDefNull = false;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         LastAttackNullifiedByTrait = false;
         LastDrainBackfireDamage = 0;
         int bestSlot = (!forceNonElemental && element == Wild3Element.None) ? SelectBestMediumSlot(memberIndex, enemyIndex) : -1;
@@ -11348,6 +11374,7 @@ public sealed class Wild3Battle
         LastAttackDefNull = false;
         int totalDamage = 0;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         LastReflectedTargetWasEnemy = false;
         LastReflectedTargetIndex = -1;
         int extNecroRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
@@ -11511,6 +11538,7 @@ public sealed class Wild3Battle
         BattleFlagBit0Set = false;
         ClearLastEnemyTurnEffects();
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         Array.Fill(_coveredBy, -1);
         _protected.Clear();
         _shielded.Clear();
@@ -11527,6 +11555,7 @@ public sealed class Wild3Battle
         LastAttackEvaded = false;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         Outcome = Wild3BattleOutcome.Ongoing;
         return true;
     }
@@ -12026,6 +12055,7 @@ public sealed class Wild3Battle
     public int EnemyAttackAll(int enemyIndex)
     {
         if (!TryResolveEnemy(enemyIndex, out Wild3Enemy actor)) return 0;
+        LastDistortionBarrierAbsorbed = 0;
         int atk = EffectiveEnemyAttack(actor);
         bool wasCharged = actor.Charged;
         // SCUS_972.03 0x00213B88 & 0x0020572C: retail timed ATT+ (+0x26F0, ChargedTurns > 0) lasts 3..6 rounds; only legacy synthetic telegraphs (ChargedTurns == 0) consume on hit.
@@ -12451,6 +12481,7 @@ public sealed class Wild3Battle
         LastAttackDefNull = false;
         LastAttackNullifiedByTrait = false;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
         int necroRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
@@ -12497,6 +12528,7 @@ public sealed class Wild3Battle
         LastAttackDefNull = false;
         LastAttackNullifiedByTrait = false;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         // SCUS_972.03 0x00209190..0x002092C8: #52 Familiar reads MAG*2 - target.MGR directly (bypasses Protect and #28 DEF Null).
         int effMDef = target.EffectiveMagicDefense;
@@ -12584,6 +12616,7 @@ public sealed class Wild3Battle
         LastAttackDefNull = false;
         LastAttackNullifiedByTrait = false;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         // SCUS_972.03 0x00209CA8..0x00209D60: starts at 1 (caster) and adds +1 for each living ally currently Guarding (+0x2798 == 1).
         int guardParticipants = 1;
         for (int i = 0; i < World.Party.Count; i++)
@@ -12631,6 +12664,7 @@ public sealed class Wild3Battle
         LastAttackDefNull = false;
         LastAttackNullifiedByTrait = false;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;
         int score = RetailDarkLuceidScore(target);
@@ -12724,6 +12758,21 @@ public sealed class Wild3Battle
         actor.Status = Wild3Status.Fallen;
         _log.Add($"{actor.Name}'s fighting fury explodes!");
         return blast;
+    }
+
+    /// <summary>
+    /// Retail <c>SCUS_972.03 0x00157250..0x00157308</c>: detonates an Exploder-armed (<c>+0x279A</c>) Drifter at the start of their turn
+    /// unless they selected <see cref="Wild3BattleCommandKind.Reload"/> while already at full ammo.
+    /// </summary>
+    public bool TryDetonateArmedPartyExploder(int memberIndex, Wild3BattleCommandKind commandKind = Wild3BattleCommandKind.Attack)
+    {
+        if (Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return false;
+        Wild3PartyMember actor = World.Party[memberIndex];
+        if (!IsPartyMemberOnField(memberIndex) || actor.Hp <= 0) return false;
+        if (!_partyExploderArmed.Contains(memberIndex)) return false;
+        if (commandKind == Wild3BattleCommandKind.Reload && actor.Bullets >= actor.MaxBullets) return false;
+        DetonateExploderOnParty(memberIndex);
+        return true;
     }
 
     /// <summary>
@@ -13161,6 +13210,7 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         LastDrainBackfireDamage = 0;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         LastAttackDefNull = false;
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
         Wild3PartyMember actor = World.Party[memberIndex];
@@ -13708,6 +13758,7 @@ public sealed class Wild3Battle
         _partyWeakenedElements.Clear();
         LastExploderDetonated = false;
         LastExploderBlastDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         _burningAfroEnemies.Clear();
         ActiveFieldZone = Wild3BattleFieldZone.None;
         FieldZoneTurnsRemaining = 0;
@@ -13957,6 +14008,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Devastate:
             {
                 int dmg = PartyDevastateArcana(memberIndex, enemyIndex, fpCost);
+                if (LastPartyArcanaReflectedDamage > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastAttackNullifiedByTrait)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
                     ? new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {spell.Name} for {dmg}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
@@ -13975,6 +14030,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Grav:
             {
                 int dmg = PartyGravity(memberIndex, enemyIndex, fpCost);
+                if (LastPartyArcanaReflectedDamage > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastAttackNullifiedByTrait)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
                     ? new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {spell.Name} for {dmg}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{spell.Name} resisted or needs {fpCost} FP!");
@@ -14030,6 +14089,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Familiar:
             {
                 int dmg = PartyFamiliarArcana(memberIndex, enemyIndex, fpCost);
+                if (LastPartyArcanaReflectedDamage > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastAttackNullifiedByTrait)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
                     ? new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {spell.Name} for {dmg}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
@@ -14105,6 +14168,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Magnarize:
             {
                 int dmg = PartyMagnarizeArcana(memberIndex, enemyIndex, fpCost);
+                if (LastPartyArcanaReflectedDamage > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastAttackNullifiedByTrait)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
                     ? new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {spell.Name} for {dmg}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
@@ -14130,6 +14197,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.ArcImpulse:
             {
                 int dmg = PartyArcImpulse(memberIndex, enemyIndex, fpCost);
+                if (LastPartyArcanaReflectedDamage > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastAttackNullifiedByTrait)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
                     ? new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {spell.Name} for {dmg}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
@@ -14163,6 +14234,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Lifedrain:
             {
                 int dmg = PartyLifeDrain(memberIndex, enemyIndex, fpCost);
+                if (LastPartyArcanaReflectedDamage > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastAttackNullifiedByTrait)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
                     ? new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {spell.Name} for {dmg}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
@@ -14170,6 +14245,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.DarkLuceid:
             {
                 int dmg = PartyDarkLuceid(memberIndex, enemyIndex, fpCost);
+                if (LastPartyArcanaReflectedDamage > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastAttackNullifiedByTrait)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
                     ? new Wild3ArcanaOutcome(true, dmg, false, $"{actor.Name} casts {spell.Name} for {dmg}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
@@ -14605,6 +14684,7 @@ public sealed class Wild3Battle
         LastElementalAffinity = Wild3Affinity.Normal;
         LastAttackDefNull = false;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         LastAttackNullifiedByTrait = false;
         LastDrainBackfireDamage = 0;
 
@@ -14693,6 +14773,7 @@ public sealed class Wild3Battle
         a.Fp -= effCost;
         LastAttackNullifiedByTrait = false;
         LastPartyArcanaReflectedDamage = 0;
+        LastDistortionBarrierAbsorbed = 0;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, a);
         if (e.Reflecting)
         {

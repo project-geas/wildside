@@ -4562,6 +4562,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             int coins = _content?.World.GetItemCount(Wild3ItemIds.GimelCoin) ?? 0;
             _logLabel.Text = coins > 0 ? $"DEFEAT! Press Circle to retry with Gimel Coin ({coins} left)." : "DEFEAT! Press Circle to exit.";
         }
+        else if (battle.LastExploderDetonated)
+        {
+            PlayBattleCoreSfx(Wild3Battle.RetailExploderDetonateSfxId);
+            ShowDamagePopup($"EXPLODER -{battle.LastExploderBlastDamage}!", new Color(1.0f, 0.45f, 0.20f));
+            _logLabel.Text = $"{prefix} {battle.Enemies[attacker].Name}{RetailBattleCombatMessage(10, "'s fighting fury explodes!")} (-{battle.LastExploderBlastDamage}){poisonText}";
+        }
         else if (battle.LastAttackBlocked)
         {
             ShowDamagePopup("ARCANA BLOCKER!", new Color(0.45f, 0.94f, 1.0f));
@@ -4576,13 +4582,22 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         else if (battle.LastReflectedDamage > 0)
         {
+            PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
             ShowDamagePopup($"REFLECT -{battle.LastReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f));
             _logLabel.Text = $"{prefix}  {battle.Enemies[attacker].Name}'s magic bounced back for {battle.LastReflectedDamage}!";
+        }
+        else if (retDmg == 0 && battle.LastDistortionBarrierAbsorbed > 0)
+        {
+            PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
+            ShowDamagePopup("DISTORTION!", new Color(0.55f, 0.86f, 1.0f));
+            _logLabel.Text = $"{prefix} Distortion Barrier absorbed {battle.LastDistortionBarrierAbsorbed} damage!{poisonText}";
         }
         else if (retDmg == 0 && battle.Enemies[attacker].Charged)
             _logLabel.Text = $"{prefix} {battle.Enemies[attacker].Name} gathers dark energy! (Guard or Dispel!){poisonText}";
         else
         {
+            if (battle.LastDistortionBarrierAbsorbed > 0)
+                PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
             string ctrText = battle.LastCounterDamage > 0 ? $" (COUNTER -{battle.LastCounterDamage}!)" : "";
             if (battle.LastCounterDamage > 0) ShowDamagePopup($"COUNTER -{battle.LastCounterDamage}!", new Color(1.0f, 0.86f, 0.30f));
             _logLabel.Text = $"{prefix} {battle.Enemies[attacker].Name} hits for {retDmg}!{ctrText}{poisonText}";
@@ -6437,7 +6452,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Vector3 cPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(cActor), 0, 3)];
         string cancelMsg = RetailBattleCombatMessage(8, "Inertia cancelled.");
         ShowProjectedPopup(cancelMsg, new Color(0.55f, 0.92f, 1.0f), cPos);
-        PlayBattleUiSfx(Wild3Executable.UiCancelSfxId);
+        PlayBattleCoreSfx(Wild3Battle.RetailInertiaCancelSfxId);
         _logLabel.Text = $"{cancelMsg} ({cActor.Name})";
         RefreshView();
         RefreshInteractiveUi();
@@ -6969,6 +6984,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     return;
                 }
             }
+            // SCUS_972.03 0x00157250..0x00157308 -> 0x001E2ACC -> 0x0023C184: Exploder-armed (+0x279A) Drifter detonates on turn start (0x4021).
+            if (battle.TryDetonateArmedPartyExploder(step.ActorIndex, step.Kind))
+            {
+                Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
+                PlayBattleCoreSfx(Wild3Battle.RetailExploderDetonateSfxId);
+                ShowProjectedPopup($"EXPLODER -{battle.LastExploderBlastDamage}!", new Color(1.0f, 0.45f, 0.20f), aPos);
+                _logLabel.Text = $"{actor.Name}{RetailBattleCombatMessage(10, "'s fighting fury explodes!")} (-{battle.LastExploderBlastDamage})";
+                return;
+            }
             switch (step.Kind)
             {
                 case Wild3BattleCommandKind.Attack:
@@ -7153,7 +7177,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                         TriggerGuardShieldFx(tPos);
                         ShowProjectedPopup($"REFLECT -{battle.LastPartyArcanaReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), casterPos);
-                        PlayBattleSfx(1);
+                        PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
+                        if (battle.LastDistortionBarrierAbsorbed > 0)
+                            PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
                         _logLabel.Text = battle.LastCopiedPowerSummary.Length > 0 ? battle.LastCopiedPowerSummary : $"{battle.Enemies[tgt].Name} reflected {epName}!";
                     }
                     else if (battle.LastAttackNullifiedByTrait)
@@ -7236,7 +7262,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             Vector3 casterPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                             TriggerGuardShieldFx(tPos);
                             ShowProjectedPopup($"REFLECT -{battle.LastPartyArcanaReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), casterPos);
-                            PlayBattleSfx(1);
+                            PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
+                            if (battle.LastDistortionBarrierAbsorbed > 0)
+                                PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
                             _logLabel.Text = res.Summary;
                         }
                         else if (battle.LastAttackNullifiedByTrait)
@@ -7854,7 +7882,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 ? battle.LastEnemyActionName
                 : (en.Actions.Count > 0 ? en.Actions[0] : "");
             if (actionBanner.Length > 0) ShowActionName(actionBanner);
-            if (battle.LastAttackBlocked)
+            if (battle.LastExploderDetonated)
+            {
+                PlayBattleCoreSfx(Wild3Battle.RetailExploderDetonateSfxId);
+                ShowProjectedPopup($"EXPLODER -{battle.LastExploderBlastDamage}!", new Color(1.0f, 0.45f, 0.20f), ePos);
+                _logLabel.Text = $"{en.Name}{RetailBattleCombatMessage(10, "'s fighting fury explodes!")} (-{battle.LastExploderBlastDamage})";
+            }
+            else if (battle.LastAttackBlocked)
             {
                 bool isArcanaBlk = battle.LastAttackBlockedByArcana;
                 string blkName = isArcanaBlk ? "Arcana Blocker" : "ATT Blocker";
@@ -7866,7 +7900,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (battle.LastReflectedDamage > 0)
             {
                 ShowProjectedPopup($"REFLECT -{battle.LastReflectedDamage}!", new Color(0.45f, 0.94f, 1.0f), ePos);
-                PlayBattleSfx(1);
+                PlayBattleCoreSfx(Wild3Battle.RetailReflectSfxId);
                 _logLabel.Text = $"{victim.Name} reflected {en.Name}'s magic for {battle.LastReflectedDamage}!";
             }
             else if (battle.LastAttackEvaded)
@@ -7892,6 +7926,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 else
                 {
                     PlayMonsterSfx(en.MonsterId, slot: 0, fallbackBattleSfx: 2);
+                }
+                if (battle.LastDistortionBarrierAbsorbed > 0)
+                {
+                    TriggerGuardShieldFx(vPos);
+                    PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
                 }
                 if (battle.IsHorsebackBattle && prevVictimHp > 0 && victim.Hp <= 0
                     && (battle.LastEnemyActionId < 0 || battle.GetActionRecord(battle.LastEnemyActionId) is { Kind: 0 }))
@@ -7963,6 +8002,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     hitSummary += $" {en.Name}{RetailBattleCombatMessage(13, " escapes!")}";
                 }
                 _logLabel.Text = hitSummary;
+            }
+            else if (battle.LastDistortionBarrierAbsorbed > 0)
+            {
+                TriggerGuardShieldFx(vPos);
+                ShowProjectedPopup("DISTORTION!", new Color(0.55f, 0.86f, 1.0f), vPos);
+                PlayBattleCoreSfx(Wild3Battle.RetailDistortionBarrierAbsorbSfxId);
+                _logLabel.Text = $"{victim.Name}'s Distortion Barrier absorbed {battle.LastDistortionBarrierAbsorbed} damage!";
             }
             else if (battle.LastEnemyEjectedParty)
             {

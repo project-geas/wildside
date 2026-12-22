@@ -18416,6 +18416,70 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 135: Foot EnemyAttackAll must still halve damage under AttackHalved: norm={footNorm}, half={footHalf}.");
             }
 
+            // Wave 136: Retail Battle Core SFX IDs (0x4020..0x4023), Distortion Barrier absorption tracking, and TryDetonateArmedPartyExploder (SCUS_972.03 0x00156BB4, 0x00157250..0x00157308, 0x0014DD18, 0x00213EF4)
+            {
+                if (Wild3Battle.RetailInertiaCancelSfxId != 0x4020
+                    || Wild3Battle.RetailExploderDetonateSfxId != 0x4021
+                    || Wild3Battle.RetailReflectSfxId != 0x4022
+                    || Wild3Battle.RetailDistortionBarrierAbsorbSfxId != 0x4023)
+                    throw new InvalidOperationException($"Wave 136: retail Battle Core SFX constants mismatch: 0x{Wild3Battle.RetailInertiaCancelSfxId:X4}/0x{Wild3Battle.RetailExploderDetonateSfxId:X4}/0x{Wild3Battle.RetailReflectSfxId:X4}/0x{Wild3Battle.RetailDistortionBarrierAbsorbSfxId:X4}.");
+
+                // 1) Distortion Barrier LastDistortionBarrierAbsorbed: full absorption, partial break, and no-barrier reset
+                var w136 = new Wild3World(16);
+                w136.Party.Add(new Wild3PartyMember("Virginia", 30, 4000, 50, 20, 30) { Hp = 4000, Fp = 100, Eva = 0 });
+                var b136 = new Wild3Battle(0, w136, [new Wild3Enemy("Tap", 5000, 200, 20, 0, 0, aim: 255)], randomSeed: 13601);
+                b136.PartyDistortionArcana(0, 0); // 4000/4 = 1000 barrier
+                int barStart = b136.GetBarrierHp(0);
+                if (barStart != 1000)
+                    throw new InvalidOperationException($"Wave 136: expected 1000 Distortion barrier, got {barStart}.");
+                int dFull = b136.EnemyAttack(0, 0, actionPower: 1);
+                if (dFull != 0 || b136.LastDistortionBarrierAbsorbed <= 0 || b136.GetBarrierHp(0) != barStart - b136.LastDistortionBarrierAbsorbed)
+                    throw new InvalidOperationException($"Wave 136: full Distortion absorption must record LastDistortionBarrierAbsorbed: dmg={dFull}, absorbed={b136.LastDistortionBarrierAbsorbed}, rem={b136.GetBarrierHp(0)}.");
+                int remBeforeBreak = b136.GetBarrierHp(0);
+                int dBreak = b136.EnemyAttack(0, 0, actionPower: 8);
+                if (dBreak <= 0 || b136.LastDistortionBarrierAbsorbed != remBeforeBreak || b136.GetBarrierHp(0) != 0)
+                    throw new InvalidOperationException($"Wave 136: partial Distortion break must record exact remaining barrier ({remBeforeBreak}): dmg={dBreak}, absorbed={b136.LastDistortionBarrierAbsorbed}, rem={b136.GetBarrierHp(0)}.");
+                int dNoBar = b136.EnemyAttack(0, 0, actionPower: 2);
+                if (dNoBar <= 0 || b136.LastDistortionBarrierAbsorbed != 0)
+                    throw new InvalidOperationException($"Wave 136: attack without barrier must reset LastDistortionBarrierAbsorbed to 0, got {b136.LastDistortionBarrierAbsorbed}.");
+
+                // 2) EnemyAttackAll also tracks LastDistortionBarrierAbsorbed
+                w136.Party[0].Hp = 1200;
+                w136.Party[0].Fp = 100;
+                b136.PartyDistortionArcana(0, 0);
+                b136.EnemyAttackAll(0);
+                if (b136.LastDistortionBarrierAbsorbed <= 0)
+                    throw new InvalidOperationException("Wave 136: EnemyAttackAll must record LastDistortionBarrierAbsorbed.");
+
+                // 3) TryDetonateArmedPartyExploder: respects full-ammo Reload skip and detonates on non-Reload (SCUS_972.03 0x00157250..0x00157308)
+                var w136Ex = new Wild3World(16);
+                w136Ex.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 50, 20, 30) { Hp = 1000, Fp = 100, Bullets = 6, MaxBullets = 6 });
+                w136Ex.Party.Add(new Wild3PartyMember("Jet", 30, 1000, 50, 20, 30) { Hp = 1000, Fp = 50, Bullets = 6, MaxBullets = 6 });
+                var refEnemy = new Wild3Enemy("Reflector", 5000, 10, 10, 10, 10) { Reflecting = true, ExploderRate = 100 };
+                var b136Ex = new Wild3Battle(0, w136Ex, [refEnemy], randomSeed: 13602);
+                w136Ex.Party[0].Fp = 100;
+                if (b136Ex.TryDetonateArmedPartyExploder(0, Wild3BattleCommandKind.Attack))
+                    throw new InvalidOperationException("Wave 136: unarmed party member must not detonate.");
+                b136Ex.PartyExploder(0, 0); // Reflected back onto Virginia
+                if (!b136Ex.IsPartyExploderArmed(0))
+                    throw new InvalidOperationException("Wave 136: reflected PartyExploder must arm caster.");
+                if (b136Ex.TryDetonateArmedPartyExploder(0, Wild3BattleCommandKind.Reload))
+                    throw new InvalidOperationException("Wave 136: Reload at full ammo must NOT detonate Exploder (0x00157250..0x00157308).");
+                // 4) ExecuteArcanaSpell on reflected Devastate returns Succeeded=true with LastPartyArcanaReflectedDamage > 0
+                w136Ex.Party[1].Fp = 100;
+                w136Ex.Party[1].Magic = 120;
+                Wild3ArcanaOutcome refDev = b136Ex.ExecuteArcanaSpell(1, Wild3Catalog.ResolveMediumArcana(1)[1], 0);
+                if (!refDev.Succeeded || b136Ex.LastPartyArcanaReflectedDamage <= 0)
+                    throw new InvalidOperationException($"Wave 136: reflected Devastate must return Succeeded=true and LastPartyArcanaReflectedDamage>0, got ok={refDev.Succeeded}, ref={b136Ex.LastPartyArcanaReflectedDamage}.");
+                w136Ex.Party[1].Hp = 1000;
+                if (!b136Ex.TryDetonateArmedPartyExploder(0, Wild3BattleCommandKind.Attack)
+                    || !b136Ex.LastExploderDetonated
+                    || b136Ex.LastExploderBlastDamage != 500
+                    || w136Ex.Party[0].Hp != 0
+                    || w136Ex.Party[1].Hp != 500)
+                    throw new InvalidOperationException($"Wave 136: TryDetonateArmedPartyExploder mismatch: det={b136Ex.LastExploderDetonated}, blast={b136Ex.LastExploderBlastDamage}, p0={w136Ex.Party[0].Hp}, p1={w136Ex.Party[1].Hp}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
