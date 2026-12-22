@@ -7200,6 +7200,86 @@ public partial class StageSceneContracts : Node
                     if (b128Scene.LastBattleBannerSfxId != 0x4016)
                         throw new InvalidOperationException($"Wave 128: Vehicle decreased banner must play 0x4016, got 0x{b128Scene.LastBattleBannerSfxId:X4}.");
 
+                    // Wave 129 (SCUS_972.03 0x00148F98, 0x0015BDAC, 0x00194438..0x001946D8, 0x001FEA68, 0x00250E24):
+                    // Verify all 10 Battle Core SShd tracks decode non-null PCM with inBattle: true and live BattleScene routes Defend, Full Guard, Enemy Death, and Horseback Drifter KO SFX.
+                    int[] coreIds129 = [0x4000, 0x4001, 0x4002, 0x4007, 0x400C, 0x400D, 0x400E, 0x4018, 0x4025, 0x4027];
+                    foreach (int sfxId in coreIds129)
+                    {
+                        if (rcVeh.ResolveRetailSfxClip(sfxId, inBattle: true) is null)
+                            throw new InvalidOperationException($"Wave 129: Retail Battle Core SFX 0x{sfxId:X4} failed to decode with inBattle: true.");
+                    }
+
+                    // 1) Foot Defend -> 0x400C, Foot Full Guard -> 0x4007
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, null, [98]);
+                    b128Scene.RoundQueueMode = false;
+                    foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(500, rcVeh.World.EffectiveMaxHp(pm)); pm.Fp = 0; pm.Status = Wild3Status.None; }
+                    b128Scene.SelectCommand(7);
+                    b128Scene.ConfirmCommand();
+                    if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailDefendGuardSfxId)
+                        throw new InvalidOperationException($"Wave 129: Foot Defend must play 0x400C (0x00250E54), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+
+                    // Low HP + 25 FP -> Full Guard -> 0x4007
+                    foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = 10; pm.Fp = 50; pm.Status = Wild3Status.None; }
+                    b128Scene.SelectCommand(7);
+                    b128Scene.ConfirmCommand();
+                    if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailForceActivateSfxId)
+                        throw new InvalidOperationException($"Wave 129: Full Guard must play 0x4007 (0x00194444), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+
+                    // Foot non-boss enemy death dissolve -> 0x4027 (0x0015BDC4)
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, null, [98]);
+                    b128Scene.RoundQueueMode = false;
+                    foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(500, rcVeh.World.EffectiveMaxHp(pm)); pm.Bullets = pm.MaxBullets; pm.Status = Wild3Status.None; }
+                    if (b128Scene.Battle is { } bFootKill)
+                    {
+                        bFootKill.Enemies[0].Hp = 1;
+                        b128Scene.SelectCommand(0);
+                        b128Scene.ConfirmCommand();
+                    }
+                    if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailEnemyDeathFootSfxId)
+                        throw new InvalidOperationException($"Wave 129: Foot non-boss enemy dissolve must play 0x4027 (0x0015BDC4), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+
+                    // Vehicle non-boss enemy death dissolve -> 0x4018 (0x0015BDCC), and Sandcraft Guard skips 0x400C (0x00250E2C)
+                    int fidSand129 = -1, fidHorse129 = -1;
+                    for (int fid = 0; fid < Wild3Executable.FormationCount && (fidSand129 < 0 || fidHorse129 < 0); fid++)
+                    {
+                        var cm = exe128.FormationCombatMode(fid);
+                        if (cm == Wild3FormationCombatMode.Sandcraft && fidSand129 < 0) fidSand129 = fid;
+                        else if (cm == Wild3FormationCombatMode.Horseback && fidHorse129 < 0) fidHorse129 = fid;
+                    }
+                    if (fidSand129 < 0 || fidHorse129 < 0)
+                        throw new InvalidOperationException($"Wave 129: Missing Sandcraft ({fidSand129}) or Horseback ({fidHorse129}) formation.");
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, fidSand129, [98]);
+                    b128Scene.RoundQueueMode = false;
+                    foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(500, rcVeh.World.EffectiveMaxHp(pm)); pm.Fp = 0; pm.Status = Wild3Status.None; }
+                    b128Scene.SelectCommand(7);
+                    b128Scene.ConfirmCommand();
+                    if (b128Scene.LastBattleCoreSfxId == Wild3Battle.RetailDefendGuardSfxId)
+                        throw new InvalidOperationException("Wave 129: Sandcraft Guard must skip 0x400C (0x00250E2C).");
+                    if (b128Scene.Battle is { } bVehKill)
+                    {
+                        bVehKill.Enemies[0].Hp = 1;
+                        b128Scene.SelectCommand(0);
+                        b128Scene.ConfirmCommand();
+                    }
+                    if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailEnemyDeathVehicleSfxId)
+                        throw new InvalidOperationException($"Wave 129: Vehicle non-boss enemy dissolve must play 0x4018 (0x0015BDCC), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+
+                    // Horseback Drifter physical KO -> 0x4025 (0x001FEA68..0x001FEAF8)
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, fidHorse129, [98]);
+                    b128Scene.RoundQueueMode = false;
+                    foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(500, rcVeh.World.EffectiveMaxHp(pm)); pm.Fp = 0; pm.Status = Wild3Status.None; }
+                    rcVeh.World.Party[0].Hp = 1;
+                    rcVeh.World.Party[0].Luck = Wild3Luck.Worst;
+                    if (b128Scene.Battle is { } bHorseKo)
+                    {
+                        bHorseKo.Enemies[0].Hp = 99999;
+                        bHorseKo.Enemies[0].AiRules = [];
+                        b128Scene.SelectCommand(6);
+                        b128Scene.ConfirmCommand();
+                    }
+                    if (rcVeh.World.Party[0].Hp <= 0 && b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailHorsebackDrifterKoSfxId)
+                        throw new InvalidOperationException($"Wave 129: Horseback Drifter physical KO must play 0x4025 (0x001FEAF0), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+
                     RemoveChild(b128Scene);
                     b128Scene.Free();
                 }

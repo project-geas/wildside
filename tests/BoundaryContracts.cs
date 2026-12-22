@@ -18039,6 +18039,24 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 128: ResolveDrifterArmGunshotSfxId mismatch vs SCUS_972.03 0x00148DE0..0x00148F04.");
             }
 
+            // Wave 129 (SCUS_972.03 0x00148F98..0x00149018, 0x0015BDAC..0x0015BDEC, 0x00194438..0x001946D8, 0x001FEA68..0x001FEAF8, 0x00250E24..0x00250E64):
+            // Retail Battle Core SFX constants & resolvers for Melee hit, Force activate, Defend, Arcana cast, Item use, Enemy death dissolve, Horseback Drifter KO.
+            {
+                if (Wild3Battle.ResolveMeleeHitSfxId(0) != 0x4000
+                    || Wild3Battle.ResolveMeleeHitSfxId(1) != 0x4001
+                    || Wild3Battle.ResolveMeleeHitSfxId(2) != 0x4002
+                    || Wild3Battle.ResolveMeleeHitSfxId(3) != 0x4000)
+                    throw new InvalidOperationException("Wave 129: ResolveMeleeHitSfxId mismatch vs SCUS_972.03 0x00148F98..0x00149018.");
+                if (Wild3Battle.RetailForceActivateSfxId != 0x4007
+                    || Wild3Battle.RetailDefendGuardSfxId != 0x400C
+                    || Wild3Battle.RetailArcanaCastSfxId != 0x400D
+                    || Wild3Battle.RetailBattleItemUseSfxId != 0x400E
+                    || Wild3Battle.RetailHorsebackDrifterKoSfxId != 0x4025
+                    || Wild3Battle.ResolveEnemyDeathSfxId(isVehicleBattle: false) != 0x4027
+                    || Wild3Battle.ResolveEnemyDeathSfxId(isVehicleBattle: true) != 0x4018)
+                    throw new InvalidOperationException("Wave 129: Retail Battle Core SFX constants mismatch vs SCUS_972.03.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

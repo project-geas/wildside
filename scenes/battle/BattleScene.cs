@@ -3811,6 +3811,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         Array.Clear(_drifterGunshotCounter);
         LastBattleBannerSfxId = -1;
         LastDrifterGunshotSfxId = -1;
+        LastBattleCoreSfxId = -1;
+        _meleeHitSfxCounter = 0;
         _activeMember = 0;
         for (int pi = 0; pi < _content.World.Party.Count; pi++)
         {
@@ -4271,7 +4273,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     ShowDamagePopup("FULL GUARD!", new Color(0.45f, 0.94f, 1f));
                     TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
-                    PlayBattleSfx(1);
+                    PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
                     CounterAttack($"{actor.Name} activates Full Guard (75% dmg reduction)!");
                 }
                 else
@@ -4281,6 +4283,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int fpGained = actor.Fp - fpBeforeGuard;
                     ShowDamagePopup("DEFEND +RELOAD", new Color(0.55f, 0.88f, 1f));
                     TriggerGuardShieldFx(_cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)]);
+                    if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailDefendGuardSfxId);
                     CounterAttack(fpGained > 0 ? $"{actor.Name} guards (+{fpGained} FP)!" : $"{actor.Name} guards & reloads!");
                 }
                 AdvanceMember();
@@ -4461,7 +4464,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         int faDmg = battle.PartyFinestArts(_activeMember, _selectedEnemy);
                         ShowDamagePopup($"-{faDmg} FINEST ARTS!", new Color(1f, 0.96f, 0.55f));
-                        PlayBattleSfx(1);
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                        PlayBattleCoreSfx(Wild3Battle.ResolveMeleeHitSfxId(_meleeHitSfxCounter++));
                         if (battle.Outcome == Wild3BattleOutcome.Victory) _logLabel.Text = FormatVictoryText($"{actor.Name} unleashes FINEST ARTS for {faDmg}!");
                         else { EnsureLivingTarget(); CounterAttack($"{actor.Name} unleashes FINEST ARTS for {faDmg}!"); AdvanceMember(); }
                         RefreshView();
@@ -4508,6 +4512,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (Battle is not { } battle) return;
         int attacker = FirstLivingEnemyIndex();
         if (attacker < 0) { _logLabel.Text = prefix; return; }
+        int prevActiveHp = _content is not null && _activeMember >= 0 && _activeMember < _content.World.Party.Count ? _content.World.Party[_activeMember].Hp : 0;
         int retDmg = battle.EnemyTakeTurn(attacker, _activeMember);
         if (attacker < _enemyAnimClip.Count && battle.Enemies[attacker].Alive)
             StartEnemyActionAnim(attacker, battle.LastEnemyActionAnimId, 0.55f);
@@ -4516,6 +4521,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             int hIdx = DrifterMeshIndex(_content.World.Party[_activeMember]);
             if (battle.LastEnemyActionId < 0 || !PlayActionSfx(battle.LastEnemyActionId, fallbackBattleSfx: -1))
                 PlayMonsterSfx(battle.Enemies[attacker].MonsterId, slot: 0, fallbackBattleSfx: 2);
+            if (battle.IsHorsebackBattle && prevActiveHp > 0 && _content.World.Party[_activeMember].Hp <= 0
+                && (battle.LastEnemyActionId < 0 || battle.GetActionRecord(battle.LastEnemyActionId) is { Kind: 0 }))
+                PlayBattleCoreSfx(Wild3Battle.RetailHorsebackDrifterKoSfxId);
             if (battle.LastEnemyActionId >= 0)
                 TriggerRetailActionVfx(battle.LastEnemyActionId, _cfPartyPos[Math.Clamp(hIdx, 0, 3)]);
             if (_drifterClipTimer[hIdx] > 0.05f)
@@ -6992,6 +7000,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
+                        PlayBattleCoreSfx(Wild3Battle.ResolveMeleeHitSfxId(_meleeHitSfxCounter++));
                         TriggerEnemyHitFx(tgt, dmg, battle.LastAttackCritical, $"{actor.Name} attacks {battle.Enemies[tgt].Name} for {dmg}!");
                     }
                     break;
@@ -7003,10 +7012,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         : battle.PartyRetailGatling(step.ActorIndex, tgt, step.Param > 0 ? step.Param : null);
                     if (dmg > 0)
                     {
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
                         PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                         if (battle.LastFinestArtsTriggered)
                         {
                             ShowActionName("Finest Arts");
+                            PlayBattleCoreSfx(Wild3Battle.ResolveMeleeHitSfxId(_meleeHitSfxCounter++));
                             TriggerFirePillarFx(tPos);
                             TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name}{RetailBattleCombatMessage(10, "'s fighting fury explodes!")} ({dmg})");
                         }
@@ -7030,6 +7041,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int dmg = battle.PartyLockOn(step.ActorIndex, tgt);
                     if (dmg > 0)
                     {
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
                         PlayDrifterArmGunshotSfx(DrifterMeshIndex(actor));
                         TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name} locks on to {battle.Enemies[tgt].Name} for {dmg}!");
                     }
@@ -7050,7 +7062,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         TriggerGlowLightFx(pPos, new Color(1.0f, 0.92f, 0.35f, 0.92f));
                         ShowProjectedPopup("ACCELERATOR!", new Color(1.0f, 0.95f, 0.40f), pPos);
-                        PlayBattleSfx(1);
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
                         _logLabel.Text = $"{actor.Name} activates Accelerator!";
                     }
                     else
@@ -7068,7 +7080,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     {
                         TriggerGuardShieldFx(pPos);
                         ShowProjectedPopup("FULL GUARD!", new Color(0.45f, 0.88f, 1.0f), pPos);
-                        PlayBattleSfx(0);
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
                         _logLabel.Text = $"{actor.Name} raises Full Guard!";
                     }
                     else
@@ -7190,6 +7202,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     Wild3ArcanaOutcome res = battle.ExecuteArcanaSpell(step.ActorIndex, spell, tgt, allyIndex: allyIdx);
                     if (res.Succeeded)
                     {
+                        PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
                         int arcanaActionId = Wild3Catalog.ArcanaActionId(spell.Kind);
                         if (res.IsHeal)
                         {
@@ -7261,6 +7274,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (battle.Turn != turn)
                     {
                         ShowActionName(gName);
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                        PlayBattleCoreSfx(Wild3Battle.RetailArcanaCastSfxId);
                         TriggerGuardianSummonFx(gName, Math.Max(0, mId), (battle.LastSummonHealedParty || battle.LastSummonStoppedTime || battle.LastSummonInstantKoCount > 0) ? 0 : dmg);
                         if (battle.LastSummonStoppedTime)
                         {
@@ -7326,6 +7341,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int dmg = battle.PartyFinestArts(step.ActorIndex, tgt);
                     if (dmg > 0)
                     {
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
+                        PlayBattleCoreSfx(Wild3Battle.ResolveMeleeHitSfxId(_meleeHitSfxCounter++));
                         TriggerFirePillarFx(tPos);
                         TriggerEnemyHitFx(tgt, dmg, true, $"{actor.Name}{RetailBattleCombatMessage(10, "'s fighting fury explodes!")} ({dmg})");
                     }
@@ -7336,6 +7353,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     int dmg = battle.PartyDraconicGunblaze(step.ActorIndex);
                     if (dmg > 0)
                     {
+                        PlayBattleCoreSfx(Wild3Battle.RetailForceActivateSfxId);
                         PlayActionSfx(117, fallbackBattleSfx: 0x2007);
                         TriggerRetailActionVfx(117, tPos);
                         TriggerFirePillarFx(tPos);
@@ -7615,12 +7633,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         : (fpGained > 0 ? $"DEFEND +{fpGained} FP" : "DEFEND +RELOAD");
                     ShowProjectedPopup(guardPopup, new Color(0.55f, 0.88f, 1f), gPos);
                     TriggerGuardShieldFx(gPos);
-                    PlayBattleSfx(0);
+                    if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailDefendGuardSfxId);
                     _logLabel.Text = fpGained > 0 ? $"{actor.Name} defends and charges +{fpGained} FP!" : $"{actor.Name} takes a defensive stance!";
                     break;
                 }
                 case Wild3BattleCommandKind.Item:
                 {
+                    if (!battle.IsSandcraftBattle) PlayBattleCoreSfx(Wild3Battle.RetailBattleItemUseSfxId);
                     Vector3 aPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     Wild3Element gemElem = Wild3Battle.ResolveElementalGemElement(step.Param);
                     if (gemElem != Wild3Element.None)
@@ -7843,6 +7862,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     PlayMonsterSfx(en.MonsterId, slot: 0, fallbackBattleSfx: 2);
                 }
+                if (battle.IsHorsebackBattle && prevVictimHp > 0 && victim.Hp <= 0
+                    && (battle.LastEnemyActionId < 0 || battle.GetActionRecord(battle.LastEnemyActionId) is { Kind: 0 }))
+                    PlayBattleCoreSfx(Wild3Battle.RetailHorsebackDrifterKoSfxId);
                 if (vMeshIdx >= 0 && vMeshIdx < 4)
                 {
                     _drifterClip[vMeshIdx] = Wild3DrifterBattleClip.Hurt;
@@ -9788,7 +9810,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>Most recent retail <c>SCUS_972.03 0x00148DE0..0x00148F04</c> per-Drifter ARM gunshot SFX ID played (<c>0x400F..0x4014</c> / <c>0x4017</c>).</summary>
     public int LastDrifterGunshotSfxId { get; private set; } = -1;
 
+    /// <summary>Most recent retail <c>SCUS_972.03</c> Battle Core action/death/KO SFX ID played (<c>0x4000..0x4027</c>).</summary>
+    public int LastBattleCoreSfxId { get; private set; } = -1;
+
     private readonly int[] _drifterGunshotCounter = new int[4];
+    private int _meleeHitSfxCounter;
 
     private void PlayBattleUiSfx(int retailSfxId)
     {
@@ -9816,6 +9842,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         int sfxId = Wild3Battle.ResolveDrifterArmGunshotSfxId(d, shot);
         LastDrifterGunshotSfxId = sfxId;
         if (_content?.ResolveRetailSfxClip(sfxId, inBattle: true) is { } clip)
+        {
+            _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
+            return;
+        }
+        PlayBattleSfx(0);
+    }
+
+    private void PlayBattleCoreSfx(int retailSfxId)
+    {
+        LastBattleCoreSfxId = retailSfxId;
+        if (_content?.ResolveRetailSfxClip(retailSfxId, inBattle: true) is { } clip)
         {
             _audio?.PlaySound(clip, volume: _content.EffectiveSfxVolumeLinear);
             return;
@@ -10868,11 +10905,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _enemyAnimIdOverride[enemyIdx] = bossAnim;
         }
         _enemyAnimTimer[enemyIdx] = EnemyDeathDuration(enemyIdx);
-        if (Battle is not null && enemyIdx < Battle.Enemies.Count
-            && Battle.Enemies[enemyIdx].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve))
+        if (Battle is not null && enemyIdx < Battle.Enemies.Count)
         {
-            Vector3 dPos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
-            TriggerGlowLightFx(dPos, new Color(1.0f, 0.42f, 0.18f, 0.95f));
+            if (Battle.Enemies[enemyIdx].BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.BossDeathDissolve))
+            {
+                Vector3 dPos = enemyIdx < _cfEnemyPos.Count ? _cfEnemyPos[enemyIdx] : new Vector3(0f, 0f, EnemyLine);
+                TriggerGlowLightFx(dPos, new Color(1.0f, 0.42f, 0.18f, 0.95f));
+            }
+            else
+            {
+                // SCUS_972.03 0x001FF338 -> 0x0015BDAC..0x0015BDEC: non-boss enemy dissolve plays 0x4018 (Vehicle) or 0x4027 (Foot).
+                PlayBattleCoreSfx(Wild3Battle.ResolveEnemyDeathSfxId(Battle.IsVehicleBattle));
+            }
         }
     }
 
