@@ -8003,6 +8003,79 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException($"Wave 143: Ledge drop to lower safe floor failed: kind={exScene.LastFieldFallKind} sfx=0x{exScene.LastFieldFallSfxId:X4} pos={afterDrop}.");
                 }
 
+                // Wave 144: Live retail Common Event dispatch parity (ECN "!" 2012/Flag[2017], Countdown 2021, Sandcraft 4-party 1959, Save 2020)
+                {
+                    Wild3World w144 = rcVeh.World;
+                    int s144_2012 = w144[Wild3World.RetailEcnTutorialFlagA];
+                    int s144_2017 = w144[Wild3World.RetailEcnTutorialFlagB];
+                    int s144_2022 = w144[Wild3World.NoSaveEventFlag];
+                    int s144_128 = w144[128];
+                    int s144_2474 = w144[2474];
+                    int s144_v101 = w144.ScriptRegisters[Wild3World.BattleTurnsRegister];
+
+                    // 1) First ECN "!" encounter warning sets Flag[2017]=1 and dispatches Common Event 2012 (0x00130128..0x00130170)
+                    w144[128] = 0; w144[2474] = 0;
+                    w144[Wild3World.RetailEcnTutorialFlagA] = 0;
+                    w144[Wild3World.RetailEcnTutorialFlagB] = 0;
+                    exScene.Load("d01.bin", overrideSlice: 9);
+                    for (int st = 0; st < 4200 && !exScene.EncounterWarningActive; st++) exScene.RecordFieldStep(4f);
+                    if (!exScene.EncounterWarningActive
+                        || w144[Wild3World.RetailEcnTutorialFlagB] != 1
+                        || w144[Wild3World.RetailEcnTutorialFlagA] != 1
+                        || w144.LastTriggeredCommonEventFlag != Wild3World.RetailEcnTutorialFlagA)
+                        throw new InvalidOperationException($"Wave 144: First ECN '!' must set Flag[2017]=1 & fire Common Event 2012 (0x00130128): warn={exScene.EncounterWarningActive} f2017={w144[Wild3World.RetailEcnTutorialFlagB]} f2012={w144[Wild3World.RetailEcnTutorialFlagA]} lastEvt={w144.LastTriggeredCommonEventFlag}.");
+                    w144[Wild3World.RetailEcnTutorialFlagB] = 0;
+                    exScene.OpenCampMenuOnPage(0); // cancels standing warning
+                    exScene.ToggleCampMenu();
+
+                    // 2) Timed dungeon countdown ticks via _Process at 60Hz and fires Common Event 2021 on expiry (0x00116528..0x00116574)
+                    w144[Wild3World.NoSaveEventFlag] = 1;
+                    w144.ScriptRegisters[Wild3World.BattleTurnsRegister] = 12;
+                    exScene._Process(0.10); // 6 frames -> 6 remaining, not expired yet
+                    if (w144[Wild3World.NoSaveEventFlag] != 1 || w144.ScriptRegisters[Wild3World.BattleTurnsRegister] != 6)
+                        throw new InvalidOperationException($"Wave 144: Countdown must tick V[101] at 60Hz (0x00116530): f2022={w144[Wild3World.NoSaveEventFlag]} v101={w144.ScriptRegisters[Wild3World.BattleTurnsRegister]}.");
+                    exScene._Process(0.15); // 9 frames -> reaches 0, clears Flag[2022] and dispatches 2021
+                    if (w144[Wild3World.NoSaveEventFlag] != 0
+                        || w144.ScriptRegisters[Wild3World.BattleTurnsRegister] != 0
+                        || w144.LastTriggeredCommonEventFlag != Wild3World.RetailCountdownTimeoutEventId
+                        || w144[Wild3World.RetailCountdownTimeoutEventId] != 1)
+                        throw new InvalidOperationException($"Wave 144: Countdown expiry must clear Flag[2022] and fire Common Event 2021 (0x00116564): f2022={w144[Wild3World.NoSaveEventFlag]} lastEvt={w144.LastTriggeredCommonEventFlag}.");
+
+                    // 3) Overworld Sandcraft boarding with < 4 active party members is blocked and dispatches Common Event 1959 (0x00178284..0x001782B0)
+                    exScene.EnterFilgaiaOverworld();
+                    w144.SetTransport(Wild3Transport.Foot);
+                    {
+                        (float owX144, float owZ144) = exScene.CurrentOverworldPs2Position();
+                        w144.SetParkedOverworldVehiclePosition(Wild3Transport.Lombardia, 0f, 0f);
+                        w144.SetParkedOverworldVehiclePosition(Wild3Transport.Horse, 0f, 0f);
+                        w144.SetParkedOverworldVehiclePosition(Wild3Transport.Sandcraft, owX144, owZ144);
+                        w144.SetScriptPartyRoster(0, -1, -1, -1); // solo Virginia (< 4 Drifters)
+                        if (exScene.TryBoardNearbyParkedOverworldVehicle()
+                            || w144.ActiveTransport != Wild3Transport.Foot
+                            || w144.LastTriggeredCommonEventFlag != Wild3World.OverworldSandcraftNeedsFullPartyEventId
+                            || w144[Wild3World.OverworldSandcraftNeedsFullPartyEventId] != 1)
+                            throw new InvalidOperationException($"Wave 144: Sandcraft boarding with <4 Drifters must block & fire Common Event 1959 (0x00178284): transport={w144.ActiveTransport} lastEvt={w144.LastTriggeredCommonEventFlag}.");
+                        w144.SetScriptPartyRoster(0, 1, 2, 3); // restore full 4-Drifter roster
+                        if (!exScene.TryBoardNearbyParkedOverworldVehicle() || w144.ActiveTransport != Wild3Transport.Sandcraft)
+                            throw new InvalidOperationException($"Wave 144: Sandcraft boarding with full 4-Drifter roster must succeed, got {w144.ActiveTransport}.");
+                        w144.SetTransport(Wild3Transport.Foot);
+                    }
+
+                    // 4) Memory Card Save completion dispatches Common Event 2020 (0x0028E870)
+                    exScene.SaveFromCamp();
+                    if (w144.LastTriggeredCommonEventFlag != Wild3World.RetailSaveCompleteEventId
+                        || w144[Wild3World.RetailSaveCompleteEventId] != 1)
+                        throw new InvalidOperationException($"Wave 144: SaveFromCamp must fire Common Event 2020 (0x0028E870): lastEvt={w144.LastTriggeredCommonEventFlag}.");
+
+                    // Restore world flags
+                    w144[Wild3World.RetailEcnTutorialFlagA] = s144_2012;
+                    w144[Wild3World.RetailEcnTutorialFlagB] = s144_2017;
+                    w144[Wild3World.NoSaveEventFlag] = s144_2022;
+                    w144[128] = s144_128;
+                    w144[2474] = s144_2474;
+                    w144.ScriptRegisters[Wild3World.BattleTurnsRegister] = s144_v101;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

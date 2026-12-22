@@ -710,6 +710,7 @@ public partial class StageScene : Node3D
     private float _toolEffectBaseScale = 1f;
     private Wild3Tool _toolEffectKind;
     private float _acceleratorTimer;
+    private float _countdownFrameAccum;
 
     /// <summary>True while Jet's Accelerator field tool speed burst is active.</summary>
     public bool AcceleratorActive => _acceleratorTimer > 0f;
@@ -3641,7 +3642,18 @@ public partial class StageScene : Node3D
         if (!InOverworld || _content.World.ActiveTransport != Wild3Transport.Foot) return false;
         (float wx, float wz) = CurrentOverworldPs2Position();
         Wild3Transport nearby = _content.World.FindNearbyParkedOverworldVehicle(wx, wz, maxDistance);
-        if (nearby == Wild3Transport.Foot || !_content.World.SetTransport(nearby)) return false;
+        if (nearby == Wild3Transport.Foot) return false;
+        // SCUS_972.03 0x00178284..0x001782B0 -> 0x0018D1C0: boarding Sandcraft requires all 4 active Drifters; otherwise fires Common Event 1959 (0x7A7).
+        if (nearby == Wild3Transport.Sandcraft && _content.World.ActivePartySlotCount != 4)
+        {
+            _content.World.TriggerRetailCommonEvent(Wild3World.OverworldSandcraftNeedsFullPartyEventId, StageSlice);
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            _toolFeedback = "All four party members are required to board the Sandcraft.";
+            _toolFeedbackTimer = 2.0f;
+            RefreshEcnHud();
+            return false;
+        }
+        if (!_content.World.SetTransport(nearby)) return false;
         SyncFieldTransportVisual();
         ApplyOverworldTransportMountSideEffects(nearby);
         PlayOverworldTransportBgm(nearby);
@@ -3815,6 +3827,9 @@ public partial class StageScene : Node3D
                 _encounterCancelPresses = 0;
                 LastEncounterSfxId = Wild3Executable.EncounterWarningSfxId;
                 PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId));
+                // SCUS_972.03 0x00130128..0x00130170: first active ECN "!" sets Flag[2017]=1 and dispatches Common Event 2012.
+                int ecnTutEvent = _content.World.TryTriggerFirstEcnWarningTutorialEvent();
+                if (ecnTutEvent >= 0) _content.World.TriggerRetailCommonEvent(ecnTutEvent, StageSlice);
                 RefreshEcnHud();
             }
             else if (InOverworld && _content.World.ActiveTransport == Wild3Transport.Lombardia)
@@ -6116,8 +6131,9 @@ public partial class StageScene : Node3D
         _content.SaveCampaign(_campSaveSlot);
         string coinName = relicCoin ? "Relic Coin" : "Gimel Coin";
         _campStatus = $"{coinName}: Campaign saved to Slot {_campSaveSlot + 1}!";
-        // SCUS_972.03 0x0028E0B0..0x0028E0D4 & 0x0028E130: Memory Card & Gimel Coin Save success plays 0x8009.
+        // SCUS_972.03 0x0028E0B0..0x0028E0D4 & 0x0028E870: Memory Card & Gimel Coin Save success plays 0x8009 & fires Common Event 2020.
         PlayRetailUiSfx(Wild3Executable.MemoryCardSaveSfxId);
+        _content.World.TriggerRetailCommonEvent(Wild3World.RetailSaveCompleteEventId, StageSlice);
         RefreshCampMenu();
         return true;
     }
@@ -6784,8 +6800,9 @@ public partial class StageScene : Node3D
         _content.World.MapSlice = StageSlice >= 0 ? StageSlice : _content.World.MapSlice;
         _content.SaveCampaign(_campSaveSlot);
         _campStatus = $"Campaign saved to Slot {_campSaveSlot + 1}.";
-        // SCUS_972.03 0x0028E0B0..0x0028E0D4: Memory Card Save success plays retail SYS[12] SFX 0x8009.
+        // SCUS_972.03 0x0028E0B0..0x0028E0D4 & 0x0028E870: Memory Card Save success plays retail SYS[12] SFX 0x8009 & fires Common Event 2020.
         PlayRetailUiSfx(Wild3Executable.MemoryCardSaveSfxId);
+        _content.World.TriggerRetailCommonEvent(Wild3World.RetailSaveCompleteEventId, StageSlice);
         RefreshCampMenu();
     }
 
@@ -8439,6 +8456,24 @@ public partial class StageScene : Node3D
         {
             // SCUS_972.03 0x00116418..0x00116484: 30-min (108,000f) Luck reroll (mode 1) + 60s (3,600f) Secret Garden tick.
             _content.World.AdvancePlayTime(delta);
+            // SCUS_972.03 0x00116528..0x00116574: when Flag[2022] countdown is active outside battle/menu, tick V[101] at 60Hz and fire Common Event 2021 on expiry.
+            if (!BattleOverlayOpen && !CampMenuOpen && !ShopOpen && !FieldEventRunning
+                && Wild3World.NoSaveEventFlag < _content.World.ValueCount
+                && _content.World[Wild3World.NoSaveEventFlag] != 0)
+            {
+                _countdownFrameAccum += (float)delta * 60f;
+                int cdFrames = (int)_countdownFrameAccum;
+                if (cdFrames > 0)
+                {
+                    _countdownFrameAccum -= cdFrames;
+                    if (_content.World.TickRetailCountdownTimer(cdFrames))
+                        _content.World.TriggerRetailCommonEvent(Wild3World.RetailCountdownTimeoutEventId, StageSlice);
+                }
+            }
+            else
+            {
+                _countdownFrameAccum = 0f;
+            }
         }
         if (EndingMovie is { } endMovie)
         {
