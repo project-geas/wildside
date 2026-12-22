@@ -342,6 +342,8 @@ public partial class StageScene : Node3D
 
     /// <summary>Event entry most recently struck by <see cref="UseFieldTool"/> or <see cref="UseFieldKeyItem"/>, or -1 if none.</summary>
     public int LastFieldToolHitEntry { get; private set; } = -1;
+    /// <summary>True when the most recent <see cref="UseFieldTool"/> call was blocked by a retail gate (<c>SCUS_972.03 0x00138330 / 0x00138614 / 0x001386E0</c>).</summary>
+    public bool LastFieldToolBlocked { get; private set; }
 
     private Wild3EventPoint? FindToolTargetPoint(int retailToolId)
     {
@@ -3690,11 +3692,44 @@ public partial class StageScene : Node3D
     public Wild3Tool UseFieldTool()
     {
         Wild3Tool tool = _content.World.ActiveTool;
+        LastKramerDollsAttractedEncounter = false;
+        LastFieldToolHitEntry = -1;
+        LastFieldToolBlocked = false;
+        if (InOverworld)
+        {
+            // SCUS_972.03 0x00138610..0x00138654: Overworld Square is disabled on Lombardia; on Sandcraft it is
+            // blocked during active ECN "!" warnings and otherwise triggers Overworld event 195 (0x1774A0(195, 2000)).
+            if (_content.World.ActiveTransport == Wild3Transport.Lombardia)
+            {
+                LastFieldToolBlocked = true;
+                return tool;
+            }
+            if (_content.World.ActiveTransport == Wild3Transport.Sandcraft)
+            {
+                if (_encounterWarningActive)
+                {
+                    LastFieldToolBlocked = true;
+                    return tool;
+                }
+                if (!FieldEventRunning && _eventImage is { } owImg && 195 < owImg.EventEntries.Count)
+                {
+                    LastFieldToolHitEntry = 195;
+                    RunEvent(195, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagTalk);
+                }
+                return tool;
+            }
+        }
+        else if (_encounterWarningActive || Wild3World.IsFieldToolBlockedInSlice(StageSlice))
+        {
+            // SCUS_972.03 0x001386E0..0x001386FC & 0x00138330..0x001383E8: Field Tools are locked out during active ECN "!"
+            // warnings and inside all 20 Millennium Puzzle chamber slices (439, 441, ..., 477).
+            LastFieldToolBlocked = true;
+            return tool;
+        }
         int retailToolId = Wild3World.ToRetailToolId(tool);
         string toolName = Wild3World.ResolveRetailToolName(tool, _content.Executable);
         int idx = _content.World.ActiveLeaderIndex;
         string leader = idx >= 0 && idx < _content.World.Party.Count ? _content.World.Party[idx].Name : "Virginia";
-        LastKramerDollsAttractedEncounter = false;
         _toolFeedback = retailToolId switch
         {
             0 => $"{leader} throws {toolName}!",
