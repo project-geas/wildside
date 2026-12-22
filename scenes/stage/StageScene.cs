@@ -8718,6 +8718,27 @@ public partial class StageScene : Node3D
     public bool TakeWarp(Wild3EventWarp warp)
     {
         if (_content.Interpreter is not { } interpreter) return false;
+        // SCUS_972.03 0x00174A68..0x00174B2C: stageModule == -2 restores the saved Overworld/return warp target.
+        if (warp.StageModule == -2)
+        {
+            if (_content.World.SavedWarpReturn is { } savedRet)
+                warp = savedRet;
+            else if (_eventVm is { } vmRet)
+            {
+                var sp = vmRet.SavedReturnPoint;
+                short rotPs2 = (short)MathF.Round(sp.RotYRad * 2048f / MathF.PI);
+                warp = new Wild3EventWarp(0, 0, (short)MathF.Round(sp.X), (short)MathF.Round(sp.Y), (short)MathF.Round(sp.Z), rotPs2);
+            }
+        }
+        // SCUS_972.03 0x00174900..0x00174914: warping out of the Overworld into another stage saves the return point.
+        if (InOverworld && warp.StageModule > 0 && _field.Actors.TryGetValue("0", out Node3D? owP))
+        {
+            short rx = (short)Math.Clamp(MathF.Round(owP.Position.X), short.MinValue, short.MaxValue);
+            short ry = (short)Math.Clamp(MathF.Round(-owP.Position.Y), short.MinValue, short.MaxValue);
+            short rz = (short)Math.Clamp(MathF.Round(-owP.Position.Z), short.MinValue, short.MaxValue);
+            short rot = (short)MathF.Round(owP.Rotation.Y * 2048f / MathF.PI);
+            _content.World.SetSavedWarpReturn(new Wild3EventWarp(0, (short)Math.Max(0, StageSlice), rx, ry, rz, rot));
+        }
         string targetStage = warp.StageModule >= 0 && warp.StageModule < interpreter.Stages.Count
             ? interpreter.Stages[warp.StageModule].Name
             : StageName;
