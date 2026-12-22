@@ -5493,16 +5493,22 @@ public partial class StageSceneContracts : Node
                 if (!exScene.LastToolFeedback.Contains("Steady Doll", StringComparison.Ordinal) || exScene.LastToolFeedback.Contains("landmarks", StringComparison.OrdinalIgnoreCase))
                     throw new InvalidOperationException($"Gallows Steady Doll feedback mismatch: '{exScene.LastToolFeedback}'");
                 rcVeh.World.SetActiveToolSlot(3, 2); // Kramer Dolls (#11)
-                // Wave 100 (0x001F71C4..0x001F71EC): Flag[128]=1 & Flag[2474]=0 suppresses dungeon Kramer Dolls encounters.
+                // Wave 100 / Wave 106 (0x001F71C4..0x001F71EC & 0x001381B4..0x001381D0):
+                // Flag[128]=1 & Flag[2474]=0 suppresses Kramer Dolls encounters without setting Flag[2043];
+                // active Kramer Dolls encounter sets Flag[2043]=1 (BattleStartedFlag).
+                int savedKramer2043 = rcVeh.World[Wild3World.BattleStartedFlag];
+                rcVeh.World[Wild3World.BattleStartedFlag] = 0;
                 rcVeh.World[128] = 1;
                 rcVeh.World[2474] = 0;
                 exScene.UseFieldTool();
-                if (exScene.LastKramerDollsAttractedEncounter || exScene.EncounterWarningActive)
-                    throw new InvalidOperationException("Wave 100: Flag[128]=1 & Flag[2474]=0 must suppress dungeon Kramer Dolls encounter (0x001F71C4).");
+                if (exScene.LastKramerDollsAttractedEncounter || exScene.EncounterWarningActive || rcVeh.World[Wild3World.BattleStartedFlag] != 0)
+                    throw new InvalidOperationException("Wave 106: Flag[128]=1 & Flag[2474]=0 must suppress Kramer Dolls encounter & keep Flag[2043]=0 (0x001F71C4).");
                 rcVeh.World[128] = 0;
                 exScene.UseFieldTool();
-                if (!exScene.LastKramerDollsAttractedEncounter || !exScene.EncounterWarningActive || exScene.LastEncounterSfxId != Wild3Executable.EncounterWarningSfxId)
-                    throw new InvalidOperationException($"Gallows Kramer Dolls did not attract a live random encounter in d01.bin: attracted={exScene.LastKramerDollsAttractedEncounter} warn={exScene.EncounterWarningActive} sfx=0x{exScene.LastEncounterSfxId:X4}");
+                if (!exScene.LastKramerDollsAttractedEncounter || !exScene.EncounterWarningActive || exScene.LastEncounterSfxId != Wild3Executable.EncounterWarningSfxId
+                    || rcVeh.World[Wild3World.BattleStartedFlag] != 1)
+                    throw new InvalidOperationException($"Wave 106: Gallows Kramer Dolls encounter parity failed (0x001381C4): attracted={exScene.LastKramerDollsAttractedEncounter} warn={exScene.EncounterWarningActive} sfx=0x{exScene.LastEncounterSfxId:X4} f2043={rcVeh.World[Wild3World.BattleStartedFlag]}");
+                rcVeh.World[Wild3World.BattleStartedFlag] = savedKramer2043;
                 rcVeh.World.SetActiveLeaderByDrifterId(0, false);
 
                 // Interactive Camp Page 0 Formation Manager (0x002E35B0 / 0x002E4288 / 0x002E2360[9])

@@ -4204,12 +4204,13 @@ public sealed class Wild3World(int valueCount)
         IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
     {
         var list = new List<Wild3PersonalSkillOption>();
-        if (!TryGetPartyMember(memberIndex, out _)) return list;
+        if (!TryGetPartyMember(memberIndex, out Wild3PartyMember m)) return list;
         foreach (Wild3PersonalSkill sk in Enum.GetValues<Wild3PersonalSkill>())
         {
             int recIdx = PersonalSkillRecordIndex(sk);
             if (recIdx < 0) continue;
-            int rank = GetPersonalSkillRank(memberIndex, sk);
+            // SCUS_972.03 0x0018E920..0x0018E930: Camp PS allocation tracks learned rank (434+psId), not Medium Gear count.
+            int rank = GetLearnedPersonalSkillRank(m, sk);
             int maxRank = 5;
             int cost = 1;
             byte cat = 0;
@@ -4249,14 +4250,17 @@ public sealed class Wild3World(int valueCount)
     public int GetEffectivePersonalSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
     {
         int rank = GetPersonalSkillRank(member, skill);
-        if (skill == Wild3PersonalSkill.GunHero || GetPersonalSkillRank(member, Wild3PersonalSkill.GunHero) <= 0) return rank;
         int psIdx = PersonalSkillRecordIndex(skill);
+        IReadOnlyList<Wild3PersonalSkillRecord>? records = personalSkills ?? (PersonalSkillRecords.Count > 0 ? PersonalSkillRecords : null);
+        int maxRank = (records is not null && psIdx >= 0 && psIdx < records.Count && records[psIdx].MaxRank > 0)
+            ? records[psIdx].MaxRank
+            : 0;
+        if (maxRank > 0 && rank > maxRank)
+            rank = maxRank;
+        if (skill == Wild3PersonalSkill.GunHero || GetPersonalSkillRank(member, Wild3PersonalSkill.GunHero) <= 0) return rank;
         // SCUS_972.03 0x0018EC90..0x0018EDD8: #59 Gun Hero boosts any skill present on an equipped Medium (3 innate + 5 attached Gears) or learned to its 0x004DDBF0 MaxRank.
         if (rank <= 0 && !HasPersonalSkillOnEquippedMedium(member, psIdx)) return 0;
-        IReadOnlyList<Wild3PersonalSkillRecord>? records = personalSkills ?? (PersonalSkillRecords.Count > 0 ? PersonalSkillRecords : null);
-        if (records is not null && psIdx >= 0 && psIdx < records.Count)
-            return Math.Max(rank, records[psIdx].MaxRank);
-        return rank;
+        return maxRank > 0 ? maxRank : rank;
     }
 
     /// <summary>Formats all effective Personal Skill ranks (learned + Medium Gears + Gun Hero) on <paramref name="memberIndex"/>.</summary>
@@ -4355,7 +4359,7 @@ public sealed class Wild3World(int valueCount)
         int minRank = int.MaxValue;
         foreach (Wild3PersonalSkill sk in order)
         {
-            int r = GetPersonalSkillRank(memberIndex, sk);
+            int r = GetLearnedPersonalSkillRank(m, sk);
             if (r < minRank) { minRank = r; best = sk; }
         }
         return LearnPersonalSkill(memberIndex, best) ? best : null;
@@ -4392,7 +4396,8 @@ public sealed class Wild3World(int valueCount)
                 int recIdx = PersonalSkillRecordIndex(sk);
                 if (recIdx < 0 || recIdx >= personalSkills.Count) continue;
                 if (personalSkills[recIdx].Category != (byte)category) continue;
-                int r = GetPersonalSkillRank(memberIndex, sk);
+                // SCUS_972.03 0x0022A5D4..0x0022A5F4: PS allocation caps against learned rank (434+psId), not Gear count.
+                int r = GetLearnedPersonalSkillRank(m, sk);
                 if (r >= personalSkills[recIdx].MaxRank) continue;
                 if (r < discMin) { discMin = r; discBest = sk; }
             }
@@ -4423,7 +4428,7 @@ public sealed class Wild3World(int valueCount)
         int minRank = int.MaxValue;
         foreach (Wild3PersonalSkill sk in order)
         {
-            int r = GetPersonalSkillRank(memberIndex, sk);
+            int r = GetLearnedPersonalSkillRank(m, sk);
             if (r < minRank) { minRank = r; best = sk; }
         }
         return LearnPersonalSkill(memberIndex, best, personalSkills) ? best : null;
@@ -4709,7 +4714,8 @@ public sealed class Wild3World(int valueCount)
         if (personalSkills is not null && psIdx >= 0 && psIdx < personalSkills.Count)
         {
             Wild3PersonalSkillRecord rec = personalSkills[psIdx];
-            if (rec.MaxRank > 0 && GetPersonalSkillRank(memberIndex, skill) >= rec.MaxRank) return false;
+            // SCUS_972.03 0x0018E920..0x0018E930 & 0x0022A5D4..0x0022A5F4: cap learned rank (434+psId) against 0x004DDBF0 MaxRank.
+            if (rec.MaxRank > 0 && GetLearnedPersonalSkillRank(m, skill) >= rec.MaxRank) return false;
             psCost = Math.Max(1, (int)rec.PsCost);
         }
         if (m.PsPoints < psCost) return false;

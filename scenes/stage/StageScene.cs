@@ -3640,13 +3640,16 @@ public partial class StageScene : Node3D
     private bool TriggerKramerDollsEncounter()
     {
         if (FieldEventRunning || _encounterWarningActive) return false;
-        if (!InOverworld && _content.World.AreDungeonEncountersSuppressed) return false;
+        // SCUS_972.03 0x00138190 -> 0x001F71C4..0x001F71EC: Flag[128]=1 & Flag[2474]=0 suppresses Kramer Dolls encounters.
+        if (_content.World.AreDungeonEncountersSuppressed) return false;
         Wild3EncounterInitiative rolledInit = RollEncounterInitiative();
         int drawn = DrawEncounterFormation(rolledInit);
         if (drawn < 0) return false;
-        // SCUS_972.03 0x001381B4..0x001381D0: Kramer Dolls encounter resets encounter passes (28294=0) & step gauge (28292=26258).
+        // SCUS_972.03 0x001381B4..0x001381D0: Kramer Dolls encounter resets passes (28294=0), gauge (28292=26258), & sets Flag[2043]=1.
         _encounterPasses = 0;
         _encounterGauge = EncounterGaugeRestart;
+        if (Wild3World.BattleStartedFlag < _content.World.ValueCount)
+            _content.World[Wild3World.BattleStartedFlag] = 1;
         _encounterInitiative = rolledInit;
         _encounterFormation = drawn;
         _encounterWarningActive = true;
@@ -5784,7 +5787,7 @@ public partial class StageScene : Node3D
         string psName = _content.Catalog?.FormatPersonalSkillName(opt.RecordIndex) ?? opt.Skill.ToString();
         bool ok = _content.World.LearnPersonalSkill(li, opt.Skill, _content.Executable?.PersonalSkills);
         _campStatus = ok
-            ? $"{_content.World.Party[li].Name} learned {psName} Lv{_content.World.GetPersonalSkillRank(li, opt.Skill)} (-{opt.PsCost} PS)!"
+            ? $"{_content.World.Party[li].Name} learned {psName} Lv{Wild3World.GetLearnedPersonalSkillRank(_content.World.Party[li], opt.Skill)} (-{opt.PsCost} PS)!"
             : $"Cannot allocate {psName} (need {opt.PsCost} PS, rank {opt.Rank}/{opt.MaxRank}).";
         PlayRetailUiSfx(ok ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
         RefreshCampMenu();

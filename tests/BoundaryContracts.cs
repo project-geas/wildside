@@ -16549,6 +16549,57 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 105: Mighty Gloves (#7) ReactsToMightyGloves mismatch (0x001389E8..0x00138AAC: +0x14 & 0x0180 or +0x12 & 0x0010, NOT +0x14 & 0x0040).");
             }
 
+                        // Wave 106: Retail Personal Skill learned-rank allocation cap (SCUS_972.03 0x0018E920..0x0018E930, 0x0022A5D4, 0x0022BB38)
+            // and effective-rank MaxRank cap (0x0018ED30..0x0018EDE0): attaching Gear (e.g., #91 Sheriff Star / #87 Initiative / #37 Poison Ward)
+            // must NOT consume learned MaxRank capacity, and GetEffectivePersonalSkillRank must cap at 0x004DDBF0 MaxRank.
+            {
+                var w106 = new Wild3World(2500);
+                w106.Party.Add(new Wild3PartyMember("Virginia", 50, 2000, 80, 60, 50, 6) { Hp = 2000, PsPoints = 120 });
+                var psRec106 = new Wild3PersonalSkillRecord[60];
+                for (int i = 0; i < 60; i++) psRec106[i] = new Wild3PersonalSkillRecord(1, 4, 0, 0);
+                psRec106[0] = new Wild3PersonalSkillRecord(1, 4, 37, 4);    // Poison Ward: cost 1, max 4
+                psRec106[55] = new Wild3PersonalSkillRecord(3, 1, 87, 1);   // Initiative: cost 3, max 1
+                psRec106[59] = new Wild3PersonalSkillRecord(100, 1, 91, 0); // Gun Hero: cost 100, max 1
+                w106.EquipMediumSlot(0, 0, 0);
+                w106.SetItemCount(37, 1);
+                w106.SetItemCount(87, 1);
+                w106.SetItemCount(Wild3ItemIds.SheriffStar, 1);
+                w106.AttachGearToMedium(0, 37, 0);
+                w106.AttachGearToMedium(0, 87, 55);
+                w106.AttachGearToMedium(0, Wild3ItemIds.SheriffStar, 59);
+                // GetAvailablePersonalSkills must report LearnedRank=0 for attached Gears before learning
+                var opts106 = w106.GetAvailablePersonalSkills(0, psRec106);
+                var initOpt = opts106.First(o => o.Skill == Wild3PersonalSkill.Initiative);
+                var ghOpt = opts106.First(o => o.Skill == Wild3PersonalSkill.GunHero);
+                if (initOpt.Rank != 0 || initOpt.MaxRank != 1 || ghOpt.Rank != 0 || ghOpt.MaxRank != 1)
+                    throw new InvalidOperationException($"Wave 106: GetAvailablePersonalSkills must report LearnedRank=0 with Gear attached: init={initOpt.Rank}/{initOpt.MaxRank} gh={ghOpt.Rank}/{ghOpt.MaxRank}.");
+                // LearnPersonalSkill must allow learning MaxRank=1 Gear skills (#55 Initiative & #59 Gun Hero) and full 4 ranks of Poison Ward
+                if (!w106.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative, psRec106)
+                    || w106.LearnPersonalSkill(0, Wild3PersonalSkill.Initiative, psRec106)
+                    || !w106.LearnPersonalSkill(0, Wild3PersonalSkill.GunHero, psRec106)
+                    || w106.LearnPersonalSkill(0, Wild3PersonalSkill.GunHero, psRec106))
+                    throw new InvalidOperationException("Wave 106: LearnPersonalSkill must allow allocating MaxRank=1 Gear skills up to LearnedRank==1 and reject rank 2.");
+                for (int r = 0; r < 4; r++)
+                    if (!w106.LearnPersonalSkill(0, Wild3PersonalSkill.PoisonWard, psRec106))
+                        throw new InvalidOperationException($"Wave 106: LearnPersonalSkill(PoisonWard) failed at learned rank {r} with Gear #37 attached.");
+                if (w106.LearnPersonalSkill(0, Wild3PersonalSkill.PoisonWard, psRec106))
+                    throw new InvalidOperationException("Wave 106: LearnPersonalSkill(PoisonWard) must reject learned rank 5.");
+                // Effective rank must cap at retail MaxRank (4 for Poison Ward despite 4 learned + 1 Gear, 1 for Initiative despite 1 learned + 1 Gear)
+                if (w106.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.PoisonWard, psRec106) != 4
+                    || w106.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.Initiative, psRec106) != 1
+                    || w106.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.GunHero, psRec106) != 1)
+                    throw new InvalidOperationException("Wave 106: GetEffectivePersonalSkillRank must cap at 0x004DDBF0 MaxRank (0x0018ED30..0x0018EDE0).");
+                // AutoAllocatePersonalSkillsRetail must also succeed on MaxRank=1 Gear skill when Gear is attached
+                var w106Auto = new Wild3World(2500);
+                w106Auto.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 40, 40, 40, 6) { Hp = 1000, PsPoints = 5 });
+                w106Auto.EquipMediumSlot(0, 0, 1);
+                w106Auto.SetItemCount(87, 1);
+                w106Auto.AttachGearToMedium(1, 87, 55);
+                int allocated106 = w106Auto.AutoAllocatePersonalSkillsRetail(0, Wild3PersonalSkillAutoCategory.Attack, psRec106, [55]);
+                if (allocated106 != 1 || w106Auto.Party[0].InitiativeRank != 1 || w106Auto.Party[0].PsPoints != 2)
+                    throw new InvalidOperationException($"Wave 106: AutoAllocatePersonalSkillsRetail failed on MaxRank=1 Gear skill #55: alloc={allocated106} rank={w106Auto.Party[0].InitiativeRank} ps={w106Auto.Party[0].PsPoints}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
