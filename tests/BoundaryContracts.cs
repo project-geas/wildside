@@ -17898,6 +17898,41 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 124: Auto-Battle HP heal with >=10 Potion Berries & missing>=1000 must queue Potion Berry, got {pTenPb[0]}.");
             }
 
+            // Wave 125: SCUS_972.03 Pickpocket spoils list & -2/-1 result codes (0x00208E70..0x00209164),
+            // Battle Escape action-type==2 rejection (0x00208CDC..0x00208D00), and ExecuteArcanaSpell
+            // #57 Weaken / #66 Attachment zero-elemental-Medium rejection (0x001E8658..0x001E8CA4).
+            {
+                var w125 = new Wild3World(2500);
+                w125.Party.Add(new Wild3PartyMember("Virginia", 25, 1200, 40, 30, 30, maxBullets: 6) { Hp = 1200, Fp = 100, Bullets = 6 });
+                var eNoSteal = new Wild3Enemy("Empty", 500, 10, 10, 10, 10, stealItemId: -1, stealRate: 0, stealItem2Id: -1, stealRate2: 0);
+                var eSlot2 = new Wild3Enemy("Pocket", 500, 10, 10, 10, 10, stealItemId: -1, stealRate: 0, stealItem2Id: Wild3ItemIds.HealBerry, stealRate2: 100);
+                var eCap = new Wild3Enemy("Capped", 500, 10, 10, 10, 10, stealItemId: Wild3ItemIds.PotionBerry, stealRate: 100);
+                w125.SetItemCount(Wild3ItemIds.PotionBerry, 99);
+                var b125 = new Wild3Battle(0, w125, [eNoSteal, eSlot2, eCap], randomSeed: 125);
+                // 1) Pickpocket on empty steal table -> -2 (Nothing to steal, 0x00209114)
+                if (b125.PartySteal(0, 0) != -1 || b125.LastStealResultCode != -2 || b125.StolenItems.Count != 0)
+                    throw new InvalidOperationException($"Wave 125: Pickpocket empty target must report LastStealResultCode=-2 (0x209114), got code={b125.LastStealResultCode}.");
+                // 2) Pickpocket hitting 99-cap -> -1 (failed, not -2, and enemy not marked Stolen, 0x00208F54)
+                if (b125.PartySteal(0, 2) != -1 || b125.LastStealResultCode != -1 || eCap.Stolen)
+                    throw new InvalidOperationException($"Wave 125: Pickpocket at 99-cap must report LastStealResultCode=-1 without setting Stolen (0x208F54), got code={b125.LastStealResultCode} stolen={eCap.Stolen}.");
+                // 3) Pickpocket Slot 2 success -> appends to StolenItems (0x00209074..0x002090B0) & subsequent steal reports -2 (0x00209140)
+                if (b125.PartySteal(0, 1) != Wild3ItemIds.HealBerry || b125.LastStealResultCode != Wild3ItemIds.HealBerry || b125.StolenItems.Count != 1 || b125.StolenItems[0] != Wild3ItemIds.HealBerry)
+                    throw new InvalidOperationException($"Wave 125: Pickpocket Slot 2 must record stolen item in StolenItems (0x2090B0): count={b125.StolenItems.Count} code={b125.LastStealResultCode}.");
+                if (b125.PartySteal(0, 1) != -1 || b125.LastStealResultCode != -2)
+                    throw new InvalidOperationException($"Wave 125: Repeat Pickpocket on stolen target must report LastStealResultCode=-2 (0x209140), got {b125.LastStealResultCode}.");
+                // 4) ExecuteArcanaSpell #57 Weaken & #66 Attachment reject when caster has 0 elemental Mediums & no explicit element (0x001E8658..0x001E8CA4)
+                w125.Party[0].Fp = 100;
+                var wkRes = b125.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Weaken, "Weaken", 32, Wild3Element.None, false, false), 0);
+                var atRes = b125.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Attachment, "Attachment", 24, Wild3Element.None, false, true), 0, allyIndex: 0);
+                if (wkRes.Succeeded || atRes.Succeeded || w125.Party[0].Fp != 100)
+                    throw new InvalidOperationException($"Wave 125: Weaken/Attachment without elemental Mediums must fail without spending FP (0x1E867C): wk={wkRes.Succeeded} at={atRes.Succeeded} fp={w125.Party[0].Fp}.");
+                // 5) PartyEscape with isCounterOrAutoAction=true (cmd[+0x14]==2) always fails even at 100 FP (0x00208CDC..0x00208D00)
+                if (b125.PartyEscape(0, isCounterOrAutoAction: true) || b125.Outcome != Wild3BattleOutcome.Ongoing)
+                    throw new InvalidOperationException("Wave 125: PartyEscape must fail when isCounterOrAutoAction==true (0x00208CDC).");
+                if (!b125.PartyEscape(0) || b125.Outcome != Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException("Wave 125: Normal PartyEscape at 100 FP on non-boss must succeed.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

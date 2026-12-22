@@ -1374,9 +1374,11 @@ public partial class TitleSequence : Control
             }
             if (!_content.LoadCampaign(SelectedSaveSlot))
             {
-                PlayTitleUiSfx(Wild3Executable.UiCursorSfxId);
+                PlayTitleUiSfx(Wild3Executable.UiErrorSfxId);
                 return;
             }
+            // SCUS_972.03 0x0028E234..0x0028E24C: Memory Card Load success plays retail SYS[12] SFX 0x800A (RecoverySaveSfxId).
+            PlayTitleUiSfx(Wild3Executable.RecoverySaveSfxId);
             _audio?.StopMusic();
             _ = GetNode<SceneManager>("/root/SceneManager").ChangeScene(StageScene.Scene);
             return;

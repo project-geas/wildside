@@ -6917,6 +6917,8 @@ public partial class StageSceneContracts : Node
                     }
                     if (!SelectAndUseCampItem(Wild3ItemIds.LvlApple) || exScene.LastUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
                         throw new InvalidOperationException($"Wave 124: UseSelectedCampItem(LvlApple) must play 0x8010 (0x226428), got 0x{exScene.LastUiSfxId:X4}.");
+                    // Reset Luck after LvlApple level-up Luck transitions (0x0018E1E0) so TinyFlower is deterministically usable.
+                    m124.Luck = Wild3Luck.Worst;
                     if (exScene.UseCampBoostItem() != Wild3ItemIds.TinyFlower || exScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
                         throw new InvalidOperationException($"Wave 124: UseCampBoostItem(TinyFlower) must play 0x8001, got 0x{exScene.LastUiSfxId:X4}.");
                     if (!SelectAndUseCampItem(Wild3ItemIds.GrowthEgg) || exScene.LastUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
@@ -6929,6 +6931,61 @@ public partial class StageSceneContracts : Node
                     if (!SelectAndUseCampItem(Wild3ItemIds.GrabBag) || w123.LastGrabBagLevelsGained != 0 || exScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
                         throw new InvalidOperationException($"Wave 124: UseSelectedCampItem(GrabBag) without level-up must play 0x8001, gained={w123.LastGrabBagLevelsGained} sfx=0x{exScene.LastUiSfxId:X4}.");
                     m124.Level = origLv124; m124.Experience = origExp124; m124.Luck = origLuck124; m124.Mtc = origMtc124; m124.MaxMtc = origMaxMtc124;
+                }
+
+                // Wave 125: LoadFromCamp retail 0x800A SFX (SCUS_972.03 0x0028E248) & Battle Results Page 2
+                // retail EXP/Gella tick (0x8011, 0x00234780) and VIT recovery tally (0x807E, 0x00234C14) SFX.
+                {
+                    exScene.SaveFromCamp();
+                    if (!exScene.LoadFromCamp() || exScene.LastUiSfxId != Wild3Executable.RecoverySaveSfxId)
+                        throw new InvalidOperationException($"Wave 125: LoadFromCamp must play 0x800A (0x0028E248), got 0x{exScene.LastUiSfxId:X4}.");
+                    if (exScene.CampMenuOpen) exScene.ToggleCampMenu();
+                    await Frames(2);
+                    if (rcVeh.World.Party.Count > 0)
+                    {
+                        var b125Scene = GD.Load<PackedScene>("res://scenes/battle/battle.tscn").Instantiate<Scenes.Battle.BattleScene>();
+                        AddChild(b125Scene);
+                        await Frames(2);
+                        Wild3PartyMember m125 = rcVeh.World.Party[0];
+                        int origHp125 = m125.Hp, origVit125 = m125.Vit;
+                        // Case A: damaged party member -> post-battle VIT recovery plays 0x807E (BattleResultTallySfxId) on Results Page 2
+                        m125.Hp = Math.Max(1, rcVeh.World.EffectiveMaxHp(m125) / 2);
+                        m125.Vit = 100;
+                        m125.Status = Wild3Status.None;
+                        b125Scene.StartEncounter(98);
+                        if (b125Scene.Battle is { } b125)
+                        {
+                            foreach (Wild3Enemy fe in b125.Enemies) fe.Hp = 1;
+                            b125Scene.RoundQueueMode = false;
+                            for (int t = 0; t < 10 && b125.Outcome == Wild3BattleOutcome.Ongoing; t++) b125Scene.ConfirmCommand();
+                        }
+                        await Frames(2);
+                        if (b125Scene.Battle is not { Outcome: Wild3BattleOutcome.Victory, LastVitRecoveredHp: > 0 })
+                            throw new InvalidOperationException($"Wave 125: Expected victory with VIT recovery, outcome={b125Scene.Battle?.Outcome} vitRec={b125Scene.Battle?.LastVitRecoveredHp}.");
+                        b125Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                        await Frames(1);
+                        if (b125Scene.LastBattleUiSfxId != Wild3Executable.BattleResultTallySfxId)
+                            throw new InvalidOperationException($"Wave 125: Battle Results Page 2 with VIT recovery must play 0x807E (0x234C14), got 0x{b125Scene.LastBattleUiSfxId:X4}.");
+                        // Case B: full-HP party (0 VIT recovery) -> EXP/Gella count-up plays 0x8011 (BattleMenuTickSfxId) on Results Page 2
+                        foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = rcVeh.World.EffectiveMaxHp(pm); pm.Vit = 100; pm.Status = Wild3Status.None; }
+                        b125Scene.StartEncounter(98);
+                        if (b125Scene.Battle is { } b125Nv)
+                        {
+                            foreach (Wild3Enemy fe in b125Nv.Enemies) fe.Hp = 1;
+                            b125Scene.RoundQueueMode = false;
+                            for (int t = 0; t < 10 && b125Nv.Outcome == Wild3BattleOutcome.Ongoing; t++) b125Scene.ConfirmCommand();
+                        }
+                        await Frames(2);
+                        if (b125Scene.Battle is not { Outcome: Wild3BattleOutcome.Victory, LastVitRecoveredHp: 0 })
+                            throw new InvalidOperationException($"Wave 125: Expected full-HP victory with 0 VIT recovery, outcome={b125Scene.Battle?.Outcome} vitRec={b125Scene.Battle?.LastVitRecoveredHp}.");
+                        b125Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                        await Frames(1);
+                        if (b125Scene.LastBattleUiSfxId != Wild3Executable.BattleMenuTickSfxId)
+                            throw new InvalidOperationException($"Wave 125: Battle Results Page 2 without VIT recovery must play 0x8011 (0x234780), got 0x{b125Scene.LastBattleUiSfxId:X4}.");
+                        RemoveChild(b125Scene);
+                        b125Scene.Free();
+                        m125.Hp = origHp125; m125.Vit = origVit125;
+                    }
                 }
 
                 RemoveChild(exScene);

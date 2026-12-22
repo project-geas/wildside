@@ -6351,7 +6351,8 @@ public partial class StageScene : Node3D
         }
         bool loaded = _content.LoadCampaign(_campSaveSlot);
         _campStatus = loaded ? $"Loaded Slot {_campSaveSlot + 1}." : $"Failed to load Slot {_campSaveSlot + 1}.";
-        PlayRetailUiSfx(loaded ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+        // SCUS_972.03 0x0028E234..0x0028E24C: Memory Card Load success plays retail SYS[12] SFX 0x800A (RecoverySaveSfxId).
+        PlayRetailUiSfx(loaded ? Wild3Executable.RecoverySaveSfxId : Wild3Executable.UiErrorSfxId);
         UpdateCompassHud();
         SyncScreenSaverVisibility();
         RefreshCampMenu();

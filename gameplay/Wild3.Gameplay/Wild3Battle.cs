@@ -907,6 +907,7 @@ public sealed class Wild3Battle
         _ => 0,
     };
     private readonly List<int> _droppedItems = [];
+    private readonly List<int> _stolenItems = [];
 
     /// <summary>The most items one victory leaves: the executable counts its spoils at 0x5BECEE and stops at 24.</summary>
     public const int SpoilsLimit = 24;
@@ -1949,6 +1950,12 @@ public sealed class Wild3Battle
 
     /// <summary>Retail item IDs dropped by defeated enemies upon <see cref="Wild3BattleOutcome.Victory"/>.</summary>
     public IReadOnlyList<int> DroppedItems => _droppedItems;
+
+    /// <summary>Retail item IDs stolen via <c>#50 Pickpocket</c> during this battle (<c>SCUS_972.03 0x00208F88..0x00208FBC</c> &amp; <c>0x00209074..0x002090B0</c>, <c>0x5BECF0[0x5BEDEC]</c>).</summary>
+    public IReadOnlyList<int> StolenItems => _stolenItems;
+
+    /// <summary>Retail <c>#50 Pickpocket</c> result code from <c>SCUS_972.03 0x00208E70..0x00209164</c>: <c>&gt;= 0</c> = stolen item ID, <c>-1</c> = roll failed or inventory at 99 cap, <c>-2</c> = already stolen or enemy has no stealable items (<c>StealRate + StealRate2 == 0</c>).</summary>
+    public int LastStealResultCode { get; private set; } = -1;
 
     /// <summary>Formation battle treasure chest trap ID (<c>0..11</c>, <see cref="Wild3Executable.FormationChestTrapMask"/>).</summary>
     public int ChestTrapId { get; }
@@ -7657,29 +7664,40 @@ public sealed class Wild3Battle
     /// </summary>
     private int RollStealFromEnemy(Wild3Enemy target)
     {
-        if (target.Stolen || (target.StealRate <= 0 && target.StealRate2 <= 0)) return -1;
+        // SCUS_972.03 0x00208EAC..0x00208EE4 & 0x002090E8..0x00209160: already-stolen or zero-rate target writes -2 (Nothing to steal).
+        if (target.Stolen || (target.StealRate <= 0 && target.StealRate2 <= 0))
+        {
+            LastStealResultCode = -2;
+            return -1;
+        }
         int roll = _random.Next(100);
         if (target.StealItemId >= 0 && target.StealRate > 0 && roll < target.StealRate)
         {
             int count = World.GetItemCount(target.StealItemId);
-            if (count >= 99) return -1;
+            if (count >= 99) { LastStealResultCode = -1; return -1; }
             target.Stolen = true;
             World.SetItemCount(target.StealItemId, count + 1);
+            _stolenItems.Add(target.StealItemId); // SCUS_972.03 0x00208F88..0x00208FBC (0x5BECF0[0x5BEDEC++])
+            LastStealResultCode = target.StealItemId;
             return target.StealItemId;
         }
         if (target.StealItem2Id >= 0 && target.StealRate2 > 0 && roll < target.StealRate + target.StealRate2)
         {
             int count = World.GetItemCount(target.StealItem2Id);
-            if (count >= 99) return -1;
+            if (count >= 99) { LastStealResultCode = -1; return -1; }
             target.Stolen = true;
             World.SetItemCount(target.StealItem2Id, count + 1);
+            _stolenItems.Add(target.StealItem2Id); // SCUS_972.03 0x00209074..0x002090B0 (0x5BECF0[0x5BEDEC++])
+            LastStealResultCode = target.StealItem2Id;
             return target.StealItem2Id;
         }
+        LastStealResultCode = -1;
         return -1;
     }
 
     public int PartySteal(int memberIndex, int enemyIndex)
     {
+        LastStealResultCode = -1;
         if (IsHorsebackBattle) return -1;
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsPartyIncapacitatedToAct(memberIndex, actor)) return -1;
         _invisible.Remove(memberIndex);
@@ -13808,8 +13826,11 @@ public sealed class Wild3Battle
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
             case Wild3ArcanaKind.Weaken:
             {
+                // SCUS_972.03 0x001E8658..0x001E867C & 0x001E8CA0..0x001E8CA4: #57 Weaken requires >= 1 equipped elemental Arcana unless an explicit element override was supplied.
                 IReadOnlyList<Wild3Element> availWk = GetAvailableArcanaElements(memberIndex);
-                Wild3Element weakElem = spell.Element != Wild3Element.None ? spell.Element : (availWk.Count > 0 ? availWk[0] : Wild3Element.Fire);
+                if (spell.Element == Wild3Element.None && availWk.Count == 0)
+                    return new Wild3ArcanaOutcome(false, 0, false, "No elements available.");
+                Wild3Element weakElem = spell.Element != Wild3Element.None ? spell.Element : availWk[0];
                 return PartyWeakenArcana(memberIndex, enemyIndex, weakElem, fpCost)
                     ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} weakened target to {weakElem}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{spell.Name} resisted or needs {fpCost} FP!");
@@ -13866,9 +13887,12 @@ public sealed class Wild3Battle
             }
             case Wild3ArcanaKind.Attachment:
             {
+                // SCUS_972.03 0x001E8658..0x001E867C & 0x001E8CA0..0x001E8CA4: #66 Attachment requires >= 1 equipped elemental Arcana unless an explicit element override was supplied.
                 int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
                 IReadOnlyList<Wild3Element> availAt = GetAvailableArcanaElements(memberIndex);
-                Wild3Element attElem = spell.Element != Wild3Element.None ? spell.Element : (availAt.Count > 0 ? availAt[0] : Wild3Element.Fire);
+                if (spell.Element == Wild3Element.None && availAt.Count == 0)
+                    return new Wild3ArcanaOutcome(false, 0, true, "No elements available.");
+                Wild3Element attElem = spell.Element != Wild3Element.None ? spell.Element : availAt[0];
                 return PartyAttachmentArcana(memberIndex, target, attElem, fpCost)
                     ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} imbues {World.Party[target].Name} with {attElem}!")
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (needs {fpCost} FP)!");
@@ -14752,9 +14776,10 @@ public sealed class Wild3Battle
     /// Retail Escape check (<c>SCUS_972.03</c> <c>0x208C20</c>): succeeds when <c>rand() % 100 &lt; actor.Fp</c>
     /// and the formation does not block escape (<see cref="IsBossBattle"/>).
     /// </summary>
-    public bool PartyEscape(int memberIndex)
+    public bool PartyEscape(int memberIndex, bool isCounterOrAutoAction = false)
     {
-        if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle) return false;
+        // SCUS_972.03 0x00208CDC..0x00208D00: action type == 2 (cmd[+0x14] == 2) forces Escape failure (0x6B0CC0 = 0).
+        if (Outcome != Wild3BattleOutcome.Ongoing || IsBossBattle || isCounterOrAutoAction) return false;
         // SCUS_972.03 0x0020E8A8..0x0020E8DC: System Chronos (0x58E340 & 0x2000) allows only the Chronos caster (0x5BECB0) to escape.
         if (SystemChronosActive && memberIndex != SystemChronosCasterIndex) return false;
         // SCUS_972.03 0x0020E908: Confusion (+0x2717) blocks Escape.
