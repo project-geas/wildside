@@ -160,6 +160,28 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         return new Wild3Shop(entries);
     }
 
+    /// <summary>
+    /// Builds the exact retail Shop Sell inventory list (<c>SCUS_972.03 0x00298B70..0x00298C60</c>):
+    /// iterates the player's held 256-slot inventory, excluding items with <c>Price &lt;= 0</c>, <c>#106 Warp Star</c>,
+    /// and <c>#139 Dragon Fossil</c>, priced at raw <c>Price / 2</c> (unaffected by the <c>#154</c> buy discount).
+    /// </summary>
+    public static Wild3Shop CreateRetailSellInventory(Wild3Executable executable, Wild3World world) =>
+        CreateRetailSellInventory(executable.ItemRecords, world);
+
+    /// <summary>Builds the exact retail Shop Sell inventory list from <paramref name="items"/> (<c>SCUS_972.03 0x00298B70..0x00298C60</c>).</summary>
+    public static Wild3Shop CreateRetailSellInventory(IReadOnlyList<Wild3ItemRecord> items, Wild3World world)
+    {
+        List<int> held = world.GetSortedHeldItemIds(items.Count, items);
+        var entries = new List<Wild3ShopEntry>(held.Count);
+        foreach (int id in held)
+        {
+            if (!IsRetailSellable(id, items)) continue;
+            int rawPrice = items[id].Price;
+            entries.Add(new Wild3ShopEntry(id, rawPrice, RetailSellPrice(id, items)));
+        }
+        return new Wild3Shop(entries);
+    }
+
     /// <summary>Standard Filgaia frontier town item shop stock (Heal Berry, Potion Berry, Revive Fruit, Antidote, Gimel Coin).</summary>
     public static Wild3Shop CreateDefaultTownShop(IReadOnlyList<Wild3ItemRecord>? items = null, bool hasDiscountItem = false) =>
         items is { Count: > 0 }
