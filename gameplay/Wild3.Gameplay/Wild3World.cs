@@ -2673,6 +2673,10 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Retail battle lifecycle flags &amp; Event VM result registers (<c>SCUS_972.03 0x1769A4, 0x232E10..0x233CD4, 0x244320</c>).</summary>
     public const int BattleStartedFlag = 2043;
     public const int BattleEndedFlag = 2045;
+    /// <summary>Retail post-battle flag set on every return from battle (<c>SCUS_972.03 0x0028C074</c>) and cleared on top-level <c>OpReturn</c>/<c>OpExit</c> (<c>0x0017307C</c>/<c>0x001731E4</c>).</summary>
+    public const int BattleReturnedFlag = 2008;
+    /// <summary>Retail post-battle flag set when returning from a non-Victory battle (<c>SCUS_972.03 0x0028C08C</c>) and cleared on top-level <c>OpReturn</c>/<c>OpExit</c> (<c>0x00173084</c>/<c>0x00173204</c>).</summary>
+    public const int BattleEscapedOrLostFlag = 2009;
     public const int GunnerArenaActiveFlag = 645;
     /// <summary>Retail flag (<c>Flag[659]</c> / <c>0x293</c>, <c>SCUS_972.03 0x001F7370</c>) enabling dungeon Black Box (<c>F#150</c>) encounter injection.</summary>
     public const int BlackBoxEnabledFlag = 659;
@@ -2831,9 +2835,14 @@ public sealed class Wild3World(int valueCount)
     /// <c>0x232E24</c>, <c>0x232E84</c>, <c>0x233CD4</c>, <c>0x244320</c>): <c>Flag[2045]=1</c>,
     /// <c>V[108]=99</c> on Victory else <c>1</c>, <c>V[101]=turnsElapsed</c>, <c>V[40]++</c>, <c>V[109]=0</c>.
     /// </summary>
-    public void ApplyRetailBattleOutcome(Wild3BattleOutcome outcome, int turnsElapsed)
+    public void ApplyRetailBattleOutcome(Wild3BattleOutcome outcome, int turnsElapsed, Random? rng = null)
     {
         if (BattleEndedFlag < _values.Length) _values[BattleEndedFlag] = 1;
+        // SCUS_972.03 0x0028C070..0x0028C098: set Flag[2008]=1 on every battle return, Flag[2009]=1 on non-Victory,
+        // and invoke Mode-0 post-battle Luck shift (0x18C710(0)).
+        if (BattleReturnedFlag < _values.Length) _values[BattleReturnedFlag] = 1;
+        if (outcome != Wild3BattleOutcome.Victory && BattleEscapedOrLostFlag < _values.Length)
+            _values[BattleEscapedOrLostFlag] = 1;
         if (BattleResultRegister < ScriptRegisters.Count)
             ScriptRegisters[BattleResultRegister] = outcome == Wild3BattleOutcome.Victory ? 99 : 1;
         if (BattleResetRegister < ScriptRegisters.Count)
@@ -2846,6 +2855,7 @@ public sealed class Wild3World(int valueCount)
         // SCUS_972.03 0x00232E84..0x00232EA0: V[40] counter increments up to 999 (slti at, v0, 999).
         if (BattleCountRegister < ScriptRegisters.Count && ScriptRegisters[BattleCountRegister] < 999)
             ScriptRegisters[BattleCountRegister]++;
+        RerollPartyLuck(mode: 0, rng: rng);
     }
 
     /// <summary>

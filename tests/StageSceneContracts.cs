@@ -6435,6 +6435,44 @@ public partial class StageSceneContracts : Node
                     w116Host.SetItemCount(Wild3ItemIds.DragonFossil, savedFossils116);
                 }
 
+                // Wave 117 (SCUS_972.03 0x00176850 -> 0x001A0940 & 0x0028C070..0x0028C098):
+                // Verify Wild3Host.StopSound resolves clips via _sfxLoader and ApplyRetailBattleOutcome sets Flag[2008]/Flag[2009].
+                {
+                    Wild3World w117s = rcVeh.World;
+                    int saved2008 = w117s[Wild3World.BattleReturnedFlag];
+                    int saved2009 = w117s[Wild3World.BattleEscapedOrLostFlag];
+                    int savedV40 = w117s.ScriptRegisters[Wild3World.BattleCountRegister];
+                    int sfxLoadedId = -1;
+                    var host117s = new Wol.Games.Wild3.Runtime.Wild3Host(
+                        w117s,
+                        null,
+                        null,
+                        null,
+                        ["0"],
+                        [],
+                        rcVeh.Catalog,
+                        rcVeh.LoadMonsterStats,
+                        null,
+                        f => executable.FormationMonsters(f),
+                        executable,
+                        rcVeh.LoadMonsterForms,
+                        id => { sfxLoadedId = id; return rcVeh.ResolveRetailSfxClip(id); });
+                    host117s.PlaySound(new Wol.Games.WildArms.Scripts.WildArmsSound(0, 0x4026, 127, 0));
+                    host117s.StopSound(new Wol.Games.WildArms.Scripts.WildArmsSound(0, 0x4026, 0, 0));
+                    if (host117s.PlayedSounds.Count != 1 || host117s.PlayedSounds[0].Sound != 0x4026
+                        || host117s.StoppedSounds.Count != 1 || host117s.StoppedSounds[0].Sound != 0x4026)
+                        throw new InvalidOperationException("Wave 117: Wild3Host failed to record 16-bit retail SFX 0x4026 play/stop.");
+                    w117s[Wild3World.BattleReturnedFlag] = 0;
+                    w117s[Wild3World.BattleEscapedOrLostFlag] = 0;
+                    w117s.ApplyRetailBattleOutcome(Wild3BattleOutcome.Victory, 2);
+                    if (w117s[Wild3World.BattleReturnedFlag] != 1 || w117s[Wild3World.BattleEscapedOrLostFlag] != 0)
+                        throw new InvalidOperationException($"Wave 117: live ApplyRetailBattleOutcome(Victory) Flag[2008/2009] mismatch: {w117s[2008]}/{w117s[2009]}.");
+                    w117s[Wild3World.BattleReturnedFlag] = saved2008;
+                    w117s[Wild3World.BattleEscapedOrLostFlag] = saved2009;
+                    w117s.ScriptRegisters[Wild3World.BattleCountRegister] = savedV40;
+                    _ = sfxLoadedId;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }
