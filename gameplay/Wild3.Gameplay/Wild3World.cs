@@ -1792,8 +1792,8 @@ public sealed class Wild3World(int valueCount)
         for (int i = 0; i < luckRerolls; i++)
             RerollPartyLuck(mode: 1, rng: rng);
         int gardenTicks = (int)Math.Min(int.MaxValue, Math.Max(0L, currMinute - prevMinute));
-        if (gardenTicks > 0)
-            AdvanceRetailGarden(gardenTicks, rng);
+        for (int i = 0; i < gardenTicks; i++)
+            AdvanceRetailWorldTimers(1, rng);
         return (gardenTicks, luckRerolls);
     }
 
@@ -3070,11 +3070,42 @@ public sealed class Wild3World(int valueCount)
             if (_gardenItem[i] >= 0 && _gardenGrowth[i] < 3) _gardenGrowth[i]++;
     }
 
-    /// <summary>Secret Garden: advances legacy 4-plot garden by 1 battle and advances the retail 8-plot garden by +5 ticks (<c>SCUS_972.03 0x001E057C -> 0x00172820(5)</c>).</summary>
+    /// <summary>
+    /// Executes retail <c>SCUS_972.03 0x00172820(ticks)</c> shared by play-time minute ticks (<c>0x0011647C</c>, <c>+1</c>),
+    /// stage actor transitions (<c>0x00178204/0x00178214</c>, <c>+1/+10</c>), battle entry (<c>0x001E057C</c>, <c>+5</c>),
+    /// and Event Hook 2131 (<c>0x001B7E0C</c>, <c>+V[1]</c>): advances <c>V[104]</c> up to 50 (clearing <c>Flag[2059]</c>),
+    /// advances <c>V[103]</c> modulo 100 while <c>Flag[1856] != 0</c>, and advances the retail 8-plot Secret Garden by <paramref name="ticks"/>.
+    /// </summary>
+    public int AdvanceRetailWorldTimers(int ticks, Random? rng = null)
+    {
+        if (ticks <= 0) return 0;
+        if (2059 < _values.Length && _values[2059] != 0 && ScriptRegisters.Count > 104)
+        {
+            int next = ScriptRegisters[104] + ticks;
+            if (next >= 50)
+            {
+                ScriptRegisters[104] = 50;
+                _values[2059] = 0;
+            }
+            else
+            {
+                ScriptRegisters[104] = next;
+            }
+        }
+        if (1856 < _values.Length && _values[1856] != 0 && ScriptRegisters.Count > 103)
+        {
+            int next = ScriptRegisters[103] + ticks;
+            if (next >= 100) next -= 100;
+            ScriptRegisters[103] = next;
+        }
+        return AdvanceRetailGarden(ticks, rng);
+    }
+
+    /// <summary>Secret Garden: advances legacy 4-plot garden by 1 battle and runs retail <c>0x00172820(5)</c> (<c>SCUS_972.03 0x001E057C</c>).</summary>
     public void AdvanceGardenGrowth()
     {
         AdvanceLegacyGardenOnly();
-        AdvanceRetailGarden(5);
+        AdvanceRetailWorldTimers(5);
     }
 
     /// <summary>Retail Secret Garden crop count (8 varieties at <c>0x00668D44</c>) and bed count (8 plots at <c>0x00668D24</c>).</summary>

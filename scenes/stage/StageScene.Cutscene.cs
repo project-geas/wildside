@@ -944,10 +944,14 @@ public partial class StageScene
             if (point.Entry < 0 || point.Entry >= image.ActorDefinitions.Count) continue;
             Wild3StageActorDef def = image.ActorDefinitions[point.Entry];
             if (!def.IsStageModel || def.ModelSlot < 0) continue;
+            Wild3ResolvedStageActorState state = def.ResolveRetailActorState(
+                point,
+                flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
             var spawned = ResolveOrSpawnScriptActor(point.Entry);
             if (spawned is not { } node) continue;
-            node.Position = Ps2ToGodotPos(point.X, point.Y, point.Z);
-            node.Rotation = Ps2ToGodotRot(0, point.Heading, 0);
+            node.Visible = state.Visible;
+            node.Position = Ps2ToGodotPos(state.X, state.Y, state.Z);
+            node.Rotation = Ps2ToGodotRot(state.RotX, state.RotY, state.RotZ);
         }
         AttachStageSpriteAnimations(StageSlice);
     }

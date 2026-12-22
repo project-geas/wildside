@@ -14762,7 +14762,8 @@ public partial class BoundaryContracts : Node
                 if (vitC != (1, 5))
                     throw new InvalidOperationException($"Wave 84: RetailVitRecovery(995,1000,1,1) expected (1,5), got {vitC}.");
 
-                // Post-battle VIT recovery runs on ALL active party members even after Surrounded (0x234A34..0x234BC8)
+                // Post-battle VIT recovery iterates 0x6648A0[0..3] != -1 BEFORE state-99 Surrounded restore (0x0016DB90..0x00234A34..0x00234F50),
+                // so only the lone on-field Surrounded victim spends VIT and heals HP while injured off-field Drifters stay untouched.
                 var w84 = new Wild3World(Wild3World.RetailFlagCount) { Gella = 500 };
                 w84[Wild3World.RetailMediumPowerUnlockedFlag] = 1;
                 var st84 = new Wild3MediumStatPercent[13];
@@ -14777,12 +14778,14 @@ public partial class BoundaryContracts : Node
                 var b84 = new Wild3Battle(1, w84, [e84], initiative: Wild3EncounterInitiative.Surrounded, randomSeed: 7);
                 int offIdx = b84.SurroundedVictimIndex == 0 ? 1 : 0;
                 int onIdx = b84.SurroundedVictimIndex;
-                w84.Party[onIdx].Hp = w84.EffectiveMaxHp(w84.Party[onIdx]);
+                w84.Party[onIdx].Hp = 600;
+                w84.Party[onIdx].Vit = 100;
                 w84.Party[offIdx].Hp = 500;
                 w84.Party[offIdx].Vit = 100;
                 b84.PartyAttack(onIdx, 0); // Instant victory while offIdx sits off-field
-                if (b84.Outcome != Wild3BattleOutcome.Victory || w84.Party[offIdx].Hp <= 500 || w84.Party[offIdx].Vit >= 100)
-                    throw new InvalidOperationException($"Wave 84: Surrounded post-battle VIT recovery must heal injured off-field active party member (0x234A34), got HP={w84.Party[offIdx].Hp}, VIT={w84.Party[offIdx].Vit}.");
+                if (b84.Outcome != Wild3BattleOutcome.Victory || w84.Party[onIdx].Hp <= 600 || w84.Party[onIdx].Vit >= 100
+                    || w84.Party[offIdx].Hp != 500 || w84.Party[offIdx].Vit != 100)
+                    throw new InvalidOperationException($"Wave 84/107: Surrounded post-battle VIT recovery must heal only the on-field victim (0x0016DB90..0x00234F50), got on=({w84.Party[onIdx].Hp},{w84.Party[onIdx].Vit}) off=({w84.Party[offIdx].Hp},{w84.Party[offIdx].Vit}).");
 
                 // World.MediumStatBonuses default binding: Camp Heal Berry, Ambrosia, HealBestPartyMemberOutOfBattle, & RestAtInn honor Zephyr +50% HP (1500)
                 p0.Hp = 1100; // Above base MaxHp=1000, below EffectiveMaxHp=1500!
@@ -16598,6 +16601,95 @@ public partial class BoundaryContracts : Node
                 int allocated106 = w106Auto.AutoAllocatePersonalSkillsRetail(0, Wild3PersonalSkillAutoCategory.Attack, psRec106, [55]);
                 if (allocated106 != 1 || w106Auto.Party[0].InitiativeRank != 1 || w106Auto.Party[0].PsPoints != 2)
                     throw new InvalidOperationException($"Wave 106: AutoAllocatePersonalSkillsRetail failed on MaxRank=1 Gear skill #55: alloc={allocated106} rank={w106Auto.Party[0].InitiativeRank} ps={w106Auto.Party[0].PsPoints}.");
+            }
+
+            // Wave 107 SCUS_972.03 parity:
+            // 1. Horseback battle chest suppression (0x00233784: battleFlags & 0x8018).
+            // 2. Unified 0x00172820(ticks) world timers (V[104]/Flag[2059], V[103]/Flag[1856], 8-plot Secret Garden) on Battle Victory (+5), Escape (+5), and Play-Time minute (+1).
+            // 3. Stage actor visibility & alt-pose/alt-box resolution (0x001C49C0..0x001C4DD8).
+            {
+                // (1) Horseback battles must NOT spawn battle chests (0x00233784: 0x8018 = Sandcraft | Lombardia | Horseback)
+                var w107ChestFoot = new Wild3World(2500);
+                w107ChestFoot.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 100, 50, 50, 10) { Hp = 1000 });
+                var e107Foot = new Wild3Enemy("Slime", 1, 1, 0, 1, 1, 1, eva: 0, dropItemId: 0, dropRate: 100);
+                var b107Foot = new Wild3Battle(1, w107ChestFoot, [e107Foot], randomSeed: 1, chestTrapId: 1, chestTrapRate: 100, formationCombatMode: Wild3FormationCombatMode.Foot);
+                b107Foot.PartyAttack(0, 0);
+                if (b107Foot.Outcome != Wild3BattleOutcome.Victory || !b107Foot.HasPendingBattleChest)
+                    throw new InvalidOperationException("Wave 107: Foot battle with 100% drop & chestTrapRate must spawn a battle chest.");
+
+                var w107ChestHorse = new Wild3World(2500);
+                w107ChestHorse.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 100, 50, 50, 10) { Hp = 1000 });
+                var e107Horse = new Wild3Enemy("Slime", 1, 1, 0, 1, 1, 1, eva: 0, dropItemId: 0, dropRate: 100);
+                var b107Horse = new Wild3Battle(1, w107ChestHorse, [e107Horse], randomSeed: 1, chestTrapId: 1, chestTrapRate: 100, formationCombatMode: Wild3FormationCombatMode.Horseback);
+                b107Horse.PartyAttack(0, 0);
+                if (b107Horse.Outcome != Wild3BattleOutcome.Victory || b107Horse.HasPendingBattleChest)
+                    throw new InvalidOperationException("Wave 107: Horseback battle (0x8000 in 0x8018) must suppress battle chest spawn (0x00233784).");
+
+                // (2) Unified 0x00172820(ticks) world timers on Battle Victory (+5), Escape (+5), & Play-Time minute (+1)
+                var w107Time = new Wild3World(Wild3World.RetailFlagCount);
+                w107Time.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 100, 50, 50, 10) { Hp = 1000 });
+                w107Time[2059] = 1;
+                w107Time[1856] = 1;
+                w107Time.ScriptRegisters[104] = 44;
+                w107Time.ScriptRegisters[103] = 96;
+                w107Time.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                if (!w107Time.SowRetailGardenCrop(0, 0))
+                    throw new InvalidOperationException("Wave 107: SowRetailGardenCrop(0, 0) failed.");
+                // Battle Victory calls 0x00172820(5): V[104] 44->49 (Flag 2059 stays 1), V[103] 96+5->1 (wrap -100), garden progress +5
+                var b107Win = new Wild3Battle(1, w107Time, [new Wild3Enemy("Slime", 1, 1, 0, 1, 1, 1, eva: 0)], randomSeed: 1);
+                b107Win.PartyAttack(0, 0);
+                if (w107Time.ScriptRegisters[104] != 49 || w107Time[2059] != 1 || w107Time.ScriptRegisters[103] != 1 || w107Time.GetRetailGardenPlot(0).Progress != 5)
+                    throw new InvalidOperationException($"Wave 107: Battle Victory 0x00172820(5) mismatch: V104={w107Time.ScriptRegisters[104]} F2059={w107Time[2059]} V103={w107Time.ScriptRegisters[103]} prog={w107Time.GetRetailGardenPlot(0).Progress}.");
+                // Play-Time +60s calls 0x00172820(1): V[104] 49->50 & clears Flag[2059]=0, V[103] 1->2, garden progress 5->6
+                w107Time.AdvancePlayTime(60.0);
+                if (w107Time.ScriptRegisters[104] != 50 || w107Time[2059] != 0 || w107Time.ScriptRegisters[103] != 2 || w107Time.GetRetailGardenPlot(0).Progress != 6)
+                    throw new InvalidOperationException($"Wave 107: AdvancePlayTime(60) 0x00172820(1) mismatch: V104={w107Time.ScriptRegisters[104]} F2059={w107Time[2059]} V103={w107Time.ScriptRegisters[103]} prog={w107Time.GetRetailGardenPlot(0).Progress}.");
+                // Battle Escape calls 0x00172820(5): V[103] 2->7, garden progress 6->11
+                var b107Esc = new Wild3Battle(1, w107Time, [new Wild3Enemy("Slime", 5000, 1, 0, 1, 1, 1)], randomSeed: 1);
+                b107Esc.Escape();
+                if (b107Esc.Outcome != Wild3BattleOutcome.Escaped || w107Time.ScriptRegisters[103] != 7 || w107Time.GetRetailGardenPlot(0).Progress != 11)
+                    throw new InvalidOperationException($"Wave 107: Battle Escape 0x00172820(5) mismatch: V103={w107Time.ScriptRegisters[103]} prog={w107Time.GetRetailGardenPlot(0).Progress}.");
+
+                // (3) Stage actor state resolution (0x001C49C0..0x001C4DD8)
+                var pt107 = new Wild3EventPoint(
+                    Entry: 5, X: 100, Y: 200, Z: 300, Heading: 512,
+                    OffsetX: 0, OffsetY: 0, OffsetZ: 0, HalfX: 40, Height: -80, HalfZ: 40,
+                    RotX: 10, RotZ: 20,
+                    AltX: 700, AltY: 800, AltZ: 900,
+                    AltRotX: 1024, AltRotY: 2048, AltRotZ: 3072);
+                // Default Flag0/Flag1 visibility
+                var defVis = new Wild3StageActorDef(5, 0, Flags: 0, SubFlags: 0, ContactFlags: 0, EventFlags: 0, Flag0: 10, Flag1: 11);
+                if (defVis.ResolveRetailActorState(pt107, f => 0).Visible)
+                    throw new InvalidOperationException("Wave 107: Actor with Flag0>=0 and Flag[Flag0]==0 must be hidden (0x001C4D70).");
+                if (!defVis.ResolveRetailActorState(pt107, f => f == 10 ? 1 : 0).Visible)
+                    throw new InvalidOperationException("Wave 107: Actor with Flag[Flag0]!=0 and Flag[Flag1]==0 must be visible.");
+                if (defVis.ResolveRetailActorState(pt107, f => f is 10 or 11 ? 1 : 0).Visible)
+                    throw new InvalidOperationException("Wave 107: Actor with Flag[Flag1]!=0 must be hidden (0x001C4D90).");
+                // ContactFlags 0x40 forces visible regardless of Flag0/Flag1
+                var defForce = new Wild3StageActorDef(5, 0, Flags: 0, SubFlags: 0, ContactFlags: 0x0040, EventFlags: 0, Flag0: 10, Flag1: 11);
+                if (!defForce.ResolveRetailActorState(pt107, f => f == 11 ? 1 : 0).Visible)
+                    throw new InvalidOperationException("Wave 107: ContactFlags 0x40 must bypass Flag0/Flag1 hide (0x001C49EC).");
+                // Chest (ContactFlags 0x20): Flag1 sets ChestOpened; else Flag0==0 hides
+                var defChest = new Wild3StageActorDef(5, 0, Flags: 0, SubFlags: 0, ContactFlags: 0x0020, EventFlags: 0, Flag0: 10, Flag1: 11);
+                var stChestOpen = defChest.ResolveRetailActorState(pt107, f => f == 11 ? 1 : 0);
+                if (!stChestOpen.Visible || !stChestOpen.ChestOpened)
+                    throw new InvalidOperationException("Wave 107: Opened chest (ContactFlags 0x20, Flag1!=0) must remain visible with ChestOpened=true (0x001C4A0C).");
+                if (defChest.ResolveRetailActorState(pt107, f => 0).Visible)
+                    throw new InvalidOperationException("Wave 107: Unopened chest with Flag0>=0 and Flag[Flag0]==0 must be hidden (0x001C4A38).");
+                // Flags 0x08: AltPos + AltRot when Flag[Flag0]!=0; primary pos/rot and still visible when Flag[Flag0]==0
+                var defAltPosRot = new Wild3StageActorDef(5, 0, Flags: 0x0008, SubFlags: 0, ContactFlags: 0, EventFlags: 0, Flag0: 10, Flag1: -1);
+                var stPrimary = defAltPosRot.ResolveRetailActorState(pt107, f => 0);
+                var stAlt = defAltPosRot.ResolveRetailActorState(pt107, f => f == 10 ? 1 : 0);
+                if (!stPrimary.Visible || (stPrimary.X, stPrimary.Y, stPrimary.Z, stPrimary.RotY) != (100, 200, 300, 512)
+                    || !stAlt.Visible || (stAlt.X, stAlt.Y, stAlt.Z, stAlt.RotX, stAlt.RotY, stAlt.RotZ) != (700, 800, 900, 1024, 2048, 3072))
+                    throw new InvalidOperationException($"Wave 107: Flags 0x08 AltPos+AltRot mismatch: primary={stPrimary} alt={stAlt}.");
+                // Flags 0x02 + 0x04: AltRot from AltX/Y/Z + AltBox from AltRotX/Y/Z
+                var defAltRotBox = new Wild3StageActorDef(5, 0, Flags: 0x0006, SubFlags: 0, ContactFlags: 0, EventFlags: 0, Flag0: 10, Flag1: -1);
+                var stRotBox = defAltRotBox.ResolveRetailActorState(pt107, f => f == 10 ? 1 : 0);
+                if ((stRotBox.X, stRotBox.Y, stRotBox.Z) != (100, 200, 300)
+                    || (stRotBox.RotX, stRotBox.RotY, stRotBox.RotZ) != (700, 800, 900)
+                    || (stRotBox.HalfX, stRotBox.Height, stRotBox.HalfZ) != (1024, 2048, 3072))
+                    throw new InvalidOperationException($"Wave 107: Flags 0x02|0x04 AltRot+AltBox mismatch: {stRotBox}.");
             }
 
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

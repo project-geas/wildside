@@ -167,7 +167,95 @@ public readonly record struct Wild3StageActorDef(
     /// <c>0</c> when <c>TransitionFlags (+0x18) &amp; 0x02 == 0</c>, <c>+1</c> when <c>SubFlags (+0x1A) == 0</c>, and <c>+10</c> when <c>SubFlags != 0</c>.
     /// </summary>
     public int RetailGardenInteractionTicks => (TransitionFlags & 0x0002) == 0 ? 0 : (SubFlags != 0 ? 10 : 1);
+
+    /// <summary>
+    /// Evaluates retail stage actor visibility, chest opened state, and alternate pose/box overrides
+    /// (<c>SCUS_972.03 0x001C49C0..0x001C4DD8</c>) from <see cref="Flag0"/>, <see cref="Flag1"/>,
+    /// <see cref="ContactFlags"/> (<c>+0x12</c>), and <see cref="Flags"/> (<c>+0x16</c>).
+    /// </summary>
+    public Wild3ResolvedStageActorState ResolveRetailActorState(Wild3EventPoint point, Func<int, int> getFlag)
+    {
+        bool visible = true;
+        bool chestOpened = false;
+        short x = point.X, y = point.Y, z = point.Z;
+        short rx = point.RotX, ry = point.Heading, rz = point.RotZ;
+        short hx = point.HalfX, hy = point.Height, hz = point.HalfZ;
+        bool handled = false;
+
+        if ((ContactFlags & 0x0040) != 0)
+        {
+            handled = true;
+        }
+        else if ((ContactFlags & 0x0020) != 0)
+        {
+            if (Flag1 >= 0 && getFlag(Flag1) != 0)
+                chestOpened = true;
+            else if (Flag0 >= 0 && getFlag(Flag0) == 0)
+                visible = false;
+            handled = true;
+        }
+        else
+        {
+            if ((Flags & 0x0008) != 0)
+            {
+                if (Flag0 < 0 || getFlag(Flag0) != 0)
+                {
+                    x = point.AltX; y = point.AltY; z = point.AltZ;
+                    rx = point.AltRotX; ry = point.AltRotY; rz = point.AltRotZ;
+                }
+                handled = true;
+            }
+            else if ((Flags & 0x0001) != 0)
+            {
+                if (Flag0 < 0 || getFlag(Flag0) != 0)
+                {
+                    x = point.AltX; y = point.AltY; z = point.AltZ;
+                }
+                handled = true;
+            }
+            else if ((Flags & 0x0002) != 0)
+            {
+                if (Flag0 < 0 || getFlag(Flag0) != 0)
+                {
+                    rx = point.AltX; ry = point.AltY; rz = point.AltZ;
+                }
+                handled = true;
+            }
+
+            if ((Flags & 0x0004) != 0)
+            {
+                if (Flag0 < 0 || getFlag(Flag0) != 0)
+                {
+                    hx = point.AltRotX; hy = point.AltRotY; hz = point.AltRotZ;
+                }
+                handled = true;
+            }
+
+            if (!handled && (Flags & 0x0010) != 0)
+            {
+                if (Flag0 >= 0 && getFlag(Flag0) == 0)
+                    visible = false;
+                handled = true;
+            }
+        }
+
+        if (!handled)
+        {
+            if (Flag0 >= 0 && getFlag(Flag0) == 0) visible = false;
+            if (Flag1 >= 0 && getFlag(Flag1) != 0) visible = false;
+        }
+
+        return new Wild3ResolvedStageActorState(visible, chestOpened, x, y, z, rx, ry, rz, hx, hy, hz);
+    }
 }
+
+/// <summary>Resolved stage actor visibility, chest opened state, position, rotation, and collision box from <c>SCUS_972.03 0x001C49C0..0x001C4DD8</c>.</summary>
+public readonly record struct Wild3ResolvedStageActorState(
+    bool Visible,
+    bool ChestOpened,
+    short X, short Y, short Z,
+    short RotX, short RotY, short RotZ,
+    short HalfX, short Height, short HalfZ);
 
 public sealed class Wild3EventImage
 {
