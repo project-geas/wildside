@@ -3629,6 +3629,75 @@ public sealed class Wild3World(int valueCount)
         return ReadFlagSafe(def.OverworldPrerequisiteFlag);
     }
 
+    /// <summary>Retail Overworld landmark landing/disembark exclusion radius (<c>SCUS_972.03 0x002315B0..0x002315E8</c>): 420u for actor 41, 150u for actors 185..194, 80u otherwise.</summary>
+    public static float RetailOverworldExclusionRadius(int actorId)
+    {
+        if (actorId == 41) return 420f;
+        if (actorId is >= 185 and < 195) return 150f;
+        return 80f;
+    }
+
+    /// <summary>
+    /// Retail Overworld landmark proximity check blocking Lombardia landing or Sandcraft/Horse disembark
+    /// (<c>SCUS_972.03 0x002314F0..0x00231640</c>, called by <c>0x00139CA4</c>): skips vehicle/marker IDs
+    /// <c>99, 101..104</c> (and <c>100</c> for Lombardia), checks visible landmarks (<c>Flags &amp; 0x8000</c>),
+    /// and blocks when XZ distance &lt; <see cref="RetailOverworldExclusionRadius"/>.
+    /// </summary>
+    public static bool IsOverworldLandingBlockedByLandmark(
+        float ps2X,
+        float ps2Z,
+        Wild3Transport transport,
+        IEnumerable<(int ActorId, float X, float Z, bool Active, short Flags)> landmarks)
+    {
+        int mode = transport == Wild3Transport.Lombardia ? 1 : (transport == Wild3Transport.Sandcraft ? 2 : 0);
+        foreach (var lm in landmarks)
+        {
+            if (!lm.Active && !(mode == 2 && lm.ActorId == 41)) continue;
+            if ((lm.Flags & unchecked((short)0x8000)) == 0) continue;
+            if (lm.ActorId is 99 or 101 or 102 or 103 or 104) continue;
+            if (mode == 1 && lm.ActorId == 100) continue;
+            float r = RetailOverworldExclusionRadius(lm.ActorId);
+            float dx = ps2X - lm.X;
+            float dz = ps2Z - lm.Z;
+            if (dx * dx + dz * dz < r * r) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Retail Lombardia flight altitude bounds in PS2 Y-down coordinates (<c>SCUS_972.03 0x001399DC..0x00139AC4</c>): -950u ceiling, -20u floor (-100u inside Demondor Pillar box X=[3800..5200], Z=[18300..19700]).</summary>
+    public static float ClampRetailLombardiaAltitudePs2Y(float ps2X, float ps2Z, float ps2Y)
+    {
+        float minFloorY = -20f;
+        if (ps2X >= 3800f && ps2X <= 5200f && ps2Z >= 18300f && ps2Z <= 19700f)
+            minFloorY = -100f;
+        if (ps2Y > minFloorY) ps2Y = minFloorY;
+        if (ps2Y < -950f) ps2Y = -950f;
+        return ps2Y;
+    }
+
+    /// <summary>Retail story flags gating Filgaia Overworld airborne Actor 50 spawn (<c>0x001C549C</c>) and Lombardia proximity repel (<c>0x00139B90..0x00139C68</c>).</summary>
+    public const int AirborneActor50StartFlag = 123;
+    public const int AirborneActor50EndFlag = 124;
+    public const int AirborneActor50ClearedFlag = 1908;
+    public const int LombardiaRepelSfxId = 16393; // 0x4009 (SCUS_972.03 0x00139C68)
+    public const float LombardiaRepelSpeed = 45f; // 0x42340000 (SCUS_972.03 0x00139C44)
+
+    /// <summary>True when Filgaia Overworld airborne Actor 50 is active (<c>SCUS_972.03 0x001C549C..0x001C54D0</c>: <c>Flag[123] != 0 &amp;&amp; Flag[124] == 0 &amp;&amp; Flag[1908] == 0</c>).</summary>
+    public bool IsAirborneActor50Spawned =>
+        ReadFlagSafe(AirborneActor50StartFlag) && !ReadFlagSafe(AirborneActor50EndFlag) && !ReadFlagSafe(AirborneActor50ClearedFlag);
+
+    /// <summary>
+    /// Retail Lombardia airborne Actor 50 proximity repel check (<c>SCUS_972.03 0x00139B90..0x00139C68</c>):
+    /// active when <c>Flag[123] != 0 &amp;&amp; Flag[1908] == 0</c>, repelling Lombardia when horizontal distance &lt; 100u and |dY| &lt; 100u.
+    /// </summary>
+    public bool IsLombardiaRepelledByActor50(float lombX, float lombY, float lombZ, float actor50X, float actor50Y, float actor50Z)
+    {
+        if (!ReadFlagSafe(AirborneActor50StartFlag) || ReadFlagSafe(AirborneActor50ClearedFlag)) return false;
+        float dx = lombX - actor50X;
+        float dz = lombZ - actor50Z;
+        return dx * dx + dz * dz < 100f * 100f && MathF.Abs(lombY - actor50Y) < 100f;
+    }
+
     /// <summary>Retail story flag (<c>SCUS_972.03 0x0018E23C / 0x0018EF38 / 0x001873D4</c>) unlocking MTC EXP gain, <c>#47 MTC Recovery</c>, and MTC HUD display.</summary>
     public const int RetailMtcUnlockedFlag = 3002;
 
@@ -5515,6 +5584,24 @@ public sealed class Wild3World(int valueCount)
     public const int FirstSandcraftRideFlag = 1993;
     /// <summary>Retail first Sandcraft ride Global Event ID (<c>SCUS_972.03 0x0013A258</c>).</summary>
     public const int FirstSandcraftRideEventId = 1990;
+    /// <summary>Retail first Dash / Sprint tutorial flag (<c>SCUS_972.03 0x001392E8..0x00139310</c> &amp; <c>0x0013C428</c>, triggers Global Event <c>2010</c>).</summary>
+    public const int FirstDashTutorialFlag = 2015;
+    /// <summary>Retail first Dash / Sprint tutorial Global Event ID (<c>SCUS_972.03 0x0013930C</c>).</summary>
+    public const int FirstDashTutorialEventId = 2010;
+
+    /// <summary>True once retail first Dash tutorial (<c>Flag[2015]</c>, <c>SCUS_972.03 0x0013C428</c>) is completed, enabling dash-ram hit state.</summary>
+    public bool HasCompletedFirstDashTutorial => ReadFlagSafe(FirstDashTutorialFlag);
+
+    /// <summary>
+    /// Evaluates retail first Dash tutorial trigger (<c>SCUS_972.03 0x001392D8..0x00139314</c>):
+    /// sets <c>Flag[2015] = 1</c> once and returns Global Event <c>2010</c>, or <c>-1</c> if already seen.
+    /// </summary>
+    public int TryTriggerFirstDashTutorialEvent()
+    {
+        if (FirstDashTutorialFlag >= _values.Length || _values[FirstDashTutorialFlag] != 0) return -1;
+        _values[FirstDashTutorialFlag] = 1;
+        return FirstDashTutorialEventId;
+    }
 
     /// <summary>True while retail <c>#29 Tracker</c> dungeon footprint tracking is toggled ON (<c>Flag[2035] != 0</c>).</summary>
     public bool IsTrackerActive => RetailTrackerActiveFlag < _values.Length && _values[RetailTrackerActiveFlag] != 0;

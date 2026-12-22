@@ -3124,13 +3124,15 @@ public partial class StageScene : Node3D
     public bool TryResolveOverworldStep(Vector3 from, Vector3 to, out Vector3 resolved, out Wild3OverworldTerrainSample sample)
     {
         Wild3Transport transport = _content.World.ActiveTransport;
-        float GroundY(Wild3OverworldTerrainSample s, float fallbackY)
+        float GroundY(Wild3OverworldTerrainSample s, float fallbackY, float ps2X, float ps2Z)
         {
             if (!s.Valid || !_overworldBaseYInitialized) return fallbackY;
             float surfY = _overworldTerrainBaseY + (-s.Ps2Y) * OverworldSceneScale;
-            return transport == Wild3Transport.Lombardia
-                ? MathF.Max(surfY + 14f, _overworldOrigin.Y + 8f)
-                : surfY;
+            if (transport != Wild3Transport.Lombardia) return surfY;
+            // SCUS_972.03 0x001399DC..0x00139AC4: Lombardia flight floor (-20u normal, -100u over Demondor Pillar box X=[3800..5200], Z=[18300..19700]).
+            float minAltPs2 = -Wild3World.ClampRetailLombardiaAltitudePs2Y(ps2X, ps2Z, 0f);
+            float minSceneAlt = _overworldTerrainBaseY + minAltPs2 * OverworldSceneScale;
+            return MathF.Max(MathF.Max(surfY + 14f, _overworldOrigin.Y + 8f), minSceneAlt);
         }
         bool TryCandidate(Vector3 cand, out Vector3 okPos, out Wild3OverworldTerrainSample okSample)
         {
@@ -3146,7 +3148,7 @@ public partial class StageScene : Node3D
                 okPos = from;
                 return false;
             }
-            okPos = new Vector3(cand.X, GroundY(okSample, cand.Y), cand.Z);
+            okPos = new Vector3(cand.X, GroundY(okSample, cand.Y, cx, cz), cand.Z);
             return true;
         }
         if (TryCandidate(to, out resolved, out sample)) return true;
@@ -3158,18 +3160,38 @@ public partial class StageScene : Node3D
         return false;
     }
 
-    /// <summary>Returns whether the active transport can legally disembark/land at the current Overworld position (<c>SCUS_972.03 0x0013A49C</c> / <c>0x0013B108</c> / <c>0x00139D04</c>).</summary>
+    /// <summary>Returns whether the active transport can legally disembark/land at the current Overworld position (<c>SCUS_972.03 0x0013A49C</c> / <c>0x0013B108</c> / <c>0x00139D04</c> &amp; <c>0x002314F0</c>).</summary>
     public bool CanDisembarkOrLandAtCurrentOverworldPosition()
     {
+        Wild3Transport transport = _content.World.ActiveTransport;
+        if (transport == Wild3Transport.Foot) return true;
         Wild3OverworldTerrainSample s = CurrentOverworldTerrainSample;
-        if (!s.Valid) return true;
-        return _content.World.ActiveTransport switch
+        if (s.Valid)
         {
-            Wild3Transport.Horse => s.CanDisembarkHorse,
-            Wild3Transport.Sandcraft => s.CanDisembarkSandcraft,
-            Wild3Transport.Lombardia => s.CanLandLombardia,
-            _ => true,
-        };
+            bool terrainOk = transport switch
+            {
+                Wild3Transport.Horse => s.CanDisembarkHorse,
+                Wild3Transport.Sandcraft => s.CanDisembarkSandcraft,
+                Wild3Transport.Lombardia => s.CanLandLombardia,
+                _ => true,
+            };
+            if (!terrainOk) return false;
+        }
+        if (InOverworld && _eventImage is { } owImg && _eventPoints.Count > 0)
+        {
+            (float px, float pz) = CurrentOverworldPs2Position();
+            var landmarks = new List<(int ActorId, float X, float Z, bool Active, short Flags)>(_eventPoints.Count);
+            foreach (Wild3EventPoint pt in _eventPoints)
+            {
+                if (pt.Entry <= 0 || pt.Entry >= owImg.ActorDefinitions.Count) continue;
+                Wild3StageActorDef def = owImg.ActorDefinitions[pt.Entry];
+                bool active = def.Flag0 < 0 || (def.Flag0 < _content.World.ValueCount && _content.World[def.Flag0] != 0);
+                landmarks.Add((pt.Entry, pt.X, pt.Z, active, def.Flags));
+            }
+            if (Wild3World.IsOverworldLandingBlockedByLandmark(px, pz, transport, landmarks))
+                return false;
+        }
+        return true;
     }
 
     /// <summary>Active Slice 204 Block 4 Filgaia Overworld encounter region (<c>1..51</c>), or <c>-1</c> outside the Overworld.</summary>
@@ -3607,8 +3629,11 @@ public partial class StageScene : Node3D
                 Wild3StageActorDef def = detImg.ActorDefinitions[pt.Entry];
                 if (def.AcceptsKeyItem && !(def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount && _content.World[def.Flag1] != 0))
                     roomHiddenLocks++;
-                if (!def.IsChest) continue;
-                if (def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount && _content.World[def.Flag1] != 0) continue;
+                // SCUS_972.03 0x00135164..0x001351D4: Detector pings both chests (+0x12 & 0x20) and liftable/hidden-item objects (+0x14 & 0x40),
+                // resolving collected flag via +0x0E when non-zero & (+0x12 & 0x10) else +0x02 (Flag1).
+                if (!def.IsRetailDetectorTarget && !def.IsChest) continue;
+                int detFlag = def.ResolveRetailDetectorFlag();
+                if (detFlag >= 0 && detFlag < _content.World.ValueCount && _content.World[detFlag] != 0) continue;
                 roomUnopened++;
                 float dx = pt.X - px, dz = pt.Z - pz;
                 float d2 = dx * dx + dz * dz;
