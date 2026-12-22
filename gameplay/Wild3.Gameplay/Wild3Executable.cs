@@ -330,6 +330,17 @@ public readonly record struct Wild3TrainStationRecord(
     IReadOnlyList<int> Fares);
 
 /// <summary>
+/// One fast-travel destination in the retail <c>#28 Teleport Orb</c> (<c>SCUS_972.03 0x002EF6D0</c>, 18 entries,
+/// plus dynamic <c>-1</c> Lombardia / <c>-2</c> Sandcraft at <c>0x00224CE0..0x00224D94</c>) or <c>#106 Warp Star</c>
+/// (<c>SCUS_972.03 0x002EF720</c>, 6 stations) menu, paired with its <c>0x002F0860</c> discovered flag.
+/// </summary>
+public readonly record struct Wild3TeleportOrbDestination(
+    short LocationId,
+    short NameIndex,
+    short DiscoveredFlag,
+    string Name);
+
+/// <summary>
 /// Retail PS2 GS battle-map <c>FOGCOL</c> preset decoded directly from <c>SCUS_972.03 0x00170E70</c> and its
 /// 72-entry jump table at <c>0x004D9F70</c> (<c>0x004E7AD0..0x004E7AE8</c>: enable, divisor, R, G, B).
 /// </summary>
@@ -1451,6 +1462,8 @@ public sealed class Wild3Executable
     public const uint TrainCoordTableAddress = 0x002F21E0;
     public const int TrainStationCount = 6;
     public const int TrainLocationNameBase = 53;
+    public const uint TeleportOrbTableAddress = 0x002EF6D0;
+    public const uint WarpStarTableAddress = 0x002EF720;
 
     /// <summary>
     /// All 40 retail Sandcraft parts decoded from <c>0x002E8A88</c> with names (<c>0x002D7D74</c>) and descriptions
@@ -1469,6 +1482,12 @@ public sealed class Wild3Executable
     /// <c>0x002F21C0</c> (unlock flags), and <c>0x002F21E0</c> (overworld coordinates).
     /// </summary>
     public IReadOnlyList<Wild3TrainStationRecord> TrainStations { get; }
+
+    /// <summary>All 18 static Filgaia town/station/facility destinations for <c>#28 Teleport Orb</c> decoded from <c>SCUS_972.03 0x002EF6D0</c>.</summary>
+    public IReadOnlyList<Wild3TeleportOrbDestination> TeleportOrbDestinations { get; }
+
+    /// <summary>All 6 Filgaia Train Station destinations for <c>#106 Warp Star</c> decoded from <c>SCUS_972.03 0x002EF720</c> (<c>loc 11..16</c>, <c>str 53..58</c>).</summary>
+    public IReadOnlyList<Wild3TeleportOrbDestination> WarpStarDestinations { get; }
 
     /// <summary>
     /// Retail Filgaia Train fare between <paramref name="fromStation"/> and <paramref name="toStation"/>
@@ -1830,6 +1849,8 @@ public sealed class Wild3Executable
         FieldToolDescriptions = ReadPointerStringTable(bytes, FieldToolDescTableAddress, FieldToolCount, "field tool descriptions");
         WorldMapDirectory = ReadWorldMapDirectory(bytes, FilgaiaLocations);
         TrainStations = ReadTrainStations(bytes, FilgaiaLocations);
+        TeleportOrbDestinations = ReadFastTravelTable(bytes, TeleportOrbTableAddress, FilgaiaLocations, WorldMapDirectory);
+        WarpStarDestinations = ReadFastTravelTable(bytes, WarpStarTableAddress, FilgaiaLocations, WorldMapDirectory);
         int sgTable = OffsetOf(SecretGardenThresholdTableAddress);
         if (sgTable < 0 || sgTable + SecretGardenTierCount * SecretGardenStageSteps > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the Secret Garden threshold table.");
@@ -2396,6 +2417,35 @@ public sealed class Wild3Executable
             stations[i] = new Wild3TrainStationRecord(i, name, flag, wx, wz, fares);
         }
         return stations;
+    }
+
+    private static Wild3TeleportOrbDestination[] ReadFastTravelTable(
+        byte[] bytes,
+        uint tableAddress,
+        IReadOnlyList<string> locations,
+        IReadOnlyList<Wild3WorldMapEntry> directory)
+    {
+        int table = OffsetOf(tableAddress);
+        if (table < 0 || table + 4 > bytes.Length) return [];
+        var list = new List<Wild3TeleportOrbDestination>(20);
+        for (int i = 0; i < 32 && table + (i + 1) * 4 <= bytes.Length; i++)
+        {
+            short loc = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(table + i * 4, 2));
+            short strIdx = BinaryPrimitives.ReadInt16LittleEndian(bytes.AsSpan(table + i * 4 + 2, 2));
+            if (loc == -1) break;
+            short discFlag = 0;
+            for (int d = 0; d < directory.Count; d++)
+            {
+                if (directory[d].MapPinId == loc && directory[d].LocationNameIndex == strIdx)
+                {
+                    discFlag = directory[d].DiscoveryFlag;
+                    break;
+                }
+            }
+            string name = strIdx >= 0 && strIdx < locations.Count ? locations[strIdx] : $"Location #{loc}";
+            list.Add(new Wild3TeleportOrbDestination(loc, strIdx, discFlag, name));
+        }
+        return [.. list];
     }
 }
 

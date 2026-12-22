@@ -5753,8 +5753,16 @@ public partial class StageScene : Node3D
         int dest = stationIndex;
         if (dest < 0)
         {
-            for (int s = 0; s < Math.Min(5, exe.TrainStations.Count); s++)
-                if (_content.World.IsTrainStationUnlocked(exe, s)) { dest = s; break; }
+            for (int s = 0; s < exe.TrainStations.Count; s++)
+            {
+                bool unlocked = _content.World.IsTrainStationUnlocked(exe, s);
+                if (!unlocked && s < exe.WarpStarDestinations.Count)
+                {
+                    short discFlag = exe.WarpStarDestinations[s].DiscoveredFlag;
+                    unlocked = discFlag > 0 && discFlag < _content.World.ValueCount && _content.World[discFlag] != 0;
+                }
+                if (unlocked) { dest = s; break; }
+            }
         }
         if (dest < 0 || !_content.World.UseWarpStar(exe, dest, out Wild3TrainStationRecord station))
         {

@@ -15946,6 +15946,67 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 95: F#107 Nebiros Round 2 must set c1=1 & Flag[2045]=1 (0x00244F18): f2045={wSt95[2045]} c1={b107St.GetBattleCounter(1)}.");
             }
 
+            // Wave 96: SCUS_972.03 non-consumable #27 Exodus Orb & #28 Teleport Orb (0x0018D4D0 / 0x002E7A89=0x41),
+            // Copied Enemy Power #31/#762 ally heal #146 Corpse Ring reversal + Glass skip (0x0015CBE0..0x0015CC34),
+            // and RetryWithGimelCoin Slot 5 VehicleFp reset.
+            {
+                var w96 = new Wild3World(256);
+                w96.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 35, 20, 45, 6));
+                w96.Party.Add(new Wild3PartyMember("Jet", 20, 600, 35, 20, 20, 6));
+                w96.StageModule = 24;
+                if (w96.UseExodusOrb() || w96.UseTeleportOrb(5))
+                    throw new InvalidOperationException("Wave 96: UseExodusOrb/UseTeleportOrb must fail when item count is 0.");
+                w96.SetItemCount(Wild3ItemIds.ExodusOrb, 1);
+                w96.SetItemCount(Wild3ItemIds.TeleportOrb, 1);
+                if (!w96.UseExodusOrb() || w96.StageModule != 0 || w96.GetItemCount(Wild3ItemIds.ExodusOrb) != 1)
+                    throw new InvalidOperationException($"Wave 96: #27 Exodus Orb must be reusable (0x002E7A89=0x41): stage={w96.StageModule} qty={w96.GetItemCount(Wild3ItemIds.ExodusOrb)}.");
+                w96.StageModule = 30;
+                if (!w96.UseExodusOrb() || w96.GetItemCount(Wild3ItemIds.ExodusOrb) != 1)
+                    throw new InvalidOperationException("Wave 96: #27 Exodus Orb second use must succeed without consuming.");
+                if (!w96.UseTeleportOrb(7, 1) || w96.StageModule != 7 || w96.MapSlice != 1 || w96.GetItemCount(Wild3ItemIds.TeleportOrb) != 1)
+                    throw new InvalidOperationException($"Wave 96: #28 Teleport Orb must be reusable (0x002E7A89=0x41): stage={w96.StageModule} qty={w96.GetItemCount(Wild3ItemIds.TeleportOrb)}.");
+                if (!w96.UseTeleportOrb(2, 0) || w96.StageModule != 2 || w96.GetItemCount(Wild3ItemIds.TeleportOrb) != 1)
+                    throw new InvalidOperationException("Wave 96: #28 Teleport Orb second use must succeed without consuming.");
+
+                // Copied Enemy Power #762 (all-ally Heal) respects Glass skip (0x0015CBE0) & #146 Corpse Ring 1-HP reversal (0x0015CBEC).
+                var acts96 = new Wild3ActionRecord[770];
+                acts96[762] = new Wild3ActionRecord(0, FpMin: 12, FpMax: 12, Power: 2, Flags0: 0x02, Flags1: 0, Kind: 1, NameId: 0, SpecialFormula: 0, ActionSubKind: 5, TargetScope: 2);
+                w96.Party[0].Fp = 100;
+                w96.Party[0].Hp = 300;
+                w96.Party[1].Hp = 300;
+                w96.Party[1].Status = Wild3Status.Glass;
+                w96.Party[0].SetCopiedEnemyPowers([762]);
+                var bEp96 = new Wild3Battle(0, w96, [new Wild3Enemy("Slime", 500, 10, 10, 10, 10)], randomSeed: 9601, actions: acts96);
+                bEp96.PartyUseCopiedEnemyPower(0, 762, 0);
+                if (w96.Party[0].Hp <= 300 || w96.Party[1].Hp != 300)
+                    throw new InvalidOperationException($"Wave 96: Copied #762 Heal must heal living ally & skip Glass ally (0x0015CBE0): p0={w96.Party[0].Hp} p1={w96.Party[1].Hp}.");
+
+                w96.Party[0].Fp = 100;
+                w96.Party[0].Hp = 450;
+                w96.Party[1].Hp = 450;
+                w96.Party[1].Status = Wild3Status.Glass;
+                w96.SetItemCount(Wild3ItemIds.CorpseRing, 1);
+                bEp96.PartyUseCopiedEnemyPower(0, 762, 0);
+                if (w96.Party[0].Hp != 1 || w96.Party[1].Hp != 450)
+                    throw new InvalidOperationException($"Wave 96: Copied #762 Heal under #146 Corpse Ring must drop living non-Glass ally to 1 HP (0x0015CBEC): p0={w96.Party[0].Hp} p1={w96.Party[1].Hp}.");
+                w96.SetItemCount(Wild3ItemIds.CorpseRing, 0);
+
+                // RetryWithGimelCoin on Sandcraft battle must reset Slot 5 VehicleFp to EffectiveMigrantLevel * 5.
+                var wVeh96 = new Wild3World(Wild3World.RetailFlagCount);
+                wVeh96.UnlockTransport(Wild3Transport.Sandcraft);
+                wVeh96.SetTransport(Wild3Transport.Sandcraft);
+                wVeh96.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 35, 20, 20, 6));
+                wVeh96.Party.Add(new Wild3PartyMember("Jet", 20, 500, 35, 20, 20, 6));
+                wVeh96.SetItemCount(Wild3ItemIds.MigrantSeal, 5); // EffectiveMigrantLevel = 6 -> 30 FP
+                wVeh96.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                var bVeh96 = new Wild3Battle(0, wVeh96, [new Wild3Enemy("Sand Worm", 9000, 9999, 10, 10, 10)], randomSeed: 9602);
+                bVeh96.PartyWait(0); // raises VehicleFp above 30 (30 + 12 = 42)
+                bVeh96.PartyWait(0); // 54 FP
+                bVeh96.EnemyAttack(0, 0); // defeat Sandcraft
+                if (bVeh96.Outcome != Wild3BattleOutcome.Defeat || !bVeh96.RetryWithGimelCoin() || bVeh96.VehicleFp != 30)
+                    throw new InvalidOperationException($"Wave 96: RetryWithGimelCoin must reset Slot 5 VehicleFp to EffectiveMigrantLevel*5 (30): outcome={bVeh96.Outcome} vfp={bVeh96.VehicleFp}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

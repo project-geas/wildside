@@ -5891,6 +5891,38 @@ public partial class StageSceneContracts : Node
                 qBattle._Process(1.0 / 60.0);
                 if (qBattle.BattleCameraFocusMode != "EnemyTarget" || qBattle.BattleCameraShoulderShiftPs2 != 0f)
                     throw new InvalidOperationException($"AllyTarget L1 cross-side enemy toggle must switch camera to EnemyTarget: mode={qBattle.BattleCameraFocusMode}.");
+                // Wave 96: Live BattleScene Copied Enemy Power submenu #39 FP Save cost display/gate (0x001E8724..0x001E881C)
+                // and retail sentinel 9999 "Delete Enemy Power" free-action restore (0x001E8840..0x001E8880 / 0x001E9190..0x001E9314).
+                {
+                    Wild3PartyMember epMember = rcVeh.World.Party[1];
+                    int prevSkillPts = epMember.PsPoints;
+                    epMember.PsPoints = 20;
+                    rcVeh.World.LearnPersonalSkill(1, Wild3PersonalSkill.FpSave);
+                    rcVeh.World.LearnPersonalSkill(1, Wild3PersonalSkill.FpSave); // rank >= 2 -> discounted cost < raw FpMin
+                    epMember.SetCopiedEnemyPowers([31]);
+                    Wild3Battle b96 = qBattle.Battle!;
+                    int rawCost31 = b96.GetActionRecord(31)?.FpMin ?? 12;
+                    int expectedDiscounted31 = b96.ResolveArcanaCost(1, rawCost31);
+                    if (expectedDiscounted31 >= rawCost31)
+                        throw new InvalidOperationException($"Wave 96: #39 FP Save rank>=2 must reduce #31 FP cost below {rawCost31}, got {expectedDiscounted31}.");
+                    epMember.Fp = Math.Max(0, expectedDiscounted31 - 1);
+                    qBattle.OpenArcanaSubMenu(epMember);
+                    if (qBattle.SubMenuItemCount != 2
+                        || !qBattle.SubMenuLabelAt(0).Contains($"[{expectedDiscounted31} FP]", StringComparison.Ordinal)
+                        || !qBattle.SubMenuLabelAt(1).Contains("Delete Enemy Power", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Wave 96: Enemy Power submenu mismatch (0x001E8700..0x001E8880): count={qBattle.SubMenuItemCount} [0]='{qBattle.SubMenuLabelAt(0)}' [1]='{qBattle.SubMenuLabelAt(1)}' expectedFp={expectedDiscounted31}.");
+                    // Insufficient FP for Enemy Power must reject with UiErrorSfxId and stay in ArcanaSubMenu
+                    qBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                    if (qBattle.ActiveBattleUiModeName != "ArcanaSubMenu" || qBattle.LastBattleUiSfxId != Wild3Executable.UiErrorSfxId)
+                        throw new InvalidOperationException($"Wave 96: Enemy Power insufficient FP must reject in ArcanaSubMenu (0x001E8810): mode={qBattle.ActiveBattleUiModeName} sfx=0x{qBattle.LastBattleUiSfxId:X4}.");
+                    // Selecting sentinel 9999 "Delete Enemy Power" clears copied powers as a free action and returns to CrossWheel
+                    int turnBeforeDel = b96.Turn;
+                    qBattle._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });
+                    qBattle._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                    if (epMember.HasCopiedEnemyPowers || qBattle.ActiveBattleUiModeName != "CrossWheel" || b96.Turn != turnBeforeDel)
+                        throw new InvalidOperationException($"Wave 96: Sentinel 9999 Delete Enemy Power must clear copied powers & return to CrossWheel freely (0x001E92D0): hasEp={epMember.HasCopiedEnemyPowers} mode={qBattle.ActiveBattleUiModeName} turn={b96.Turn}/{turnBeforeDel}.");
+                    epMember.PsPoints = prevSkillPts;
+                }
                 rcVeh.World.Party[1].ClearCopiedEnemyPowers();
                 // Narrow-room battle combatant clamping (_roomFloor): FightInRoom with a tight 240x240 world-unit corridor must clamp party & enemies inside walls.
                 var narrowCam = new Camera3D();

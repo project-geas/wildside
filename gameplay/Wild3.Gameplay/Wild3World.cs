@@ -5371,22 +5371,67 @@ public sealed class Wild3World(int valueCount)
         return true;
     }
 
-    /// <summary>Uses a retail Exodus Orb (item 27) to warp cleanly out of a dungeon to the world map.</summary>
+    /// <summary>
+    /// Uses the reusable retail <c>#27 Exodus Orb</c> (<c>SCUS_972.03 0x0018D4D0..0x0018D538</c>,
+    /// <c>0x002E7A89[27] = 0x41</c>, non-consumable key item) to warp out of a dungeon to the Filgaia World Map.
+    /// </summary>
     public bool UseExodusOrb(int worldMapModule = 0, int worldMapSlice = 0)
     {
-        if (!TryConsumeItem(Wild3ItemIds.ExodusOrb)) return false;
+        if (GetItemCount(Wild3ItemIds.ExodusOrb) <= 0) return false;
         StageModule = worldMapModule;
         MapSlice = worldMapSlice;
         return true;
     }
 
-    /// <summary>Uses a retail Teleport Orb (item 28) to fast-travel directly to <paramref name="destinationStageModule"/>.</summary>
+    /// <summary>
+    /// Uses the reusable retail <c>#28 Teleport Orb</c> (<c>SCUS_972.03 0x0018D4D0..0x0018D538</c>,
+    /// <c>0x002E7A89[28] = 0x41</c>, non-consumable key item) to fast-travel directly to <paramref name="destinationStageModule"/>.
+    /// </summary>
     public bool UseTeleportOrb(int destinationStageModule, int destinationSlice = 0)
     {
-        if (destinationStageModule < 0 || !TryConsumeItem(Wild3ItemIds.TeleportOrb)) return false;
+        if (destinationStageModule < 0 || GetItemCount(Wild3ItemIds.TeleportOrb) <= 0) return false;
         StageModule = destinationStageModule;
         MapSlice = Math.Max(0, destinationSlice);
         return true;
+    }
+
+    /// <summary>
+    /// Builds the exact retail <c>#28 Teleport Orb</c> destination menu (<c>SCUS_972.03 0x00224CE0..0x00224E18</c>):
+    /// prepends Lombardia (<c>loc = -1</c>, <c>str = 59</c>) when <c>Flag[1998]</c> is set and Sandcraft
+    /// (<c>loc = -2</c>, <c>str = 60</c>) when <c>Flag[1997]</c> is set, followed by all discovered entries from
+    /// <c>0x002EF6D0</c> whose <c>0x002F0860</c> discovered flag is non-zero.
+    /// </summary>
+    /// <summary>Retail Overworld Horse unlock flag (<c>SCUS_972.03 0x00225570</c>: <c>Flag[1996]</c>).</summary>
+    public const int HorseUnlockedFlag = 1996;
+    /// <summary>Retail Sandcraft unlock flag (<c>SCUS_972.03 0x00224D48</c>: <c>Flag[1997]</c>).</summary>
+    public const int SandcraftUnlockedFlag = 1997;
+    /// <summary>Retail Lombardia unlock flag (<c>SCUS_972.03 0x00224D00</c>: <c>Flag[1998]</c>).</summary>
+    public const int LombardiaUnlockedFlag = 1998;
+
+    public List<Wild3TeleportOrbDestination> GetAvailableTeleportOrbDestinations(Wild3Executable executable)
+    {
+        var list = new List<Wild3TeleportOrbDestination>(20);
+        if (executable is null) return list;
+        bool hasLombardia = IsTransportUnlocked(Wild3Transport.Lombardia)
+            || (LombardiaUnlockedFlag < _values.Length && _values[LombardiaUnlockedFlag] != 0);
+        if (hasLombardia)
+        {
+            string lName = 59 < executable.FilgaiaLocations.Count ? executable.FilgaiaLocations[59] : "Lombardia";
+            list.Add(new Wild3TeleportOrbDestination(-1, 59, (short)LombardiaUnlockedFlag, lName));
+        }
+        bool hasSandcraft = IsTransportUnlocked(Wild3Transport.Sandcraft)
+            || (SandcraftUnlockedFlag < _values.Length && _values[SandcraftUnlockedFlag] != 0);
+        if (hasSandcraft)
+        {
+            string sName = 60 < executable.FilgaiaLocations.Count ? executable.FilgaiaLocations[60] : "Sandcraft";
+            list.Add(new Wild3TeleportOrbDestination(-2, 60, (short)SandcraftUnlockedFlag, sName));
+        }
+        foreach (Wild3TeleportOrbDestination dest in executable.TeleportOrbDestinations)
+        {
+            if (dest.DiscoveredFlag > 0 && dest.DiscoveredFlag < _values.Length && _values[dest.DiscoveredFlag] != 0)
+                list.Add(dest);
+        }
+        return list;
     }
 
     /// <summary>True when the party holds retail <c>#29 Tracker</c> (<c>0x002DFB88</c>: tracks travelled Overworld routes).</summary>
@@ -5480,15 +5525,22 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
-    /// Consumes 1 retail <c>#106 Warp Star</c> (<c>0x002DFB88</c>: "Warps user to previously visited station. Consumable.")
-    /// to fast-travel to unlocked Filgaia Train Station <paramref name="stationIndex"/> (<c>0..4</c>).
+    /// Consumes 1 retail <c>#106 Warp Star</c> (<c>SCUS_972.03 0x00224E1C..0x00224EA8</c>, <c>0x002EF720</c>,
+    /// <c>0x002E7A89[106] = 0x81</c> consumable) to fast-travel to any unlocked Filgaia Train Station
+    /// <paramref name="stationIndex"/> (<c>0..5</c>, including Station 5 Sunset Peak).
     /// </summary>
     public bool UseWarpStar(Wild3Executable executable, int stationIndex, out Wild3TrainStationRecord destination)
     {
         destination = default;
-        if (executable is null || stationIndex < 0 || stationIndex >= Math.Min(5, executable.TrainStations.Count))
+        if (executable is null || stationIndex < 0 || stationIndex >= executable.TrainStations.Count)
             return false;
-        if (!IsTrainStationUnlocked(executable, stationIndex) || !TryConsumeItem(Wild3ItemIds.WarpStar))
+        bool unlocked = IsTrainStationUnlocked(executable, stationIndex);
+        if (!unlocked && stationIndex < executable.WarpStarDestinations.Count)
+        {
+            short discFlag = executable.WarpStarDestinations[stationIndex].DiscoveredFlag;
+            unlocked = discFlag > 0 && discFlag < _values.Length && _values[discFlag] != 0;
+        }
+        if (!unlocked || !TryConsumeItem(Wild3ItemIds.WarpStar))
             return false;
         destination = executable.TrainStations[stationIndex];
         StageModule = 0;
