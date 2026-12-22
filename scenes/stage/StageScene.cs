@@ -5290,6 +5290,10 @@ public partial class StageScene : Node3D
         return _campItemMenuCursor;
     }
 
+    /// <summary>Classifies a dungeon door actor's retail <c>#29 Tracker</c> marker (<c>SCUS_972.03 0x001C6E80..0x001C6F54</c>) for the active stage.</summary>
+    public Wild3TrackerDoorMarker ClassifyTrackerDoor(Wild3StageActorDef doorDef, int previousRoomFlag = -1) =>
+        _content.World.ClassifyRetailTrackerDoor(doorDef, Stage?.Index ?? _content.World.StageModule, previousRoomFlag);
+
     /// <summary>Uses or equips the currently highlighted held item in Camp Page 0's Item Inventory on the active leader.</summary>
     public bool UseSelectedCampItem()
     {

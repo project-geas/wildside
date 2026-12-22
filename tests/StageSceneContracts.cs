@@ -6203,6 +6203,34 @@ public partial class StageSceneContracts : Node
                     w110Scene[Wild3World.BattleStartedFlag] = saved2043;
                 }
 
+                // Wave 111 live StageScene contract: #29 Tracker door marker classification (0x001C6E80..0x001C6F54) on dungeon vs disallowed stage.
+                if (rcVeh.World is { } w111Scene)
+                {
+                    int saved2035 = w111Scene[Wild3World.RetailTrackerActiveFlag];
+                    int saved610 = w111Scene[610];
+                    int saved611 = w111Scene[611];
+                    var w111Door = new Wild3StageActorDef(ActorId: 12, ModelSlot: 0, Flags: 0x0001, SubFlags: 0, Flag0: 610, Flag1: -1, ChestPayload: 611);
+                    exScene.Load("d01.bin", 9);
+                    w111Scene[Wild3World.RetailTrackerActiveFlag] = 0;
+                    w111Scene[610] = 0;
+                    w111Scene[611] = 1;
+                    if (exScene.ClassifyTrackerDoor(w111Door) != Wild3TrackerDoorMarker.Hidden)
+                        throw new InvalidOperationException("Wave 111: StageScene.ClassifyTrackerDoor must return Hidden when Tracker is off.");
+                    w111Scene[Wild3World.RetailTrackerActiveFlag] = 1;
+                    if (exScene.ClassifyTrackerDoor(w111Door) != Wild3TrackerDoorMarker.Unvisited)
+                        throw new InvalidOperationException("Wave 111: StageScene.ClassifyTrackerDoor must return Unvisited (8) on d01.bin when Flag[610]==0.");
+                    w111Scene[610] = 1;
+                    if (exScene.ClassifyTrackerDoor(w111Door) != Wild3TrackerDoorMarker.Visited
+                        || exScene.ClassifyTrackerDoor(w111Door, previousRoomFlag: 610) != Wild3TrackerDoorMarker.Backtrack)
+                        throw new InvalidOperationException("Wave 111: StageScene.ClassifyTrackerDoor must return Visited (9) and Backtrack (10) on d01.bin.");
+                    exScene.Load("d39.bin", 439);
+                    if (exScene.ClassifyTrackerDoor(w111Door) != Wild3TrackerDoorMarker.Hidden)
+                        throw new InvalidOperationException("Wave 111: StageScene.ClassifyTrackerDoor must return Hidden on disallowed stage d39.bin (51).");
+                    w111Scene[Wild3World.RetailTrackerActiveFlag] = saved2035;
+                    w111Scene[610] = saved610;
+                    w111Scene[611] = saved611;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

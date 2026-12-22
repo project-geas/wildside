@@ -671,6 +671,15 @@ public enum Wild3AutoBattleMode : byte
     BalancedAttack = 2,
 }
 
+/// <summary>Retail <c>#29 Tracker</c> dungeon door marker state (<c>SCUS_972.03 0x001C6E80..0x001C6F54</c>).</summary>
+public enum Wild3TrackerDoorMarker : byte
+{
+    Hidden = 0,
+    Unvisited = 8,
+    Visited = 9,
+    Backtrack = 10,
+}
+
 /// <summary>Per-Drifter individual preference executed under <see cref="Wild3AutoBattleMode.BalancedAttack"/>.</summary>
 public enum Wild3AutoBattleTactic : byte
 {
@@ -1744,18 +1753,28 @@ public sealed class Wild3World(int valueCount)
     /// </summary>
     public void StartNewGamePlus()
     {
-        // SCUS_972.03 0x0012F240..0x0012F2B8 & 0x0012FBD4..0x0012FC08: count Sheriff Stars (#91) attached to all 12 Mediums and return them to inventory (cap 99).
-        int attachedSheriffStars = 0;
+        // SCUS_972.03 0x0012F240..0x0012F2B8 & 0x0012FBD4..0x0012FC08: count held + Medium-attached #91 Sheriff Stars (cap 99).
+        int savedSheriffStars = GetItemCount(Wild3ItemIds.SheriffStar);
         for (int med = 0; med < _mediumAttachedGears.Length; med++)
         {
             foreach (Wild3MediumGearEntry e in _mediumAttachedGears[med])
-                if (e.GearItemId == Wild3ItemIds.SheriffStar) attachedSheriffStars++;
+                if (e.GearItemId == Wild3ItemIds.SheriffStar) savedSheriffStars++;
             _mediumAttachedGears[med].Clear();
         }
-        if (attachedSheriffStars > 0)
-            SetItemCount(Wild3ItemIds.SheriffStar, Math.Min(99, GetItemCount(Wild3ItemIds.SheriffStar) + attachedSheriffStars));
+        savedSheriffStars = Math.Min(99, savedSheriffStars);
+
+        // SCUS_972.03 0x0012F2C0..0x0012F2E0, 0x0012F7E0..0x0012F874, 0x0015F9F0, 0x0012FBD4..0x0012FC04:
+        // wipe inventory, seed New Game starter items (#0 Heal Berry x10, #24 Gimel Coin x10; #25 removed at 0x0015F9F0),
+        // and restore only carried-over #91 Sheriff Stars.
+        Array.Clear(_items);
+        SetItemCount(Wild3ItemIds.HealBerry, 10);
+        SetItemCount(Wild3ItemIds.GimelCoin, 10);
+        if (savedSheriffStars > 0)
+            SetItemCount(Wild3ItemIds.SheriffStar, savedSheriffStars);
 
         Array.Clear(_values);
+        // SCUS_972.03 0x0015F9F8..0x0015FA04 + 0x00288690..0x002886A4 + 0x002A753C: New Game init & New Game EX flags.
+        ApplyRetailNewGameInit();
         foreach (int ngFlag in NewGameExFlags)
             if (ngFlag < _values.Length) _values[ngFlag] = 1;
         ScriptRegisters.Clear();
@@ -1766,9 +1785,19 @@ public sealed class Wild3World(int valueCount)
         OpenedDoors = 0;
         CurrentChapter = 0;
         CompletedPrologues = 0;
-        EncounterGauge = 10;
+        MigrantLevel = 1;
+        EncounterGauge = EncounterGaugeLimit; // SCUS_972.03 0x0012F878..0x0012F884 -> 0x18CE70() = 10
         ActiveLeaderIndex = 0;
         ActiveTransport = Wild3Transport.Foot;
+        UnlockedTransports = 1; // Foot only (0x0012F2C0)
+        _hasScriptPartySlots = false;
+        for (int i = 0; i < 4; i++)
+        {
+            _scriptPartySlots[i] = i;
+            _sandcraftCrewStations[i] = i;
+            _manualActionOrder[i] = i;
+            _autoBattleTactics[i] = Wild3AutoBattleTactic.Shoot;
+        }
 
         // SCUS_972.03 0x0012F3B4..0x0012F560: reset Secret Garden plots & crops to initial New Game defaults.
         ResetRetailGarden();
@@ -1790,12 +1819,22 @@ public sealed class Wild3World(int valueCount)
         for (int i = 0; i < _party.Count; i++)
         {
             Wild3PartyMember m = _party[i];
-            // SCUS_972.03 0x0012F714..0x0012F78C: unequip Mediums, clear KoCount & Personal Skills, set PsPoints = Level.
+            // SCUS_972.03 0x0012F6DC..0x0012F704: sync Experience to carried-over Level floor in 0x004DBB30.
+            if (m.Level >= 1 && m.Level - 1 < ExperienceTable.Count)
+                m.Experience = ExperienceTable[m.Level - 1];
+            // SCUS_972.03 0x0012F714..0x0012F78C & 0x0012FA10..0x0012FA80: unequip Mediums/Gear, reset ARM upgrades, clear KoCount & Personal Skills, set PsPoints = Level.
             RespecPersonalSkills(i);
             m.PsPoints = Math.Max(0, m.Level);
             m.EquippedMediumId = -1;
             m.MediumSlot1 = -1;
             m.MediumSlot2 = -1;
+            m.EquippedGearId = -1;
+            m.ArmUpgradeLevel = 0;
+            m.ShotLevel = 0;
+            m.HitLevel = 0;
+            m.BulletLevel = 0;
+            m.WeightLevel = 0;
+            m.CritLevel = 0;
             m.KoCount = 0;
             m.Hp = m.MaxHp;
             m.Mp = m.MaxMp;
@@ -5951,6 +5990,64 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
+    /// Classifies a dungeon door actor's <c>#29 Tracker</c> marker icon (<c>SCUS_972.03 0x001C6E80..0x001C6F54</c>):
+    /// returns <see cref="Wild3TrackerDoorMarker.Hidden"/> when <c>Flag[2035]</c> is off, the stage disallows Tracker
+    /// (<see cref="CanUseTrackerInStage"/>), or the door's prerequisite flag (<c>+0x10 / ChestPayload</c> != -1) is unset;
+    /// otherwise returns <see cref="Wild3TrackerDoorMarker.Backtrack"/> (<c>10</c>) if <c>Flag0 == previousRoomFlag</c>,
+    /// <see cref="Wild3TrackerDoorMarker.Visited"/> (<c>9</c>) if <c>Flag[Flag0] != 0</c>, or
+    /// <see cref="Wild3TrackerDoorMarker.Unvisited"/> (<c>8</c>).
+    /// </summary>
+    public Wild3TrackerDoorMarker ClassifyRetailTrackerDoor(Wild3StageActorDef doorDef, int stageModule, int previousRoomFlag = -1)
+    {
+        if (!IsTrackerActive || !CanUseTrackerInStage(stageModule))
+            return Wild3TrackerDoorMarker.Hidden;
+        if (doorDef.ChestPayload != -1 && !ReadFlagSafe(doorDef.ChestPayload))
+            return Wild3TrackerDoorMarker.Hidden;
+        if (doorDef.Flag0 >= 0 && doorDef.Flag0 == previousRoomFlag)
+            return Wild3TrackerDoorMarker.Backtrack;
+        return ReadFlagSafe(doorDef.Flag0) ? Wild3TrackerDoorMarker.Visited : Wild3TrackerDoorMarker.Unvisited;
+    }
+
+    /// <summary>Retail Field Projectile / Boomerang lock-on minimum XZ range (<c>SCUS_972.03 0x001D9010</c>, <c>0x42480000 = 50.0f</c>).</summary>
+    public const float RetailProjectileLockOnMinRangePs2 = 50f;
+
+    /// <summary>Retail Field Projectile / Boomerang lock-on maximum range &amp; |dy| ceiling (<c>SCUS_972.03 0x001D8FD8</c>, <c>0x440C0000 = 560.0f</c>).</summary>
+    public const float RetailProjectileLockOnMaxRangePs2 = 560f;
+
+    /// <summary>
+    /// Selects and sorts active field projectile / Boomerang lock-on targets (<c>SCUS_972.03 0x001D8F00..0x001D9190</c>):
+    /// requires active actor, <c>Flags &amp; 0x2000 != 0</c>, skips one-shot targets (<c>Flags &amp; 0x10 != 0</c>) whose
+    /// <c>Flag1</c> is already set, requires <c>|dy| &lt;= 560.0f</c> and XZ distance in <c>[50.0f, 560.0f]</c>, and returns
+    /// matching <see cref="Wild3StageActorDef.ActorId"/>s ordered nearest-first by 3D Euclidean distance.
+    /// </summary>
+    public IReadOnlyList<int> ResolveRetailProjectileLockOnTargets(
+        float playerX,
+        float playerY,
+        float playerZ,
+        IEnumerable<(Wild3StageActorDef Def, float X, float Y, float Z, bool Active)> actors)
+    {
+        float minSq = RetailProjectileLockOnMinRangePs2 * RetailProjectileLockOnMinRangePs2;
+        float maxSq = RetailProjectileLockOnMaxRangePs2 * RetailProjectileLockOnMaxRangePs2;
+        var hits = new List<(int ActorId, float Dist3DSq)>();
+        foreach ((Wild3StageActorDef def, float ax, float ay, float az, bool active) in actors)
+        {
+            if (!active || (def.Flags & 0x2000) == 0) continue;
+            if ((def.Flags & 0x0010) != 0 && ReadFlagSafe(def.Flag1)) continue;
+            float dy = ay - playerY;
+            if (MathF.Abs(dy) > RetailProjectileLockOnMaxRangePs2) continue;
+            float dx = ax - playerX;
+            float dz = az - playerZ;
+            float xzSq = dx * dx + dz * dz;
+            if (xzSq < minSq || xzSq > maxSq) continue;
+            hits.Add((def.ActorId, xzSq + dy * dy));
+        }
+        hits.Sort((a, b) => a.Dist3DSq.CompareTo(b.Dist3DSq));
+        var result = new int[hits.Count];
+        for (int i = 0; i < hits.Count; i++) result[i] = hits[i].ActorId;
+        return result;
+    }
+
+    /// <summary>
     /// Evaluates retail Overworld first-ride vehicle tutorial triggers (<c>SCUS_972.03 0x0013A9B8..0x0013A9E0</c> for Horse,
     /// <c>0x0013A234..0x0013A258</c> for Sandcraft): sets <c>Flag[1992]</c>/<c>Flag[1993]</c> once and returns Global Event
     /// <c>1989</c>/<c>1990</c>, or <c>-1</c> if already seen or not applicable.
@@ -6123,6 +6220,14 @@ public sealed class Wild3World(int valueCount)
     public bool IsBattleItemUsable(int itemId) =>
         !(GetItemCount(Wild3ItemIds.CorpseRing) > 0
           && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry or Wild3ItemIds.Nectar or Wild3ItemIds.Ambrosia);
+
+    /// <summary>
+    /// Retail actor-aware Battle/Mystic item usability gate (<c>SCUS_972.03 0x0018CB04..0x0018CCD8</c>, <c>0x0018D200</c>):
+    /// enforces both the <c>#146 Corpse Ring</c> heal block (<c>#0/#1/#2/#13/#15</c>) and the <c>#128 Ark Scepter</c>
+    /// equipped-Medium requirement for <paramref name="memberIndex"/>.
+    /// </summary>
+    public bool IsBattleItemUsable(int itemId, int memberIndex) =>
+        IsBattleItemUsable(itemId) && IsMysticItemUsable(itemId, memberIndex);
 
     /// <summary>
     /// Retail Virginia Mystic Item Menu usability gate (<c>SCUS_972.03 0x0018CB90..0x0018CD0C</c>, <c>0x0018D200</c>, <c>0x00221200</c>):
