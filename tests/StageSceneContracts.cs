@@ -4582,9 +4582,14 @@ public partial class StageSceneContracts : Node
                 elBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Arcana
                 elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open ArcanaSubMenu
                 elBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Index 1 = Attachment
-                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens ElementSelectSubMenu
-                if (elBtl.ActiveBattleUiModeName != "ElementSelectSubMenu" || elBtl.SubMenuItemCount != 8)
-                    throw new InvalidOperationException($"Attachment did not open 8-entry ElementSelectSubMenu: mode={elBtl.ActiveBattleUiModeName} count={elBtl.SubMenuItemCount}.");
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Blocked: 0 elemental Mediums equipped (SCUS_972.03 0x001E867C)
+                if (elBtl.ActiveBattleUiModeName != "ArcanaSubMenu")
+                    throw new InvalidOperationException($"Attachment with 0 elemental Mediums must stay in ArcanaSubMenu (0x001E867C): mode={elBtl.ActiveBattleUiModeName}.");
+                // Equip Schturdark (0: Water, Ice) in slot 1 -> ElementSelectSubMenu lists exactly 2 entries [Water, Ice] (0x001E8460)
+                rcEl.World.Party[0].MediumSlot1 = 0;
+                elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens 2-entry ElementSelectSubMenu
+                if (elBtl.ActiveBattleUiModeName != "ElementSelectSubMenu" || elBtl.SubMenuItemCount != 2)
+                    throw new InvalidOperationException($"Attachment with Schturdark did not open 2-entry ElementSelectSubMenu (0x001E8460): mode={elBtl.ActiveBattleUiModeName} count={elBtl.SubMenuItemCount}.");
                 elBtl._UnhandledInput(new InputEventAction { Action = "ps_down", Pressed = true });   // Index 1 = Ice element
                 elBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens AllyTargetSelect
                 if (elBtl.ActiveBattleUiModeName != "AllyTargetSelect")
