@@ -7377,7 +7377,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     ShowActionName(vRes.Name);
                     if (vRes.Succeeded)
                     {
-                        PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
+                        if (step.Param == 97) PlayBattleCoreSfx(Wild3Battle.RetailSandcraftHarpoonSfxId);
+                        else PlayActionSfx(step.Param, fallbackBattleSfx: 0x2006);
                         Vector3 vehVfxPos = vRes.IsHeal || vRes.Magnitude <= 0 ? _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)] : tPos;
                         if (step.Param == 111) TriggerGuardShieldFx(vehVfxPos);
                         TriggerRetailActionVfx(step.Param, vehVfxPos);
