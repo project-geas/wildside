@@ -3222,6 +3222,7 @@ public sealed class Wild3Battle
                             if (cmd.ElementOverride != Wild3Element.None) extSp = extSp with { Element = cmd.ElementOverride };
                             Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, extSp, enemyTarget, extension: true);
                             if (res.Succeeded) roundLog.Add(res.Summary);
+                            if (LastBattleResetTriggered) return roundLog;
                         }
                         else
                         {
@@ -13873,8 +13874,10 @@ public sealed class Wild3Battle
                     string aff = LastElementalAffinity == Wild3Affinity.Absorb ? "ABSORBED!" : LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was {aff}");
                 }
-                if (LastPartyArcanaReflectedDamage > 0)
-                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastPartyArcanaReflectedDamage > 0 || LastDistortionBarrierAbsorbed > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, LastPartyArcanaReflectedDamage > 0
+                        ? $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!"
+                        : $"{Enemies[enemyIndex].Name} reflected {spell.Name}, absorbed by Distortion Barrier ({LastDistortionBarrierAbsorbed})!");
                 if (LastAttackNullifiedByTrait)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 if (dmg <= 0)
@@ -13973,8 +13976,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Devastate:
             {
                 int dmg = PartyDevastateArcana(memberIndex, enemyIndex, fpCost);
-                if (LastPartyArcanaReflectedDamage > 0)
-                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastPartyArcanaReflectedDamage > 0 || LastDistortionBarrierAbsorbed > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, LastPartyArcanaReflectedDamage > 0
+                        ? $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!"
+                        : $"{Enemies[enemyIndex].Name} reflected {spell.Name}, absorbed by Distortion Barrier ({LastDistortionBarrierAbsorbed})!");
                 if (LastAttackNullifiedByTrait)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
@@ -13995,8 +14000,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Grav:
             {
                 int dmg = PartyGravity(memberIndex, enemyIndex, fpCost);
-                if (LastPartyArcanaReflectedDamage > 0)
-                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastPartyArcanaReflectedDamage > 0 || LastDistortionBarrierAbsorbed > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, LastPartyArcanaReflectedDamage > 0
+                        ? $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!"
+                        : $"{Enemies[enemyIndex].Name} reflected {spell.Name}, absorbed by Distortion Barrier ({LastDistortionBarrierAbsorbed})!");
                 if (LastAttackNullifiedByTrait)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
@@ -14054,8 +14061,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Familiar:
             {
                 int dmg = PartyFamiliarArcana(memberIndex, enemyIndex, fpCost);
-                if (LastPartyArcanaReflectedDamage > 0)
-                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastPartyArcanaReflectedDamage > 0 || LastDistortionBarrierAbsorbed > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, LastPartyArcanaReflectedDamage > 0
+                        ? $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!"
+                        : $"{Enemies[enemyIndex].Name} reflected {spell.Name}, absorbed by Distortion Barrier ({LastDistortionBarrierAbsorbed})!");
                 if (LastAttackNullifiedByTrait)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
@@ -14133,8 +14142,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Magnarize:
             {
                 int dmg = PartyMagnarizeArcana(memberIndex, enemyIndex, fpCost);
-                if (LastPartyArcanaReflectedDamage > 0)
-                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastPartyArcanaReflectedDamage > 0 || LastDistortionBarrierAbsorbed > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, LastPartyArcanaReflectedDamage > 0
+                        ? $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!"
+                        : $"{Enemies[enemyIndex].Name} reflected {spell.Name}, absorbed by Distortion Barrier ({LastDistortionBarrierAbsorbed})!");
                 if (LastAttackNullifiedByTrait)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
@@ -14162,8 +14173,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.ArcImpulse:
             {
                 int dmg = PartyArcImpulse(memberIndex, enemyIndex, fpCost);
-                if (LastPartyArcanaReflectedDamage > 0)
-                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastPartyArcanaReflectedDamage > 0 || LastDistortionBarrierAbsorbed > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, LastPartyArcanaReflectedDamage > 0
+                        ? $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!"
+                        : $"{Enemies[enemyIndex].Name} reflected {spell.Name}, absorbed by Distortion Barrier ({LastDistortionBarrierAbsorbed})!");
                 if (LastAttackNullifiedByTrait)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
@@ -14199,8 +14212,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Lifedrain:
             {
                 int dmg = PartyLifeDrain(memberIndex, enemyIndex, fpCost);
-                if (LastPartyArcanaReflectedDamage > 0)
-                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastPartyArcanaReflectedDamage > 0 || LastDistortionBarrierAbsorbed > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, LastPartyArcanaReflectedDamage > 0
+                        ? $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!"
+                        : $"{Enemies[enemyIndex].Name} reflected {spell.Name}, absorbed by Distortion Barrier ({LastDistortionBarrierAbsorbed})!");
                 if (LastAttackNullifiedByTrait)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
@@ -14210,8 +14225,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.DarkLuceid:
             {
                 int dmg = PartyDarkLuceid(memberIndex, enemyIndex, fpCost);
-                if (LastPartyArcanaReflectedDamage > 0)
-                    return new Wild3ArcanaOutcome(true, 0, false, $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!");
+                if (LastPartyArcanaReflectedDamage > 0 || LastDistortionBarrierAbsorbed > 0)
+                    return new Wild3ArcanaOutcome(true, 0, false, LastPartyArcanaReflectedDamage > 0
+                        ? $"{Enemies[enemyIndex].Name} reflected {spell.Name} back at {actor.Name} for {LastPartyArcanaReflectedDamage}!"
+                        : $"{Enemies[enemyIndex].Name} reflected {spell.Name}, absorbed by Distortion Barrier ({LastDistortionBarrierAbsorbed})!");
                 if (LastAttackNullifiedByTrait)
                     return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s {spell.Name} was IMMUNE!");
                 return dmg > 0
@@ -14251,6 +14268,9 @@ public sealed class Wild3Battle
                 if (LivingEnemyCount <= 0)
                     return new Wild3ArcanaOutcome(false, 0, false, $"No targets for Extension {spell.Name}.");
                 int totalDmg = 0;
+                int totalReflected = 0;
+                int totalBarrierAbsorbed = 0;
+                bool anyNullified = false;
                 int hits = 0;
                 Wild3Affinity bestAff = Wild3Affinity.Normal;
                 for (int ei = 0; ei < Enemies.Count; ei++)
@@ -14258,15 +14278,27 @@ public sealed class Wild3Battle
                     if (!Enemies[ei].Alive || Outcome != Wild3BattleOutcome.Ongoing) continue;
                     int d = PartyArcana(memberIndex, ei, fpCost: 0, element: spell.Element, power: spellPower, allowBossIntercept: false);
                     totalDmg += d;
+                    totalReflected += LastPartyArcanaReflectedDamage;
+                    totalBarrierAbsorbed += LastDistortionBarrierAbsorbed;
+                    if (LastAttackNullifiedByTrait) anyNullified = true;
                     hits++;
                     if (LastElementalAffinity == Wild3Affinity.Weak) bestAff = Wild3Affinity.Weak;
                     else if (bestAff == Wild3Affinity.Normal && LastElementalAffinity != Wild3Affinity.Normal) bestAff = LastElementalAffinity;
                 }
                 if (hits == 0)
                     return new Wild3ArcanaOutcome(false, 0, false, $"No targets for Extension {spell.Name}.");
-                actor.Fp -= totalExtCost;
+                actor.Fp = Math.Max(0, actor.Fp - totalExtCost);
                 Turn = turnBefore + 1;
                 LastElementalAffinity = bestAff;
+                LastPartyArcanaReflectedDamage = totalReflected;
+                LastDistortionBarrierAbsorbed = totalBarrierAbsorbed;
+                LastAttackNullifiedByTrait = anyNullified;
+                if (totalDmg <= 0 && (totalReflected > 0 || totalBarrierAbsorbed > 0))
+                    return new Wild3ArcanaOutcome(true, 0, false, totalReflected > 0
+                        ? $"Extension {spell.Name} was reflected back at {actor.Name} for {totalReflected}!"
+                        : $"Extension {spell.Name} was reflected and absorbed by Distortion Barrier ({totalBarrierAbsorbed})!");
+                if (totalDmg <= 0 && anyNullified)
+                    return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s Extension {spell.Name} was IMMUNE!");
                 if (totalDmg <= 0 && bestAff is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
                 {
                     string aff = bestAff == Wild3Affinity.Absorb ? "ABSORBED!" : bestAff is Wild3Affinity.Active50 or Wild3Affinity.Active100 ? "ACTIVE!" : "IMMUNE!";
@@ -14454,8 +14486,10 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.DarkLuceid:
             {
                 int totalDmg = 0;
+                int totalReflected = 0;
+                int totalBarrierAbsorbed = 0;
+                bool anyNullified = false;
                 int hits = 0;
-                bool reflectedOrNullified = false;
                 for (int ei = 0; ei < Enemies.Count; ei++)
                 {
                     if (!Enemies[ei].Alive || Outcome != Wild3BattleOutcome.Ongoing) continue;
@@ -14470,26 +14504,33 @@ public sealed class Wild3Battle
                         Wild3ArcanaKind.DarkLuceid => PartyDarkLuceid(memberIndex, ei, fpCost: 0, allowBossIntercept: false),
                         _ => 0,
                     };
+                    totalReflected += LastPartyArcanaReflectedDamage;
+                    totalBarrierAbsorbed += LastDistortionBarrierAbsorbed;
+                    if (LastAttackNullifiedByTrait) anyNullified = true;
                     if (d > 0 || LastElementalAffinity is Wild3Affinity.Null or Wild3Affinity.Absorb or Wild3Affinity.Active50 or Wild3Affinity.Active100)
                     {
                         totalDmg += d;
                         hits++;
                     }
-                    else if (LastPartyArcanaReflectedDamage > 0 || LastAttackNullifiedByTrait)
-                    {
-                        reflectedOrNullified = true;
-                    }
                 }
+                LastPartyArcanaReflectedDamage = totalReflected;
+                LastDistortionBarrierAbsorbed = totalBarrierAbsorbed;
+                LastAttackNullifiedByTrait = anyNullified;
                 if (hits == 0)
                 {
-                    if (reflectedOrNullified)
+                    if (totalReflected > 0 || totalBarrierAbsorbed > 0 || anyNullified)
                     {
                         actor.Fp = Math.Max(0, actor.Fp - totalExtCost);
                         Turn = turnBefore + 1;
+                        return totalReflected > 0
+                            ? new Wild3ArcanaOutcome(true, 0, false, $"Extension {spell.Name} was reflected back at {actor.Name} for {totalReflected}!")
+                            : totalBarrierAbsorbed > 0
+                                ? new Wild3ArcanaOutcome(true, 0, false, $"Extension {spell.Name} was reflected and absorbed by Distortion Barrier ({totalBarrierAbsorbed})!")
+                                : new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name}'s Extension {spell.Name} was IMMUNE!");
                     }
                     return new Wild3ArcanaOutcome(false, 0, false, $"Extension {spell.Name} had no effect!");
                 }
-                actor.Fp -= totalExtCost;
+                actor.Fp = Math.Max(0, actor.Fp - totalExtCost);
                 Turn = turnBefore + 1;
                 return new Wild3ArcanaOutcome(true, totalDmg, false, $"{actor.Name} casts Extension {spell.Name} for {totalDmg} total damage!");
             }
@@ -14503,10 +14544,9 @@ public sealed class Wild3Battle
             }
             case Wild3ArcanaKind.Reset:
             {
+                // SCUS_972.03 0x0020EBCC -> 0x00232990: #56 Reset restores battle-entry FP & Turn=0 cleanly; do not subtract FP or increment Turn post-reset.
                 if (!PartyResetArcana(memberIndex, fpCost: 0))
                     return new Wild3ArcanaOutcome(false, 0, false, $"Extension {spell.Name} unavailable!");
-                actor.Fp -= totalExtCost;
-                Turn = turnBefore + 1;
                 return new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} casts Extension {spell.Name}!");
             }
             default:

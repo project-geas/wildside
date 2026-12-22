@@ -6520,6 +6520,31 @@ public partial class StageSceneContracts : Node
                             || exScene.LastLombardiaShotSfxId != Wild3Executable.LombardiaShotHitTowerSfxId
                             || w118s[1909] != 1)
                             throw new InvalidOperationException($"Wave 118: live FireLombardiaOverworldShot on Tower 185 failed (hit={hitTower}, sfx=0x{exScene.LastLombardiaShotSfxId:X4}, f1909={w118s[1909]}).");
+
+                        // Wave 138 (SCUS_972.03 0x001ECC80..0x001ECCB4): shooting Actor 50 while Flag[1908] == 0 also triggers 0x230DE0(0, -1, 1) repel knockback & 0x4009 SFX.
+                        Wild3EventPoint? actor50Pt = null;
+                        foreach (Wild3EventPoint pt in exScene.EventPoints)
+                            if (pt.Entry == 50) { actor50Pt = pt; break; }
+                        if (actor50Pt is { } a50)
+                        {
+                            Wild3StageActorDef def50 = ow118.ActorDefinitions[50];
+                            int saved50F0 = def50.Flag0 >= 0 ? w118s[def50.Flag0] : 0;
+                            int saved50F1 = def50.Flag1 >= 0 ? w118s[def50.Flag1] : 0;
+                            int saved1908 = w118s[Wild3World.AirborneActor50ClearedFlag];
+                            if (def50.Flag0 >= 0) w118s[def50.Flag0] = 1;
+                            w118s[Wild3World.AirborneActor50ClearedFlag] = 0;
+                            exScene.ClearFieldKnockbackState();
+                            lombPlayer.Position = new Vector3(a50.X, -a50.Y, -(a50.Z + 1200f));
+                            lombPlayer.Rotation = new Vector3(0f, 0f, 0f);
+                            int hit50 = exScene.FireLombardiaOverworldShot();
+                            bool repelled50 = exScene.FieldKnockbackState == 1 && exScene.LastEncounterSfxId == Wild3World.LombardiaRepelSfxId;
+                            exScene.ClearFieldKnockbackState();
+                            if (def50.Flag0 >= 0) w118s[def50.Flag0] = saved50F0;
+                            if (def50.Flag1 >= 0) w118s[def50.Flag1] = saved50F1;
+                            w118s[Wild3World.AirborneActor50ClearedFlag] = saved1908;
+                            if (hit50 != 50 || !repelled50)
+                                throw new InvalidOperationException($"Wave 138: live FireLombardiaOverworldShot on Actor 50 (Flag[1908]==0) must trigger 0x230DE0 repel & 0x4009 SFX (hit={hit50}, kb={exScene.FieldKnockbackState}, sfx=0x{exScene.LastEncounterSfxId:X4}).");
+                        }
                     }
 
                     // Overworld Radar Search discovery sets Flag[2006] (EventTriggerFlagSpecial) rather than Flag[2000]
@@ -7452,6 +7477,41 @@ public partial class StageSceneContracts : Node
                                 || rcVeh.World.Party[1].Bullets != rcVeh.World.Party[1].MaxBullets
                                 || rcVeh.World.GetItemCount(Wild3ItemIds.HealBerry) != 7)
                                 throw new InvalidOperationException($"Wave 137: live BattleScene #56 Reset failed to abort trailing actions/restore inventory: trig={b137Live.LastBattleResetTriggered} rnd={b137Live.BattleRoundCount} turn={b137Live.Turn} eHp={b137Live.Enemies[0].Hp}/{initEnemyHp} jBul={rcVeh.World.Party[1].Bullets}/{rcVeh.World.Party[1].MaxBullets} hb={rcVeh.World.GetItemCount(Wild3ItemIds.HealBerry)}.");
+                        }
+                    }
+
+                    // Wave 138: Live BattleScene Extension Arcana against Reflecting enemy emits 0x4022 (SCUS_972.03 0x0014DD18 -> 0x0024B670)
+                    {
+                        bool savedManualOrd138 = rcVeh.World.BattleManualActionOrder;
+                        rcVeh.World.BattleManualActionOrder = false;
+                        int savedArcBlk138 = rcVeh.World.Party[0].ArcanaBlockerRank;
+                        rcVeh.World.Party[0].ArcanaBlockerRank = 0;
+                        rcVeh.World.Party[0].Magic = Math.Max(rcVeh.World.Party[0].Magic, 120);
+                        rcVeh.World.EquipMediumSlot(0, 0, 1); // Moor Gault ([1]=Devastate)
+                        rcVeh.World.EquipMediumSlot(0, 1, -1);
+                        rcVeh.World.EquipMediumSlot(0, 2, -1);
+                        for (int m = 0; m < rcVeh.World.Party.Count; m++) { rcVeh.World.Party[m].Hp = 1000; rcVeh.World.Party[m].Status = Wild3Status.None; }
+                        b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, 1, [98]);
+                        b128Scene.RoundQueueMode = true;
+                        if (b128Scene.Battle is { } b138Ext)
+                        {
+                            b138Ext.Enemies[0].Hp = 99999;
+                            b138Ext.Enemies[0].AiRules = [];
+                            b138Ext.Enemies[0].Reflecting = true;
+                            for (int m = 0; m < rcVeh.World.Party.Count; m++) rcVeh.World.Party[m].Fp = 100;
+                            b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Extension, 0, 1); // Extension Devastate -> reflected
+                            for (int m = 1; m < rcVeh.World.Party.Count; m++)
+                                b128Scene.QueueInteractiveCommand(Wild3BattleCommandKind.Guard, 0, 0);
+                            bool sawExtReflectSfx = false;
+                            for (int f = 0; f < 420 && b128Scene.IsExecutingRound; f++)
+                            {
+                                b128Scene._Process(0.05);
+                                if (b128Scene.LastBattleCoreSfxId == Wild3Battle.RetailReflectSfxId) sawExtReflectSfx = true;
+                            }
+                            rcVeh.World.Party[0].ArcanaBlockerRank = savedArcBlk138;
+                            rcVeh.World.BattleManualActionOrder = savedManualOrd138;
+                            if (b138Ext.LastPartyArcanaReflectedDamage <= 0 || !sawExtReflectSfx)
+                                throw new InvalidOperationException($"Wave 138: live Extension Arcana reflection must play 0x4022 (0x0024B670), got refDmg={b138Ext.LastPartyArcanaReflectedDamage}, sawSfx={sawExtReflectSfx}.");
                         }
                     }
 
