@@ -4817,7 +4817,7 @@ public sealed class Wild3Battle
         return resurrected;
     }
 
-    private int ResolveArcanaCost(int memberIndex, int baseFpCost) =>
+    public int ResolveArcanaCost(int memberIndex, int baseFpCost) =>
         memberIndex >= 0 && memberIndex < World.Party.Count
             ? RetailFpSaveCost(baseFpCost, SkillRank(World.Party[memberIndex], Wild3PersonalSkill.FpSave))
             : baseFpCost;
@@ -10883,6 +10883,7 @@ public sealed class Wild3Battle
         {
             VehicleHp = Math.Max(1, _initialVehicleHp);
             SyncVehicleHpToWorld();
+            SyncVehicleFp(Math.Clamp(World.EffectiveMigrantLevel * 5, 1, 100));
             SandcraftAmmo = SandcraftMaxAmmo;
             LombardiaAmmo = LombardiaMaxAmmo;
         }
@@ -12640,10 +12641,20 @@ public sealed class Wild3Battle
             int totalHealed = 0;
             int startIdx = rec.Value.TargetsAllAllies ? 0 : Math.Clamp(allyTargetIndex >= 0 ? allyTargetIndex : memberIndex, 0, World.Party.Count - 1);
             int endIdx = rec.Value.TargetsAllAllies ? World.Party.Count - 1 : startIdx;
+            bool hasCorpseRing = World.GetItemCount(Wild3ItemIds.CorpseRing) > 0;
+            bool corpseDropped = false;
             for (int pi = startIdx; pi <= endIdx; pi++)
             {
                 Wild3PartyMember pm = World.Party[pi];
-                if (pm.Hp <= 0 || pm.Status.HasFlag(Wild3Status.Disease)) continue;
+                if (pm.Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(pi)) continue;
+                if (hasCorpseRing)
+                {
+                    // SCUS_972.03 0x0015CBEC..0x0015CC34: holding #146 Corpse Ring reverses ally healing to 1 HP.
+                    ApplyCorpseRingDropToOneOnParty(pi, pm);
+                    corpseDropped = true;
+                    continue;
+                }
+                if (pm.Status.HasFlag(Wild3Status.Disease)) continue;
                 int maxHp = EffectiveBattleMaxHp(pm);
                 int roll = 80 + _random.Next(40);
                 int heal = Math.Max(1, ((healMag * healMul * 3) / 2) * roll / 100);
@@ -12654,9 +12665,11 @@ public sealed class Wild3Battle
             }
             LastCopiedPowerHealedHp = totalHealed;
             LastCopiedPowerSucceeded = true;
-            LastCopiedPowerSummary = totalHealed > 0
-                ? $"{actor.Name} restored {totalHealed} HP!"
-                : $"{actor.Name} cast Heal!";
+            LastCopiedPowerSummary = corpseDropped
+                ? $"{actor.Name}'s Corpse Ring reversed Heal to 1 HP!"
+                : totalHealed > 0
+                    ? $"{actor.Name} restored {totalHealed} HP!"
+                    : $"{actor.Name} cast Heal!";
             Turn++;
             return 0;
         }

@@ -2760,6 +2760,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public int SubMenuScrollOffset => _subMenuScrollOffset;
     /// <summary>Total entries currently offered by the active Battle sub-menu.</summary>
     public int SubMenuItemCount => _subMenuItems.Count;
+    /// <summary>Retail Copied Enemy Power bottom sentinel (<c>SCUS_972.03 0x001E8850</c> / <c>0x001E9190</c>): clears copied powers and restores Arcana without spending the turn.</summary>
+    internal const int DeleteEnemyPowerSentinel = 9999;
+    internal string SubMenuLabelAt(int index) => index >= 0 && index < _subMenuItems.Count ? _subMenuItems[index].Label : "";
     private Wild3BattleCommandKind _pendingKind = Wild3BattleCommandKind.Attack;
     private int _pendingParam;
 
@@ -5362,6 +5365,34 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         GetViewport().SetInputAsHandled();
                         return;
                     }
+                    if (_uiMode == BattleUiMode.ArcanaSubMenu && entry.Kind == Wild3BattleCommandKind.EnemyPower
+                        && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+                    {
+                        Wild3PartyMember epActor = _content.World.Party[_activeMember];
+                        if (entry.Param == DeleteEnemyPowerSentinel)
+                        {
+                            // SCUS_972.03 0x001E9190..0x001E9314 & 0x001E8320: clears copied Enemy Powers as a free action and restores Arcana on the same turn.
+                            epActor.ClearCopiedEnemyPowers();
+                            _uiMode = BattleUiMode.CrossWheel;
+                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                            _logLabel.Text = $"{epActor.Name}'s Enemy Power cleared — command returned to Arcana.";
+                            RefreshInteractiveUi();
+                            GetViewport().SetInputAsHandled();
+                            return;
+                        }
+                        if (Battle is { } epBtl)
+                        {
+                            Wild3ActionRecord? epRecChk = epBtl.GetActionRecord(entry.Param);
+                            int epReqFp = epBtl.ResolveArcanaCost(_activeMember, epRecChk?.FpMin ?? 12);
+                            if (epActor.Fp < epReqFp)
+                            {
+                                _logLabel.Text = $"{epActor.Name} needs {epReqFp} FP!";
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                                GetViewport().SetInputAsHandled();
+                                return;
+                            }
+                        }
+                    }
                     if (_uiMode is BattleUiMode.ArcanaSubMenu or BattleUiMode.ExtensionArcanaSubMenu
                         && entry.Kind is Wild3BattleCommandKind.MediumArcana or Wild3BattleCommandKind.Extension)
                     {
@@ -5716,7 +5747,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string epName = _content.Catalog is { SkillNames: { } sn } && epId >= 0 && epId < sn.Count && sn[epId].Length > 0
                         ? sn[epId] : $"Enemy Power #{epId}";
                     Wild3ActionRecord? epRec = battle.GetActionRecord(epId);
-                    int fpCost = epRec?.FpMin ?? 12;
+                    // SCUS_972.03 0x001E8724..0x001E87CC: Enemy Power submenu applies #39 FP Save ((8 - rank) * FpMin / 8).
+                    int fpCost = battle.ResolveArcanaCost(_activeMember, epRec?.FpMin ?? 12);
                     bool needsAlly = epRec is { TargetsSingleAlly: true };
                     bool needsTarget = epRec is null || (!epRec.Value.TargetsSelfOrAllies && !epRec.Value.TargetsAll);
                     string epDesc = _content.Executable?.ResolveActionDescription(epId) ?? "";
@@ -5725,6 +5757,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     string hint = epDesc.Length > 0 ? epDesc : $"{fpReqLbl}: {fpCost}";
                     _subMenuItems.Add(new SubMenuEntry($"{epName} [{fpCost} FP]", Wild3BattleCommandKind.EnemyPower, epId, needsTarget, hint, NeedsAllyTarget: needsAlly));
                 }
+                // SCUS_972.03 0x001E8840..0x001E8880 & 0x002E3608: append sentinel 9999 "Delete Enemy Power" at bottom of Enemy Power submenu.
+                string delLabel = _content.Executable is { EnemyPowerLabels.Count: > 1 } && _content.Executable.EnemyPowerLabels[1].Length > 0
+                    ? _content.Executable.EnemyPowerLabels[1] : "Delete Enemy Power";
+                _subMenuItems.Add(new SubMenuEntry(delLabel, Wild3BattleCommandKind.EnemyPower, DeleteEnemyPowerSentinel, false,
+                    RetailMenuHelp(14, "Cancel enemy powers and change command back to Arcana.")));
             }
             else
             {

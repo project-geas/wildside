@@ -1424,8 +1424,8 @@ public partial class StageContracts : Node
             orbWorld.SetItemCount(Wild3ItemIds.GrowthEgg, 1);
             int mtcBefore = orbWorld.Party[0].Mtc;
             int maxMtcBefore = orbWorld.Party[0].MaxMtc;
-            if (!orbWorld.UseTeleportOrb(5, 2) || orbWorld.StageModule != 5 || orbWorld.MapSlice != 2 || orbWorld.GetItemCount(Wild3ItemIds.TeleportOrb) != 0)
-                throw new InvalidOperationException("UseTeleportOrb did not consume orb and update destination stage/slice.");
+            if (!orbWorld.UseTeleportOrb(5, 2) || orbWorld.StageModule != 5 || orbWorld.MapSlice != 2 || orbWorld.GetItemCount(Wild3ItemIds.TeleportOrb) != 1)
+                throw new InvalidOperationException("UseTeleportOrb must preserve reusable #28 Teleport Orb (0x002E7A89=0x41) and update destination stage/slice.");
             if (!orbWorld.UseGrowthEgg(0) || orbWorld.Party[0].Mtc != mtcBefore + 1 || orbWorld.Party[0].MaxMtc != maxMtcBefore + 1 || orbWorld.GetItemCount(Wild3ItemIds.GrowthEgg) != 0)
                 throw new InvalidOperationException("UseGrowthEgg did not consume egg and raise MTC/MaxMtc by +1.");
 
@@ -3689,6 +3689,39 @@ public partial class StageContracts : Node
                 int d100dLo = crit100d ? 17600 : 8800, d100dHi = crit100d ? 26180 : 13090;
                 if (d97d < d97dLo || d97d > d97dHi || d100d < d100dLo || d100d > d100dHi || hullDmg != 0)
                     throw new InvalidOperationException($"Wave 88 disc Sandcraft parity failed: #97={d97d}, #100={d100d}, hullDmg={hullDmg}.");
+            }
+
+            // Wave 96: SCUS_972.03 0x002EF6D0 Teleport Orb 18-location table + 0x00224CE0 dynamic vehicle prepend + 0x002EF720 6-station Warp Star.
+            {
+                if (executable.TeleportOrbDestinations.Count != 18
+                    || executable.TeleportOrbDestinations[0].LocationId != 2 || executable.TeleportOrbDestinations[0].DiscoveredFlag != 3601
+                    || executable.TeleportOrbDestinations[17].LocationId != 17 || executable.TeleportOrbDestinations[17].DiscoveredFlag != 3611)
+                    throw new InvalidOperationException($"Wave 96: TeleportOrbDestinations (0x002EF6D0) mismatch: count={executable.TeleportOrbDestinations.Count}.");
+                if (executable.WarpStarDestinations.Count != 6
+                    || executable.WarpStarDestinations[0].LocationId != 11
+                    || executable.WarpStarDestinations[5].LocationId != 16 || executable.WarpStarDestinations[5].DiscoveredFlag != 3659)
+                    throw new InvalidOperationException($"Wave 96: WarpStarDestinations (0x002EF720) mismatch: count={executable.WarpStarDestinations.Count}.");
+
+                var wTp96 = new Wild3World(4096);
+                if (wTp96.GetAvailableTeleportOrbDestinations(executable).Count != 0)
+                    throw new InvalidOperationException("Wave 96: GetAvailableTeleportOrbDestinations must be empty when no flags are set.");
+                wTp96[Wild3World.LombardiaUnlockedFlag] = 1; // Flag[1998]
+                wTp96[Wild3World.SandcraftUnlockedFlag] = 1; // Flag[1997]
+                wTp96[3601] = 1; // Baskar Colony
+                wTp96[3611] = 1; // The Secret Garden
+                var tpList = wTp96.GetAvailableTeleportOrbDestinations(executable);
+                if (tpList.Count != 4 || tpList[0].LocationId != -1 || tpList[1].LocationId != -2 || tpList[2].LocationId != 2 || tpList[3].LocationId != 17)
+                    throw new InvalidOperationException($"Wave 96: GetAvailableTeleportOrbDestinations order mismatch (0x00224CE0): count={tpList.Count} ids=[{string.Join(",", tpList.Select(d => d.LocationId))}].");
+
+                // 6-station Warp Star (0x002EF720): Station 5 (Sunset Peak, Flag[3659]) must be reachable via Warp Star while train boarding stays 0..4 (0x0029E640).
+                wTp96.SetItemCount(Wild3ItemIds.WarpStar, 2);
+                if (wTp96.UseWarpStar(executable, 5, out _))
+                    throw new InvalidOperationException("Wave 96: UseWarpStar(5) must fail before Flag[3659] is set.");
+                wTp96[3659] = 1;
+                if (!wTp96.UseWarpStar(executable, 5, out Wild3TrainStationRecord sunset) || sunset.Id != 5 || wTp96.LastWarpStarStationId != 5 || wTp96.GetItemCount(Wild3ItemIds.WarpStar) != 1)
+                    throw new InvalidOperationException($"Wave 96: UseWarpStar(5) Sunset Peak failed (0x002EF720): id={sunset.Id} last={wTp96.LastWarpStarStationId} qty={wTp96.GetItemCount(Wild3ItemIds.WarpStar)}.");
+                if (wTp96.TryBoardTrain(executable, 0, 5) >= 0)
+                    throw new InvalidOperationException("Wave 96: TryBoardTrain to Station 5 must remain blocked per 0x0029E640 (stations 0..4 only).");
             }
 
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
