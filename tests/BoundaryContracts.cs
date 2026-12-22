@@ -16692,6 +16692,78 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 107: Flags 0x02|0x04 AltRot+AltBox mismatch: {stRotBox}.");
             }
 
+            // Wave 108 SCUS_972.03 parity:
+            // 1. Retail transport unlock story flags Flag[1996..1998] (0x00225570/0x00224D48/0x00224D00) & UseCallWhistle().
+            // 2. Retail special field item Common Event dispatch (0x00225488..0x00225674: #132/#133/#147/#150/#175 -> 2002, #138 -> 2030).
+            // 3. Retail Event VM trigger flag protocol Flag[2000..2003, 2006] & Key-Item chest V[7] vs Talk chest V[3] (0x00177564..0x0017759C, 0x00178458..0x001784CC, 0x002255F0..0x00225660).
+            {
+                // (1) Retail story flags 1996/1997/1998 unlock Horse/Sandcraft/Lombardia for IsTransportUnlocked, SetTransport, & UseCallWhistle
+                var w108 = new Wild3World(Wild3World.RetailFlagCount);
+                if (w108.IsTransportUnlocked(Wild3Transport.Horse) || w108.IsTransportUnlocked(Wild3Transport.Sandcraft) || w108.IsTransportUnlocked(Wild3Transport.Lombardia))
+                    throw new InvalidOperationException("Wave 108: Fresh Wild3World must not have Horse/Sandcraft/Lombardia unlocked.");
+                w108[Wild3World.HorseUnlockedFlag] = 1;
+                w108[Wild3World.SandcraftUnlockedFlag] = 1;
+                w108[Wild3World.LombardiaUnlockedFlag] = 1;
+                if (!w108.IsTransportUnlocked(Wild3Transport.Horse) || !w108.IsTransportUnlocked(Wild3Transport.Sandcraft) || !w108.IsTransportUnlocked(Wild3Transport.Lombardia))
+                    throw new InvalidOperationException("Wave 108: Retail flags 1996..1998 must unlock Horse/Sandcraft/Lombardia.");
+                w108.SetItemCount(Wild3ItemIds.CallWhistle, 1);
+                if (!w108.UseCallWhistle() || w108.ActiveTransport != Wild3Transport.Horse)
+                    throw new InvalidOperationException("Wave 108: UseCallWhistle must succeed when Flag[1996] (HorseUnlockedFlag) is set.");
+                if (!w108.SetTransport(Wild3Transport.Sandcraft) || !w108.SetTransport(Wild3Transport.Lombardia))
+                    throw new InvalidOperationException("Wave 108: SetTransport must succeed when retail flags 1997/1998 are set.");
+
+                // (2) Special field item Common Event dispatch (0x00225488..0x00225674)
+                foreach (int ev2002Item in new[] { Wild3ItemIds.RightHalf, Wild3ItemIds.TapedPhoto, Wild3ItemIds.MapShred, Wild3ItemIds.LastLetter, Wild3ItemIds.LeftHalf })
+                    if (Wild3World.ResolveRetailFieldItemCommonEvent(ev2002Item) != 2002)
+                        throw new InvalidOperationException($"Wave 108: Item #{ev2002Item} must dispatch Common Event 2002 (0x00225488).");
+                if (Wild3World.ResolveRetailFieldItemCommonEvent(Wild3ItemIds.Paperback) != 2030)
+                    throw new InvalidOperationException("Wave 108: #138 Paperback must dispatch Common Event 2030 (0x002255A8).");
+                if (Wild3World.ResolveRetailFieldItemCommonEvent(Wild3ItemIds.Duplicator) != -1)
+                    throw new InvalidOperationException("Wave 108: #26 Duplicator must not dispatch a standalone Common Event.");
+
+                // (3) Retail Event VM trigger flag clear/set (2000..2003, 2006) & Chest V[3] vs Key-Item Chest V[7]
+                // Build a minimal valid Wild3EventImage with 2 actor definitions (0 = NPC, 1 = locked Chest ContactFlags=0x20 payload=(3<<8)|5 = 3x item #5).
+                byte[] imgBytes = new byte[0xA00];
+                // Header[1]=0x700060 (actor defs start, 2x32B = 0x40), Header[0]=0x7000A0 (actor defs end / event entry table start)
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(imgBytes.AsSpan(0x00), 0x007000A0u);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(imgBytes.AsSpan(0x04), 0x00700060u);
+                // Tables[0..6] at 0x24: valid addresses inside image so constructor slices cleanly
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(imgBytes.AsSpan(0x24), 0x00700100u); // Program (0x400B)
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(imgBytes.AsSpan(0x28), 0x00700500u); // Palette (0x400B)
+                // Actor def 1 at 0x60 + 32 = 0x80: ChestPayload (+16) = (3 << 8) | 5, ContactFlags (+18) = 0x20, EventFlags (+20) = 0x04
+                System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(imgBytes.AsSpan(0x80 + 16), (short)((3 << 8) | 5));
+                System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(imgBytes.AsSpan(0x80 + 18), 0x0020);
+                System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(imgBytes.AsSpan(0x80 + 20), 0x0004);
+                // Event entries at 0xA0: entry 0 -> 0x7000E0, entry 1 -> 0x7000E4
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(imgBytes.AsSpan(0xA0), 0x007000E0u);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(imgBytes.AsSpan(0xA4), 0x007000E4u);
+                var img108 = new Wild3EventImage(imgBytes, 0, imgBytes.Length);
+                var wVm108 = new Wild3World(Wild3World.RetailFlagCount);
+                var vm108 = new Wild3EventVm(wVm108, randomSeed: 1);
+                var host108 = new FlagMapHost();
+                var m108 = vm108.Create(host108, variableCount: 256);
+
+                // Key Item (2002) on locked chest: sets Flag[2002]=1, clears Flag[2001]=0, writes V[126]=5 & V[7]=3 (NOT V[3]!)
+                wVm108[2000] = 1; wVm108[2001] = 1; wVm108[2003] = 1; wVm108[2006] = 1;
+                m108.Variables[3] = 0; m108.Variables[7] = 0; m108.Variables[126] = 0;
+                vm108.Start(m108, img108, 1, "w108_key_chest", Wild3EventVm.EventTriggerFlagKeyItem);
+                if (wVm108[2002] != 1 || wVm108[2001] != 0 || wVm108[2000] != 0 || wVm108[2003] != 0 || wVm108[2006] != 0
+                    || m108.Variables[126] != 5 || m108.Variables[7] != 3 || m108.Variables[3] != 0)
+                    throw new InvalidOperationException($"Wave 108: Key Item chest trigger mismatch: F2001={wVm108[2001]} F2002={wVm108[2002]} V126={m108.Variables[126]} V7={m108.Variables[7]} V3={m108.Variables[3]}.");
+
+                // Normal Talk (2000) on chest: upgrades to Flag[2001]=1, clears Flag[2002]=0, writes V[126]=5 & V[3]=3
+                m108.Variables[3] = 0; m108.Variables[7] = 0; m108.Variables[126] = 0;
+                vm108.Start(m108, img108, 1, "w108_talk_chest", Wild3EventVm.EventTriggerFlagTalk);
+                if (wVm108[2001] != 1 || wVm108[2002] != 0 || wVm108[2000] != 0
+                    || m108.Variables[126] != 5 || m108.Variables[3] != 3 || m108.Variables[7] != 0)
+                    throw new InvalidOperationException($"Wave 108: Normal chest trigger mismatch: F2001={wVm108[2001]} F2002={wVm108[2002]} V126={m108.Variables[126]} V3={m108.Variables[3]} V7={m108.Variables[7]}.");
+
+                // Field Tool (2003) on actor 0: sets Flag[2003]=1, clears Flag[2001]=0
+                vm108.Start(m108, img108, 0, "w108_tool_actor", Wild3EventVm.EventTriggerFlagFieldTool);
+                if (wVm108[2003] != 1 || wVm108[2001] != 0 || wVm108[2000] != 0 || wVm108[2002] != 0)
+                    throw new InvalidOperationException($"Wave 108: Field Tool trigger mismatch: F2003={wVm108[2003]} F2001={wVm108[2001]}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

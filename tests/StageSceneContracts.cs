@@ -1764,8 +1764,13 @@ public partial class StageSceneContracts : Node
                         t01P.Position = new Vector3(tx, t01P.Position.Y, -(tz + 60f));
                         t01P.Rotation = Vector3.Zero;
                         overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = -1;
-                        if (!scene.UseFieldKeyItem(26) || scene.LastFieldToolHitEntry != pt.Entry || overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != 26)
-                            throw new InvalidOperationException($"t01.bin Duplicator (#26) UseFieldKeyItem failed (hit={scene.LastFieldToolHitEntry}, V[125]={overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}).");
+                        if (scene.UseFieldKeyItem(Wild3ItemIds.Paperback))
+                            throw new InvalidOperationException("Wave 108: UseFieldKeyItem(#138 Paperback) must be rejected (0x002255A8 triggers Common Event 2030 instead).");
+                        if (!scene.UseFieldKeyItem(26) || scene.LastFieldToolHitEntry != pt.Entry
+                            || overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != 26
+                            || overlayContent.World[Wild3EventVm.EventTriggerFlagKeyItem] != 1
+                            || overlayContent.World[Wild3EventVm.EventTriggerFlagChest] != 0)
+                            throw new InvalidOperationException($"t01.bin Duplicator (#26) UseFieldKeyItem failed (hit={scene.LastFieldToolHitEntry}, V[125]={overlayContent.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}, F2002={overlayContent.World[Wild3EventVm.EventTriggerFlagKeyItem]}, F2001={overlayContent.World[Wild3EventVm.EventTriggerFlagChest]}).");
                         hitKeyItem = true;
                         break;
                     }

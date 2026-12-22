@@ -1056,20 +1056,43 @@ public sealed class Wild3World(int valueCount)
     };
 
     /// <summary>Returns whether <paramref name="transport"/> has been unlocked for Filgaia traversal.</summary>
-    public bool IsTransportUnlocked(Wild3Transport transport) => transport is >= Wild3Transport.Foot and <= Wild3Transport.Lombardia && (UnlockedTransports & (1 << (int)transport)) != 0;
+    /// <summary>
+    /// True when <paramref name="transport"/> is unlocked via either <see cref="UnlockedTransports"/> or its retail
+    /// story flag (<c>SCUS_972.03 0x00225570/0x00224D48/0x00224D00</c>: <c>Flag[1996]</c> Horse, <c>Flag[1997]</c> Sandcraft, <c>Flag[1998]</c> Lombardia).
+    /// </summary>
+    public bool IsTransportUnlocked(Wild3Transport transport)
+    {
+        if (transport < Wild3Transport.Foot || transport > Wild3Transport.Lombardia) return false;
+        if ((UnlockedTransports & (1 << (int)transport)) != 0) return true;
+        int flag = transport switch
+        {
+            Wild3Transport.Horse => HorseUnlockedFlag,
+            Wild3Transport.Sandcraft => SandcraftUnlockedFlag,
+            Wild3Transport.Lombardia => LombardiaUnlockedFlag,
+            _ => -1,
+        };
+        return flag >= 0 && flag < _values.Length && _values[flag] != 0;
+    }
 
-    /// <summary>Unlocks <paramref name="transport"/> for Filgaia traversal.</summary>
+    /// <summary>Unlocks <paramref name="transport"/> for Filgaia traversal and sets its retail story flag (<c>1996..1998</c>).</summary>
     public void UnlockTransport(Wild3Transport transport)
     {
         if (transport < Wild3Transport.Foot || transport > Wild3Transport.Lombardia) return;
         UnlockedTransports |= 1 << (int)transport;
+        int flag = transport switch
+        {
+            Wild3Transport.Horse => HorseUnlockedFlag,
+            Wild3Transport.Sandcraft => SandcraftUnlockedFlag,
+            Wild3Transport.Lombardia => LombardiaUnlockedFlag,
+            _ => -1,
+        };
+        if (flag >= 0 && flag < _values.Length) _values[flag] = 1;
     }
 
     /// <summary>Mounts or switches to <paramref name="transport"/> if unlocked.</summary>
     public bool SetTransport(Wild3Transport transport)
     {
-        if (transport < Wild3Transport.Foot || transport > Wild3Transport.Lombardia) return false;
-        if ((UnlockedTransports & (1 << (int)transport)) == 0) return false;
+        if (!IsTransportUnlocked(transport)) return false;
         ActiveTransport = transport;
         return true;
     }
@@ -5951,6 +5974,19 @@ public sealed class Wild3World(int valueCount)
         }
         return true;
     }
+
+    /// <summary>
+    /// Retail Camp/Field special item common-event dispatch (<c>SCUS_972.03 0x00225488..0x002254C0</c>, <c>0x002255A8..0x00225678</c>):
+    /// <c>#132 Right Half</c>, <c>#133 Taped Photo</c>, <c>#147 Map Shred</c>, <c>#150 Last Letter</c>, and <c>#175 Left Half</c>
+    /// trigger Common Event <c>2002</c>; <c>#138 Paperback</c> triggers Common Event <c>2030</c>; returns <c>-1</c> otherwise.
+    /// </summary>
+    public static int ResolveRetailFieldItemCommonEvent(int itemId) => itemId switch
+    {
+        Wild3ItemIds.RightHalf or Wild3ItemIds.TapedPhoto or Wild3ItemIds.MapShred
+            or Wild3ItemIds.LastLetter or Wild3ItemIds.LeftHalf => 2002,
+        Wild3ItemIds.Paperback => 2030,
+        _ => -1,
+    };
 
     /// <summary>
     /// Retail Battle Item Menu usability gate (<c>SCUS_972.03 0x0018CB00..0x0018CB50</c>, mode <c>s4 == 2</c>):
