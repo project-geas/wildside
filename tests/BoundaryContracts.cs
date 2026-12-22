@@ -18694,6 +18694,18 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 141: ForceAbility PlanAutoBattleRound must gate FinestArts on PS #26 (0x0015AA38): p0={plan141Force[0].Kind}, p1={plan141Force[1].Kind}.");
             }
 
+            // Wave 142: Retail 35-unit placed-crate PS2 grid snap (SCUS_972.03 0x00131C80..0x00131D20)
+            {
+                if (Wild3StageActorDef.SnapRetailCrateCoordinate(0f) != 0
+                    || Wild3StageActorDef.SnapRetailCrateCoordinate(17f) != 0
+                    || Wild3StageActorDef.SnapRetailCrateCoordinate(18f) != 35
+                    || Wild3StageActorDef.SnapRetailCrateCoordinate(52f) != 35
+                    || Wild3StageActorDef.SnapRetailCrateCoordinate(53f) != 70
+                    || Wild3StageActorDef.SnapRetailCrateCoordinate(-17f) != 0
+                    || Wild3StageActorDef.SnapRetailCrateCoordinate(-18f) != -35)
+                    throw new InvalidOperationException("Wave 142: SnapRetailCrateCoordinate (0x00131C80) did not snap cleanly to the 35-unit PS2 grid.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -7847,6 +7847,112 @@ public partial class StageSceneContracts : Node
                     sw140.Gella = savedGella140;
                 }
 
+                // Wave 142: Live Field Crate/Pot Carry, Heavy-Crate Dash Lockout (0x001311B4), Light Pot Shatter (0x4005, 0x00131C5C), & 35-unit Grid Snap Placement (0x00131C80)
+                {
+                    if (rcVeh.ResolveRetailSfxClip(Wild3Executable.CratePotShatterSfxId) is null
+                        || rcVeh.ResolveRetailSfxClip(Wild3Executable.CrateLiftLightSfxId) is null
+                        || rcVeh.ResolveRetailSfxClip(Wild3Executable.CrateLiftHeavySfxId) is null)
+                        throw new InvalidOperationException("Wave 142: Retail crate lift/shatter SFX (0x403C/0x403D/0x4005) failed to decode from STG/STGSE.BIN.");
+
+                    Wild3World w142 = rcVeh.World;
+                    bool testedLightPot = false;
+                    bool testedHeavyCrate = false;
+                    if (rcVeh.Interpreter is { } interp142)
+                    {
+                        // Retail Light pot: d01.bin slice 9 (entry 81, halfX=26, wc=0)
+                        // Retail Heavy crate: d16.bin slice 724 (entry 103, halfX=35, ef=0x0000, wc=2)
+                        (string StageName, int Slice, int TargetWc)[] w142Targets =
+                        [
+                            ("d01.bin", 9, 0),
+                            ("d16.bin", 724, 2),
+                        ];
+                        foreach (var (stName, targetSlice, targetWc) in w142Targets)
+                        {
+                            Wild3StageModule? st = null;
+                            foreach (var cand in interp142.Stages)
+                                if (cand.Name.Equals(stName, StringComparison.OrdinalIgnoreCase)) { st = cand; break; }
+                            if (st is null) continue;
+                            Wild3EventImage img142 = interp142.EventData.ImageAt(st.Index);
+                            exScene.Load(st.Name, overrideSlice: targetSlice);
+                            if (exScene.Field is not { } cf142 || !cf142.Actors.TryGetValue("0", out Node3D? p142)) continue;
+                            var pts142 = exScene.EventPoints;
+                            Wild3EventPoint? chosenPt = null;
+                            foreach (Wild3EventPoint pt in pts142)
+                            {
+                                if (pt.Entry <= 0 || pt.Entry >= img142.ActorDefinitions.Count) continue;
+                                Wild3StageActorDef d = img142.ActorDefinitions[pt.Entry];
+                                if (!d.IsLiftableCrate || (d.ContactFlags & 0x8000) != 0) continue;
+                                Wild3EventPoint top = Wild3StageActorDef.ResolveRetailCrateStackTop(
+                                    pt, pts142, img142.ActorDefinitions,
+                                    flag => flag >= 0 && flag < w142.ValueCount ? w142[flag] : 0);
+                                if (top.Entry <= 0 || top.Entry >= img142.ActorDefinitions.Count) continue;
+                                Wild3StageActorDef topDef = img142.ActorDefinitions[top.Entry];
+                                Wild3ResolvedStageActorState stTop = topDef.ResolveRetailActorState(
+                                    top, flag => flag >= 0 && flag < w142.ValueCount ? w142[flag] : 0);
+                                if (!stTop.Visible || stTop.HalfX == 0 || stTop.HalfZ == 0) continue;
+                                Wild3EventPoint resolvedTop = top with { X = stTop.X, Y = stTop.Y, Z = stTop.Z, HalfX = stTop.HalfX, Height = stTop.Height, HalfZ = stTop.HalfZ };
+                                if (topDef.ResolveRetailCrateWeightClass(resolvedTop.HalfX) == targetWc)
+                                {
+                                    chosenPt = resolvedTop;
+                                    break;
+                                }
+                            }
+                            if (chosenPt is not { } cpt) continue;
+                            if (targetWc == 0)
+                            {
+                                w142.SetTransport(Wild3Transport.Foot);
+                                p142.Position = new Vector3(cpt.X + cpt.OffsetX, -(cpt.Y + cpt.OffsetY), -(cpt.Z + cpt.OffsetZ));
+                                p142.Rotation = new Vector3(0f, 0f, 0f);
+                                exScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Bare-hand lift
+                                if (!exScene.IsCarryingCrate || exScene.CarriedCrateEntry != cpt.Entry
+                                    || exScene.CarriedCrateWeightClass != 0
+                                    || !exScene.CanDashOnFoot
+                                    || exScene.LastCrateLiftSfxId != Wild3Executable.CrateLiftLightSfxId)
+                                    throw new InvalidOperationException($"Wave 142: Light pot bare-hand lift failed on {st.Name} slice {targetSlice} entry {cpt.Entry}: carrying={exScene.IsCarryingCrate} entry={exScene.CarriedCrateEntry} wc={exScene.CarriedCrateWeightClass} dash={exScene.CanDashOnFoot} sfx=0x{exScene.LastCrateLiftSfxId:X4}.");
+                                exScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Throw & shatter
+                                if (exScene.IsCarryingCrate || exScene.LastCrateThrowSfxId != Wild3Executable.CratePotShatterSfxId)
+                                    throw new InvalidOperationException($"Wave 142: Light pot throw must shatter with 0x4005 (0x00131C5C): carrying={exScene.IsCarryingCrate} sfx=0x{exScene.LastCrateThrowSfxId:X4}.");
+                                testedLightPot = true;
+                            }
+                            else if (targetWc == 2)
+                            {
+                                w142.SetTransport(Wild3Transport.Foot);
+                                p142.Position = new Vector3(cpt.X + cpt.OffsetX, -(cpt.Y + cpt.OffsetY), -(cpt.Z + cpt.OffsetZ));
+                                p142.Rotation = new Vector3(0f, 0f, 0f);
+                                // Bare-hand lift of Heavy crate must be blocked
+                                exScene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                                if (exScene.IsCarryingCrate || !exScene.LastCrateLiftBlockedByWeight)
+                                    throw new InvalidOperationException($"Wave 142: Heavy crate bare-hand lift must be rejected on {st.Name} slice {targetSlice} entry {cpt.Entry}: carrying={exScene.IsCarryingCrate} blocked={exScene.LastCrateLiftBlockedByWeight}.");
+                                // Equip Clive + Mighty Gloves (#7) and lift Heavy crate (PS2 pz = -GodotZ, yaw=0 faces PS2 -Z)
+                                w142.SetActiveLeaderByDrifterId(2, requireInParty: false);
+                                w142.SetActiveToolSlot(2, 1); // Clive Mighty Gloves (#7)
+                                p142.Position = new Vector3(cpt.X + cpt.OffsetX, -(cpt.Y + cpt.OffsetY), -(cpt.Z + cpt.OffsetZ) - 45f);
+                                p142.Rotation = new Vector3(0f, 0f, 0f); // PS2 forward (0, -1) points from cpt.Z+45 toward cpt.Z
+                                exScene.UseFieldTool();
+                                if (!exScene.IsCarryingCrate || exScene.CarriedCrateEntry != cpt.Entry
+                                    || exScene.CarriedCrateWeightClass != 2
+                                    || exScene.CanDashOnFoot
+                                    || exScene.LastCrateLiftSfxId != Wild3Executable.CrateLiftHeavySfxId)
+                                    throw new InvalidOperationException($"Wave 142: Mighty Gloves Heavy crate lift failed on {st.Name} slice {targetSlice} entry {cpt.Entry}: carrying={exScene.IsCarryingCrate} entry={exScene.CarriedCrateEntry} wc={exScene.CarriedCrateWeightClass} dash={exScene.CanDashOnFoot} sfx=0x{exScene.LastCrateLiftSfxId:X4}.");
+                                // Place via ps_square -> snapped to 35-unit PS2 grid (0x00131C80), restores dash & emits 0x403D
+                                p142.Position = new Vector3(cpt.X + 13f, p142.Position.Y, -cpt.Z + 19f);
+                                exScene._UnhandledInput(new InputEventAction { Action = "ps_square", Pressed = true });
+                                Wild3EventPoint? placedPt = null;
+                                foreach (Wild3EventPoint ep in exScene.EventPoints)
+                                    if (ep.Entry == cpt.Entry) { placedPt = ep; break; }
+                                if (exScene.IsCarryingCrate || !exScene.CanDashOnFoot
+                                    || exScene.LastCrateThrowSfxId != Wild3Executable.CrateLiftHeavySfxId
+                                    || placedPt is null || (placedPt.Value.X % 35) != 0 || (placedPt.Value.Z % 35) != 0)
+                                    throw new InvalidOperationException($"Wave 142: Heavy crate placement must snap to 35-unit grid & restore dash (0x00131C80): carrying={exScene.IsCarryingCrate} dash={exScene.CanDashOnFoot} sfx=0x{exScene.LastCrateThrowSfxId:X4} placed={placedPt?.X},{placedPt?.Z}.");
+                                w142.SetActiveLeaderByDrifterId(0, requireInParty: false);
+                                testedHeavyCrate = true;
+                            }
+                        }
+                    }
+                    if (!testedLightPot || !testedHeavyCrate)
+                        throw new InvalidOperationException($"Wave 142: Expected live retail Light pot and Heavy crate in disc dungeons (light={testedLightPot}, heavy={testedHeavyCrate}).");
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

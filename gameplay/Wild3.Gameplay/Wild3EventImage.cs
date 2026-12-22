@@ -187,6 +187,16 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>True when the player can still run/dash while carrying this crate (<c>SCUS_972.03 0x001311B4..0x001311C4</c>: Heavy weight class 2 zeroes dash).</summary>
     public bool AllowsDashWhileCarrying(short halfX) => ResolveRetailCrateWeightClass(halfX) != 2;
 
+    /// <summary>
+    /// Snaps a placed medium/heavy crate coordinate to the retail 35-unit PS2 grid
+    /// (<c>SCUS_972.03 0x00131C80..0x00131D20</c>: <c>(int)floor((pos + 17.5f) / 35) * 35</c>).
+    /// </summary>
+    public static short SnapRetailCrateCoordinate(float ps2Coord)
+    {
+        int q = (int)MathF.Floor((ps2Coord + 17.5f) / 35f);
+        return (short)Math.Clamp(q * 35, short.MinValue, short.MaxValue);
+    }
+
     /// <summary>True when this stage actor is a collectible dungeon Field Gem (<c>SCUS_972.03 0x0022FBF0..0x0022FC04</c>: <see cref="ModelSlot"/> <c>200..205</c>).</summary>
     public bool IsRetailFieldGem => ModelSlot is >= 200 and <= 205;
 

@@ -257,7 +257,7 @@ public partial class StageScene : Node3D
     private string _campStatus = "";
 
     /// <summary>The room's event points (slice blocks 2 and 3), read when the slice loads.</summary>
-    private IReadOnlyList<Wild3EventPoint> _eventPoints = [];
+    private List<Wild3EventPoint> _eventPoints = [];
     public IReadOnlyList<Wild3EventPoint> EventPoints => _eventPoints;
     public Wild3EventImage? EventImage => _eventImage;
 
@@ -325,9 +325,11 @@ public partial class StageScene : Node3D
         int previous = _contactEntry;
         _contactEntry = touched?.Entry ?? 0;
         // the room's first frame only notes what the player stands on, so arriving on a door does not take it again
-        if (previous < 0) return false;
-        if (touched is not { } point || point.Entry >= image.EventEntries.Count) return false;
-        bool hasDef = point.Entry < image.ActorDefinitions.Count;
+        if (previous < 0 && !buttonPressed) return false;
+        if (touched is not { } point) return false;
+        bool hasDef = point.Entry >= 0 && point.Entry < image.ActorDefinitions.Count;
+        bool isLiftable = hasDef && image.ActorDefinitions[point.Entry].IsLiftableCrate;
+        if (!isLiftable && point.Entry >= image.EventEntries.Count) return false;
         bool onContact = hasDef && image.ActorDefinitions[point.Entry].StartsOnContact;
         if (onContact ? previous == point.Entry : !buttonPressed) return false;
         if (!onContact && hasDef && image.ActorDefinitions[point.Entry].RequiresFacing
@@ -337,10 +339,11 @@ public partial class StageScene : Node3D
             if (!point.IsFacedBy(field.X, -field.Z, MathF.Sin(yaw), -MathF.Cos(yaw)))
                 return false;
         }
-        // SCUS_972.03 0x001783F0..0x00178400 -> 0x001308A0: liftable crates (ContactFlags & 0x0010) resolve stack-top
+        // SCUS_972.03 0x001783F0..0x00178404 -> 0x001308A0: liftable crates (ContactFlags & 0x0010) resolve stack-top
         // (0x001306D0) and weight class (0x00130A58..0x00130AE8); Heavy crates (class 2) require Mighty Gloves (#7).
-        if (!onContact && hasDef && image.ActorDefinitions[point.Entry].IsLiftableCrate)
+        if (!onContact && isLiftable)
         {
+            if (_shatteredCrateEntries.Contains(point.Entry)) return false;
             Wild3EventPoint topPoint = Wild3StageActorDef.ResolveRetailCrateStackTop(
                 point, _eventPoints, image.ActorDefinitions,
                 flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
@@ -354,12 +357,15 @@ public partial class StageScene : Node3D
                     PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
                     return false;
                 }
-                point = topPoint;
+                int weightClass = topDef.ResolveRetailCrateWeightClass(topPoint.HalfX);
                 LastCrateLiftBlockedByWeight = false;
                 LastCrateLiftSfxId = Wild3Executable.CrateLiftLightSfxId;
                 PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.CrateLiftLightSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                BeginCarryCrate(topPoint, weightClass);
+                return true;
             }
         }
+        if (point.Entry >= image.EventEntries.Count) return false;
         // SCUS_972.03 0x001781E4..0x0017821C -> 0x00172820: actors with TransitionFlags (+0x18) & 0x02 advance world timers & Secret Garden by +1 (SubFlags==0) or +10 (SubFlags!=0).
         if (hasDef && point.Entry < image.ActorDefinitions.Count)
         {
@@ -378,6 +384,139 @@ public partial class StageScene : Node3D
     public bool LastCrateLiftBlockedByWeight { get; private set; }
     /// <summary>Retail SFX ID emitted on the most recent crate lift (<c>0x403C</c> light/medium, <c>0x403D</c> heavy/Mighty Gloves, or <c>0</c>).</summary>
     public int LastCrateLiftSfxId { get; private set; }
+    private int _carriedCrateEntry = -1;
+    private int _carriedCrateWeightClass;
+    private Wild3EventPoint _carriedCratePoint;
+    private readonly HashSet<int> _shatteredCrateEntries = [];
+    /// <summary>Stage actor entry of the crate/pot currently carried overhead (<c>SCUS_972.03 0x001308A0..0x00131C64</c>), or -1.</summary>
+    public int CarriedCrateEntry => _carriedCrateEntry;
+    /// <summary>Retail weight class (<c>0</c>=light, <c>1</c>=medium, <c>2</c>=heavy) of the currently carried crate.</summary>
+    public int CarriedCrateWeightClass => _carriedCrateWeightClass;
+    /// <summary>True while the player is carrying a lifted crate or pot overhead.</summary>
+    public bool IsCarryingCrate => _carriedCrateEntry >= 0;
+    /// <summary>True when on-foot dashing is permitted (<c>SCUS_972.03 0x001311B4..0x001311C4</c>: blocked while carrying a Heavy weight-class-2 crate).</summary>
+    public bool CanDashOnFoot => _content.World.ActiveTransport == Wild3Transport.Foot && (!IsCarryingCrate || _carriedCrateWeightClass != 2);
+    /// <summary>Retail SFX ID emitted on the most recent crate throw/shatter/place (<c>0x4005</c> pot shatter, <c>0x403C</c>/<c>0x403D</c> crate land, or <c>0</c>).</summary>
+    public int LastCrateThrowSfxId { get; private set; }
+    /// <summary>Target actor entry struck by the most recent thrown/placed crate (<c>SCUS_972.03 0x00230B50..0x00230D94</c>), or -1.</summary>
+    public int LastCrateThrowHitEntry { get; private set; } = -1;
+    /// <summary>True when the most recent on-foot dash attempt was blocked by carrying a Heavy crate (<c>SCUS_972.03 0x001311B4..0x001311C4</c>).</summary>
+    public bool LastFieldDashBlockedByHeavyCrate { get; private set; }
+
+    /// <summary>Clears any carried or shattered crate state (invoked on room/stage transitions).</summary>
+    public void ClearCarriedCrateState()
+    {
+        _carriedCrateEntry = -1;
+        _carriedCrateWeightClass = 0;
+        _carriedCratePoint = default;
+        _shatteredCrateEntries.Clear();
+        LastCrateThrowSfxId = 0;
+        LastCrateThrowHitEntry = -1;
+        LastFieldDashBlockedByHeavyCrate = false;
+    }
+
+    private void BeginCarryCrate(Wild3EventPoint liftedPoint, int weightClass)
+    {
+        _carriedCrateEntry = liftedPoint.Entry;
+        _carriedCrateWeightClass = weightClass;
+        _carriedCratePoint = liftedPoint;
+        // Remove carried crate from ground event points while held so hidden Field Gems underneath are immediately unblocked (0x0022F980).
+        for (int i = _eventPoints.Count - 1; i >= 0; i--)
+        {
+            if (_eventPoints[i].Entry == liftedPoint.Entry) { _eventPoints.RemoveAt(i); break; }
+        }
+        if (_field is not null && _field.Actors.TryGetValue("0", out Node3D? p0)
+            && _field.Actors.TryGetValue(liftedPoint.Entry.ToString(), out Node3D? crateNode))
+        {
+            crateNode.Visible = true;
+            crateNode.Position = p0.Position + new Vector3(0f, 38f, 0f);
+        }
+    }
+
+    /// <summary>
+    /// Throws/shatters a carried light pot (<c>weightClass == 0</c>, SFX <c>0x4005</c> at <c>SCUS_972.03 0x00131C5C</c>)
+    /// or places a carried medium/heavy crate snapped to the retail 35-unit PS2 grid (<c>0x00131C80..0x00131D20</c>),
+    /// scanning <see cref="Wild3StageActorDef.FindRetailThrownCrateHits"/> (<c>0x00230B50..0x00230D94</c>) and dispatching
+    /// <c>V[125] = 100</c> / <c>Flag[2003]</c> on struck <c>ReactsToThrownObject</c> actors.
+    /// </summary>
+    public bool ThrowOrPlaceCarriedCrate(bool forcePlace = false)
+    {
+        if (!IsCarryingCrate || _field is null || !_field.Actors.TryGetValue("0", out Node3D? walker))
+            return false;
+        int entry = _carriedCrateEntry;
+        int weightClass = _carriedCrateWeightClass;
+        Wild3EventPoint carried = _carriedCratePoint;
+        _carriedCrateEntry = -1;
+        _carriedCrateWeightClass = 0;
+        LastCrateThrowHitEntry = -1;
+
+        float px = walker.Position.X;
+        float py = -walker.Position.Y;
+        float pz = -walker.Position.Z;
+        float yaw = walker.Rotation.Y;
+        float fx = MathF.Sin(yaw);
+        float fz = -MathF.Cos(yaw);
+        float throwDist = forcePlace && weightClass != 0 ? 55f : 70f;
+        float rawX = px + fx * throwDist;
+        float rawZ = pz + fz * throwDist;
+        short landX = weightClass == 0
+            ? (short)Math.Clamp(MathF.Round(rawX), short.MinValue, short.MaxValue)
+            : Wild3StageActorDef.SnapRetailCrateCoordinate(rawX);
+        short landY = (short)Math.Clamp(MathF.Round(py), short.MinValue, short.MaxValue);
+        short landZ = weightClass == 0
+            ? (short)Math.Clamp(MathF.Round(rawZ), short.MinValue, short.MaxValue)
+            : Wild3StageActorDef.SnapRetailCrateCoordinate(rawZ);
+        Wild3EventPoint landedPoint = carried with { X = landX, Y = landY, Z = landZ };
+
+        bool ranOwnEvent = false;
+        if (_eventImage is { } img)
+        {
+            List<Wild3EventPoint> hits = Wild3StageActorDef.FindRetailThrownCrateHits(
+                landedPoint, _eventPoints, img.ActorDefinitions,
+                flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
+            if (hits.Count > 0)
+            {
+                if (entry >= 0 && entry < img.EventEntries.Count)
+                {
+                    RunEvent(entry, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagTalk);
+                    ranOwnEvent = true;
+                }
+                foreach (Wild3EventPoint hit in hits)
+                {
+                    LastCrateThrowHitEntry = hit.Entry;
+                    _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = 100;
+                    if (hit.Entry >= 0 && hit.Entry < img.EventEntries.Count)
+                        RunEvent(hit.Entry, 100, Wild3EventVm.EventTriggerFlagFieldTool);
+                }
+            }
+        }
+
+        if (weightClass == 0)
+        {
+            // SCUS_972.03 0x00131C44..0x00131C5C: light pots/vases shatter on throw and emit SFX 0x4005.
+            _shatteredCrateEntries.Add(entry);
+            LastCrateThrowSfxId = Wild3Executable.CratePotShatterSfxId;
+            PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.CratePotShatterSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+            if (_field.Actors.TryGetValue(entry.ToString(), out Node3D? potNode))
+                potNode.Visible = false;
+            if (!ranOwnEvent && _eventImage is { } potImg && entry >= 0 && entry < potImg.EventEntries.Count)
+                RunEvent(entry, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagTalk);
+        }
+        else
+        {
+            // SCUS_972.03 0x00131C68..0x00131D20: medium/heavy crates snap to the 35-unit grid and remain interactive at the new spot.
+            _eventPoints.Add(landedPoint);
+            int landSfx = weightClass == 2 ? Wild3Executable.CrateLiftHeavySfxId : Wild3Executable.CrateLiftLightSfxId;
+            LastCrateThrowSfxId = landSfx;
+            PlaySfxClip(_content.ResolveRetailSfxClip(landSfx, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+            if (_field.Actors.TryGetValue(entry.ToString(), out Node3D? crateNode))
+            {
+                crateNode.Visible = true;
+                crateNode.Position = new Vector3(landedPoint.X, -landedPoint.Y, -landedPoint.Z);
+            }
+        }
+        return true;
+    }
     private readonly HashSet<int> _collectedFieldGemEntries = [];
     /// <summary>Stage actor entry of the most recently collected dungeon Field Gem (<c>ModelSlot 200..205</c>, <c>SCUS_972.03 0x0022FBF0..0x0022FDD8</c>), or -1.</summary>
     public int LastCollectedFieldGemEntry { get; private set; } = -1;
@@ -445,8 +584,9 @@ public partial class StageScene : Node3D
         float bestFreshDist = float.MaxValue, bestAnyDist = float.MaxValue;
         foreach (Wild3EventPoint pt in _eventPoints)
         {
-            if (pt.Entry <= 0 || pt.Entry >= image.EventEntries.Count || pt.Entry >= image.ActorDefinitions.Count) continue;
+            if (pt.Entry <= 0 || pt.Entry >= image.ActorDefinitions.Count) continue;
             Wild3StageActorDef def = image.ActorDefinitions[pt.Entry];
+            if (pt.Entry >= image.EventEntries.Count && !(retailToolId == 7 && def.IsLiftableCrate)) continue;
             if (!def.MatchesRetailTool(retailToolId)) continue;
             if (!pt.IsHitByRay(px, pz, fx, fz, maxRange, proximity, out float distSq)) continue;
             bool alreadyCompleted = def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount && _content.World[def.Flag1] != 0;
@@ -1529,9 +1669,10 @@ public partial class StageScene : Node3D
         if (StageSlice >= 0) _content.World.MapSlice = StageSlice;
 
         _eventPoints = _map is { } pointMap && StageSlice >= 0 && StageSlice < pointMap.Slices.Count
-            ? pointMap.EventPoints(pointMap.Slices[StageSlice]) : [];
+            ? [.. pointMap.EventPoints(pointMap.Slices[StageSlice])] : [];
         _contactEntry = -1;
         _collectedFieldGemEntries.Clear();
+        ClearCarriedCrateState();
 
         // The stage's own area: the cells and the numbers the disc's map holds for it.
         Wild3MapSlice? area = null;
@@ -4205,18 +4346,22 @@ public partial class StageScene : Node3D
             if (hit is { } target)
             {
                 // SCUS_972.03 0x00138A54..0x00138ABC -> 0x001306D0/0x001308A0: Mighty Gloves (#7) lifts stack-top crate and plays 0x403D (heavy) or 0x403C (light/medium).
+                bool liftedCrateWithGloves = false;
                 if (retailToolId == 7 && _eventImage is { } liftImg && target.Entry >= 0 && target.Entry < liftImg.ActorDefinitions.Count
-                    && liftImg.ActorDefinitions[target.Entry].IsLiftableCrate)
+                    && liftImg.ActorDefinitions[target.Entry].IsLiftableCrate && !_shatteredCrateEntries.Contains(target.Entry))
                 {
                     target = Wild3StageActorDef.ResolveRetailCrateStackTop(
                         target, _eventPoints, liftImg.ActorDefinitions,
                         flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
                     if (target.Entry >= 0 && target.Entry < liftImg.ActorDefinitions.Count)
                     {
-                        bool heavy = liftImg.ActorDefinitions[target.Entry].RequiresMightyGlovesToLift(target.HalfX);
+                        int weightClass = liftImg.ActorDefinitions[target.Entry].ResolveRetailCrateWeightClass(target.HalfX);
+                        bool heavy = weightClass == 2;
                         toolSfxOverride = heavy ? Wild3Executable.CrateLiftHeavySfxId : Wild3Executable.CrateLiftLightSfxId;
                         LastCrateLiftBlockedByWeight = false;
                         LastCrateLiftSfxId = toolSfxOverride;
+                        BeginCarryCrate(target, weightClass);
+                        liftedCrateWithGloves = true;
                     }
                 }
                 LastFieldToolHitEntry = target.Entry;
@@ -4236,7 +4381,7 @@ public partial class StageScene : Node3D
                         grapPlayer.Position = anchor;
                     }
                 }
-                else
+                else if (!liftedCrateWithGloves)
                 {
                     int toolTriggerFlag = dispatchAction == Wild3EventVm.TriggerInteractionAction
                         ? Wild3EventVm.EventTriggerFlagTalk
@@ -8307,8 +8452,10 @@ public partial class StageScene : Node3D
                     {
                         dir = new Vector3(mx, 0f, mz).Normalized();
                     }
-                    bool sprintOnFoot = _content.World.ActiveTransport == Wild3Transport.Foot
-                        && (Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift));
+                    bool dashPressed = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
+                    bool dashAllowedByCrate = !IsCarryingCrate || _carriedCrateWeightClass != 2;
+                    LastFieldDashBlockedByHeavyCrate = dashPressed && !dashAllowedByCrate;
+                    bool sprintOnFoot = _content.World.ActiveTransport == Wild3Transport.Foot && dashPressed && dashAllowedByCrate;
                     if (sprintOnFoot && !_content.World.HasCompletedFirstDashTutorial)
                     {
                         int dashEvent = _content.World.TryTriggerFirstDashTutorialEvent();
@@ -8337,6 +8484,8 @@ public partial class StageScene : Node3D
                     }
                     playerNode.Position = next;
                     playerNode.Rotation = new Vector3(0f, Mathf.Atan2(dir.X, dir.Z), 0f);
+                    if (IsCarryingCrate && _field.Actors.TryGetValue(_carriedCrateEntry.ToString(), out Node3D? carriedNode))
+                        carriedNode.Position = next + new Vector3(0f, 38f, 0f);
                     if (_content.World.ActiveTransport == Wild3Transport.Horse
                         && playerNode.GetNodeOrNull<MeshInstance3D>("FieldTransportMount3D/RiggedMountMesh") is { } horseMi)
                     {
@@ -8353,7 +8502,7 @@ public partial class StageScene : Node3D
                     {
                         _walkAnimTime += (float)delta;
                         int leaderIdx = ActiveDrifterIndex();
-                        bool sprinting = Input.IsActionPressed("ps_square") || Input.IsKeyPressed(Key.Shift);
+                        bool sprinting = sprintOnFoot;
                         ArrayMesh[] moveFrames = InOverworld
                             ? _content.LoadDrifterOverworldAnimFrames(leaderIdx, sprinting ? 4 : 1)
                             : (sprinting ? _content.LoadDrifterRunFrames(leaderIdx) : _content.LoadDrifterWalkFrames(leaderIdx));
@@ -9124,6 +9273,22 @@ public partial class StageScene : Node3D
             CycleFieldTool(1);
             GetViewport().SetInputAsHandled();
             return;
+        }
+        if (IsCarryingCrate && !InOverworld)
+        {
+            if (IsFieldActionPressed(@event, Wild3ControllerAction.Confirm))
+            {
+                ThrowOrPlaceCarriedCrate(forcePlace: false);
+                GetViewport().SetInputAsHandled();
+                return;
+            }
+            if (IsFieldActionPressed(@event, Wild3ControllerAction.UseTools) || @event.IsActionPressed("ps_square"))
+            {
+                if (_carriedCrateWeightClass != 0)
+                    ThrowOrPlaceCarriedCrate(forcePlace: true);
+                GetViewport().SetInputAsHandled();
+                return;
+            }
         }
         if (IsFieldActionPressed(@event, Wild3ControllerAction.UseTools))
         {
