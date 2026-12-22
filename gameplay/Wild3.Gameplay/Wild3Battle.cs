@@ -1219,14 +1219,33 @@ public sealed class Wild3Battle
         return Math.Max(0, chance);
     }
 
+    /// <summary>Retail Battle Core SFX ID played on Battle Chest traps <c>0..10</c> (<c>SCUS_972.03 0x0026F0C4</c>: <c>0x401B</c>).</summary>
+    public const int RetailBattleChestTrapSfxId = 0x401B;
+
+    /// <summary>Retail Battle Core SFX ID played on Battle Chest trap <c>11</c> Exploded (<c>SCUS_972.03 0x0026F0B4..0x0026F6EC</c>: <c>0x401C</c>).</summary>
+    public const int RetailBattleChestExplodeSfxId = 0x401C;
+
+    /// <summary>Retail Battle Core SFX ID played on end-of-round Poison / Contaminated Crust damage ticks (<c>SCUS_972.03 0x002055B8..0x00205B38</c>: <c>0x401E</c>).</summary>
+    public const int RetailPoisonTickSfxId = 0x401E;
+
     /// <summary>Retail SFX ID played on each Bronze countdown tick (<c>SCUS_972.03 0x00205A9C</c>: <c>16415 = 0x401F</c>).</summary>
     public const int RetailBronzeCountdownTickSfxId = 0x401F;
 
     private readonly Dictionary<int, int> _partyBronzeStage = [];
     private readonly Dictionary<(int Member, Wild3Status Status), int> _partyStatusTurns = [];
 
+    /// <summary>True when end-of-round Poison or Contaminated Crust (not Burning Afro <c>0x271B</c>) dealt damage (<c>SCUS_972.03 0x002055B8..0x00205B38</c>).</summary>
+    public bool LastPoisonTicked { get; private set; }
+
     /// <summary>True when <see cref="TickEndOfRoundStatusDurations"/> ticked at least one Bronze countdown stage (<c>1..4 -> +1</c>).</summary>
     public bool LastBronzeCountdownTicked { get; private set; }
+
+    /// <summary>Resets per-round end-of-round SFX trigger flags (<see cref="LastPoisonTicked"/>, <see cref="LastBronzeCountdownTicked"/>).</summary>
+    public void ResetEndOfRoundSfxFlags()
+    {
+        LastPoisonTicked = false;
+        LastBronzeCountdownTicked = false;
+    }
 
     /// <summary>
     /// Retail Luck-scaled temporary status duration in rounds (<c>SCUS_972.03 0x00206B90..0x00206C74</c>):
@@ -3489,6 +3508,7 @@ public sealed class Wild3Battle
         }
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
+            ResetEndOfRoundSfxFlags();
             for (int i = 0; i < World.Party.Count; i++)
             {
                 if (!IsPartyMemberOnField(i)) continue;
@@ -10281,8 +10301,11 @@ public sealed class Wild3Battle
         if (tick <= 0) return 0;
         int before = e.Hp;
         e.Hp = Math.Max(0, e.Hp - tick);
+        int dealt = before - e.Hp;
+        // SCUS_972.03 0x002055B8..0x002055CC & 0x00205B2C: Poison tick sets $fp=1 (0x401E) only when Burning Afro (0x271B) is not active.
+        if (dealt > 0 && !burningAfro) LastPoisonTicked = true;
         if (!e.Alive && Outcome == Wild3BattleOutcome.Ongoing) EvaluateOutcome();
-        return before - e.Hp;
+        return dealt;
     }
 
     /// <summary>Executes retail action <paramref name="actionId"/> (<c>SCUS_972.03 0x00468950</c>) for <paramref name="enemyIndex"/> against <paramref name="memberIndex"/>.</summary>
@@ -10675,7 +10698,12 @@ public sealed class Wild3Battle
         int before = member.Hp;
         member.Hp = Math.Max(0, member.Hp - tick);
         int actual = before - member.Hp;
-        if (actual > 0) TotalDamageTaken += actual;
+        if (actual > 0)
+        {
+            TotalDamageTaken += actual;
+            // SCUS_972.03 0x002055B8..0x002055CC & 0x00205B2C: Poison or Contaminated Crust tick triggers 0x401E.
+            LastPoisonTicked = true;
+        }
         if (member.Hp <= 0)
         {
             ApplyPartyKoCleanup(memberIndex, member);

@@ -17943,6 +17943,29 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 126: Retail SYS[12] SFX IDs 0x8008/0x8009/0x800A mismatch.");
             }
 
+            // Wave 127: SCUS_972.03 EOR Poison tick SFX 0x401E (0x002055B8..0x00205B38) & Battle Chest Trap 0x401B/0x401C (0x0026F0B0..0x0026F6EC).
+            {
+                if (Wild3Battle.RetailBattleChestTrapSfxId != 0x401B || Wild3Battle.RetailBattleChestExplodeSfxId != 0x401C || Wild3Battle.RetailPoisonTickSfxId != 0x401E)
+                    throw new InvalidOperationException("Wave 127: Retail Battle Core SFX constants 0x401B/0x401C/0x401E mismatch.");
+                var w127 = new Wild3World(2500);
+                w127.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 20) { Hp = 1000, Fp = 100, Status = Wild3Status.Poison });
+                var e127 = new Wild3Enemy("Slime", 1000, 10, 10, 10, 10) { Status = Wild3Status.Poison };
+                var b127 = new Wild3Battle(0, w127, [e127], randomSeed: 127);
+                b127.ResetEndOfRoundSfxFlags();
+                if (b127.ApplyEndOfTurnStatus(0) != 201 || !b127.LastPoisonTicked)
+                    throw new InvalidOperationException("Wave 127: Party Poison tick must deal MaxHP/5+1 (201) and set LastPoisonTicked (0x00205B2C).");
+                b127.ResetEndOfRoundSfxFlags();
+                if (b127.ApplyEnemyEndOfTurnStatus(0) != 201 || !b127.LastPoisonTicked)
+                    throw new InvalidOperationException("Wave 127: Enemy Poison tick must deal MaxHP/5+1 (201) and set LastPoisonTicked (0x00205B2C).");
+                // Burning Afro (0x271B) suppresses $fp=1 (0x401E) at 0x002055B8..0x002055CC even if Poison is also present.
+                var eAfro = new Wild3Enemy("Afro", 2000, 10, 10, 10, 10, monsterId: 369) { Status = Wild3Status.Poison };
+                var bAfro = new Wild3Battle(0, w127, [eAfro], randomSeed: 127);
+                bAfro.ExecuteArcanaSpell(0, new Wild3ArcanaSpell(Wild3ArcanaKind.Cremate, "Cremate", 10, Wild3Element.Fire, false, false), 0);
+                bAfro.ResetEndOfRoundSfxFlags();
+                if (!bAfro.IsEnemyBurningAfro(0) || bAfro.ApplyEnemyEndOfTurnStatus(0) != 401 || bAfro.LastPoisonTicked)
+                    throw new InvalidOperationException($"Wave 127: Active Burning Afro (0x271B) must suppress 0x401E Poison SFX flag (0x002055BC): burning={bAfro.IsEnemyBurningAfro(0)} poisonSfx={bAfro.LastPoisonTicked}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

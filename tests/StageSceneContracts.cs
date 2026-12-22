@@ -7061,6 +7061,72 @@ public partial class StageSceneContracts : Node
                     if (rcVeh.World.Party.Count > 0) rcVeh.World.Party[0].EagleEyeRank = origEagle126;
                 }
 
+                // Wave 127: BTL/BTLSE.BIN core tracks 0x401B/0x401C/0x401E/0x401F decode via ResolveRetailSfxClip(inBattle: true)
+                // and live BattleScene Battle Chest trap (0x401B) / explode (0x401C) SFX routing (0x0026F0B0..0x0026F6EC).
+                {
+                    foreach (int bSfx in new[] { Wild3Battle.RetailBattleChestTrapSfxId, Wild3Battle.RetailBattleChestExplodeSfxId, Wild3Battle.RetailPoisonTickSfxId, Wild3Battle.RetailBronzeCountdownTickSfxId })
+                    {
+                        if (rcVeh.ResolveRetailSfxClip(bSfx, inBattle: true) is not { Data.Length: > 0 })
+                            throw new InvalidOperationException($"Wave 127: Retail BTL/BTLSE.BIN core SFX 0x{bSfx:X4} did not decode with inBattle: true.");
+                    }
+                    if (rcVeh.Executable is { } exe127 && rcVeh.World.Party.Count > 0)
+                    {
+                        int fidNormalTrap = -1, fidExplodeTrap = -1;
+                        for (int fid = 0; fid < Wild3Executable.FormationCount && (fidNormalTrap < 0 || fidExplodeTrap < 0); fid++)
+                        {
+                            if (exe127.FormationIsBoss(fid) || exe127.FormationChestTrapRate(fid) <= 0) continue;
+                            int mask = exe127.FormationChestTrapMask(fid);
+                            if (mask < 11 && fidNormalTrap < 0) fidNormalTrap = fid;
+                            else if (mask == 11 && fidExplodeTrap < 0) fidExplodeTrap = fid;
+                        }
+                        if (fidNormalTrap < 0 || fidExplodeTrap < 0)
+                            throw new InvalidOperationException($"Wave 127: Failed to locate retail chest-trap formations (normal={fidNormalTrap}, explode={fidExplodeTrap}).");
+                        var b127Scene = GD.Load<PackedScene>("res://scenes/battle/battle.tscn").Instantiate<Scenes.Battle.BattleScene>();
+                        AddChild(b127Scene);
+                        await Frames(2);
+                        Wild3PartyMember m127 = rcVeh.World.Party[0];
+                        int origHp127 = m127.Hp;
+                        int origDisarm127 = m127.DisarmRank;
+                        Wild3Luck origLuck127 = m127.Luck;
+                        bool verifiedTrap0 = false, verifiedExplode11 = false;
+                        for (int attempt = 0; attempt < 32 && !verifiedTrap0; attempt++)
+                        {
+                            foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(100, rcVeh.World.EffectiveMaxHp(pm)); pm.DisarmRank = 0; pm.Luck = Wild3Luck.Worst; pm.Status = Wild3Status.None; }
+                            b127Scene.StartEncounter(Wild3EncounterInitiative.Normal, fidNormalTrap, [98]);
+                            b127Scene.RoundQueueMode = false;
+                            if (b127Scene.Battle is { } bT) { foreach (Wild3Enemy fe in bT.Enemies) fe.Hp = 1; b127Scene.ConfirmCommand(); }
+                            Wild3BattleChestOutcome? o = b127Scene.ResolveInteractiveBattleChest(true);
+                            if (o is { Disarmed: false })
+                            {
+                                if (b127Scene.LastBattleUiSfxId != Wild3Battle.RetailBattleChestTrapSfxId)
+                                    throw new InvalidOperationException($"Wave 127: Battle Chest Trap 0..10 must play 0x401B (0x0026F0C4), got 0x{b127Scene.LastBattleUiSfxId:X4}.");
+                                verifiedTrap0 = true;
+                            }
+                        }
+                        for (int attempt = 0; attempt < 32 && !verifiedExplode11; attempt++)
+                        {
+                            foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(100, rcVeh.World.EffectiveMaxHp(pm)); pm.DisarmRank = 0; pm.Luck = Wild3Luck.Worst; pm.Status = Wild3Status.None; }
+                            b127Scene.StartEncounter(Wild3EncounterInitiative.Normal, fidExplodeTrap, [98]);
+                            b127Scene.RoundQueueMode = false;
+                            if (b127Scene.Battle is { } bE) { foreach (Wild3Enemy fe in bE.Enemies) fe.Hp = 1; b127Scene.ConfirmCommand(); }
+                            Wild3BattleChestOutcome? o = b127Scene.ResolveInteractiveBattleChest(true);
+                            if (o is { Exploded: true })
+                            {
+                                if (b127Scene.LastBattleUiSfxId != Wild3Battle.RetailBattleChestExplodeSfxId)
+                                    throw new InvalidOperationException($"Wave 127: Battle Chest Trap 11 Exploded must play 0x401C (0x0026F6EC), got 0x{b127Scene.LastBattleUiSfxId:X4}.");
+                                verifiedExplode11 = true;
+                            }
+                        }
+                        if (!verifiedTrap0 || !verifiedExplode11)
+                            throw new InvalidOperationException($"Wave 127: Did not trigger both chest traps (trap0={verifiedTrap0}, explode11={verifiedExplode11}).");
+                        RemoveChild(b127Scene);
+                        b127Scene.Free();
+                        m127.Hp = origHp127;
+                        m127.DisarmRank = origDisarm127;
+                        m127.Luck = origLuck127;
+                    }
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }
