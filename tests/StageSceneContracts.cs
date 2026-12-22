@@ -5444,7 +5444,7 @@ public partial class StageSceneContracts : Node
                 rcVeh.World.SetItemCount(Wild3ItemIds.GimelCoin, 2);
                 int savesBefore = rcVeh.World.SaveCount;
                 if (!exScene.UseCampSaveCoin(relicCoin: false) || rcVeh.World.GetItemCount(Wild3ItemIds.GimelCoin) != 1
-                    || rcVeh.World.SaveCount != savesBefore + 1 || exScene.LastUiSfxId != Wild3Executable.RecoverySaveSfxId)
+                    || rcVeh.World.SaveCount != savesBefore + 1 || exScene.LastUiSfxId != Wild3Executable.MemoryCardSaveSfxId)
                     throw new InvalidOperationException($"Gimel Coin field save failed: count={rcVeh.World.GetItemCount(Wild3ItemIds.GimelCoin)} saves={rcVeh.World.SaveCount} sfx=0x{exScene.LastUiSfxId:X4} f2022={rcVeh.World[Wild3World.NoSaveEventFlag]} f1962={rcVeh.World[Wild3World.NoSaveZoneFlag]} cr={rcVeh.World.GetItemCount(Wild3ItemIds.CorpseRing)} ride={rcVeh.World.ActiveTransport}");
                 rcVeh.World.SetItemCount(Wild3ItemIds.RelicCoin, 1);
                 if (!exScene.UseCampSaveCoin(relicCoin: true) || rcVeh.World.GetItemCount(Wild3ItemIds.RelicCoin) != 1
@@ -6986,6 +6986,79 @@ public partial class StageSceneContracts : Node
                         b125Scene.Free();
                         m125.Hp = origHp125; m125.Vit = origVit125;
                     }
+                }
+
+                // Wave 126: SCUS_972.03 Camp Status/Page flip SFX 0x8008 (0x0024E9F4..0x0024EC98),
+                // Memory Card Save 0x8009 (0x0028E0D0) vs Load 0x800A (0x0028E248),
+                // ItemPickupSfxId Flags1 & 0x40 split 0x800C vs 0x800B (0x001B7D50..0x001B7DAC),
+                // and Migrant [!] 10-frame cancel window / double-press immediate battle (0x001F817C..0x001F82F8).
+                {
+                    if (rcVeh.Executable is not { } exe126
+                        || exe126.ItemPickupSfxId(Wild3ItemIds.HealBerry) != Wild3Executable.ItemGetSfxId
+                        || exe126.ItemPickupSfxId(Wild3ItemIds.Duplicator) != Wild3Executable.DiscoveryFanfareSfxId
+                        || exe126.ItemPickupSfxId(Wild3ItemIds.GimelCoin) != Wild3Executable.DiscoveryFanfareSfxId)
+                        throw new InvalidOperationException("Wave 126: Retail ItemPickupSfxId (0x001B7D50) must return 0x800B for HealBerry and 0x800C for Duplicator/GimelCoin.");
+                    exScene.OpenCampMenuOnPage(0);
+                    exScene.CycleCampCharacterSubTab();
+                    if (exScene.LastUiSfxId != Wild3Executable.StatusPageFlipSfxId)
+                        throw new InvalidOperationException($"Wave 126: CycleCampCharacterSubTab must play 0x8008 (0x0024E9F4), got 0x{exScene.LastUiSfxId:X4}.");
+                    exScene.CycleCampStatusView();
+                    if (exScene.LastUiSfxId != Wild3Executable.StatusPageFlipSfxId)
+                        throw new InvalidOperationException($"Wave 126: CycleCampStatusView must play 0x8008 (0x0024EBDC), got 0x{exScene.LastUiSfxId:X4}.");
+                    if (rcVeh.SfxBank is not { Tracks.Count: > 8 } || rcVeh.SfxBank.Tracks[8].Events.Count != 0)
+                        throw new InvalidOperationException("Wave 126: Retail SYS/SYS.BIN[12] track 8 (0x8008) must decode as its exact 0-event FF 2F 00 track.");
+                    exScene.CycleCampPage(1);
+                    if (exScene.LastUiSfxId != Wild3Executable.UiCursorSfxId)
+                        throw new InvalidOperationException($"Wave 126: CycleCampPage must play 0x8004 (0x00227CE0), got 0x{exScene.LastUiSfxId:X4}.");
+                    exScene.SaveFromCamp();
+                    if (exScene.LastUiSfxId != Wild3Executable.MemoryCardSaveSfxId)
+                        throw new InvalidOperationException($"Wave 126: SaveFromCamp must play 0x8009 (0x0028E0D0), got 0x{exScene.LastUiSfxId:X4}.");
+                    if (!exScene.LoadFromCamp() || exScene.LastUiSfxId != Wild3Executable.MemoryCardLoadSfxId)
+                        throw new InvalidOperationException($"Wave 126: LoadFromCamp must play 0x800A (0x0028E248), got 0x{exScene.LastUiSfxId:X4}.");
+                    if (exScene.CampMenuOpen) exScene.ToggleCampMenu();
+                    await Frames(2);
+
+                    // Migrant [!] interactive cancel state machine (0x001F817C..0x001F82F8) on d01.bin slice 9
+                    int origMig126 = rcVeh.World.MigrantLevel;
+                    int origEcn126 = rcVeh.World.EncounterGauge;
+                    int origEagle126 = rcVeh.World.Party.Count > 0 ? rcVeh.World.Party[0].EagleEyeRank : 0;
+                    if (rcVeh.World.Party.Count > 0) rcVeh.World.Party[0].EagleEyeRank = 4;
+                    exScene.Load("d01.bin", 9);
+                    await Frames(2);
+                    // 1) Red Forced [!] ignores HandleEncounterWarningCancelPress() (0x001F817C..0x001F81D0)
+                    rcVeh.World.MigrantLevel = 1;
+                    rcVeh.World.EncounterGauge = 0;
+                    for (int f = 0; f < 4200 && !exScene.EncounterWarningActive; f++) exScene.RecordFieldStep(4f);
+                    if (!exScene.EncounterWarningActive || exScene.HandleEncounterWarningCancelPress() != 0 || !exScene.EncounterWarningActive)
+                        throw new InvalidOperationException("Wave 126: Red Forced [!] must ignore HandleEncounterWarningCancelPress (0x001F817C).");
+                    exScene.CancelEncounterWarningOnInterrupt();
+                    // 2) Green/White [!] 1st press arms 10-frame cancel window (0x001F81FC..0x001F8218), then expires into CANCELLED!! (0x800F, 0x001F829C..0x001F8314)
+                    rcVeh.World.MigrantLevel = Wild3World.MaxMigrantLevel;
+                    rcVeh.World.EncounterGauge = 10;
+                    for (int f = 0; f < 4200 && !exScene.EncounterWarningActive; f++) exScene.RecordFieldStep(4f);
+                    if (!exScene.EncounterWarningActive || exScene.HandleEncounterWarningCancelPress() != 1
+                        || exScene.EncounterCancelPresses != 1 || exScene.EncounterWarningTimer > (10.5f / 60f))
+                        throw new InvalidOperationException($"Wave 126: 1st Cancel press on Green [!] must arm 10-frame cancel window (0x1F81FC): presses={exScene.EncounterCancelPresses} timer={exScene.EncounterWarningTimer}.");
+                    for (int tf = 0; tf < 12; tf++) exScene._Process(1.0 / 60.0);
+                    if (exScene.EncounterWarningActive || exScene.BattleOverlayOpen || exScene.LastEncounterSfxId != Wild3Executable.EncounterCancelSfxId)
+                        throw new InvalidOperationException($"Wave 126: Armed 10-frame cancel window must expire into CANCELLED!! 0x800F without battle (0x1F82F0): warn={exScene.EncounterWarningActive} btl={exScene.BattleOverlayOpen} sfx=0x{exScene.LastEncounterSfxId:X4}.");
+                    // 3) Double-press Cancel during [!] immediately launches battle without spending ECN (0x001F8240..0x001F8294)
+                    rcVeh.World.MigrantLevel = 1;
+                    rcVeh.World.EncounterGauge = 10;
+                    for (int f = 0; f < 4200 && !exScene.EncounterWarningActive; f++) exScene.RecordFieldStep(4f);
+                    if (!exScene.EncounterWarningActive || exScene.HandleEncounterWarningCancelPress() != 1)
+                        throw new InvalidOperationException("Wave 126: Failed to arm 1st press before double-press test.");
+                    int ecnBeforeDouble = rcVeh.World.EncounterGauge;
+                    if (exScene.HandleEncounterWarningCancelPress() != 2 || exScene.EncounterWarningActive || !exScene.BattleOverlayOpen || rcVeh.World.EncounterGauge != ecnBeforeDouble)
+                        throw new InvalidOperationException($"Wave 126: 2nd Cancel press must immediately launch battle without spending ECN (0x1F8244): warn={exScene.EncounterWarningActive} btl={exScene.BattleOverlayOpen} ecn={rcVeh.World.EncounterGauge}/{ecnBeforeDouble}.");
+                    if (exScene.ActiveBattleOverlay is { } b126Ov)
+                    {
+                        b126Ov.QueueFree();
+                        await Frames(2);
+                    }
+                    rcVeh.World.MigrantLevel = origMig126;
+                    rcVeh.World.EncounterGauge = origEcn126;
+                    if (rcVeh.World.Party.Count > 0) rcVeh.World.Party[0].EagleEyeRank = origEagle126;
                 }
 
                 RemoveChild(exScene);

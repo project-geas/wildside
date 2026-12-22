@@ -247,6 +247,8 @@ public readonly record struct Wild3ItemRecord(
     public bool IsMysticUsable => (Flags1 & 0x08) != 0;
     /// <summary>Retail <c>(Flags1 &amp; 0x08) != 0 &amp;&amp; (Flags1 &amp; 0x02) == 0</c>: reusable in battle via Mystic without consumption (22 Gears/Key Items).</summary>
     public bool IsMysticReusable => (Flags1 & 0x08) != 0 && (Flags1 & 0x02) == 0;
+    /// <summary>Retail <c>Flags1 &amp; 0x40</c>: special/key/rare item pickup fanfare (<c>SCUS_972.03 0x001B7D50..0x001B7DAC</c>, plays <c>0x800C</c> instead of <c>0x800B</c>).</summary>
+    public bool IsSpecialFanfareItem => (Flags1 & 0x40) != 0;
     /// <summary>Retail <c>0x00468950</c> battle action ID (<c>EffectId + 74</c>), or <c>-1</c> when <c>EffectId == 0xFFFF</c>.</summary>
     public int BattleActionId => EffectId != 0xFFFF ? EffectId + 74 : -1;
 }
@@ -1178,8 +1180,11 @@ public sealed class Wild3Executable
         UiWindowOpenSfxId = 0x8005,    // 0x11ACBC (0.25s)
         DialogueAdvanceSfxId = 0x8006, // 0x1736D8 (0.16s)
         DialogueConfirmSfxId = 0x8007, // 0x17378C (0.17s)
+        StatusPageFlipSfxId = 0x8008,  // 0x24E9F4..0x24EC98 (Camp Status sub-tab / page flip)
         InnRestSfxId = 0x8009,         // 0x28E0D0 (2.22s)
+        MemoryCardSaveSfxId = 0x8009,  // 0x28E0D0 (Memory Card Save & Gimel/Relic Coin field save)
         RecoverySaveSfxId = 0x800A,    // 0x28E248 (1.67s)
+        MemoryCardLoadSfxId = 0x800A,  // 0x28E248 (Memory Card Load)
         ItemGetSfxId = 0x800B,         // 0x1B7D94 (0.57s)
         DiscoveryFanfareSfxId = 0x800C,// 0x1B7D84 (1.67s)
         LevelUpFanfareSfxId = 0x8010,  // 0x226298 (2.94s)
@@ -1191,6 +1196,15 @@ public sealed class Wild3Executable
 
     /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 SFX ID for Migrant Encounter <c>CANCELLED!!</c> (<c>SCUS_972.03 0x001F82F0</c>).</summary>
     public const int EncounterCancelSfxId = 0x800F;
+
+    /// <summary>
+    /// Resolves the retail <c>SYS/SYS.BIN[12]</c> item acquisition fanfare SFX (<c>SCUS_972.03 0x001B7D50..0x001B7DAC</c>):
+    /// <see cref="DiscoveryFanfareSfxId"/> (<c>0x800C</c>) when <c>0x002E7A89[itemId * 16] &amp; 0x40 != 0</c>, else <see cref="ItemGetSfxId"/> (<c>0x800B</c>).
+    /// </summary>
+    public int ItemPickupSfxId(int itemId) =>
+        itemId >= 0 && itemId < ItemRecords.Count && ItemRecords[itemId].IsSpecialFanfareItem
+            ? DiscoveryFanfareSfxId
+            : ItemGetSfxId;
 
     /// <summary>Retail Filgaia Overworld <c>Square</c> Radar Search pulse SFX ID (<c>SCUS_972.03 0x001EACAC</c>: <c>0x2000</c> / <c>8192</c>).</summary>
     public const int OverworldSearchSfxId = 0x2000;
