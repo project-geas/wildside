@@ -18057,7 +18057,94 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 129: Retail Battle Core SFX constants mismatch vs SCUS_972.03.");
             }
 
-                        GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
+            // Wave 130: Sandcraft (0x0015C690 -> 0x00215580) & Lombardia (0x0015C510 -> 0x00216DE0) vehicle battle parity:
+            // (1) Both vehicle pipelines return before 0x0015C8E4 (Zone 8 DefenseField / Zone 9 ResistanceField) and skip foot-only BackRow / Weak / ElementalZone / Barrier.
+            // (2) Sandcraft enemy physical attacks (0x00216834..0x00216898) apply Active50/100 (+50%/+100%) on Kind==0 only, ignoring Hyper (0x26F0) and MagicBoosted (0x26F2).
+            {
+                var acts130 = new Wild3ActionRecord[500];
+                acts130[497] = new Wild3ActionRecord(0, 0, 0, 0, 0, 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 8); // DefenseField
+                acts130[498] = new Wild3ActionRecord(0, 0, 0, 0, 0, 0x20, Kind: 2, NameId: 0, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 15, ZoneId: 9); // ResistanceField
+
+                static (Wild3World w, Wild3Battle b, Wild3Enemy e) MakeSand130(Wild3ActionRecord[] acts, bool backRow = false, bool charged = false, bool magicBoost = false, int act50 = 0, int act100 = 0)
+                {
+                    var w = new Wild3World(16);
+                    w.UnlockTransport(Wild3Transport.Sandcraft);
+                    w.SetTransport(Wild3Transport.Sandcraft);
+                    w.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 60, 20, 20, maxBullets: 8) { BackRow = backRow, Eva = 0 });
+                    var e = new Wild3Enemy("SandWorm130", 50000, 120, 20, 10, 10, magic: 120, aim: 999)
+                    {
+                        Charged = charged,
+                        ChargedTurns = charged ? 3 : 0,
+                        MagicBoosted = magicBoost,
+                        MagicBoostedTurns = magicBoost ? 3 : 0,
+                        ActiveBoostTurns50 = act50,
+                        ActiveBoostTurns100 = act100,
+                    };
+                    var b = new Wild3Battle(0, w, [e], actions: acts, randomSeed: 42);
+                    return (w, b, e);
+                }
+
+                var (_, bSandBase, _) = MakeSand130(acts130);
+                int sandPhysBase = bSandBase.EnemyAttack(0, 0, isPhysicalKind: true);
+
+                var (_, bSandIso, _) = MakeSand130(acts130, backRow: true, charged: true, magicBoost: true);
+                bSandIso.ExecuteEnemyAction(0, 0, 497); // DefenseField
+                int sandPhysIso = bSandIso.EnemyAttack(0, 0, isPhysicalKind: true);
+                if (sandPhysBase <= 0 || sandPhysIso != sandPhysBase)
+                    throw new InvalidOperationException($"Wave 130: Sandcraft Kind==0 enemy attack must ignore BackRow, DefenseField, and Hyper/Charged (0x0015C878, 0x00216834): base={sandPhysBase}, iso={sandPhysIso}.");
+
+                var (_, bSandK2Base, _) = MakeSand130(acts130);
+                int sandK2Base = bSandK2Base.EnemyAttack(0, 0, isPhysicalKind: false);
+                var (_, bSandK2Mb, _) = MakeSand130(acts130, magicBoost: true);
+                int sandK2Mb = bSandK2Mb.EnemyAttack(0, 0, isPhysicalKind: false);
+                if (sandK2Base <= 0 || sandK2Mb != sandK2Base)
+                    throw new InvalidOperationException($"Wave 130: Sandcraft Kind==2 enemy physical special must ignore MagicBoosted (0x00216834): base={sandK2Base}, mb={sandK2Mb}.");
+
+                var (_, bSandA50, _) = MakeSand130(acts130, act50: 3);
+                int sandPhysA50 = bSandA50.EnemyAttack(0, 0, isPhysicalKind: true);
+                var (_, bSandA100, _) = MakeSand130(acts130, act100: 3);
+                int sandPhysA100 = bSandA100.EnemyAttack(0, 0, isPhysicalKind: true);
+                if (sandPhysA50 != sandPhysBase + sandPhysBase / 2 || sandPhysA100 != sandPhysBase * 2)
+                    throw new InvalidOperationException($"Wave 130: Sandcraft Kind==0 enemy physical must keep Active50/Active100 (0x00216844..0x00216890): base={sandPhysBase}, a50={sandPhysA50}, a100={sandPhysA100}.");
+
+                var (_, bSandMagBase, _) = MakeSand130(acts130);
+                int sandMagBase = bSandMagBase.EnemyMagicAttack(0, 0, element: Wild3Element.Fire, isArcanaKind: true);
+                var (_, bSandMagZone, _) = MakeSand130(acts130);
+                bSandMagZone.ExecuteEnemyAction(0, 0, 498); // ResistanceField
+                int sandMagZone = bSandMagZone.EnemyMagicAttack(0, 0, element: Wild3Element.Fire, isArcanaKind: true);
+                if (sandMagBase <= 0 || sandMagZone != sandMagBase)
+                    throw new InvalidOperationException($"Wave 130: Sandcraft Kind==1 enemy magic must ignore ResistanceField (0x0015C878): base={sandMagBase}, zone9={sandMagZone}.");
+
+                static (Wild3World w, Wild3Battle b) MakeLom130(Wild3ActionRecord[] acts, bool backRow = false)
+                {
+                    var w = new Wild3World(16);
+                    w.UnlockTransport(Wild3Transport.Lombardia);
+                    w.SetTransport(Wild3Transport.Lombardia);
+                    w.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 80, 30, 20, maxBullets: 8) { BackRow = backRow, Eva = 0 });
+                    var e = new Wild3Enemy("SkyDragon130", 99999, 600, 20, 10, 10, magic: 600, aim: 999);
+                    var b = new Wild3Battle(0, w, [e], actions: acts, randomSeed: 77);
+                    return (w, b);
+                }
+                var (wLomBase, bLom130Base) = MakeLom130(acts130);
+                wLomBase.Party[0].Fp = 0;
+                int lom110Base = bLom130Base.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                var (wLomZone, bLom130Zone) = MakeLom130(acts130, backRow: true);
+                bLom130Zone.ExecuteEnemyAction(0, 0, 497); // DefenseField
+                wLomZone.Party[0].Fp = 0;
+                int lom110Zone = bLom130Zone.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                if (lom110Base <= 0 || lom110Zone != lom110Base)
+                    throw new InvalidOperationException($"Wave 130: Lombardia Kind==0 #110 must ignore Zone 8 DefenseField (0x0015C898): base={lom110Base}, zone8={lom110Zone}.");
+
+                var (_, bLomHitBase) = MakeLom130(acts130);
+                int lomHitBase = bLomHitBase.EnemyAttack(0, 0, isPhysicalKind: true);
+                var (_, bLomHitIso) = MakeLom130(acts130, backRow: true);
+                bLomHitIso.ExecuteEnemyAction(0, 0, 497); // DefenseField
+                int lomHitIso = bLomHitIso.EnemyAttack(0, 0, isPhysicalKind: true);
+                if (lomHitBase <= 0 || lomHitIso != lomHitBase)
+                    throw new InvalidOperationException($"Wave 130: Lombardia incoming physical must ignore BackRow & DefenseField (0x0015C898): base={lomHitBase}, iso={lomHitIso}.");
+            }
+
+            GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
         catch (Exception error)
