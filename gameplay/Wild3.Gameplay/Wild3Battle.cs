@@ -1231,6 +1231,49 @@ public sealed class Wild3Battle
     /// <summary>Retail SFX ID played on each Bronze countdown tick (<c>SCUS_972.03 0x00205A9C</c>: <c>16415 = 0x401F</c>).</summary>
     public const int RetailBronzeCountdownTickSfxId = 0x401F;
 
+    /// <summary>Retail Battle Core SFX IDs for the action/stat-change banner (<c>SCUS_972.03 0x0023DA10..0x0023DC54</c>).</summary>
+    public const int RetailBattleBannerVehicleStatUpSfxId = 0x4015;
+    public const int RetailBattleBannerVehicleStatDownSfxId = 0x4016;
+    public const int RetailBattleBannerVehicleNormalSfxId = 0x4017;
+    public const int RetailBattleBannerFootStatUpSfxId = 0x402A;
+    public const int RetailBattleBannerFootStatDownSfxId = 0x402B;
+    public const int RetailBattleBannerFootNormalSfxId = 0x402C;
+
+    /// <summary>
+    /// Resolves the retail Battle Core banner SFX ID (<c>SCUS_972.03 0x0023DA10..0x0023DC54</c>):
+    /// scans banner text for <c>"increased"</c> (<c>*0x2DE75C</c>) or <c>"decreased"</c> (<c>*0x2DE760</c>),
+    /// selecting <c>0x4015/0x4016/0x4017</c> in vehicle battles (<c>battleFlags &amp; 0x18</c>) and <c>0x402A/0x402B/0x402C</c> on foot.
+    /// </summary>
+    public static int ResolveBattleBannerSfxId(string? bannerText, bool isVehicleBattle)
+    {
+        if (!string.IsNullOrEmpty(bannerText))
+        {
+            if (bannerText.Contains("increased", StringComparison.OrdinalIgnoreCase))
+                return isVehicleBattle ? RetailBattleBannerVehicleStatUpSfxId : RetailBattleBannerFootStatUpSfxId;
+            if (bannerText.Contains("decreased", StringComparison.OrdinalIgnoreCase))
+                return isVehicleBattle ? RetailBattleBannerVehicleStatDownSfxId : RetailBattleBannerFootStatDownSfxId;
+        }
+        return isVehicleBattle ? RetailBattleBannerVehicleNormalSfxId : RetailBattleBannerFootNormalSfxId;
+    }
+
+    /// <summary>
+    /// Resolves the retail per-Drifter ARM gunshot SFX ID in <c>BattleCoreSshd</c> (<c>SCUS_972.03 0x00148DE0..0x00148F04</c>):
+    /// Drifter 0 (Virginia) alternates <c>0x400F/0x4010</c>, Drifter 1 (Jet) cycles <c>0x4011/0x4012/0x4013</c>,
+    /// Drifter 2 (Clive) fires <c>0x4014</c>, and Drifter 3 (Gallows) fires <c>0x4017</c>.
+    /// </summary>
+    public static int ResolveDrifterArmGunshotSfxId(int drifterIndex, int shotIndex)
+    {
+        int s = Math.Abs(shotIndex);
+        return drifterIndex switch
+        {
+            0 => (s % 2 == 0) ? 0x400F : 0x4010,
+            1 => (s % 3) switch { 0 => 0x4011, 1 => 0x4012, _ => 0x4013 },
+            2 => 0x4014,
+            3 => 0x4017,
+            _ => 0x400F,
+        };
+    }
+
     private readonly Dictionary<int, int> _partyBronzeStage = [];
     private readonly Dictionary<(int Member, Wild3Status Status), int> _partyStatusTurns = [];
 
@@ -7763,9 +7806,13 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0014F110..0x0014F180 & 0x00219134..0x00219160: #36 SOS Invisible redirects single-target hits (NOT AoE) to a visible living ally when one exists
         if (allowInvisibleRedirect) memberIndex = RedirectInvisibleSingleTarget(memberIndex);
         bool manuallyCovered = memberIndex < _coveredBy.Length && _coveredBy[memberIndex] >= 0 && _coveredBy[memberIndex] < World.Party.Count && World.Party[_coveredBy[memberIndex]].Hp > 0;
-        // SCUS_972.03 0x00158618 (Kind==0), 0x0014C9C0 ((0x58E340 & 1)==0: not corridor/Ambush/Surrounded), 0x0014C9E4 (single-target), 0x0014CA0C (NameId==0).
+        // SCUS_972.03 0x00158618 (Kind==0), 0x0014C9C0 ((0x58E340 & 1)==0: not corridor/Ambush/Surrounded),
+        // 0x0014C9E4 (single-target), 0x0014CA0C (NameId==0), 0x0014CCB8..0x0014CCCC (cmd[+0x14]!=2: not counter/auto-action),
+        // and 0x0014CFAC..0x0014CFB8 ((0x58E340 & 0x2000)==0: not System Chronos Time Stop).
         bool defenderEligible = allowPhysicalReflex
             && allowInvisibleRedirect
+            && !_inEnemyCounter
+            && !SystemChronosActive
             && !IsLinearCorridorBattle
             && Initiative is not (Wild3EncounterInitiative.Ambush or Wild3EncounterInitiative.Surrounded);
         if (manuallyCovered)

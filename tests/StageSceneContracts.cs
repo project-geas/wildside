@@ -7127,6 +7127,83 @@ public partial class StageSceneContracts : Node
                     }
                 }
 
+                // Wave 128 (SCUS_972.03 0x0023DA10..0x0023DC54 & 0x00148DE0..0x00148F04):
+                // Verify all 13 Battle Core SShd tracks (per-Drifter ARM gunshots 0x400F..0x4014/0x4017 + banner SFX 0x4015..0x4017/0x402A..0x402C)
+                // decode non-null PCM with inBattle: true, and verify live BattleScene routes Drifter shots & Foot/Vehicle banners.
+                if (rcVeh.Executable is { } exe128)
+                {
+                    int[] coreIds128 = [0x400F, 0x4010, 0x4011, 0x4012, 0x4013, 0x4014, 0x4015, 0x4016, 0x4017, 0x402A, 0x402B, 0x402C];
+                    foreach (int sfxId in coreIds128)
+                    {
+                        if (rcVeh.ResolveRetailSfxClip(sfxId, inBattle: true) is null)
+                            throw new InvalidOperationException($"Wave 128: Retail Battle Core SFX 0x{sfxId:X4} failed to decode with inBattle: true.");
+                    }
+
+                    int fidVeh128 = -1;
+                    for (int fid = 0; fid < Wild3Executable.FormationCount; fid++)
+                    {
+                        if (exe128.FormationCombatMode(fid) is Wild3FormationCombatMode.Sandcraft or Wild3FormationCombatMode.Lombardia)
+                        {
+                            fidVeh128 = fid;
+                            break;
+                        }
+                    }
+                    if (fidVeh128 < 0)
+                        throw new InvalidOperationException("Wave 128: Could not find a vehicle battle formation in SCUS_972.03.");
+
+                    var b128Scene = GD.Load<PackedScene>("res://scenes/battle/battle.tscn").Instantiate<Scenes.Battle.BattleScene>();
+                    AddChild(b128Scene);
+                    await Frames(2);
+                    foreach (Wild3PartyMember pm in rcVeh.World.Party)
+                    {
+                        pm.Hp = Math.Max(500, rcVeh.World.EffectiveMaxHp(pm));
+                        pm.Bullets = pm.MaxBullets;
+                        pm.Status = Wild3Status.None;
+                    }
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, null, [98]);
+                    b128Scene.RoundQueueMode = false;
+                    // Foot banner SFX (0x402C normal, 0x402A increased, 0x402B decreased)
+                    b128Scene.ShowActionName("Quick");
+                    if (b128Scene.LastBattleBannerSfxId != 0x402C)
+                        throw new InvalidOperationException($"Wave 128: Foot normal banner must play 0x402C, got 0x{b128Scene.LastBattleBannerSfxId:X4}.");
+                    b128Scene.ShowActionName("ATK increased!");
+                    if (b128Scene.LastBattleBannerSfxId != 0x402A)
+                        throw new InvalidOperationException($"Wave 128: Foot increased banner must play 0x402A, got 0x{b128Scene.LastBattleBannerSfxId:X4}.");
+                    b128Scene.ShowActionName("DEF decreased!");
+                    if (b128Scene.LastBattleBannerSfxId != 0x402B)
+                        throw new InvalidOperationException($"Wave 128: Foot decreased banner must play 0x402B, got 0x{b128Scene.LastBattleBannerSfxId:X4}.");
+
+                    // Per-Drifter ARM gunshot SFX on ConfirmCommand PartyAttack across Virginia (0x400F), Jet (0x4011), Clive (0x4014), Gallows (0x4017), then Virginia 2nd shot (0x4010)
+                    if (b128Scene.Battle is { } b128)
+                    {
+                        foreach (Wild3Enemy fe in b128.Enemies) fe.Hp = 99999;
+                        int[] expectedShots = [0x400F, 0x4011, 0x4014, 0x4017, 0x4010, 0x4012];
+                        for (int si = 0; si < expectedShots.Length; si++)
+                        {
+                            foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(500, rcVeh.World.EffectiveMaxHp(pm)); pm.Status = Wild3Status.None; pm.Bullets = pm.MaxBullets; }
+                            b128Scene.SelectCommand(0);
+                            b128Scene.ConfirmCommand();
+                            if (b128Scene.LastDrifterGunshotSfxId != expectedShots[si])
+                                throw new InvalidOperationException($"Wave 128: Shot #{si} expected Drifter ARM SFX 0x{expectedShots[si]:X4}, got 0x{b128Scene.LastDrifterGunshotSfxId:X4}.");
+                        }
+                    }
+
+                    // Vehicle banner SFX (0x4017 normal, 0x4015 increased, 0x4016 decreased)
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, fidVeh128, [98]);
+                    b128Scene.ShowActionName("Main Cannon");
+                    if (b128Scene.LastBattleBannerSfxId != 0x4017)
+                        throw new InvalidOperationException($"Wave 128: Vehicle normal banner must play 0x4017, got 0x{b128Scene.LastBattleBannerSfxId:X4}.");
+                    b128Scene.ShowActionName("Power increased!");
+                    if (b128Scene.LastBattleBannerSfxId != 0x4015)
+                        throw new InvalidOperationException($"Wave 128: Vehicle increased banner must play 0x4015, got 0x{b128Scene.LastBattleBannerSfxId:X4}.");
+                    b128Scene.ShowActionName("Armor decreased!");
+                    if (b128Scene.LastBattleBannerSfxId != 0x4016)
+                        throw new InvalidOperationException($"Wave 128: Vehicle decreased banner must play 0x4016, got 0x{b128Scene.LastBattleBannerSfxId:X4}.");
+
+                    RemoveChild(b128Scene);
+                    b128Scene.Free();
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }
