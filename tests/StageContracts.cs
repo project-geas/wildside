@@ -2560,8 +2560,12 @@ public partial class StageContracts : Node
                 foreach (Wild3PartyMember pm in vWorld.Party) pm.Fp = 100;
                 if (scBtl.AvailableVehicleActions(0).Count != 3 || scBtl.AvailableVehicleActions(2)[0] != 100 || scBtl.AvailableVehicleActions(3)[2] != 105)
                     throw new InvalidOperationException("Sandcraft crew station action sets did not match retail 94..105.");
+                Wild3VehicleActionOutcome emptyCharge = scBtl.ExecuteVehicleAction(2, 101, 0); // 0 shells -> fails (SCUS_972.03 0x002587B4)
+                if (emptyCharge.Succeeded)
+                    throw new InvalidOperationException("Sandcraft #101 Prepare elemental ammo must fail when no elemental shells are owned.");
+                vWorld.GrantSandcraftShell(0, 1); // Fire Shell
                 Wild3VehicleActionOutcome charge = scBtl.ExecuteVehicleAction(2, 101, 0); // Prepare elemental ammo
-                Wild3VehicleActionOutcome cannon = scBtl.ExecuteVehicleAction(2, 100, 0); // Fire main gun (1.5x charged)
+                Wild3VehicleActionOutcome cannon = scBtl.ExecuteVehicleAction(2, 100, 0); // Fire main gun (Fire shell)
                 Wild3VehicleActionOutcome repair = scBtl.ExecuteVehicleAction(3, 105, 0); // Repair craft
                 if (!charge.Succeeded || !cannon.Succeeded || cannon.Magnitude <= 0 || !repair.Succeeded || repair.Magnitude <= 0)
                     throw new InvalidOperationException($"Sandcraft vehicle combat actions failed: charge={charge.Succeeded}, cannon={cannon.Magnitude}, repair={repair.Magnitude}.");

@@ -512,12 +512,37 @@ public sealed class Wild3Enemy(
     public int EffectiveMagic => MagicHalved ? Magic / 2 : Magic;
     /// <summary>Retail MGR (<c>+0x26DE</c>): <c>Protect (0x26F3)</c> scales incoming magic power by <c>12/16</c> (<c>0x00212458</c>), NOT MGR.</summary>
     public int EffectiveMagicDefense => MagicDefenseHalved ? MagicDefense / 2 : MagicDefense;
-    /// <summary>Retail Bronze stage >= 4 zeroes AIM (<c>SCUS_972.03 0x00208788..0x002087A8</c>, <c>+0x26E0</c>); AIM Up (<c>0x26F6</c>) doubles AIM (<c>0x00207D58..0x00207DBC</c>).</summary>
-    public int EffectiveAim => Status.HasFlag(Wild3Status.Bronze) && (BronzeStage == 0 || BronzeStage >= 4) ? 0 : (AimHalved ? Aim / 2 : (AimBoosted ? Aim * 2 : Aim));
-    /// <summary>Retail Bronze stage >= 2 zeroes EVA (<c>SCUS_972.03 0x0020865C..0x0020867C</c>, <c>+0x26E2</c>).</summary>
-    public int EffectiveEva => Status.HasFlag(Wild3Status.Bronze) && (BronzeStage == 0 || BronzeStage >= 2) ? 0 : (Airborne ? 999 : (EvaHalved ? Eva / 2 : (EvaBoosted ? Eva * 2 : Eva)));
-    /// <summary>Retail Bronze stage >= 1 zeroes RFX (<c>SCUS_972.03 0x00208640..0x00208658</c>, <c>+0x26E4</c>).</summary>
-    public int EffectiveReflex => Status.HasFlag(Wild3Status.Bronze) ? 0 : (SpeedHalved ? Reflex / 2 : (SpeedBoosted ? Reflex * 3 / 2 : Reflex));
+    /// <summary>Retail Bronze stage >= 4 zeroes AIM (<c>SCUS_972.03 0x00208788..0x002087A8</c>, <c>+0x26E0</c>); AIM Up (<c>0x26F6</c>) * 200/100 then AIM Down (<c>0x2706</c>) * 50/100 (<c>0x00207D58..0x002080EC</c>).</summary>
+    public int EffectiveAim
+    {
+        get
+        {
+            if (Status.HasFlag(Wild3Status.Bronze) && (BronzeStage == 0 || BronzeStage >= 4)) return 0;
+            int val = AimBoosted ? Aim * 2 : Aim;
+            return AimHalved ? val / 2 : val;
+        }
+    }
+    /// <summary>Retail Bronze stage >= 2 zeroes EVA (<c>SCUS_972.03 0x0020865C..0x0020867C</c>, <c>+0x26E2</c>); EVA Up (<c>0x26F4</c>) * 200/100 then EVA Down (<c>0x2704</c>) * 50/100 (<c>0x00207094..0x002073BC</c>, <c>0x00207CF4..0x0020801C</c>).</summary>
+    public int EffectiveEva
+    {
+        get
+        {
+            if (Status.HasFlag(Wild3Status.Bronze) && (BronzeStage == 0 || BronzeStage >= 2)) return 0;
+            if (Airborne) return 999;
+            int val = EvaBoosted ? Eva * 2 : Eva;
+            return EvaHalved ? val / 2 : val;
+        }
+    }
+    /// <summary>Retail Bronze stage >= 1 zeroes RFX (<c>SCUS_972.03 0x00208640..0x00208658</c>, <c>+0x26E4</c>); RFX Up (<c>0x26F5</c>) * 150/100 then RFX Down (<c>0x2705</c>) * 50/100 (<c>0x0020702C..0x00207424</c>, <c>0x00207C8C..0x00208084</c>).</summary>
+    public int EffectiveReflex
+    {
+        get
+        {
+            if (Status.HasFlag(Wild3Status.Bronze)) return 0;
+            int val = SpeedBoosted ? Reflex * 3 / 2 : Reflex;
+            return SpeedHalved ? val / 2 : val;
+        }
+    }
     /// <summary>Remaining rounds of retail Elemental Active +50% damage boost (<c>SCUS_972.03 0x00213688 / 0x00213BE8</c>, combatant byte <c>+9980</c>).</summary>
     public int ActiveBoostTurns50 { get; set; }
     /// <summary>Remaining rounds of retail Elemental Active +100% damage boost (<c>SCUS_972.03 0x002136B8 / 0x00213C1C</c>, combatant byte <c>+9981</c>).</summary>
@@ -4359,7 +4384,8 @@ public sealed class Wild3Battle
 
     private void SetTimedBuff(Dictionary<int, int> map, int memberIndex)
     {
-        if (memberIndex < 0 || memberIndex >= World.Party.Count) return;
+        // SCUS_972.03 0x0020A5C8..0x0020AA54: active buffs never refresh on recast.
+        if (memberIndex < 0 || memberIndex >= World.Party.Count || map.ContainsKey(memberIndex)) return;
         map[memberIndex] = RetailBuffDuration(LuckTierOf(memberIndex, World.Party[memberIndex]), _buffDurationRandom);
     }
 
@@ -4516,23 +4542,20 @@ public sealed class Wild3Battle
             int effCost = ResolveArcanaCost(memberIndex, baseCost);
             if (target.Fp < effCost) continue;
             if (actionId != 46 && IsPartyBlockedByGlassOrFullBronze(memberIndex)) continue;
+            // SCUS_972.03 0x0020A5C8..0x0020AA54: skip already-active buffs & Distortion barriers without refreshing or clearing opposing flags.
             switch (actionId)
             {
                 case 26: // Shield (+0x26F1, clears Fragile +0x2701)
-                    SetTimedBuff(_shielded, memberIndex);
-                    _partyFragile.Remove(memberIndex);
+                    if (!_shielded.ContainsKey(memberIndex)) { SetTimedBuff(_shielded, memberIndex); _partyFragile.Remove(memberIndex); }
                     break;
                 case 27: // Protect (+0x26F3, clears FeebleMind +0x2703)
-                    SetTimedBuff(_protected, memberIndex);
-                    _partyFeebleMind.Remove(memberIndex);
+                    if (!_protected.ContainsKey(memberIndex)) { SetTimedBuff(_protected, memberIndex); _partyFeebleMind.Remove(memberIndex); }
                     break;
                 case 39: // Turbulence (+0x26F4, clears EVA Down +0x2704)
-                    SetTimedBuff(_turbulence, memberIndex);
-                    _partyEvaHalved.Remove(memberIndex);
+                    if (!_turbulence.ContainsKey(memberIndex)) { SetTimedBuff(_turbulence, memberIndex); _partyEvaHalved.Remove(memberIndex); }
                     break;
                 case 40: // Quicken (+0x26F5, clears Slow +0x2705)
-                    SetTimedBuff(_hasted, memberIndex);
-                    _partySlowed.Remove(memberIndex);
+                    if (!_hasted.ContainsKey(memberIndex)) { SetTimedBuff(_hasted, memberIndex); _partySlowed.Remove(memberIndex); }
                     break;
                 case 46: // Clearance
                 {
@@ -4545,28 +4568,34 @@ public sealed class Wild3Battle
                     break;
                 }
                 case 49: // Lucky / Hox Pox (+0x26F7, clears Luck Down +0x2707)
-                    SetTimedBuff(_partyLuckUpTurns, memberIndex);
-                    _partyLuckDownTurns.Remove(memberIndex);
+                    if (!_partyLuckUpTurns.ContainsKey(memberIndex)) { SetTimedBuff(_partyLuckUpTurns, memberIndex); _partyLuckDownTurns.Remove(memberIndex); }
                     break;
                 case 59: // Status Lock
-                    SetTimedBuff(_statusLockBuff, memberIndex);
+                    if (!_statusLockBuff.ContainsKey(memberIndex)) SetTimedBuff(_statusLockBuff, memberIndex);
                     break;
                 case 64: // Hyper (clears Valiant, Attachment & ATT Down +0x2700 per 0x20A5F8/0x20EC18)
-                    _valiantBuff.Remove(memberIndex);
-                    _attachedElement.Remove(memberIndex);
-                    _partyAtkHalved.Remove(memberIndex);
-                    SetTimedBuff(_hyper, memberIndex);
+                    if (!_hyper.ContainsKey(memberIndex))
+                    {
+                        _valiantBuff.Remove(memberIndex);
+                        _attachedElement.Remove(memberIndex);
+                        _partyAtkHalved.Remove(memberIndex);
+                        SetTimedBuff(_hyper, memberIndex);
+                    }
                     break;
                 case 67: // Permanence
                     _permanence.Add(memberIndex);
                     break;
                 case 48: // Valiant (clears Hyper & Attachment per 0x20AA3C)
-                    _hyper.Remove(memberIndex);
-                    _attachedElement.Remove(memberIndex);
-                    SetTimedBuff(_valiantBuff, memberIndex);
+                    if (!_valiantBuff.ContainsKey(memberIndex))
+                    {
+                        _hyper.Remove(memberIndex);
+                        _attachedElement.Remove(memberIndex);
+                        SetTimedBuff(_valiantBuff, memberIndex);
+                    }
                     break;
-                case 63: // Distortion
-                    _barrierHp[memberIndex] = Math.Max(1, EffectiveBattleMaxHp(target) / 4);
+                case 63: // Distortion (0x0020A8D4: non-refreshing while barrier HP > 0)
+                    if (_barrierHp.GetValueOrDefault(memberIndex) <= 0)
+                        _barrierHp[memberIndex] = Math.Max(1, EffectiveBattleMaxHp(target) / 4);
                     break;
             }
         }
@@ -7103,10 +7132,9 @@ public sealed class Wild3Battle
                     int rate = Math.Clamp(e.EvaDownRate, 0, 100);
                     if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
                     {
+                        // SCUS_972.03 0x00215848..0x0021586C: writes 9988(s1) (EvaHalved) only and calls 0x206C80 without clearing 9972(s1) (EvaBoosted).
                         e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
                         e.EvaHalved = true;
-                        e.EvaBoosted = false;
-                        e.EvaBoostedTurns = 0;
                         anyLowered = true;
                     }
                 }
@@ -7130,10 +7158,9 @@ public sealed class Wild3Battle
                         int rate = Math.Clamp(te.EvaDownRate, 0, 100);
                         if (rate > 0 && (rate >= 100 || _random.Next(100) < rate))
                         {
+                            // SCUS_972.03 0x00215848..0x0021586C: writes 9988(s1) (EvaHalved) only without clearing 9972(s1) (EvaBoosted).
                             te.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom);
                             te.EvaHalved = true;
-                            te.EvaBoosted = false;
-                            te.EvaBoostedTurns = 0;
                             lowered = true;
                         }
                     }
@@ -7189,21 +7216,19 @@ public sealed class Wild3Battle
             }
             case 101:
             {
-                SyncVehicleFp(actor.Fp - fpSpend);
+                // SCUS_972.03 0x002587B4..0x00258820 & 0x00215A30..0x00215A94: requires at least 1 owned elemental shell (#32..#39);
+                // fails with retail BattleCommandNotices[1] ("No elements available.") when none are owned.
                 int shellIdx = World.GetSandcraftShellCount(World.SelectedSandcraftShellIndex) > 0
                     ? World.SelectedSandcraftShellIndex
                     : World.FirstOwnedSandcraftShellIndex();
-                if (shellIdx >= 0 && World.TryConsumeSandcraftShell(shellIdx))
-                {
-                    World.SelectSandcraftShell(shellIdx);
-                    SandcraftLoadedElement = Wild3World.SandcraftShellElement(shellIdx);
-                    Turn++;
-                    return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
-                        $"{SandcraftLoadedElement} elemental properties added!");
-                }
-                SandcraftLoadedElement = Wild3Element.None;
+                if (shellIdx < 0 || !World.TryConsumeSandcraftShell(shellIdx))
+                    return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "No elements available.");
+                SyncVehicleFp(actor.Fp - fpSpend);
+                World.SelectSandcraftShell(shellIdx);
+                SandcraftLoadedElement = Wild3World.SandcraftShellElement(shellIdx);
                 Turn++;
-                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} loads Elemental Ammo (next cannon 1.5x power)!");
+                return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
+                    $"{SandcraftLoadedElement} elemental properties added!");
             }
             case 102:
             {
@@ -12957,21 +12982,21 @@ public sealed class Wild3Battle
             for (int pi = startIdx; pi <= endIdx; pi++)
             {
                 if (World.Party[pi].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(pi)) continue;
-                if ((bb & 0x0002) != 0 || isShieldGroup) { SetTimedBuff(_shielded, pi); _partyFragile.Remove(pi); }
-                if ((bb & 0x0004) != 0) { SetTimedBuff(_inspired, pi); _partyMagHalved.Remove(pi); }
-                if ((bb & 0x0008) != 0) { SetTimedBuff(_protected, pi); _partyFeebleMind.Remove(pi); }
-                if ((bb & 0x0001) != 0 && !isShieldGroup) { SetTimedBuff(_hyper, pi); _valiantBuff.Remove(pi); _attachedElement.Remove(pi); _partyAtkHalved.Remove(pi); }
-                if ((bb & 0x0010) != 0) { SetTimedBuff(_turbulence, pi); _partyEvaHalved.Remove(pi); }
-                if ((bb & 0x0020) != 0) { SetTimedBuff(_hasted, pi); _partySlowed.Remove(pi); }
-                if ((bb & 0x0040) != 0) { SetTimedBuff(_partyLuckUpTurns, pi); _partyLuckDownTurns.Remove(pi); }
-                if ((bb & 0x0080) != 0) SetTimedBuff(_reflecting, pi);
-                if ((bb & 0x0100) != 0) SetTimedBuff(_statusLockBuff, pi);
+                if (((bb & 0x0002) != 0 || isShieldGroup) && !_shielded.ContainsKey(pi)) { SetTimedBuff(_shielded, pi); _partyFragile.Remove(pi); }
+                if ((bb & 0x0004) != 0 && !_inspired.ContainsKey(pi)) { SetTimedBuff(_inspired, pi); _partyMagHalved.Remove(pi); }
+                if ((bb & 0x0008) != 0 && !_protected.ContainsKey(pi)) { SetTimedBuff(_protected, pi); _partyFeebleMind.Remove(pi); }
+                if ((bb & 0x0001) != 0 && !isShieldGroup && !_hyper.ContainsKey(pi)) { SetTimedBuff(_hyper, pi); _valiantBuff.Remove(pi); _attachedElement.Remove(pi); _partyAtkHalved.Remove(pi); }
+                if ((bb & 0x0010) != 0 && !_turbulence.ContainsKey(pi)) { SetTimedBuff(_turbulence, pi); _partyEvaHalved.Remove(pi); }
+                if ((bb & 0x0020) != 0 && !_hasted.ContainsKey(pi)) { SetTimedBuff(_hasted, pi); _partySlowed.Remove(pi); }
+                if ((bb & 0x0040) != 0 && !_partyLuckUpTurns.ContainsKey(pi)) { SetTimedBuff(_partyLuckUpTurns, pi); _partyLuckDownTurns.Remove(pi); }
+                if ((bb & 0x0080) != 0 && !_reflecting.ContainsKey(pi)) SetTimedBuff(_reflecting, pi);
+                if ((bb & 0x0100) != 0 && !_statusLockBuff.ContainsKey(pi)) SetTimedBuff(_statusLockBuff, pi);
                 // SCUS_972.03 0x0020A79C..0x0020AAAC: high-byte BuffBits (0x0400 Distortion, 0x0800 Permanence, 0x1000 Replay, 0x2000 Valiant, 0x4000 AIM Up).
                 if ((bb & 0x0400) != 0 && _barrierHp.GetValueOrDefault(pi) <= 0) _barrierHp[pi] = Math.Max(1, EffectiveBattleMaxHp(World.Party[pi]) / 4);
                 if ((bb & 0x0800) != 0) _permanence.Add(pi);
                 if ((bb & 0x1000) != 0) _replaying.Add(pi);
-                if ((bb & 0x2000) != 0) { SetTimedBuff(_valiantBuff, pi); _hyper.Remove(pi); _attachedElement.Remove(pi); }
-                if ((bb & 0x4000) != 0) { SetTimedBuff(_partyAimUpTurns, pi); _partyAimHalved.Remove(pi); }
+                if ((bb & 0x2000) != 0 && !_valiantBuff.ContainsKey(pi)) { SetTimedBuff(_valiantBuff, pi); _hyper.Remove(pi); _attachedElement.Remove(pi); }
+                if ((bb & 0x4000) != 0 && !_partyAimUpTurns.ContainsKey(pi)) { SetTimedBuff(_partyAimUpTurns, pi); _partyAimHalved.Remove(pi); }
                 SyncDrifterStateToBoundEnemies(pi);
             }
             LastCopiedPowerSucceeded = true;

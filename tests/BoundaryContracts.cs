@@ -10072,8 +10072,9 @@ public partial class BoundaryContracts : Node
                 var b22Sc = new Wild3Battle(1, w22Sc, [e22Sc], randomSeed: 33);
                 w22Sc.Party[0].Fp = 100;
                 b22Sc.ExecuteVehicleAction(0, 95, 0);
-                if (!e22Sc.EvaHalved || e22Sc.EvaBoosted)
-                    throw new InvalidOperationException("Wave 22: Sandcraft #95 Flash Bomb (0x215860) must inflict EVA Down and clear EvaBoosted.");
+                // SCUS_972.03 0x00215860 & 0x00207094..0x002073BC: #95 writes 9988(s1) (EvaHalved) only without clearing 9972(s1) (EvaBoosted); both stack sequentially (200/100 then 50/100).
+                if (!e22Sc.EvaHalved || !e22Sc.EvaBoosted || e22Sc.EffectiveEva != e22Sc.Eva)
+                    throw new InvalidOperationException("Wave 22: Sandcraft #95 Flash Bomb (0x215860) must inflict EVA Down while preserving EvaBoosted (0x00207094..0x002073BC).");
             }
 
 
@@ -14969,8 +14970,9 @@ public partial class BoundaryContracts : Node
                     || Wild3Executable.ResolveFieldToolSfxId(8) != 0x4024
                     || Wild3Executable.ResolveFieldToolSfxId(9) != 0x4026
                     || Wild3Executable.ResolveFieldToolSfxId(4) != 0x401C
-                    || Wild3Executable.ResolveFieldToolSfxId(10) != 0x4047)
-                    throw new InvalidOperationException("Wave 87: ResolveFieldToolSfxId did not match SCUS_972.03 (5=0x401E, 8=0x4024, 9=0x4026).");
+                    || Wild3Executable.ResolveFieldToolSfxId(10) != 0x4029
+                    || Wild3Executable.ResolveFieldToolHitSfxId(10) != 0x4047)
+                    throw new InvalidOperationException("Wave 87: ResolveFieldToolSfxId did not match SCUS_972.03 (5=0x401E, 8=0x4024, 9=0x4026, 10=0x4029/0x4047).");
 
                 // 2) Gimel Coin Retry sets Flag[1947] = 1 (0x0018A064).
                 var w87 = new Wild3World(Wild3World.RetailFlagCount);
@@ -17761,6 +17763,85 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 122: Lombardia #113 must succeed once then fail (s3=0) while active (0x00217148).");
                 if (!b122L.ExecuteVehicleAction(0, 115, 0).Succeeded || b122L.ExecuteVehicleAction(0, 115, 0).Succeeded)
                     throw new InvalidOperationException("Wave 122: Lombardia #115 must succeed once then fail (s3=0) while active (0x00217284).");
+            }
+
+            // Wave 123 SCUS_972.03 parity:
+            // 1) All 12 Field Tool deploy/cast vs hit/ping/ram/blast/recall SFX IDs (0x00133F94..0x00138A14)
+            // 2) Sandcraft #101 empty-stock rejection ("No elements available.", 0x002587B4..0x00258820)
+            // 3) Sandcraft #95/#96 preserving EvaBoosted & Wild3Enemy sequential buff->debuff stacking (0x00215848..0x0021586C, 0x00207028..0x00207480, 0x00207C88..0x002080E8)
+            // 4) Non-refreshing SetTimedBuff / #33 SOS Support / Distortion barrier preservation (0x0020A5C8..0x0020AA54)
+            {
+                int[] expectedDeploy = [0x4011, 0x4048, 0x4011, 0x4018, 0x401C, 0x401E, 0x4021, 0x00010144, 0x4024, 0x4026, 0x4029, 0x4045];
+                int[] expectedHit    = [0x4013, 0x4014, 0x4016, 0x4019, 0x401D, 0x4020, 0x4022, 0x00010144, 0x4025, 0x4026, 0x4047, 0x4045];
+                for (int tid = 0; tid < 12; tid++)
+                {
+                    if (Wild3Executable.ResolveFieldToolSfxId(tid) != expectedDeploy[tid]
+                        || Wild3Executable.ResolveFieldToolHitSfxId(tid) != expectedHit[tid])
+                        throw new InvalidOperationException($"Wave 123: Tool #{tid} SFX mismatch: deploy=0x{Wild3Executable.ResolveFieldToolSfxId(tid):X} (exp 0x{expectedDeploy[tid]:X}), hit=0x{Wild3Executable.ResolveFieldToolHitSfxId(tid):X} (exp 0x{expectedHit[tid]:X}).");
+                }
+
+                // Sandcraft #101 empty-stock rejection vs owned Fire Shell (#32) consumption
+                var w123Sc = new Wild3World(Wild3World.RetailFlagCount);
+                w123Sc.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 30, 15, 20) { Fp = 100 });
+                w123Sc.Party.Add(new Wild3PartyMember("Jet", 20, 400, 30, 15, 20) { Fp = 100 });
+                w123Sc.Party.Add(new Wild3PartyMember("Clive", 20, 400, 30, 15, 20) { Fp = 100 });
+                w123Sc.Party.Add(new Wild3PartyMember("Gallows", 20, 400, 30, 15, 20) { Fp = 100 });
+                w123Sc.UnlockTransport(Wild3Transport.Sandcraft);
+                w123Sc.SetTransport(Wild3Transport.Sandcraft);
+                var e123Stack = new Wild3Enemy("Sand Wyrm", 10000, 50, 20, 100, 100, level: 20, reflex: 40, aim: 30, eva: 50)
+                {
+                    EvaDownRate = 100,
+                    EvaBoosted = true,
+                    EvaBoostedTurns = 4,
+                    SpeedBoosted = true,
+                    SpeedBoostedTurns = 4,
+                    SpeedHalved = true,
+                    SpeedHalvedTurns = 4,
+                    AimBoosted = true,
+                    AimBoostedTurns = 4,
+                    AimHalved = true,
+                    AimHalvedTurns = 4,
+                };
+                // Sequential buff->debuff stacking: AIM (30*2)/2=30, RFX (40*3/2)/2=30, EVA (50*2)=100 before #95
+                if (e123Stack.EffectiveAim != 30 || e123Stack.EffectiveReflex != 30 || e123Stack.EffectiveEva != 100)
+                    throw new InvalidOperationException($"Wave 123: Enemy sequential buff->debuff stats mismatch (AIM={e123Stack.EffectiveAim}, RFX={e123Stack.EffectiveReflex}, EVA={e123Stack.EffectiveEva}).");
+                var b123Sc = new Wild3Battle(0, w123Sc, [e123Stack]);
+                foreach (Wild3PartyMember pm in w123Sc.Party) pm.Fp = 100;
+                int turnBefore101 = b123Sc.Turn;
+                Wild3VehicleActionOutcome r101Empty = b123Sc.ExecuteVehicleAction(2, 101, 0);
+                if (r101Empty.Succeeded || b123Sc.Turn != turnBefore101 || b123Sc.SandcraftLoadedElement != Wild3Element.None)
+                    throw new InvalidOperationException($"Wave 123: Sandcraft #101 with 0 shells must fail without advancing turn (0x002587B4): ok={r101Empty.Succeeded} turn={b123Sc.Turn}/{turnBefore101} elem={b123Sc.SandcraftLoadedElement}.");
+                w123Sc.GrantSandcraftShell(0, 1); // Fire Shell
+                Wild3VehicleActionOutcome r101Ok = b123Sc.ExecuteVehicleAction(2, 101, 0);
+                if (!r101Ok.Succeeded || b123Sc.SandcraftLoadedElement != Wild3Element.Fire || w123Sc.GetSandcraftShellCount(0) != 0)
+                    throw new InvalidOperationException($"Wave 123: Sandcraft #101 with Fire Shell must succeed & consume shell: ok={r101Ok.Succeeded} elem={b123Sc.SandcraftLoadedElement} rem={w123Sc.GetSandcraftShellCount(0)}.");
+                // Sandcraft #95 Flash Bomb preserves EvaBoosted (0x00215860): EVA (50*2)/2 = 50 (not 25)
+                Wild3VehicleActionOutcome r95Stack = b123Sc.ExecuteVehicleAction(0, 95, 0);
+                if (!r95Stack.Succeeded || !e123Stack.EvaHalved || !e123Stack.EvaBoosted || e123Stack.EffectiveEva != 50)
+                    throw new InvalidOperationException($"Wave 123: Sandcraft #95 must preserve EvaBoosted (0x00215860) yielding sequential EVA=50: ok={r95Stack.Succeeded} halved={e123Stack.EvaHalved} boosted={e123Stack.EvaBoosted} effEva={e123Stack.EffectiveEva}.");
+
+                // #33 SOS Support non-refresh parity (0x0020A5C8..0x0020AA54): active Hyper keeps its remaining timer (not refreshed)
+                // and does NOT get wiped or refreshed when SOS Support procs with Hyper equipped; active Distortion keeps remaining barrier HP.
+                var w123Sos = new Wild3World(Wild3World.RetailFlagCount);
+                w123Sos.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 0) { Hp = 200, Fp = 100, SosSupportRank = 1 });
+                w123Sos.EquipMediumSlot(0, 0, 8); // Gorg (#26 Shield, #27 Protect)
+                w123Sos.EquipMediumSlot(0, 1, 4); // Justine (#63 Distortion, #64 Hyper)
+                var b123Sos = new Wild3Battle(0, w123Sos, [new Wild3Enemy("Tester", 5000, 60, 0, 10, 10)], randomSeed: 2);
+                w123Sos.Party[0].Fp = 100;
+                if (!b123Sos.PartyHyper(0, 0, fpCost: 24))
+                    throw new InvalidOperationException("Wave 123: PartyHyper setup failed.");
+                w123Sos.Party[0].Fp = 100;
+                // Advance 2 rounds so Hyper timer ticks down (e.g. 4 -> 2)
+                b123Sos.TickEndOfRoundStatusDurations();
+                b123Sos.TickEndOfRoundStatusDurations();
+                int hyperBeforeSos = b123Sos.GetHyperTurns(0);
+                w123Sos.Party[0].Hp = 105; // just above 25% SOS threshold (100/400)
+                b123Sos.EnemyAttack(0, 0);
+                int hyperAfterSos = b123Sos.GetHyperTurns(0);
+                if (!b123Sos.LastSosSupportTriggered || !b123Sos.PartyShielded)
+                    throw new InvalidOperationException($"Wave 123: #33 SOS Support should have triggered & applied Shield (trig={b123Sos.LastSosSupportTriggered}, shield={b123Sos.PartyShielded}, hp={w123Sos.Party[0].Hp}).");
+                if (hyperBeforeSos <= 0 || hyperAfterSos != hyperBeforeSos)
+                    throw new InvalidOperationException($"Wave 123: #33 SOS Support must not refresh active Hyper timer (0x0020A5C8): before={hyperBeforeSos} after={hyperAfterSos}.");
             }
 
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
