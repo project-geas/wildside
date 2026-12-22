@@ -1183,7 +1183,8 @@ public sealed class Wild3Executable
         ItemGetSfxId = 0x800B,         // 0x1B7D94 (0.57s)
         DiscoveryFanfareSfxId = 0x800C,// 0x1B7D84 (1.67s)
         LevelUpFanfareSfxId = 0x8010,  // 0x226298 (2.94s)
-        BattleMenuTickSfxId = 0x8011;  // 0x234780 (0.08s)
+        BattleMenuTickSfxId = 0x8011,  // 0x234780 (0.08s)
+        BattleResultTallySfxId = 0x807E; // 0x234C14 (Battle victory VIT/MTC/Gella tally)
 
     /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 SFX ID for the field/overworld <c>[!]</c> encounter warning (<c>SCUS_972.03 0x001F8128</c>).</summary>
     public const int EncounterWarningSfxId = 0x800E;

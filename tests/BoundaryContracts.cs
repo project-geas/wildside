@@ -3354,8 +3354,14 @@ public partial class BoundaryContracts : Node
                 });
                 var ghRecs = new Wild3PersonalSkillRecord[60];
                 ghRecs[40] = new Wild3PersonalSkillRecord(2, 4, 75, 0);
+                // SCUS_972.03 0x0018EC90..0x0018EDE8: #59 Gun Hero maximizes ONLY skills on an equipped Medium; unequipped skills keep learned rank.
+                if (wGh.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.Weakness, ghRecs) != 2)
+                    throw new InvalidOperationException("Gun Hero (#59, 0x18EC90) must keep learned Weakness rank 2 when no equipped Medium carries PS #40.");
+                wGh.EquipMediumSlot(0, 0, 0);
+                wGh.SetItemCount(75, 1);
+                wGh.AttachGearToMedium(0, 75, 40);
                 if (wGh.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.Weakness, ghRecs) != 4)
-                    throw new InvalidOperationException("Gun Hero (#59, 0x18ED98) did not maximize learned Weakness PS to retail MaxRank 4.");
+                    throw new InvalidOperationException("Gun Hero (#59, 0x18ED98) did not maximize equipped-Medium Weakness PS to retail MaxRank 4.");
                 var wGhL = new Wild3World(16);
                 wGhL.LoadFromBytes(wGh.SaveToBytes());
                 var pm22 = wGhL.Party[0];
@@ -17842,6 +17848,54 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 123: #33 SOS Support should have triggered & applied Shield (trig={b123Sos.LastSosSupportTriggered}, shield={b123Sos.PartyShielded}, hp={w123Sos.Party[0].Hp}).");
                 if (hyperBeforeSos <= 0 || hyperAfterSos != hyperBeforeSos)
                     throw new InvalidOperationException($"Wave 123: #33 SOS Support must not refresh active Hyper timer (0x0020A5C8): before={hyperBeforeSos} after={hyperAfterSos}.");
+            }
+
+            // Wave 124 SCUS_972.03 parity:
+            // 1) 0x0018EC90..0x0018EDE8: #59 Gun Hero boosts ONLY skills present on currently equipped Mediums (unequipped learned skills keep learned rank).
+            // 2) 0x0024D150..0x0024D194 & 0x0024D9A4..0x0024DA5C: Auto-Battle HealSupport never consumes #15 Ambrosia, <10 Potion Berries, or #2 Mega Berries.
+            // 3) 0x00234C14: Retail Battle victory tally SFX constant BattleResultTallySfxId == 0x807E.
+            {
+                if (Wild3Executable.BattleResultTallySfxId != 0x807E)
+                    throw new InvalidOperationException($"Wave 124: BattleResultTallySfxId must be 0x807E (0x234C14), got 0x{Wild3Executable.BattleResultTallySfxId:X4}.");
+
+                var psRec124 = new Wild3PersonalSkillRecord[60];
+                for (int k = 0; k < 60; k++) psRec124[k] = new Wild3PersonalSkillRecord((byte)(k == 59 ? 100 : 1), (byte)(k == 59 ? 1 : 4), (byte)(k == 59 ? Wild3ItemIds.SheriffStar : 0), 0);
+                var w124Gh = new Wild3World(2500) { PersonalSkillRecords = psRec124 };
+                w124Gh.Party.Add(new Wild3PartyMember("Clive", 40, 2000, 60, 40, 40, 2) { Hp = 2000, GunHeroRank = 1, CriticalHitRank = 1 });
+                w124Gh.EquipMediumSlot(0, 0, 0); // Fiery Rage (no CriticalHit innate; attach Moonstone -> PoisonWard #0)
+                w124Gh.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                w124Gh.AttachGearToMedium(0, Wild3ItemIds.Moonstone, 0);
+                int effPoison = w124Gh.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.PoisonWard, psRec124);
+                int effCrit = w124Gh.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.CriticalHit, psRec124);
+                int effCounter = w124Gh.GetEffectivePersonalSkillRank(0, Wild3PersonalSkill.Counter, psRec124);
+                if (effPoison != 4 || effCrit != 1 || effCounter != 0)
+                    throw new InvalidOperationException($"Wave 124: #59 Gun Hero must max equipped-Medium skills only (0x0018EC90..0x0018EDE8): poison={effPoison} (exp 4), crit={effCrit} (exp 1), counter={effCounter} (exp 0).");
+
+                var w124Ab = new Wild3World(64) { AutoBattleEnabled = true, AutoBattleMode = Wild3AutoBattleMode.BalancedAttack };
+                w124Ab.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 50, 40, 40, maxBullets: 6) { Bullets = 6, Fp = 30 });
+                w124Ab.Party.Add(new Wild3PartyMember("Jet", 30, 2000, 50, 40, 40, maxBullets: 6) { Bullets = 6, Fp = 0 });
+                w124Ab.SetAutoBattleTactic(0, Wild3AutoBattleTactic.HealSupport);
+                w124Ab.SetAutoBattleTactic(1, Wild3AutoBattleTactic.Shoot);
+                w124Ab.SetItemCount(Wild3ItemIds.Ambrosia, 3);
+                w124Ab.SetItemCount(Wild3ItemIds.PotionBerry, 9);
+                w124Ab.SetItemCount(Wild3ItemIds.MegaBerry, 5);
+                var b124Ab = new Wild3Battle(0, w124Ab, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10)], randomSeed: 124);
+                w124Ab.Party[0].Fp = 30;
+                // KO ally with only Ambrosia (0 Revive Fruit, no Revive Arcana) -> must NOT consume Ambrosia (0x24D150)
+                w124Ab.Party[1].Hp = 0;
+                var pKoAmb = b124Ab.PlanAutoBattleRound();
+                if (pKoAmb[0].Kind != Wild3BattleCommandKind.Attack)
+                    throw new InvalidOperationException($"Wave 124: Auto-Battle Revive must not consume #15 Ambrosia (0x0024D150), got {pKoAmb[0]}.");
+                // <30% HP ally with missing>=1000, 0 Heal Berry, 9 Potion Berry (<10), 5 Mega Berry -> must NOT consume <10 Potion Berry or Mega Berry (0x24D9A4)
+                w124Ab.Party[1].Hp = 400;
+                var pLowPb = b124Ab.PlanAutoBattleRound();
+                if (pLowPb[0].Kind != Wild3BattleCommandKind.Attack)
+                    throw new InvalidOperationException($"Wave 124: Auto-Battle HP heal must not consume <10 Potion Berry or Mega Berry (0x0024D9A4), got {pLowPb[0]}.");
+                // Reaching 10 Potion Berries immediately unlocks Potion Berry heal
+                w124Ab.SetItemCount(Wild3ItemIds.PotionBerry, 10);
+                var pTenPb = b124Ab.PlanAutoBattleRound();
+                if (pTenPb[0] is not { Kind: Wild3BattleCommandKind.Item, TargetIndex: 1, Param: Wild3ItemIds.PotionBerry })
+                    throw new InvalidOperationException($"Wave 124: Auto-Battle HP heal with >=10 Potion Berries & missing>=1000 must queue Potion Berry, got {pTenPb[0]}.");
             }
 
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

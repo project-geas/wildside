@@ -4598,9 +4598,9 @@ public sealed class Wild3World(int valueCount)
         TryGetPartyMember(memberIndex, out Wild3PartyMember m) ? GetEffectivePersonalSkillRank(m, skill, personalSkills) : 0;
 
     /// <summary>
-    /// Retail effective Personal Skill rank (<c>SCUS_972.03 0x0018ED30..0x0018EDD4</c>, <c>0x0018EC90</c>):
-    /// sums learned rank + equipped Medium Gear ranks, and when <c>#59 Gun Hero</c> (Sheriff Star) is active,
-    /// boosts any learned or Gear-granted Personal Skill to its retail <c>0x004DDBF0</c> <c>MaxRank</c>.
+    /// Retail effective Personal Skill rank (<c>SCUS_972.03 0x0018ED30..0x0018EDE8</c>, <c>0x0018EC90</c>):
+    /// returns learned rank (capped at retail <c>0x004DDBF0</c> <c>MaxRank</c>), and when <c>#59 Gun Hero</c> is learned,
+    /// boosts ONLY skills currently slotted on an equipped Medium (3 innate + 5 attached Gears) to their retail <c>MaxRank</c>.
     /// </summary>
     public int GetEffectivePersonalSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill, IReadOnlyList<Wild3PersonalSkillRecord>? personalSkills = null)
     {
@@ -4613,8 +4613,9 @@ public sealed class Wild3World(int valueCount)
         if (maxRank > 0 && rank > maxRank)
             rank = maxRank;
         if (skill == Wild3PersonalSkill.GunHero || GetPersonalSkillRank(member, Wild3PersonalSkill.GunHero) <= 0) return rank;
-        // SCUS_972.03 0x0018EC90..0x0018EDD8: #59 Gun Hero boosts any skill present on an equipped Medium (3 innate + 5 attached Gears) or learned to its 0x004DDBF0 MaxRank.
-        if (rank <= 0 && !HasPersonalSkillOnEquippedMedium(member, psIdx)) return 0;
+        // SCUS_972.03 0x0018EC90..0x0018EDE8: #59 Gun Hero calls 0x0018EC90 (HasPersonalSkillOnEquippedMedium);
+        // skills NOT present on any currently equipped Medium fall through to 0x0018EDD8 and keep their learned rank.
+        if (!HasPersonalSkillOnEquippedMedium(member, psIdx)) return rank;
         return maxRank > 0 ? maxRank : rank;
     }
 

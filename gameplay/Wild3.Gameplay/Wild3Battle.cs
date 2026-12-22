@@ -15978,9 +15978,9 @@ public sealed class Wild3Battle
                 case Wild3AutoBattleTactic.HealSupport:
                 {
                     // SCUS_972.03 0x0024D100..0x0024DA5C & 0x0024CA50..0x0024CAA0: exact retail support priority:
-                    // 1) Revive KO'd allies (Revive Arcana [Gallows Extension when >= 2 KO'd] -> Revive Fruit / Ambrosia [Virginia Mystic when >= 2]).
+                    // 1) Revive KO'd allies (Revive Arcana [Gallows Extension when >= 2 KO'd] -> Revive Fruit [Virginia Mystic when >= 2]; never consumes Ambrosia).
                     // 2) Cure status ailments (Clearance Arcana [Gallows Extension when >= 2 ailed] -> exact retail per-status cure item order [Virginia Mystic when >= 2]).
-                    // 3) Heal <30% HP non-Diseased allies (Heal Arcana [Gallows Extension when >= 2 injured] -> Potion Berry >= 10 & missing >= 1000 -> Heal Berry -> fallback [Virginia Mystic when >= 2]).
+                    // 3) Heal <30% HP non-Diseased allies (Heal Arcana [Gallows Extension when >= 2 injured] -> Potion Berry >= 10 & missing >= 1000 -> Heal Berry [Virginia Mystic when >= 2]; never consumes <10 Potion Berries or Mega Berries).
                     Wild3QueuedCommand? chosen = null;
                     bool canVirginiaMystic = i == 0 && actor.Fp >= 25 && !IsHeartbroken(actor);
                     IReadOnlyList<Wild3ArcanaSpell> spells = IsHeartbroken(actor) || IsArcanaSealed
@@ -15994,14 +15994,11 @@ public sealed class Wild3Battle
                                 chosen = koCount >= 2 && CanGallowsExtend(i, actor, spells[si])
                                     ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Extension, koAlly, si)
                                     : new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, koAlly, si);
+                        // SCUS_972.03 0x0024D150..0x0024D194: Auto-Battle Revive only falls back to #3 Revive Fruit (never consumes #15 Ambrosia).
                         if (chosen is null && World.GetItemCount(Wild3ItemIds.ReviveFruit) > 0)
                             chosen = canVirginiaMystic && koCount >= 2
                                 ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.ReviveFruit)
                                 : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, koAlly, Wild3ItemIds.ReviveFruit);
-                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.Ambrosia) > 0 && World.IsBattleItemUsable(Wild3ItemIds.Ambrosia))
-                            chosen = canVirginiaMystic && koCount >= 2
-                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.Ambrosia)
-                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, koAlly, Wild3ItemIds.Ambrosia);
                     }
                     if (chosen is null && anyAilment)
                     {
@@ -16049,7 +16046,8 @@ public sealed class Wild3Battle
                                 chosen = injuredCount >= 2 && CanGallowsExtend(i, actor, spells[si])
                                     ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Extension, healAlly, si)
                                     : new Wild3QueuedCommand(i, Wild3BattleCommandKind.MediumArcana, healAlly, si);
-                        // SCUS_972.03 0x0024D9A4..0x0024DA5C: Potion Berry when count >= 10 && missing >= 1000, else Heal Berry (Mystic when >= 2 injured).
+                        // SCUS_972.03 0x0024D9A4..0x0024DA5C: Auto-Battle HP heal strictly checks #1 Potion Berry (only when count >= 10 && missing >= 1000)
+                        // then #0 Heal Berry (Mystic when >= 2 injured); it never spends scarce <10 Potion Berries or #2 Mega Berries.
                         if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) >= 10 && missingHp >= 1000 && World.IsBattleItemUsable(Wild3ItemIds.PotionBerry))
                             chosen = canVirginiaMystic && injuredCount >= 2
                                 ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.PotionBerry)
@@ -16058,14 +16056,6 @@ public sealed class Wild3Battle
                             chosen = canVirginiaMystic && injuredCount >= 2
                                 ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.HealBerry)
                                 : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.HealBerry);
-                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.PotionBerry) > 0 && World.IsBattleItemUsable(Wild3ItemIds.PotionBerry))
-                            chosen = canVirginiaMystic && injuredCount >= 2
-                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.PotionBerry)
-                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.PotionBerry);
-                        else if (chosen is null && World.GetItemCount(Wild3ItemIds.MegaBerry) > 0 && World.IsBattleItemUsable(Wild3ItemIds.MegaBerry))
-                            chosen = canVirginiaMystic && injuredCount >= 2
-                                ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.MegaBerry)
-                                : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.MegaBerry);
                     }
                     planned.Add(chosen ?? BasicShoot(i, actor));
                     break;

@@ -4418,7 +4418,7 @@ public partial class StageSceneContracts : Node
                     if (uiTabScene.FindChild(tabName, true, false) is not TextureRect { Texture: ImageTexture tTex } || tTex.GetWidth() != Wild3SysArchive.WindowTabRect.Width)
                         throw new InvalidOperationException($"StageScene retail SYS[2] slanted tab missing: {tabName}.");
                 }
-                foreach (int uiSfx in new[] { Wild3Executable.UiConfirmSfxId, Wild3Executable.UiCancelSfxId, Wild3Executable.UiErrorSfxId, Wild3Executable.UiCursorSfxId, Wild3Executable.UiWindowOpenSfxId, Wild3Executable.InnRestSfxId, Wild3Executable.RecoverySaveSfxId, Wild3Executable.DiscoveryFanfareSfxId, Wild3Executable.LevelUpFanfareSfxId })
+                foreach (int uiSfx in new[] { Wild3Executable.UiConfirmSfxId, Wild3Executable.UiCancelSfxId, Wild3Executable.UiErrorSfxId, Wild3Executable.UiCursorSfxId, Wild3Executable.UiWindowOpenSfxId, Wild3Executable.InnRestSfxId, Wild3Executable.RecoverySaveSfxId, Wild3Executable.DiscoveryFanfareSfxId, Wild3Executable.LevelUpFanfareSfxId, Wild3Executable.BattleResultTallySfxId })
                 {
                     if (rc.ResolveRetailSfxClip(uiSfx) is null)
                         throw new InvalidOperationException($"Retail SYS[12] UI SFX 0x{uiSfx:X4} did not decode.");
@@ -6888,6 +6888,47 @@ public partial class StageSceneContracts : Node
                     }
                     if (!testedDetectorPing)
                         throw new InvalidOperationException("Wave 123: Failed to locate a retail dungeon room with a Detector target.");
+
+                    // Wave 124: Camp LVL Apple / Growth Egg / leveling Grab Bag SFX (0x8010, 0x226298/0x226378/0x226428/0x2264B8)
+                    w123.SetActiveLeaderByDrifterId(0, requireInParty: false);
+                    Wild3PartyMember m124 = w123.Party[0];
+                    int origLv124 = m124.Level, origExp124 = m124.Experience, origMtc124 = m124.Mtc, origMaxMtc124 = m124.MaxMtc;
+                    Wild3Luck origLuck124 = m124.Luck;
+                    m124.Level = 1;
+                    m124.Experience = 0;
+                    m124.Hp = Math.Max(1, m124.Hp);
+                    m124.Luck = Wild3Luck.Normal;
+                    m124.MaxMtc = 10;
+                    m124.Mtc = 10;
+                    w123.SetItemCount(Wild3ItemIds.LvlApple, 2);
+                    w123.SetItemCount(Wild3ItemIds.TinyFlower, 1);
+                    w123.SetItemCount(Wild3ItemIds.GrowthEgg, 1);
+                    w123.SetItemCount(Wild3ItemIds.GrabBag, 1);
+                    w123.SetItemCount(Wild3ItemIds.BigGrabBag, 1);
+                    if (exScene.UseCampBoostItem() != Wild3ItemIds.LvlApple || exScene.LastUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
+                        throw new InvalidOperationException($"Wave 124: UseCampBoostItem(LvlApple) must play 0x8010 (0x226428), got 0x{exScene.LastUiSfxId:X4}.");
+                    bool SelectAndUseCampItem(int targetItemId)
+                    {
+                        var held = w123.GetSortedHeldItemIds(rcVeh.Catalog?.ItemNames.Count ?? 256, rcVeh.Executable?.ItemRecords);
+                        int idx124 = held.IndexOf(targetItemId);
+                        if (idx124 < 0) return false;
+                        while (exScene.CampItemMenuCursor != idx124) exScene.MoveCampItemCursor(1);
+                        return exScene.UseSelectedCampItem();
+                    }
+                    if (!SelectAndUseCampItem(Wild3ItemIds.LvlApple) || exScene.LastUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
+                        throw new InvalidOperationException($"Wave 124: UseSelectedCampItem(LvlApple) must play 0x8010 (0x226428), got 0x{exScene.LastUiSfxId:X4}.");
+                    if (exScene.UseCampBoostItem() != Wild3ItemIds.TinyFlower || exScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                        throw new InvalidOperationException($"Wave 124: UseCampBoostItem(TinyFlower) must play 0x8001, got 0x{exScene.LastUiSfxId:X4}.");
+                    if (!SelectAndUseCampItem(Wild3ItemIds.GrowthEgg) || exScene.LastUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
+                        throw new InvalidOperationException($"Wave 124: UseSelectedCampItem(GrowthEgg) must play 0x8010 (0x2264B8), got 0x{exScene.LastUiSfxId:X4}.");
+                    if (!SelectAndUseCampItem(Wild3ItemIds.BigGrabBag) || w123.LastGrabBagLevelsGained <= 0 || exScene.LastUiSfxId != Wild3Executable.LevelUpFanfareSfxId)
+                        throw new InvalidOperationException($"Wave 124: UseSelectedCampItem(BigGrabBag) leveling up must play 0x8010 (0x226378), gained={w123.LastGrabBagLevelsGained} sfx=0x{exScene.LastUiSfxId:X4}.");
+                    // High-level non-leveling Grab Bag must play UiConfirmSfxId (0x8001), not 0x8010
+                    m124.Level = 50;
+                    m124.Experience = w123.ExperienceTable.Count >= 49 ? w123.ExperienceTable[48] : 500000;
+                    if (!SelectAndUseCampItem(Wild3ItemIds.GrabBag) || w123.LastGrabBagLevelsGained != 0 || exScene.LastUiSfxId != Wild3Executable.UiConfirmSfxId)
+                        throw new InvalidOperationException($"Wave 124: UseSelectedCampItem(GrabBag) without level-up must play 0x8001, gained={w123.LastGrabBagLevelsGained} sfx=0x{exScene.LastUiSfxId:X4}.");
+                    m124.Level = origLv124; m124.Experience = origExp124; m124.Luck = origLuck124; m124.Mtc = origMtc124; m124.MaxMtc = origMaxMtc124;
                 }
 
                 RemoveChild(exScene);
