@@ -4330,19 +4330,28 @@ public partial class StageSceneContracts : Node
                     rc.World.ScriptRegisters[Wild3World.VictoryBgmRegister] = 0;
                     rc.World[2036] = 0;
                     bgmAudio.PlayMusic(fieldBgm14, "bgm:14", 0.5f);
+                    var savedOvStats = rc.World.Party.Select(pm => (pm.Hp, pm.Attack)).ToList();
+                    foreach (var pm in rc.World.Party) { pm.Hp = Math.Max(pm.Hp, 500); pm.Attack = Math.Max(pm.Attack, 120); }
                     var ovBtl = uiTabScene.StartBattleOverlay([120]);
                     await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    Wild3BattleOutcome ovOutcome = Wild3BattleOutcome.Ongoing;
                     if (ovBtl.Battle is { } bOv)
                     {
                         foreach (var foe in bOv.Enemies) foe.Hp = 1;
                         ovBtl.RoundQueueMode = false;
                         for (int t = 0; t < 10 && bOv.Outcome == Wild3BattleOutcome.Ongoing; t++)
                             ovBtl.ConfirmCommand();
+                        ovOutcome = bOv.Outcome;
                         ovBtl.ConfirmCommand(); // Emit BattleFinished -> StageScene queues QueueFree() & resumes bgm:14
                     }
                     await Frames(4); // Ensure ovBtl.QueueFree() -> BattleScene._ExitTree() has fully executed!
+                    for (int pi = 0; pi < savedOvStats.Count && pi < rc.World.Party.Count; pi++)
+                    {
+                        rc.World.Party[pi].Hp = savedOvStats[pi].Hp;
+                        rc.World.Party[pi].Attack = savedOvStats[pi].Attack;
+                    }
                     if (bgmAudio.MusicKey != "bgm:14")
-                        throw new InvalidOperationException($"BattleScene._ExitTree() clobbered resumed stage BGM! Expected 'bgm:14', got '{bgmAudio.MusicKey}'.");
+                        throw new InvalidOperationException($"BattleScene._ExitTree() clobbered resumed stage BGM! Expected 'bgm:14', got '{bgmAudio.MusicKey}' (outcome={ovOutcome}).");
                 }
                 RemoveChild(uiTabScene);
                 uiTabScene.Free();
@@ -5146,6 +5155,26 @@ public partial class StageSceneContracts : Node
                 if (refundedPs <= 0)
                     throw new InvalidOperationException("Camp Manual PS Reset did not refund spent PS Points.");
                 exScene.CloseCampManualPersonalSkills();
+
+                // Wave 88: Flag[1506] gates Camp Medium sub-options 1 (Personal Skill) & 2 (Equip Gear) while keeping 0 (Invoke) open (SCUS_972.03 0x0022B338 / 0x0022C54C).
+                int prevFlag1506 = rcVeh.World[Wild3World.RetailMediumPowerUnlockedFlag];
+                rcVeh.World[Wild3World.RetailMediumPowerUnlockedFlag] = 0;
+                if (exScene.IsCampMediumPersonalSkillUnlocked
+                    || exScene.TryOpenCampMediumSubMenu(1)
+                    || exScene.TryOpenCampMediumSubMenu(2, 0)
+                    || !exScene.TryOpenCampMediumSubMenu(0)
+                    || !exScene.CampMenuText.Contains("Gears(Locked)", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Wave 88: Flag[1506]==0 must block Camp Medium sub-options 1/2 while keeping Invoke open: unlocked={exScene.IsCampMediumPersonalSkillUnlocked}.");
+                exScene.CloseCampMediumManager();
+                rcVeh.World[Wild3World.RetailMediumPowerUnlockedFlag] = 1;
+                if (!exScene.IsCampMediumPersonalSkillUnlocked
+                    || !exScene.TryOpenCampMediumSubMenu(1) || !exScene.CampManualPsOpen)
+                    throw new InvalidOperationException("Wave 88: Flag[1506]==1 must unlock Camp Medium sub-option 1 (Personal Skill).");
+                exScene.CloseCampManualPersonalSkills();
+                if (!exScene.TryOpenCampMediumSubMenu(2, 0) || !exScene.CampGearMenuOpen)
+                    throw new InvalidOperationException("Wave 88: Flag[1506]==1 must unlock Camp Medium sub-option 2 (Equip Gear).");
+                exScene.CloseCampGearManager();
+                rcVeh.World[Wild3World.RetailMediumPowerUnlockedFlag] = prevFlag1506;
 
                 // Interactive Camp Page 1 3-Slot Guardian Medium Manager (0x002E3448 Invoke/Release & 0x004DD5C0 stat bonuses)
                 exScene.OpenCampMediumManager();

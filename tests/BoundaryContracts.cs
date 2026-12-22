@@ -5084,7 +5084,7 @@ public partial class BoundaryContracts : Node
                 wShell.Party.Add(new Wild3PartyMember("Gallows", 25, 600, 100, 55, 25, 4) { Fp = 100 });
                 wShell.UnlockTransport(Wild3Transport.Sandcraft);
                 wShell.SetTransport(Wild3Transport.Sandcraft);
-                var fireWeakFoe = new Wild3Enemy("Sand Golem", 9000, 20, 10, 50, 50, level: 15, weakElement: Wild3Element.Fire);
+                var fireWeakFoe = new Wild3Enemy("Sand Golem", 90000, 20, 10, 50, 50, level: 15, weakElement: Wild3Element.Fire);
                 fireWeakFoe.Asleep = true;
                 var bShell = new Wild3Battle(0, wShell, [fireWeakFoe], randomSeed: 11);
                 foreach (var pm in wShell.Party) pm.Fp = 100;
@@ -6626,7 +6626,7 @@ public partial class BoundaryContracts : Node
                 wSc.UnlockTransport(Wild3Transport.Sandcraft);
                 wSc.SetTransport(Wild3Transport.Sandcraft);
                 wSc.Party.Add(new Wild3PartyMember("Virginia", 25, 2000, 80, 40, 60, 6) { Fp = 100 });
-                var bSc = new Wild3Battle(11, wSc, [new Wild3Enemy("Sandworm", 8000, 60, 20, 10, 10)], randomSeed: 12);
+                var bSc = new Wild3Battle(11, wSc, [new Wild3Enemy("Sandworm", 90000, 60, 20, 10, 10)], randomSeed: 12);
                 wSc.Party[0].Fp = 100;
                 int startAmmo = bSc.SandcraftAmmo;
                 if (startAmmo < 2 || !bSc.ExecuteVehicleAction(0, 100, 0).Succeeded || bSc.SandcraftAmmo != startAmmo - 1)
@@ -9469,6 +9469,7 @@ public partial class BoundaryContracts : Node
 
                 // 15A: Awakened Golden Medium (+13) applies in live Wild3Battle.
                 var wBase = new Wild3World(2100);
+                wBase[Wild3World.RetailMediumPowerUnlockedFlag] = 1;
                 wBase.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 100, 30, 30, 6) { Aim = 200 });
                 wBase.EquipMediumSlot(0, 0, 1); // Moor Gault -> tableIdx 2
                 var bBase15 = new Wild3Battle(0, wBase, [new Wild3Enemy("Foe", 9999, 10, 0, 10, 0, reflex: 10, eva: 1)], randomSeed: 123, mediumStatBonuses: med15);
@@ -9476,6 +9477,7 @@ public partial class BoundaryContracts : Node
                 int dmgBase15 = bBase15.PartyAttack(0, 0);
 
                 var wGold = new Wild3World(2100);
+                wGold[Wild3World.RetailMediumPowerUnlockedFlag] = 1;
                 wGold.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 100, 30, 30, 6) { Aim = 200 });
                 wGold.EquipMediumSlot(0, 0, 1); // Moor Gault -> tableIdx 2
                 if (!wGold.TryVitalizeMediumPair(0, 2) || wGold.RetailAwakenedMediumMask != ((1 << 0) | (1 << 2)))
@@ -9488,6 +9490,7 @@ public partial class BoundaryContracts : Node
 
                 // 15B: EffectiveBattleMaxHp (Zephyr +50% -> 1500) governs SOS threshold, Regeneration, Life Charge, and Revive Fruit.
                 var wZeph15 = new Wild3World(2100);
+                wZeph15[Wild3World.RetailMediumPowerUnlockedFlag] = 1;
                 var vZeph = new Wild3PartyMember("Virginia", 25, 1000, 100, 30, 30, 6) { Aim = 200, Hp = 299 };
                 vZeph.SosPowerBoostRank = 1;
                 vZeph.RegenerationRank = 1;
@@ -11377,13 +11380,13 @@ public partial class BoundaryContracts : Node
                 w38Base.UnlockTransport(Wild3Transport.Lombardia);
                 w38Base.SetTransport(Wild3Transport.Lombardia);
                 w38Base.Party.Add(new Wild3PartyMember("Virginia", 30, 9999, 100, 30, 50, 6) { Fp = 0, Eva = 0 });
-                var b38Base = new Wild3Battle(0, w38Base, [new Wild3Enemy("SkyBoss38B", 99999, 120, 20, 10, 10, aim: 999)], randomSeed: 3802);
+                var b38Base = new Wild3Battle(0, w38Base, [new Wild3Enemy("SkyBoss38B", 99999, 250, 20, 10, 10, aim: 999)], randomSeed: 3802);
                 w38Base.Party[0].Fp = 0;
                 var w38Heat = new Wild3World(64);
                 w38Heat.UnlockTransport(Wild3Transport.Lombardia);
                 w38Heat.SetTransport(Wild3Transport.Lombardia);
                 w38Heat.Party.Add(new Wild3PartyMember("Virginia", 30, 9999, 100, 30, 50, 6) { Fp = 0, Eva = 0 });
-                var b38Heat = new Wild3Battle(0, w38Heat, [new Wild3Enemy("SkyBoss38H", 99999, 120, 20, 10, 10, aim: 999)], randomSeed: 3802);
+                var b38Heat = new Wild3Battle(0, w38Heat, [new Wild3Enemy("SkyBoss38H", 99999, 250, 20, 10, 10, aim: 999)], randomSeed: 3802);
                 b38Heat.ExecuteVehicleAction(0, 115, 0);
                 while (b38Heat.LombardiaOverdriveTurns > 0) b38Heat.TickEndOfRoundStatusDurations();
                 w38Heat.Party[0].Fp = 0;
@@ -14640,6 +14643,7 @@ public partial class BoundaryContracts : Node
             // 3. Stage actor TransitionFlags (+0x18) & 0x02 Secret Garden interaction ticks (+1 / +10, 0x1781E4..0x17821C).
             {
                 var w83 = new Wild3World(Wild3World.RetailFlagCount);
+                w83[Wild3World.RetailMediumPowerUnlockedFlag] = 1;
                 var v83 = new Wild3PartyMember("Virginia", 20, 1000, 10, 50, 20) { Fp = 40, Vit = 85, Mtc = 7, MaxMtc = 10, Bullets = 8, MaxBullets = 8 };
                 w83.Party.Add(v83);
                 w83.EquipMedium(0, 5); // Zephyr (0x002E20D0 #10: +50% HP -> EffectiveMaxHp = 1500)
@@ -14733,6 +14737,7 @@ public partial class BoundaryContracts : Node
 
                 // Post-battle VIT recovery runs on ALL active party members even after Surrounded (0x234A34..0x234BC8)
                 var w84 = new Wild3World(Wild3World.RetailFlagCount) { Gella = 500 };
+                w84[Wild3World.RetailMediumPowerUnlockedFlag] = 1;
                 var st84 = new Wild3MediumStatPercent[13];
                 st84[10] = new Wild3MediumStatPercent(0, 50, 0, 0, 25, 0, 0, 50); // Zephyr #10: +50% HP
                 w84.MediumStatBonuses = st84;
@@ -14967,6 +14972,106 @@ public partial class BoundaryContracts : Node
                 if (wLoad.GetItemCount(Wild3ItemIds.CorpseRing) != 0 || wLoad.GameOverCount != 1
                     || wLoad.ScriptRegisters[Wild3World.GameOverCountRegister] != 1)
                     throw new InvalidOperationException($"Wave 87: Load-Game cleanup with Flag[637]=1 failed: rings={wLoad.GetItemCount(Wild3ItemIds.CorpseRing)}, go={wLoad.GameOverCount}, v41={wLoad.ScriptRegisters[Wild3World.GameOverCountRegister]}.");
+            }
+
+            // Wave 88 SCUS_972.03 parity:
+            // 1. Flag[1506] (RetailMediumPowerUnlockedFlag) gates Medium stat/+HP% bonuses (0x18D630 / 0x18DDFC).
+            // 2. Retail Lombardia combat stat override from 0x002E8DA8 (DEF 302..432, MGR 266..382, RFX 326..466; no synthetic ATT/EVA bonus, 0x18DC50 / 0x207560).
+            // 3. Sandcraft Slot 5 hull DEF/MGR uses SandcraftFrameDef/Mgr across all crew slots (0x206CC4..0x206EF4), and #97/#100/#102 use part-specific Harpoon/Cannon SHT.
+            // 4. Exact retail vehicle physical damage formulas: Sandcraft #97 x1, #100 x50, #102 x50*ammo; Lombardia #110 x10, #114 x16, #118 x10*3/2*(2+0.25*PS#22), 0-clamped when ATT*2<=DEF.
+            {
+                // 1) Flag[1506] Medium power unlock gate (0x18D630 & 0x18DDFC)
+                var w88Med = new Wild3World(Wild3World.RetailFlagCount);
+                var st88 = new Wild3MediumStatPercent[13];
+                st88[2] = new Wild3MediumStatPercent(30, 0, 0, 0, 0, 0, 0, 0);    // Moor Gault (+30% ATT)
+                st88[10] = new Wild3MediumStatPercent(0, 50, 0, 0, 25, 0, 0, 50); // Zephyr (+50% DEF, +50% HP)
+                w88Med.MediumStatBonuses = st88;
+                var m88 = new Wild3PartyMember("Virginia", 20, 1000, 100, 40, 20) { Aim = 200 };
+                w88Med.Party.Add(m88);
+                w88Med.EquipMediumSlot(0, 0, 1); // Moor Gault
+                w88Med.EquipMediumSlot(0, 1, 5); // Zephyr
+                if (w88Med.IsMediumPowerUnlocked
+                    || w88Med.EffectiveMaxHp(m88) != 1000
+                    || Wild3World.TotalMediumBonus(m88, st88, mediumPowerUnlocked: w88Med.IsMediumPowerUnlocked) != default)
+                    throw new InvalidOperationException($"Wave 88: Flag[1506]==0 must suppress Medium stat/+HP% bonuses (0x18D630/0x18DDFC): unlocked={w88Med.IsMediumPowerUnlocked}, maxHp={w88Med.EffectiveMaxHp(m88)}.");
+                var b88Locked = new Wild3Battle(0, w88Med, [new Wild3Enemy("Dummy", 9999, 10, 0, 10, 10, eva: 0)], randomSeed: 8801);
+                m88.Fp = 0;
+                int dmgLocked88 = b88Locked.PartyAttack(0, 0);
+                w88Med[Wild3World.RetailMediumPowerUnlockedFlag] = 1;
+                if (!w88Med.IsMediumPowerUnlocked || w88Med.EffectiveMaxHp(m88) != 1500)
+                    throw new InvalidOperationException($"Wave 88: Flag[1506]==1 must enable Zephyr +50% EffectiveMaxHp=1500, got {w88Med.EffectiveMaxHp(m88)}.");
+                m88.Bullets = m88.MaxBullets;
+                var b88Unlocked = new Wild3Battle(0, w88Med, [new Wild3Enemy("Dummy", 9999, 10, 0, 10, 10, eva: 0)], randomSeed: 8801);
+                m88.Fp = 0;
+                int dmgUnlocked88 = b88Unlocked.PartyAttack(0, 0);
+                if (dmgUnlocked88 <= dmgLocked88)
+                    throw new InvalidOperationException($"Wave 88: Flag[1506]==1 must activate Moor Gault +30% ATT in battle: locked={dmgLocked88}, unlocked={dmgUnlocked88}.");
+
+                // 2) Retail Lombardia combat stat override from 0x002E8DA8 (DEF/MGR/RFX by Migrant Level, no synthetic ATT/LombardiaLevel bonus)
+                if (Wild3World.ResolveRetailLombardiaCombatStats(1) != (302, 266, 326)
+                    || Wild3World.ResolveRetailLombardiaCombatStats(20) != (432, 382, 466))
+                    throw new InvalidOperationException("Wave 88: RetailLombardiaMigrantStatTable mismatch against 0x002E8DA8.");
+                var wL88Lo = new Wild3World(Wild3World.RetailFlagCount);
+                wL88Lo.UnlockTransport(Wild3Transport.Lombardia); wL88Lo.SetTransport(Wild3Transport.Lombardia);
+                wL88Lo.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 100, 10, 5, 8) { MagicDefense = 10, Eva = 0, Fp = 0 });
+                // Enemy ATT=150 -> 150*2 - 302 <= 0 => 0 damage against Migrant Lv1 Lombardia DEF=302; RFX=326 beats RFX=325 enemy
+                var bL88Zero = new Wild3Battle(0, wL88Lo, [new Wild3Enemy("WeakSky", 50000, 150, 10, 10, 10, reflex: 325, aim: 999)], randomSeed: 8802);
+                wL88Lo.Party[0].Fp = 0;
+                int zeroHit = bL88Zero.EnemyAttack(0, 0);
+                var ordL1 = bL88Zero.GetTurnOrder();
+                if (zeroHit != 0 || !ordL1[0].IsParty)
+                    throw new InvalidOperationException($"Wave 88: Migrant Lv1 Lombardia (DEF=302, RFX=326) must block ATT=150 and outspeed RFX=325: dmg={zeroHit}, firstIsParty={ordL1[0].IsParty}.");
+
+                var wL88Hi = new Wild3World(Wild3World.RetailFlagCount);
+                wL88Hi.SetItemCount(Wild3ItemIds.MigrantSeal, 19); // EffectiveMigrantLevel = 20 (DEF=432, MGR=382, RFX=466)
+                wL88Hi.UnlockTransport(Wild3Transport.Lombardia); wL88Hi.SetTransport(Wild3Transport.Lombardia);
+                wL88Hi.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 100, 10, 5, 8) { MagicDefense = 10, Eva = 0, Fp = 0 });
+                var bL88Lv1 = new Wild3Battle(0, wL88Lo, [new Wild3Enemy("SkyBoss", 50000, 260, 10, 10, 10, reflex: 465, aim: 999)], randomSeed: 8803);
+                var bL88Lv20 = new Wild3Battle(0, wL88Hi, [new Wild3Enemy("SkyBoss", 50000, 260, 10, 10, 10, reflex: 465, aim: 999)], randomSeed: 8803);
+                wL88Lo.Party[0].Fp = 0;
+                wL88Hi.Party[0].Fp = 0;
+                int dmgL1 = bL88Lv1.EnemyAttack(0, 0);
+                int dmgL20 = bL88Lv20.EnemyAttack(0, 0);
+                if (dmgL1 <= 0 || dmgL20 <= 0 || dmgL20 >= dmgL1 || !bL88Lv20.GetTurnOrder()[0].IsParty || bL88Lv1.GetTurnOrder()[0].IsParty)
+                    throw new InvalidOperationException($"Wave 88: Migrant Lv20 Lombardia (DEF=432, RFX=466) must take less dmg and outspeed RFX=465 vs Lv1 (DEF=302, RFX=326): d1={dmgL1}, d20={dmgL20}.");
+
+                // 3) Exact retail vehicle physical formulas (#97 x1, #100 x50, #102 x50*ammo, #110 x10, #114 x16, #118 x10*3/2*2) & 0-damage clamp when ATT*2<=DEF
+                var wSc88 = new Wild3World(Wild3World.RetailFlagCount);
+                wSc88.UnlockTransport(Wild3Transport.Sandcraft); wSc88.SetTransport(Wild3Transport.Sandcraft);
+                wSc88.Party.Add(new Wild3PartyMember("Virginia", 25, 3000, 50, attack: 100, defense: 30, maxBullets: 8) { Aim = 300, Fp = 0 });
+                wSc88.Party.Add(new Wild3PartyMember("Jet", 25, 3000, 50, attack: 100, defense: 30, maxBullets: 8) { Aim = 300, Fp = 0 });
+                wSc88.Party.Add(new Wild3PartyMember("Clive", 25, 3000, 50, attack: 100, defense: 30, maxBullets: 8) { Aim = 300, Fp = 0 });
+                var scFoe88 = new Wild3Enemy("SandColossus", 500_000, 80, 100, 10, 10, eva: 0);
+                var bSc88 = new Wild3Battle(0, wSc88, [scFoe88], randomSeed: 8804);
+                foreach (var pm in wSc88.Party) pm.Fp = 0;
+                // Unsynced ATT=100, enemy DEF=100 -> #97 x1: (200-100)*1*(80..119)/100 = 80..119; #100 x50: (200-100)*50*(80..119)/100 = 4000..5950
+                int d97 = bSc88.ExecuteVehicleAction(1, 97, 0).Magnitude;
+                bool crit97 = bSc88.LastAttackCritical;
+                wSc88.Party[2].Fp = 0;
+                int d100 = bSc88.ExecuteVehicleAction(2, 100, 0).Magnitude;
+                bool crit100 = bSc88.LastAttackCritical;
+                int d97Lo = crit97 ? 160 : 80, d97Hi = crit97 ? 238 : 119;
+                int d100Lo = crit100 ? 8000 : 4000, d100Hi = crit100 ? 11900 : 5950;
+                if (d97 < d97Lo || d97 > d97Hi || d100 < d100Lo || d100 > d100Hi)
+                    throw new InvalidOperationException($"Wave 88: Sandcraft #97 (x1) / #100 (x50) retail bounds failed: #97={d97}, #100={d100}.");
+
+                // Lombardia #110 (x10), #114 (x16), #118 (x10 * 3/2 * 2 = x30), and 0-damage clamp when ATT*2 <= DEF
+                wL88Lo.Party[0].Attack = 100;
+                var bL88Dmg = new Wild3Battle(0, wL88Lo, [new Wild3Enemy("SkyTarget", 500_000, 100, 50, 10, 10), new Wild3Enemy("IronSky", 500_000, 100, 250, 10, 10)], randomSeed: 8806);
+                wL88Lo.Party[0].Fp = 0;
+                // ATT=100, DEF=50 -> (200 - 50) * 10 = 1500 * (80..119)/100 = 1200..1785
+                int d110 = bL88Dmg.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                wL88Lo.Party[0].Fp = 0;
+                // ATT=100, DEF=50 -> (200 - 50) * 16 = 2400 * (80..119)/100 = 1920..2856
+                int d114 = bL88Dmg.ExecuteVehicleAction(0, 114, 0).Magnitude;
+                wL88Lo.Party[0].Fp = 0;
+                // ATT=100, DEF=50 -> #118 = (1200..1785) * 3/2 * 2 = 3600..5354
+                int d118 = bL88Dmg.ExecuteVehicleAction(0, 118, 0).Magnitude;
+                wL88Lo.Party[0].Fp = 0;
+                // ATT=100, DEF=250 -> 200 - 250 <= 0 -> 0 damage (NOT forced to 1!)
+                int d110Zero = bL88Dmg.ExecuteVehicleAction(0, 110, 1).Magnitude;
+                if (d110 is < 1200 or > 1785 || d114 is < 1920 or > 2856 || d118 is < 3600 or > 5356 || d110Zero != 0)
+                    throw new InvalidOperationException($"Wave 88: Lombardia #110/#114/#118/zero-clamp retail bounds failed: #110={d110}, #114={d114}, #118={d118}, zero={d110Zero}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

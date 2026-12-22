@@ -3654,6 +3654,43 @@ public partial class StageContracts : Node
                 }
             }
 
+            // Wave 88: Verify retail 20-row Lombardia combat stat table (SCUS_972.03 0x002E8DA8, read at 0x0018DD08..0x0018DD4C).
+            {
+                if (executable.LombardiaMigrantStats.Count != 20)
+                    throw new InvalidOperationException($"Wave 88: expected 20 LombardiaMigrantStats rows, got {executable.LombardiaMigrantStats.Count}.");
+                for (int i = 0; i < 20; i++)
+                {
+                    var row = executable.LombardiaMigrantStats[i];
+                    var expLom = Wild3World.RetailLombardiaMigrantStatTable[i];
+                    if (row.MigrantLevel != i + 1 || row.Dfp != expLom.Dfp || row.Mgr != expLom.Mgr || row.Rfx != expLom.Rfx)
+                        throw new InvalidOperationException($"Wave 88: LombardiaMigrantStats[{i}] mismatch: got ({row.Dfp},{row.Mgr},{row.Rfx}), expected {expLom}.");
+                }
+                            // Synced retail Sandcraft parts: Starter Harpoon SHT=30, Cannon SHT=60, Frame DEF=75 (Slot 5 hull DEF on all crew slots, 0x206CC4..0x206EF4)
+                var wSc88d = new Wild3World(Wild3World.RetailFlagCount);
+                wSc88d.SyncSandcraftPartStats(executable);
+                wSc88d.UnlockTransport(Wild3Transport.Sandcraft);
+                wSc88d.SetTransport(Wild3Transport.Sandcraft);
+                wSc88d.Party.Add(new Wild3PartyMember("Virginia", 25, 3000, 50, attack: 100, defense: 10, maxBullets: 8) { Aim = 300, Fp = 0 });
+                wSc88d.Party.Add(new Wild3PartyMember("Jet", 25, 3000, 50, attack: 100, defense: 10, maxBullets: 8) { Aim = 300, Fp = 0 });
+                wSc88d.Party.Add(new Wild3PartyMember("Clive", 25, 3000, 50, attack: 100, defense: 10, maxBullets: 8) { Aim = 300, Fp = 0 });
+                var bSc88d = new Wild3Battle(0, wSc88d, [new Wild3Enemy("SandColossus", 500_000, 35, 100, 10, 10, aim: 999, eva: 0)], randomSeed: 8808);
+                foreach (var pm in wSc88d.Party) pm.Fp = 0;
+                // Harpoon SHT=30 -> ATT=130 -> (260-100)*1 = 160 * (80..119)/100 = 128..190
+                int d97d = bSc88d.ExecuteVehicleAction(1, 97, 0).Magnitude;
+                bool crit97d = bSc88d.LastAttackCritical;
+                wSc88d.Party[2].Fp = 0;
+                // Cannon SHT=60 -> ATT=160 -> (320-100)*50 = 11000 * (80..119)/100 = 8800..13090 (on slot 2!)
+                int d100d = bSc88d.ExecuteVehicleAction(2, 100, 0).Magnitude;
+                bool crit100d = bSc88d.LastAttackCritical;
+                wSc88d.Party[0].Fp = 0;
+                // Slot 5 Frame DEF=75 blocks enemy ATT=35 (70 - 75 <= 0 -> 0 dmg) even on crew slot 0 (Drifter DEF=10)
+                int hullDmg = bSc88d.EnemyAttack(0, 0);
+                int d97dLo = crit97d ? 256 : 128, d97dHi = crit97d ? 380 : 190;
+                int d100dLo = crit100d ? 17600 : 8800, d100dHi = crit100d ? 26180 : 13090;
+                if (d97d < d97dLo || d97d > d97dHi || d100d < d100dLo || d100d > d100dHi || hullDmg != 0)
+                    throw new InvalidOperationException($"Wave 88 disc Sandcraft parity failed: #97={d97d}, #100={d100d}, hullDmg={hullDmg}.");
+            }
+
                                     GD.Print($"STAGE_CONTRACTS_OK: {stages.Count} stage modules and the event data header read from the installed disc; "
                 + $"{scriptHeaders.Count} script headers and {programGroups.Count} programs; "
                 + $"{eventData.Images.Count} stage images; the first holds {worldScript.Instructions.Count} instructions and {eventImage.Records.Count} records, {withText} of them with the game's own text; "

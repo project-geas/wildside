@@ -5384,6 +5384,39 @@ public partial class StageScene : Node3D
     /// <summary>Current target Medium slot (<c>0..2</c>) edited in Camp Page 1's Medium Manager.</summary>
     public int CampMediumEditSlot => _campMediumEditSlot;
 
+    /// <summary>
+    /// True when retail <c>Flag[1506]</c> (<c>SCUS_972.03 0x0022B338 / 0x0022C54C</c>) has unlocked
+    /// Camp Medium sub-options <c>1</c> (Personal Skill) and <c>2</c> (Equip Gear).
+    /// </summary>
+    public bool IsCampMediumPersonalSkillUnlocked => _content.World.IsMediumPowerUnlocked;
+
+    /// <summary>
+    /// Opens one of the 3 retail Camp Medium sub-menus (<c>SCUS_972.03 0x0022B338..0x0022B398</c>):
+    /// <c>0</c> = Invoke (always available), <c>1</c> = Personal Skill (requires <c>Flag[1506] != 0</c>),
+    /// <c>2</c> = Equip Gear (requires <c>Flag[1506] != 0</c>). Returns <c>false</c> when locked.
+    /// </summary>
+    public bool TryOpenCampMediumSubMenu(int subOption, int targetMediumId = -1)
+    {
+        if (subOption is 1 or 2 && !_content.World.IsMediumPowerUnlocked)
+            return false;
+        if (subOption == 0)
+        {
+            OpenCampMediumManager();
+            return true;
+        }
+        if (subOption == 1)
+        {
+            OpenCampManualPersonalSkills();
+            return true;
+        }
+        if (subOption == 2)
+        {
+            OpenCampGearManager(targetMediumId);
+            return true;
+        }
+        return false;
+    }
+
     /// <summary>Opens Camp Page 1's retail 3-Slot Guardian Medium Manager (<c>0x002E3448</c> Invoke/Release &amp; <c>0x004DD5C0</c> stat bonuses).</summary>
     public void OpenCampMediumManager()
     {
@@ -6938,7 +6971,8 @@ public partial class StageScene : Node3D
                 lines.Add($"{mark} {gName,-18} {ownerTag,-14} G:{gearCnt}/{Wild3World.MaxGearSlotsPerMedium}  {statTag}");
             }
             lines.Add("------------------------------------------------------------------------");
-            lines.Add($"[U/D] Medium  [L/R] Slot  [O] {invLbl}  [Sq] {relLbl}  [G] Gears  [L1/R1] Drifter  [X] Back");
+            string gearHint = _content.World.IsMediumPowerUnlocked ? "[G] Gears" : "[G] Gears(Locked)";
+            lines.Add($"[U/D] Medium  [L/R] Slot  [O] {invLbl}  [Sq] {relLbl}  {gearHint}  [L1/R1] Drifter  [X] Back");
         }
         else if (_campPage == 1 && _campGearMenuOpen && _content.Executable is { } exeGear) // INTERACTIVE MEDIUM GEAR INSTALLATION (0x002E7A88)
         {
@@ -7944,7 +7978,12 @@ public partial class StageScene : Node3D
                 if (@event.IsActionPressed("ps_right")) { CycleCampMediumSlot(1); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_circle")) { InvokeSelectedCampMedium(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_square")) { ReleaseCampMediumSlot(); GetViewport().SetInputAsHandled(); return; }
-                if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.G }) { OpenCampGearManager(_campMediumCursor); GetViewport().SetInputAsHandled(); return; }
+                if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.G })
+                {
+                    if (_content.World.IsMediumPowerUnlocked) OpenCampGearManager(_campMediumCursor);
+                    GetViewport().SetInputAsHandled();
+                    return;
+                }
                 if (@event.IsActionPressed("ps_l1")) { _content.World.CycleLeader(-1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_r1")) { _content.World.CycleLeader(1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
                 GetViewport().SetInputAsHandled();

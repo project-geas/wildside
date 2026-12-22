@@ -876,7 +876,7 @@ public sealed class Wild3Battle
         : IsHorsebackBattle ? Wild3Transport.Horse
         : Wild3Transport.Foot;
 
-    /// <summary>Retail Sandcraft ATT/SHT bonus (<c>SCUS_972.03 0x0018DB30</c>) for Drifter slot <paramref name="memberIndex"/>.</summary>
+    /// <summary>Retail Sandcraft ATT/SHT bonus (<c>SCUS_972.03 0x0018DB30</c> / <c>0x00206D40</c>) for Drifter slot <paramref name="memberIndex"/>.</summary>
     private int SandcraftAttackBonus(int memberIndex)
     {
         if (!IsSandcraftBattle) return 0;
@@ -884,20 +884,36 @@ public sealed class Wild3Battle
         return World.HasRetailSandcraftParts ? World.ComputeSandcraftBattleBonus(memberIndex).Sht + legacy : legacy;
     }
 
-    /// <summary>Retail Sandcraft DEF bonus (<c>SCUS_972.03 0x0018DBE8</c>) for Drifter slot <paramref name="memberIndex"/>.</summary>
-    private int SandcraftDefenseBonus(int memberIndex)
+    /// <summary>
+    /// Retail effective party combat DEF (<c>SCUS_972.03 0x0018DC50 / 0x00207560</c> Lombardia,
+    /// <c>0x00206CC4..0x00206EF4</c> Sandcraft Slot 5 hull Frame DEF, and Foot/Horseback Drifter DEF).
+    /// </summary>
+    private int EffectivePartyDefense(int memberIndex, Wild3PartyMember target)
     {
-        if (!IsSandcraftBattle) return 0;
-        int legacy = World.SandcraftHullLevel * 10;
-        return World.HasRetailSandcraftParts ? World.ComputeSandcraftBattleBonus(memberIndex).Def + legacy : legacy;
+        if (IsLombardiaBattle)
+            return Wild3World.ResolveRetailLombardiaCombatStats(World.EffectiveMigrantLevel).Dfp;
+        if (IsSandcraftBattle && World.HasRetailSandcraftParts)
+            return World.SandcraftFrameDef + World.SandcraftHullLevel * 10;
+        return target.Defense
+            + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense
+            + MediumBonus(target).Dfp
+            + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0);
     }
 
-    /// <summary>Retail Sandcraft MGR bonus (<c>SCUS_972.03 0x0018DBE8</c>) for Drifter slot <paramref name="memberIndex"/>.</summary>
-    private int SandcraftMgrBonus(int memberIndex)
+    /// <summary>
+    /// Retail effective party combat MGR (<c>SCUS_972.03 0x0018DC50 / 0x00207560</c> Lombardia,
+    /// <c>0x00206D04..0x00206EF4</c> Sandcraft Slot 5 hull Frame MGR, and Foot/Horseback Drifter MGR).
+    /// </summary>
+    private int EffectivePartyMagicDefense(int memberIndex, Wild3PartyMember target)
     {
-        if (!IsSandcraftBattle) return 0;
-        int legacy = World.SandcraftHullLevel * 10;
-        return World.HasRetailSandcraftParts ? World.ComputeSandcraftBattleBonus(memberIndex).Mgr + legacy : legacy;
+        if (IsLombardiaBattle)
+            return Wild3World.ResolveRetailLombardiaCombatStats(World.EffectiveMigrantLevel).Mgr;
+        if (IsSandcraftBattle && World.HasRetailSandcraftParts)
+            return World.SandcraftFrameMgr + World.SandcraftHullLevel * 10;
+        return target.SpellDefense
+            + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense
+            + MediumBonus(target).Mgr
+            + (IsSandcraftBattle ? World.SandcraftHullLevel * 10 : 0);
     }
     public bool IsLombardiaBattle { get; }
     /// <summary>True for Sandcraft (<c>0x58E340 &amp; 0x08</c>) or Lombardia (<c>0x58E340 &amp; 0x10</c>) shared-hull battles.</summary>
@@ -929,20 +945,8 @@ public sealed class Wild3Battle
         && _guarding.Contains(memberIndex)
         && !(SystemChronosActive && SystemChronosCasterIndex == memberIndex);
 
-    private int LombardiaAtpBonus() => !IsLombardiaBattle ? 0
-        : (World.ResolveLombardiaStats() is { } row ? row.Atp / 2 + World.LombardiaLevel * 10 : 10 + World.LombardiaLevel * 10);
-
-    private int LombardiaDfpBonus() => !IsLombardiaBattle ? 0
-        : (World.ResolveLombardiaStats() is { } row ? row.Dfp / 2 + World.LombardiaLevel * 10 : 12 + World.LombardiaLevel * 10);
-
-    private int LombardiaMgrBonus() => !IsLombardiaBattle ? 0
-        : (World.ResolveLombardiaStats() is { } row ? row.Mgr / 2 + World.LombardiaLevel * 10 : 12 + World.LombardiaLevel * 10);
-
-    private int LombardiaRfxBonus() => !IsLombardiaBattle ? 0
-        : (World.ResolveLombardiaStats() is { } row ? row.Rfx / 2 + World.LombardiaLevel * 6 : 20 + World.LombardiaLevel * 6);
-
-    private int LombardiaEvaBonus() => !IsLombardiaBattle ? 0
-        : (World.ResolveLombardiaStats() is { } row ? row.Eva / 3 + World.LombardiaLevel * 5 : 10 + World.LombardiaLevel * 5);
+    // SCUS_972.03 0x0018DC50..0x0018DD78 & 0x00207530..0x002075E0: Lombardia replaces DEF/MGR/RFX from the 20-row
+    // Migrant Level table at 0x002E8DA8 while keeping the acting Drifter's own ATT/MAG/AIM/EVA unchanged.
     public int Turn { get; private set; }
     public Wild3BattleOutcome Outcome { get; private set; } = Wild3BattleOutcome.Ongoing;
 
@@ -1054,7 +1058,8 @@ public sealed class Wild3Battle
             member,
             MediumStatBonuses.Count >= 12 ? MediumStatBonuses : null,
             World.RetailAwakenedMediumMask,
-            hasCorpseRing: World.GetItemCount(Wild3ItemIds.CorpseRing) > 0);
+            hasCorpseRing: World.GetItemCount(Wild3ItemIds.CorpseRing) > 0,
+            mediumPowerUnlocked: World.IsMediumPowerUnlocked);
 
     /// <summary>
     /// Retail battle SOS threshold (<c>SCUS_972.03 0x0021908C..0x002190C8</c>):
@@ -1609,9 +1614,8 @@ public sealed class Wild3Battle
                 int effCost = ResolveArcanaCost(memberIndex, spell.FpCost);
                 actor.Fp = Math.Max(0, actor.Fp - effCost);
                 Wild3PartyMember victim = World.Party[ai];
-                Wild3MediumBonus victimMed = MediumBonus(victim);
                 int mag = EffectivePartyMagicWithMedium(memberIndex, actor, useSpellPower: false);
-                int mgr = victim.SpellDefense + Wild3World.ResolveGear(victim.EquippedGearId).BonusDefense + victimMed.Mgr + SandcraftMgrBonus(ai) + LombardiaMgrBonus();
+                int mgr = EffectivePartyMagicDefense(ai, victim);
                 if (_partyFeebleMind.ContainsKey(ai)) mgr /= 2;
                 // SCUS_972.03 0x0014D8AC..0x0014DC20, 0x00203C98, 0x00210024..0x002100C0, 0x00212D14:
                 // Confused ally-target Arcana uses the retail magic pipeline (Reflect, Glass/Bronze5 null, Protect/Guard mMag/16, * 3/4, Elemental Ward, FP reduction, SOS triggers; skips #44 Arcana Blocker on non-reflected ally friendly-fire).
@@ -1700,9 +1704,8 @@ public sealed class Wild3Battle
             int ai = livingAllies[_random.Next(livingAllies.Count)];
             actor.Bullets = Math.Max(0, actor.Bullets - 1);
             Wild3PartyMember victim = World.Party[ai];
-            Wild3MediumBonus victimMed = MediumBonus(victim);
             int atk = EffectivePartyAttackWithMedium(memberIndex, actor);
-            int def = victim.Defense + Wild3World.ResolveGear(victim.EquippedGearId).BonusDefense + victimMed.Dfp + SandcraftDefenseBonus(ai) + LombardiaDfpBonus();
+            int def = EffectivePartyDefense(ai, victim);
             if (IsHorsebackBattle) def = RetailHorsebackStat(def);
             if (_partyFragile.ContainsKey(ai)) def /= 2;
             int dmg;
@@ -2435,7 +2438,7 @@ public sealed class Wild3Battle
     public IReadOnlyList<Wild3MediumStatPercent> MediumStatBonuses { get; }
 
     private Wild3MediumBonus MediumBonus(Wild3PartyMember member) =>
-        Wild3World.TotalMediumBonus(member, MediumStatBonuses.Count >= 12 ? MediumStatBonuses : null, World.RetailAwakenedMediumMask);
+        Wild3World.TotalMediumBonus(member, MediumStatBonuses.Count >= 12 ? MediumStatBonuses : null, World.RetailAwakenedMediumMask, World.IsMediumPowerUnlocked);
 
     /// <summary>Returns the retail action record for <paramref name="actionId"/>, or <c>null</c> when unavailable.</summary>
     public Wild3ActionRecord? GetActionRecord(int actionId) =>
@@ -3209,7 +3212,10 @@ public sealed class Wild3Battle
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return 0;
         if (GetPartyBronzeStage(memberIndex) >= 1) return 0; // SCUS_972.03 0x00208640..0x00208658: Bronze >= 1 zeroes RFX.
         Wild3PartyMember m = World.Party[memberIndex];
-        int rfx = m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0) + LombardiaRfxBonus();
+        // SCUS_972.03 0x0018DD34..0x0018DD4C & 0x002075A4: Lombardia replaces crew RFX from 0x002E8DAE[EffectiveMigrantLevel - 1] (326..466).
+        int rfx = IsLombardiaBattle
+            ? Wild3World.ResolveRetailLombardiaCombatStats(World.EffectiveMigrantLevel).Rfx
+            : m.Rfx + Wild3World.ResolveGear(m.EquippedGearId).BonusRfx + MediumBonus(m).Rfx + (IsHorsebackBattle ? 15 + World.HorseStaminaLevel * 5 : 0);
         if (IsHorsebackBattle) rfx = RetailHorsebackStat(rfx); // SCUS_972.03 0x00207B44..0x00207BD4
         if (IsInBattleSos(m) && SkillRank(m, Wild3PersonalSkill.SosRfxBoost) > 0) rfx = RetailSosRfx(rfx, SkillRank(m, Wild3PersonalSkill.SosRfxBoost));
         if (_hasted.ContainsKey(memberIndex) || (IsLombardiaBattle && LombardiaSpeedTurns > 0) || (IsSandcraftBattle && _sandcraftSpeedTurns.ContainsKey(memberIndex))) rfx = rfx * 3 / 2;
@@ -5193,7 +5199,6 @@ public sealed class Wild3Battle
             return 0;
         }
         int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor);
-        if (IsLombardiaBattle) effAtk += LombardiaAtpBonus();
         if (IsSandcraftBattle)
         {
             effAtk += SandcraftAttackBonus(memberIndex);
@@ -5369,7 +5374,7 @@ public sealed class Wild3Battle
         int shots = actor.Bullets;
         actor.Bullets = 0;
         actor.Fp -= fpCost;
-        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
         int sosRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
@@ -5421,7 +5426,7 @@ public sealed class Wild3Battle
         bool startedAtFullFp = actor.Fp >= 100;
         actor.Bullets -= shots;
         actor.Fp -= shots * fpPerBullet;
-        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
         int sosRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
@@ -5443,7 +5448,7 @@ public sealed class Wild3Battle
             LastFinestArtsTriggered = true;
             RecordPersonalSkillActivation(memberIndex, 26);
             actor.Fp = 0;
-            int faAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+            int faAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
             int faBase = CanEnemyEvadeAt999(target) || faAtk <= 0 ? 0 : RetailFinestArtsBaseDamage(faAtk, shotPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
             int faDmg = faBase <= 0 ? 0 : ApplyArmDamageModifiers(memberIndex, actor, faBase, hyper, attackerFpOverride: 100);
             if (faDmg > 0 && attached != Wild3Element.None)
@@ -5499,7 +5504,7 @@ public sealed class Wild3Battle
         actor.Bullets -= shots;
         actor.Fp -= shots * fpPerBullet;
 
-        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
         int sosRank = IsInBattleSos(actor) ? SkillRank(actor, Wild3PersonalSkill.SosPowerBoost) : 0;
@@ -5532,7 +5537,7 @@ public sealed class Wild3Battle
             RecordPersonalSkillActivation(memberIndex, 26);
             actor.Fp = 0;
             Wild3Enemy finalTarget = Enemies[finalIdx];
-            int faAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+            int faAtk = EffectivePartyUnarmedAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
             int faBase = CanEnemyEvadeAt999(finalTarget) || faAtk <= 0 ? 0 : RetailFinestArtsBaseDamage(faAtk, shotPower, SkillRank(actor, Wild3PersonalSkill.FinestArts)) * (80 + _random.Next(40)) / 100;
             int faDmg = faBase <= 0 ? 0 : ApplyArmDamageModifiers(memberIndex, actor, faBase, hyper, attackerFpOverride: 100);
             if (faDmg > 0 && attached != Wild3Element.None)
@@ -6424,7 +6429,8 @@ public sealed class Wild3Battle
             case 97:
             {
                 actor.Fp -= fpCost;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.0f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId);
+                int harpoonSht = World.HasRetailSandcraftParts ? World.SandcraftHarpoonSht + World.SandcraftCannonLevel * 12 : World.SandcraftCannonLevel * 12;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1, harpoonSht, allEnemies: false, actionId);
                 if (!LastAttackEvaded) SandcraftHarpoonState = Math.Max(SandcraftHarpoonState, 1);
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false,
                     LastAttackEvaded ? $"{actor.Name}'s Harpoon missed!" : $"{actor.Name} fires Harpoon for {dmg} and anchors target (enemy RFX halved)!");
@@ -6442,7 +6448,8 @@ public sealed class Wild3Battle
             {
                 // SCUS_972.03 0x001FD45C..0x001FD500: Fire & Retract executes #97 (harpoon hit + anchor) and #98 (retract -> 0x5BE6A4=2) in one turn.
                 actor.Fp -= fpCost;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.0f, SandcraftAttackBonus(memberIndex), allEnemies: false, 97);
+                int harpoonSht = World.HasRetailSandcraftParts ? World.SandcraftHarpoonSht + World.SandcraftCannonLevel * 12 : World.SandcraftCannonLevel * 12;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1, harpoonSht, allEnemies: false, 97);
                 if (!LastAttackEvaded) SandcraftHarpoonState = 2;
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false,
                     LastAttackEvaded ? $"{actor.Name}'s Fire & Retract missed!" : $"{actor.Name} fires and retracts Harpoon for {dmg} (+100% Sandcraft damage & enemy RFX halved)!");
@@ -6458,7 +6465,8 @@ public sealed class Wild3Battle
                 // rather than an invented flat 1.5x non-elemental multiplier.
                 Wild3Element shellElem = SandcraftLoadedElement;
                 SandcraftLoadedElement = Wild3Element.None;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.6f, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId, shellElem);
+                int cannonSht = World.HasRetailSandcraftParts ? World.SandcraftCannonSht + World.SandcraftCannonLevel * 12 : World.SandcraftCannonLevel * 12;
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 50, cannonSht, allEnemies: false, actionId, shellElem);
                 string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Main Gun{elemTag} for {dmg} ({SandcraftAmmo}/{SandcraftMaxAmmo} ammo)!");
             }
@@ -6487,13 +6495,14 @@ public sealed class Wild3Battle
                 actor.Fp -= fpCost;
                 int firedShells = SandcraftAmmo;
                 SandcraftAmmo = 0;
-                // SCUS_972.03 0x00215A9C..0x00215B68: Full Barrage scales linearly by remaining shells (base * ammo)
-                // and applies loaded elemental shell affinity (0x00216438) without an invented flat multiplier.
-                float mult = 1.6f * firedShells;
+                // SCUS_972.03 0x00215A9C..0x00215B68: Full Barrage scales linearly by remaining shells:
+                // (ATT * 2 - enemyDEF) * firedShells * 50 * (80..119) / 100, applying loaded elemental shell affinity (0x00216438).
+                int scale = 50 * firedShells;
                 Wild3Element shellElem = SandcraftLoadedElement;
                 SandcraftLoadedElement = Wild3Element.None;
+                int cannonSht = World.HasRetailSandcraftParts ? World.SandcraftCannonSht + World.SandcraftCannonLevel * 12 : World.SandcraftCannonLevel * 12;
                 // SCUS_972.03 0x00468950[102] (TargetScope=0x01) & 0x00215A9C: Full Barrage fires all remaining shells at one target.
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, mult, SandcraftAttackBonus(memberIndex), allEnemies: false, actionId, shellElem);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, scale, cannonSht, allEnemies: false, actionId, shellElem);
                 string elemTag = shellElem != Wild3Element.None ? $" ({shellElem} shell)" : "";
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"{actor.Name} fires Full Salvo ({firedShells} shells){elemTag} for {dmg}!");
             }
@@ -6543,8 +6552,8 @@ public sealed class Wild3Battle
             // Lombardia Aerial Actions (110..119): SCUS_972.03 0x00216DE0..0x002181B0
             case 110:
             {
-                // SCUS_972.03 0x00217ECC..0x00217F40: #110 grants +6 FP AFTER damage calculation (0x217E00).
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 1.5f, World.LombardiaLevel * 12, allEnemies: false, actionId);
+                // SCUS_972.03 0x00216FFC..0x002170C0 & 0x00217ECC..0x00217F40: #110 deals (ATT * 2 - DEF) * 10 * (80..119) / 100 and grants +6 FP AFTER damage.
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 10, vehicleBonus: 0, allEnemies: false, actionId);
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia strikes with {name} for {dmg}!");
             }
             case 111:
@@ -6577,11 +6586,11 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (DEF + MGR UP)!");
             case 114:
             {
-                // SCUS_972.03 0x002171A8..0x002171E0 & 0x00217ECC: #114 Missile Might consumes 1 missile (0x59E38E), deals 16/10 (1.6x) of #110, and grants 0 FP.
+                // SCUS_972.03 0x002171A8..0x00217270 & 0x00217ECC: #114 Missile Might consumes 1 missile (0x59E38E), deals (ATT * 2 - DEF) * 16 * (80..119) / 100, and grants 0 FP.
                 if (LombardiaAmmo <= 0)
                     return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"Lombardia: No missiles!");
                 LombardiaAmmo--;
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, 2.4f, World.LombardiaLevel * 12, allEnemies: false, actionId);
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 16, vehicleBonus: 0, allEnemies: false, actionId);
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia launches {name} for {dmg} ({LombardiaAmmo}/{LombardiaMaxAmmo} missiles)!");
             }
             case 115:
@@ -6628,10 +6637,8 @@ public sealed class Wild3Battle
             }
             case 118:
             {
-                // SCUS_972.03 0x002174D4..0x00217628: Lombardia Critical Dive = base * 3/2 * (2.0 + 0.25 * PS#22).
-                int critRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.CriticalHit));
-                float critMult = 1.5f * 1.5f * (2.0f + 0.25f * critRank);
-                int dmg = DealVehicleDamage(memberIndex, targetIdx, critMult, World.LombardiaLevel * 12, allEnemies: false, actionId);
+                // SCUS_972.03 0x002174D4..0x00217628: Lombardia Critical Dive = (ATT * 2 - DEF) * 10 * (80..119)/100 * 3/2 * (2.0 + 0.25 * PS#22).
+                int dmg = DealVehicleDamage(memberIndex, targetIdx, 10, vehicleBonus: 0, allEnemies: false, actionId);
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia unleashes critical strike for {dmg}!");
             }
             case 119:
@@ -6672,11 +6679,12 @@ public sealed class Wild3Battle
         return new Wild3VehicleActionOutcome(true, 101, shellLabel, 0, false, true, $"{actor.Name} loads {shellLabel}!");
     }
 
-    private int DealVehicleDamage(int memberIndex, int targetIdx, float multiplier, int vehicleBonus, bool allEnemies, int actionId, Wild3Element element = Wild3Element.None)
+    private int DealVehicleDamage(int memberIndex, int targetIdx, int retailScale, int vehicleBonus, bool allEnemies, int actionId, Wild3Element element = Wild3Element.None)
     {
         Wild3PartyMember actor = World.Party[memberIndex];
-        Wild3MediumBonus med = MediumBonus(actor);
-        int baseAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + actor.Level * 2 + vehicleBonus + 20;
+        // SCUS_972.03 0x00215898/0x0021594C/0x00215A9C (Sandcraft) & 0x0021700C/0x002171BC/0x002174E4 (Lombardia):
+        // uses acting Drifter's combat ATT (+9944, including Medium & equipped Sandcraft part SHT) with no synthetic Level*2+20 offset.
+        int baseAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + vehicleBonus;
         LastAttackEvaded = false;
         LastAttackCritical = false;
         int total = 0;
@@ -6725,10 +6733,17 @@ public sealed class Wild3Battle
             anyHitLanded = true;
             // SCUS_972.03 0x00468950: #97/#100/#102/#110/#118 are Kind==0; #114 Missile Might is Kind==2 (bypasses Shield 75/100 at 0x00217C28, PhysicalImmune at 0x00204B28, & Zone 8 DefenseField at 0x0015C92C).
             bool isKindZeroVehicle = actionId is 97 or 100 or 102 or 110 or 118;
-            // SCUS_972.03 0x002158A8/0x00215960/0x00215AAC/0x0021701C/0x002171CC/0x002174F4: vehicle physical attacks subtract full enemy DEF (0x26DA).
+            // SCUS_972.03 0x002158A8..0x00215B58 (Sandcraft: #97 x1, #100 x50, #102 x50*ammo) & 0x0021700C..0x0021760C (Lombardia: #110 x10, #114 x16, #118 x10*3/2*(2+0.25*PS#22)):
+            // exact integer (ATT * 2 - enemyDEF) * retailScale * (80..119) / 100, clamped at >= 0 (NOT forced to 1).
             int effDef = enemy.EffectiveDefense;
-            int raw = Math.Max(1, (int)MathF.Round((baseAtk * AttackPower - effDef) * multiplier));
-            int dmg = Math.Max(1, raw * (80 + _random.Next(40)) / 100);
+            long raw = Math.Max(0L, ((long)baseAtk * AttackPower - effDef) * retailScale);
+            int dmg = (int)Math.Min(999_999L, raw * (80 + _random.Next(40)) / 100L);
+            // SCUS_972.03 0x00217564..0x002175F0: Lombardia #118 Critical Dive applies * 3 / 2 then * (2.0f + 0.25f * PS#22).
+            if (IsLombardiaBattle && actionId == 118 && dmg > 0)
+            {
+                int critRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.CriticalHit));
+                dmg = (int)Math.Min(999_999L, (long)((dmg * 3 / 2) * (2.0f + 0.25f * critRank)));
+            }
             // SCUS_972.03 0x0021624C..0x002162D4: Sandcraft Critical multiplies damage by (2.0 + 0.25 * PS#22 Critical Hit).
             if (sandcraftCrit)
                 dmg = RetailCriticalDamage(dmg, SkillRank(actor, Wild3PersonalSkill.CriticalHit), sosCriticalRank: 0);
@@ -6921,7 +6936,7 @@ public sealed class Wild3Battle
         Wild3PartyMember target = World.Party[memberIndex];
         if (!actor.Alive || target.Hp <= 0) return 0;
         Wild3MediumBonus targetMed = MediumBonus(target);
-        int horseEva = (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + LombardiaEvaBonus();
+        int horseEva = IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0;
         // SCUS_972.03 0x00210024..0x0021006C: fully Bronzed (stage 5) targets take no damage (NO EFFECT!).
         if (IsPartyFullyBronzed(memberIndex)) { Turn++; return 0; }
         // SCUS_972.03 0x002041BC..0x00204214 & 0x0020865C: Sleep, Paralysis, Glass, Bronze==5, and System Chronos bypass all evasion;
@@ -6991,7 +7006,7 @@ public sealed class Wild3Battle
             EvaluateOutcome();
             return shatterDmg;
         }
-        int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + targetMed.Dfp + SandcraftDefenseBonus(memberIndex) + LombardiaDfpBonus();
+        int effDef = EffectivePartyDefense(memberIndex, target);
         // SCUS_972.03 0x00207B44..0x00207B94: Horseback battle multiplies DEF by 1.25f
         if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
         if (_partyFragile.ContainsKey(memberIndex)) effDef /= 2;
@@ -7141,7 +7156,7 @@ public sealed class Wild3Battle
         int rawMag = actor.EffectiveMagic;
         int rawAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
         int power = actor.Magic > 0 ? rawMag : rawAtk;
-        int effMgr = target.SpellDefense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Mgr + SandcraftMgrBonus(memberIndex) + LombardiaMgrBonus();
+        int effMgr = EffectivePartyMagicDefense(memberIndex, target);
         if (_partyFeebleMind.ContainsKey(memberIndex)) effMgr /= 2;
         // the executable's spell (0x212458, 0x212A48, 0x212B48): (MAG x power x m / 16 - MGR) x 3/4 at 80 to 119 percent,
         // where m starts at 16, drops to 12 under Protect (0x26F3), and drops by 4 again under Guard (0x2798, lasts full round until 0x2054C0)
@@ -7803,12 +7818,10 @@ public sealed class Wild3Battle
                     if (isPhysicalSf) totalDamage += ApplyPartyGlassShatterKo(t, pm);
                     continue;
                 }
-                Wild3MediumBonus med = MediumBonus(pm);
-                int gearDef = Wild3World.ResolveGear(pm.EquippedGearId).BonusDefense;
-                int effDef = pm.Defense + gearDef + med.Dfp + SandcraftDefenseBonus(t) + LombardiaDfpBonus();
+                int effDef = EffectivePartyDefense(t, pm);
                 if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
                 if (_partyFragile.ContainsKey(t)) effDef /= 2;
-                int effMDef = pm.SpellDefense + gearDef + med.Mgr + SandcraftMgrBonus(t) + LombardiaMgrBonus();
+                int effMDef = EffectivePartyMagicDefense(t, pm);
                 if (_partyFeebleMind.ContainsKey(t)) effMDef /= 2;
                 int variance = 80 + _random.Next(40);
                 int raw = rec.SpecialFormula switch
@@ -8157,7 +8170,7 @@ public sealed class Wild3Battle
                 Wild3PartyMember pmSteal = World.Party[stealTgt];
                 if ((pmSteal.Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) == Wild3Status.None && GetPartyBronzeStage(stealTgt) < 2)
                 {
-                    targetEva = pmSteal.Eva + MediumBonus(pmSteal).Eva + (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0) + LombardiaEvaBonus();
+                    targetEva = pmSteal.Eva + MediumBonus(pmSteal).Eva + (IsHorsebackBattle ? World.HorseStaminaLevel * 4 : 0);
                     if (IsLombardiaBattle && LombardiaSpeedTurns > 0) targetEva = targetEva * 5 / 4;
                     else if (_turbulence.ContainsKey(stealTgt)) targetEva *= 2;
                     if (_partyEvaHalved.ContainsKey(stealTgt)) targetEva /= 2;
@@ -10067,7 +10080,7 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         actor.Bullets--;
         actor.Fp -= fpCost;
-        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
         int effDef = target.EffectiveDefense;
         if (TryRollDefNull(actor)) effDef = 0;
         int attPlusRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Attacker));
@@ -10430,7 +10443,7 @@ public sealed class Wild3Battle
             EvaluateOutcome();
             return 0;
         }
-        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex) + LombardiaAtpBonus();
+        int effAtk = EffectivePartyAttackWithMedium(memberIndex, actor) + SandcraftAttackBonus(memberIndex);
         int baseDef = target.EffectiveDefense;
         bool hyper = _hyper.ContainsKey(memberIndex);
         bool valiant = _valiantBuff.ContainsKey(memberIndex);
@@ -10833,7 +10846,7 @@ public sealed class Wild3Battle
                 totalDamage += ApplyPartyGlassShatterKo(i, target);
                 continue;
             }
-            int effDef = target.Defense + Wild3World.ResolveGear(target.EquippedGearId).BonusDefense + MediumBonus(target).Dfp + SandcraftDefenseBonus(i) + LombardiaDfpBonus();
+            int effDef = EffectivePartyDefense(i, target);
             if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
             if (_partyFragile.ContainsKey(i)) effDef /= 2;
             bool fullGuard = _fullGuarding.Contains(i);
