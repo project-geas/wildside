@@ -775,8 +775,12 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, int> _reflecting = [];
     /// <summary>True when party member <paramref name="memberIndex"/> has Reflect (<c>+0x26F8</c>) active.</summary>
     public bool IsMemberReflecting(int memberIndex) => _reflecting.ContainsKey(memberIndex);
-    /// <summary>True when party member <paramref name="memberIndex"/> is currently Guarding (<c>+0x2798</c>).</summary>
+    // SCUS_972.03 0x002192CC..0x0021932C: +0x2798 distinguishes manual Guard (1) from #31 SOS Guard (2).
+    private readonly HashSet<int> _sosGuarding = [];
+    /// <summary>True when party member <paramref name="memberIndex"/> is currently Guarding (<c>+0x2798</c> != 0).</summary>
     public bool IsMemberGuarding(int memberIndex) => _guarding.Contains(memberIndex);
+    /// <summary>True when party member <paramref name="memberIndex"/> is Guarding via <c>#31 SOS Guard</c> (<c>+0x2798 == 2</c>).</summary>
+    public bool IsMemberSosGuarding(int memberIndex) => _sosGuarding.Contains(memberIndex);
     public bool IsEnemyGuarding(int enemyIndex) => _enemyGuarding.Contains(enemyIndex);
     private readonly HashSet<int> _invisible = [];
     private readonly Dictionary<int, int> _turbulence = [];
@@ -1565,6 +1569,7 @@ public sealed class Wild3Battle
         _replaying.Remove(memberIndex);
         _invisible.Remove(memberIndex);
         _guarding.Remove(memberIndex);
+        _sosGuarding.Remove(memberIndex);
         _fullGuarding.Remove(memberIndex);
     }
 
@@ -1661,6 +1666,7 @@ public sealed class Wild3Battle
 
         // SCUS_972.03 0x002054C0 (sh $zero, 0x2798) & 0x001FA3C4 (sh $zero, 0x5BE696): Guard & Sandcraft crew guard expire at end of round.
         _guarding.Clear();
+        _sosGuarding.Clear();
         _enemyGuarding.Clear();
         _fullGuarding.Clear();
         _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
@@ -1756,6 +1762,9 @@ public sealed class Wild3Battle
             events.Add("The field zone faded away.");
         }
 
+        // SCUS_972.03 0x002054C0 -> 0x00219008..0x002192DC: per-tick SOS check re-applies #31 SOS Guard (+0x2798 = 2)
+        // for any living Drifter remaining in SOS after end-of-round Guard reset and status expiration.
+        RefreshPartySosGuardStates();
         EvaluateOutcome();
         return events;
     }
@@ -1850,6 +1859,7 @@ public sealed class Wild3Battle
                 {
                     bool fullGuard = _fullGuarding.Contains(ai);
                     bool guarding = !fullGuard && _guarding.Contains(ai);
+                    RecordSosGuardHitActivation(ai, victim, guarding);
                     int mMag = (!isVehicle && _protected.ContainsKey(ai) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
                     dmg = Math.Max(0, (mag * ArcanaPower * mMag / 16 - mgr) * 3 / 4) * (80 + _random.Next(40)) / 100;
                     dmg = RetailFpDamageReduction(dmg, victim.Fp);
@@ -1933,6 +1943,7 @@ public sealed class Wild3Battle
                 bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
                 bool fullGuard = _fullGuarding.Contains(ai);
                 bool guarding = !fullGuard && _guarding.Contains(ai);
+                RecordSosGuardHitActivation(ai, victim, guarding);
                 int mPhys = (!isVehicle && _shielded.ContainsKey(ai) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
                 dmg = Math.Max(0, atk * AttackPower * mPhys / 16 - def) * (80 + _random.Next(40)) / 100;
                 dmg = RetailFpDamageReduction(dmg, victim.Fp);
@@ -2999,6 +3010,7 @@ public sealed class Wild3Battle
         if (FormationId == Wild3World.BlackBoxFormationId)
             World.RecordBlackBoxEncounterStage();
         ApplyRetailFormationBattleStartInit();
+        RefreshPartySosGuardStates();
         EvaluateOutcome();
     }
 
@@ -4134,6 +4146,7 @@ public sealed class Wild3Battle
                 {
                     int regenMax = EffectiveBattleMaxHp(member);
                     member.Hp = Math.Min(regenMax, member.Hp + RetailRegenerationHeal(regenMax, SkillRank(member, Wild3PersonalSkill.Regeneration)));
+                    if (memberIndex >= 0) SyncSosExitAfterHeal(memberIndex, member);
                 }
             }
         }
@@ -4626,13 +4639,64 @@ public sealed class Wild3Battle
             if (SkillRank(target, Wild3PersonalSkill.SosRfxBoost) > 0)
                 RecordPersonalSkillActivation(memberIndex, 34);
         }
-        // SCUS_972.03 0x00219204..0x002192DC & 0x00212560: #31 SOS Guard activates Guard in SOS unless Sleep/Paralysis/Glass/Full-Bronze or frozen under another Drifter's System Chronos.
+        // SCUS_972.03 0x00219204..0x002192DC & 0x00212560: #31 SOS Guard activates Guard (+0x2798 = 2) in SOS unless Sleep/Paralysis/Glass/Full-Bronze or frozen under another Drifter's System Chronos.
+        TryApplySosGuard(memberIndex, target, recordActivation: true);
+    }
+
+    private void TryApplySosGuard(int memberIndex, Wild3PartyMember target, bool recordActivation)
+    {
+        if (!IsInBattleSos(target)) return;
         bool chronosBlocksSosGuard = SystemChronosActive && SystemChronosCasterIndex != memberIndex;
-        if (!chronosBlocksSosGuard && SkillRank(target, Wild3PersonalSkill.SosGuard) > 0 && !IsPartyIncapacitatedToAct(memberIndex, target))
+        if (chronosBlocksSosGuard || SkillRank(target, Wild3PersonalSkill.SosGuard) <= 0 || IsPartyIncapacitatedToAct(memberIndex, target))
+            return;
+        // SCUS_972.03 0x002192CC..0x002192D8: only writes SOS Guard (2) when +0x2798 == 0, never downgrading manual Guard (1).
+        if (!_guarding.Contains(memberIndex))
         {
             _guarding.Add(memberIndex);
-            RecordPersonalSkillActivation(memberIndex, 31);
+            _sosGuarding.Add(memberIndex);
         }
+        if (recordActivation)
+            RecordPersonalSkillActivation(memberIndex, 31);
+    }
+
+    /// <summary>
+    /// Refreshes <c>#31 SOS Guard</c> (<c>+0x2798 = 2</c>) across living on-field party members already in SOS
+    /// (<c>SCUS_972.03 0x00218774..0x0021881C</c>, <c>0x002190D4..0x002192DC</c>) without triggering entry-only
+    /// <c>#33/#34/#35/#36</c>.
+    /// </summary>
+    private void RefreshPartySosGuardStates()
+    {
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            if (!IsPartyMemberOnField(i)) continue;
+            Wild3PartyMember m = World.Party[i];
+            if (m.Hp <= 0) continue;
+            TryApplySosGuard(i, m, recordActivation: false);
+        }
+    }
+
+    /// <summary>
+    /// Clears <c>#31 SOS Guard</c> (<c>+0x2798 == 2 -> 0</c>, preserving manual Guard <c>1</c>) and
+    /// <c>#36 SOS Invisible</c> (<c>-0x5E32 -> 0</c>) when a Drifter is healed back out of SOS
+    /// (<c>SCUS_972.03 0x002192F4..0x00219354</c>).
+    /// </summary>
+    private void SyncSosExitAfterHeal(int memberIndex, Wild3PartyMember member)
+    {
+        if (IsInBattleSos(member)) return;
+        if (_sosGuarding.Remove(memberIndex))
+            _guarding.Remove(memberIndex);
+        _invisible.Remove(memberIndex);
+    }
+
+    /// <summary>
+    /// Records retail hit-time <c>#31 SOS Guard</c> Bonus-EXP activation (<c>SCUS_972.03 0x00212508..0x00212568</c>,
+    /// <c>0x002129E4..0x00212A48</c>, <c>0x00212C4C..0x00212CAC</c>, <c>0x00212E70..0x00212EE0</c>) when taking an
+    /// attack while Guarding (<c>+0x2798 != 0</c>) and in SOS (<c>+0x2794 != 0</c>).
+    /// </summary>
+    private void RecordSosGuardHitActivation(int memberIndex, Wild3PartyMember target, bool guarding)
+    {
+        if (guarding && IsInBattleSos(target) && SkillRank(target, Wild3PersonalSkill.SosGuard) > 0)
+            RecordPersonalSkillActivation(memberIndex, 31);
     }
 
     /// <summary>Retail 11-entry #33 SOS Support Arcana table from <c>SCUS_972.03 0x002B4B80</c>.</summary>
@@ -6558,6 +6622,7 @@ public sealed class Wild3Battle
                 else
                 {
                     m.Hp = EffectiveBattleMaxHp(m);
+                    SyncSosExitAfterHeal(pi, m);
                     total += Math.Max(0, m.Hp - before);
                 }
             }
@@ -6656,6 +6721,7 @@ public sealed class Wild3Battle
                 if (m.Status.HasFlag(Wild3Status.Disease)) continue;
                 int before = m.Hp;
                 m.Hp = EffectiveBattleMaxHp(m);
+                SyncSosExitAfterHeal(pi, m);
                 healed += m.Hp - before;
             }
             Turn++;
@@ -6758,6 +6824,7 @@ public sealed class Wild3Battle
             if (member.Status.HasFlag(Wild3Status.Disease)) continue;
             int before = member.Hp;
             member.Hp = Math.Min(EffectiveBattleMaxHp(member), member.Hp + heal);
+            SyncSosExitAfterHeal(pi, member);
             totalHealed += member.Hp - before;
         }
         Turn++;
@@ -6922,6 +6989,7 @@ public sealed class Wild3Battle
                 int before = Math.Max(0, m.Hp);
                 m.Hp = Math.Min(EffectiveBattleMaxHp(m), before + heal);
                 if (fallen) { m.Status = Wild3Status.None; ClearPartyStatusTracking(mi, ~Wild3Status.None); }
+                SyncSosExitAfterHeal(mi, m);
                 totalHealed += m.Hp - before;
             }
             Turn++;
@@ -7969,6 +8037,7 @@ public sealed class Wild3Battle
         bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
         bool fullGuard = _fullGuarding.Contains(memberIndex);
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
+        if (!isVehicle) RecordSosGuardHitActivation(memberIndex, target, guarding);
         int mPhys = (!isVehicle && _shielded.ContainsKey(memberIndex) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
         int atkPower = actionPower is > 0 ? actionPower.Value : AttackPower;
         // SCUS_972.03 0x00215FF4..0x002160A0 (Sandcraft: (ATT*power - DEF) * 50) vs 0x0021242C / 0x00217908 (Foot / Lombardia).
@@ -8118,6 +8187,7 @@ public sealed class Wild3Battle
         bool isVehicle = IsSandcraftBattle || IsLombardiaBattle;
         bool fullGuard = _fullGuarding.Contains(memberIndex);
         bool guarding = !fullGuard && _guarding.Contains(memberIndex);
+        if (!isVehicle) RecordSosGuardHitActivation(memberIndex, target, guarding);
         int mMag = (!isVehicle && _protected.ContainsKey(memberIndex) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
         int magPower = actionPower is > 0 ? actionPower.Value : ArcanaPower;
         // SCUS_972.03 0x00212A54..0x00212BD4 / 0x002160A8..0x00216224 (Sandcraft * 50) / 0x002179A8..0x00217AF0 (Lombardia):
@@ -8689,6 +8759,7 @@ public sealed class Wild3Battle
                             int effMax = EffectiveBattleMaxHp(pm);
                             int before = pm.Hp;
                             pm.Hp = Math.Min(effMax, pm.Hp + (-diff));
+                            SyncSosExitAfterHeal(t, pm);
                             LastEqualizedTargetHealedHp += Math.Max(0, pm.Hp - before);
                         }
                         continue;
@@ -11037,6 +11108,7 @@ public sealed class Wild3Battle
         if (guardChargeAllowed)
         {
             _guarding.Add(memberIndex);
+            _sosGuarding.Remove(memberIndex);
             // SCUS_972.03 0x002157A8..0x002157F8 & 0x00217B84: Sandcraft (0x5BE696, 0..4) & Lombardia (0x5BE6FE, 0..5) crew Guard counters.
             if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
             else if (IsLombardiaBattle) LombardiaGuardCount = Math.Min(5, LombardiaGuardCount + 1);
@@ -11055,6 +11127,7 @@ public sealed class Wild3Battle
             {
                 int lcMax = EffectiveBattleMaxHp(actor);
                 actor.Hp = Math.Min(lcMax, actor.Hp + RetailLifeChargeHeal(lcMax, SkillRank(actor, Wild3PersonalSkill.LifeCharge)));
+                SyncSosExitAfterHeal(memberIndex, actor);
             }
         }
         TickSandcraftCrewSpeedAfterAction(memberIndex);
@@ -11124,6 +11197,7 @@ public sealed class Wild3Battle
                 return drop > 0 ? -drop : 1;
             }
             ambTarget.Hp = ambMax;
+            SyncSosExitAfterHeal(targetMember, ambTarget);
             Turn++;
             return Math.Max(1, ambTarget.Hp - b);
         }
@@ -11170,6 +11244,7 @@ public sealed class Wild3Battle
         World.SetItemCount(itemId, qty - 1);
         int before = target.Hp;
         target.Hp = Math.Min(effMax, target.Hp + heal);
+        SyncSosExitAfterHeal(targetMember, target);
         Turn++;
         int healed = target.Hp - before;
         if (healed > 0 && gtRank > 0 && itemId is Wild3ItemIds.HealBerry or Wild3ItemIds.PotionBerry or Wild3ItemIds.MegaBerry)
@@ -11375,6 +11450,7 @@ public sealed class Wild3Battle
         if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
             Enemies[0].ScriptedInvulnerable = true;
         _guarding.Clear();
+        _sosGuarding.Clear();
         _enemyGuarding.Clear();
         SandcraftGuardCount = 0;
         SandcraftPositionState = 0;
@@ -11646,6 +11722,7 @@ public sealed class Wild3Battle
         if (ActiveFieldZone == Wild3BattleFieldZone.ResistanceField) heal /= 5;
         int before = target.Hp;
         target.Hp = Math.Min(maxHp, target.Hp + heal);
+        SyncSosExitAfterHeal(targetMember, target);
         Turn++;
         return target.Hp - before;
     }
@@ -11976,6 +12053,7 @@ public sealed class Wild3Battle
             if (_partyFragile.ContainsKey(i)) effDef /= 2;
             bool fullGuard = _fullGuarding.Contains(i);
             bool guarding = !fullGuard && _guarding.Contains(i);
+            if (!isVehicle) RecordSosGuardHitActivation(i, target, guarding);
             int mPhys = (!isVehicle && _shielded.ContainsKey(i) ? 12 : 16) - (!isVehicle && (guarding || fullGuard) ? 4 : 0);
             // SCUS_972.03 0x0021242C..0x00212D20, 0x0021327C, 0x00213B78, 0x00215FF4..0x00216394 (Sandcraft *50), 0x00217908..0x00217EAC (Lombardia *10):
             long physCore = Math.Max(0L, (long)atk * AttackPower * mPhys / 16 - effDef);
@@ -13141,6 +13219,7 @@ public sealed class Wild3Battle
                 if (sorceryRank > 0) heal = heal * (100 + sorceryRank * 15) / 100;
                 int before = pm.Hp;
                 pm.Hp = Math.Min(maxHp, pm.Hp + heal);
+                SyncSosExitAfterHeal(pi, pm);
                 totalHealed += Math.Max(0, pm.Hp - before);
             }
             LastCopiedPowerHealedHp = totalHealed;
@@ -13651,6 +13730,7 @@ public sealed class Wild3Battle
         actor.Fp -= effCost;
         ApplyResetFieldAndStatus();
         _guarding.Clear();
+        _sosGuarding.Clear();
         _enemyGuarding.Clear();
         SandcraftGuardCount = 0;
         SandcraftPositionState = 0;
@@ -13713,6 +13793,7 @@ public sealed class Wild3Battle
         _lastEnemySlotIndex = -1;
         ClearLastBossGimmick();
         ApplyRetailFormationCombatantInit();
+        RefreshPartySosGuardStates();
         Turn = 0;
         BattleRoundCount = 0;
         TotalDamageDealt = 0;
@@ -14495,7 +14576,10 @@ public sealed class Wild3Battle
             return;
         }
         if (!actor.Status.HasFlag(Wild3Status.Disease) && World.GetItemCount(Wild3ItemIds.CorpseRing) <= 0)
+        {
             actor.Hp = Math.Min(EffectiveBattleMaxHp(actor), actor.Hp + Math.Max(1, healAmount));
+            SyncSosExitAfterHeal(memberIndex, actor);
+        }
     }
 
     /// <summary>
@@ -14581,6 +14665,7 @@ public sealed class Wild3Battle
         {
             // SCUS_972.03 0x0015CE18: transfers 100% of drained HP to caster.
             actor.Hp = Math.Min(EffectiveBattleMaxHp(actor), actor.Hp + dealt);
+            SyncSosExitAfterHeal(memberIndex, actor);
             TotalDamageDealt += dealt;
         }
         ClearLastEnemyCounter();
