@@ -7264,8 +7264,14 @@ public partial class StageSceneContracts : Node
                     if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailEnemyDeathVehicleSfxId)
                         throw new InvalidOperationException($"Wave 129: Vehicle non-boss enemy dissolve must play 0x4018 (0x0015BDCC), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
 
-                    // Horseback Drifter physical KO -> 0x4025 (0x001FEA68..0x001FEAF8)
+                    // Wave 135: BTL/BTLSE.BIN 0x4024 Horseback Battle Start SFX decodes cleanly and plays on StartEncounter (SCUS_972.03 0x001658A4..0x001658BC)
+                    if (rcVeh.ResolveRetailSfxClip(Wild3Battle.RetailHorsebackBattleStartSfxId, inBattle: true) is not { Data.Length: > 0 })
+                        throw new InvalidOperationException("Wave 135: RetailHorsebackBattleStartSfxId 0x4024 failed to decode from BTL/BTLSE.BIN.");
+
+                    // Horseback Battle Start -> 0x4024 (0x001658B4), then Horseback Drifter physical KO -> 0x4025 (0x001FEA68..0x001FEAF8)
                     b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, fidHorse129, [98]);
+                    if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailHorsebackBattleStartSfxId)
+                        throw new InvalidOperationException($"Wave 135: Horseback StartEncounter must play 0x4024 (0x001658B4), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
                     b128Scene.RoundQueueMode = false;
                     foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Hp = Math.Max(500, rcVeh.World.EffectiveMaxHp(pm)); pm.Fp = 0; pm.Status = Wild3Status.None; }
                     rcVeh.World.Party[0].Hp = 1;
@@ -7279,6 +7285,31 @@ public partial class StageSceneContracts : Node
                     }
                     if (rcVeh.World.Party[0].Hp <= 0 && b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailHorsebackDrifterKoSfxId)
                         throw new InvalidOperationException($"Wave 129: Horseback Drifter physical KO must play 0x4025 (0x001FEAF0), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+
+                    // Wave 135: Retail Action Core SFX on immediate helpers (0x400E Item, 0x400D Arcana, 0x4007 Lock On)
+                    b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, 1, [98]);
+                    b128Scene.RoundQueueMode = false;
+                    rcVeh.World.Party[0].Hp = Math.Max(1, rcVeh.World.EffectiveMaxHp(rcVeh.World.Party[0]) - 200);
+                    rcVeh.World.Party[0].Fp = 100;
+                    rcVeh.World.Party[0].Bullets = Math.Max(1, rcVeh.World.Party[0].MaxBullets);
+                    rcVeh.World.Party[0].Status = Wild3Status.None;
+                    rcVeh.World.TryGiveItemStack(Wild3ItemIds.HealBerry, 2, force: true);
+                    if (b128Scene.Battle is { } b135Sfx)
+                    {
+                        b135Sfx.Enemies[0].Hp = 99999;
+                        b135Sfx.Enemies[0].AiRules = [];
+                        b128Scene.UseSmartBattleItem();
+                        if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailBattleItemUseSfxId)
+                            throw new InvalidOperationException($"Wave 135: UseSmartBattleItem must play 0x400E (0x00250E60), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+                        foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Fp = 100; pm.Bullets = Math.Max(1, pm.MaxBullets); }
+                        b128Scene.CastProtectArcana();
+                        if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailArcanaCastSfxId)
+                            throw new InvalidOperationException($"Wave 135: CastProtectArcana must play 0x400D (0x001A132C), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+                        foreach (Wild3PartyMember pm in rcVeh.World.Party) { pm.Fp = 100; pm.Bullets = Math.Max(1, pm.MaxBullets); }
+                        b128Scene.ExecuteLockOn();
+                        if (b128Scene.LastBattleCoreSfxId != Wild3Battle.RetailForceActivateSfxId)
+                            throw new InvalidOperationException($"Wave 135: ExecuteLockOn must play 0x4007 (0x0023CEF4), got 0x{b128Scene.LastBattleCoreSfxId:X4}.");
+                    }
 
                     RemoveChild(b128Scene);
                     b128Scene.Free();
