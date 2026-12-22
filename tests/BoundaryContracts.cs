@@ -18480,6 +18480,76 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 136: TryDetonateArmedPartyExploder mismatch: det={b136Ex.LastExploderDetonated}, blast={b136Ex.LastExploderBlastDamage}, p0={w136Ex.Party[0].Hp}, p1={w136Ex.Party[1].Hp}.");
             }
 
+            // Wave 137: Retail battle-entry save snapshot restore (SCUS_972.03 0x0016CF90 -> 0x00232990 -> 0x00232E7C) on Gimel Coin Retry & #56 Reset Arcana, plus ExecuteQueuedRound immediate abort
+            {
+                // 1) Gimel Coin Retry restores pre-battle inventory, Gella, HP/Bullets/Status, enemy stats/affinities, zeroes V[45..59], and spends 1 Gimel Coin
+                var w137 = new Wild3World(Wild3World.RetailFlagCount);
+                w137.Party.Add(new Wild3PartyMember("Virginia", 25, 1000, 60, 20, 30, maxBullets: 6) { Hp = 450, Bullets = 3, Status = Wild3Status.Poison, Eva = 0 });
+                w137.Gella = 5000;
+                w137.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                w137.SetItemCount(Wild3ItemIds.FullCarrot, 2);
+                w137.SetItemCount(Wild3ItemIds.GimelCoin, 3);
+                w137.ScriptRegisters[45] = 7;
+                w137.ScriptRegisters[59] = 9;
+                var e137 = new Wild3Enemy("ShiftBoss", 8000, 999, 10, 10, 10, aim: 255);
+                var b137 = new Wild3Battle(0, w137, [e137], randomSeed: 13701, isBossBattle: true);
+                w137.Party[0].Fp = 100;
+                b137.PartyUseItem(Wild3ItemIds.HealBerry, 0, userMember: 0);
+                b137.PartyUseItem(Wild3ItemIds.FullCarrot, 0, userMember: 0);
+                b137.PartyAttack(0, 0);
+                e137.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+                w137.Gella = 4200;
+                w137.ScriptRegisters[45] = 99;
+                b137.EnemyAttack(0, 0); // Defeat
+                if (b137.Outcome != Wild3BattleOutcome.Defeat || !b137.RetryWithGimelCoin())
+                    throw new InvalidOperationException($"Wave 137: expected Defeat + Gimel Coin Retry, got outcome={b137.Outcome}.");
+                if (w137.GetItemCount(Wild3ItemIds.HealBerry) != 5
+                    || w137.GetItemCount(Wild3ItemIds.FullCarrot) != 2
+                    || w137.GetItemCount(Wild3ItemIds.GimelCoin) != 2
+                    || w137.Gella != 5000
+                    || w137.ScriptRegisters[45] != 0
+                    || w137.ScriptRegisters[59] != 0
+                    || w137.Party[0].Hp != 450
+                    || w137.Party[0].Bullets != 3
+                    || w137.Party[0].Status != Wild3Status.Poison
+                    || w137.Party[0].Fp != 25
+                    || e137.Hp != 8000
+                    || e137.AffinityOf(Wild3Element.Fire) != Wild3Affinity.Normal)
+                    throw new InvalidOperationException($"Wave 137: Gimel Coin Retry snapshot restore mismatch (0x00232990): hb={w137.GetItemCount(Wild3ItemIds.HealBerry)} fc={w137.GetItemCount(Wild3ItemIds.FullCarrot)} gc={w137.GetItemCount(Wild3ItemIds.GimelCoin)} gella={w137.Gella} v45={w137.ScriptRegisters[45]} v59={w137.ScriptRegisters[59]} hp={w137.Party[0].Hp} bul={w137.Party[0].Bullets} st={w137.Party[0].Status} fp={w137.Party[0].Fp} eHp={e137.Hp} fire={e137.AffinityOf(Wild3Element.Fire)}.");
+
+                // 2) #56 Reset Arcana in ExecuteQueuedRound restores inventory/Gella/FP/V[45..59] and aborts remaining actions + EOR ticks immediately
+                var w137r = new Wild3World(64);
+                var p137a = new Wild3PartyMember("Virginia", 30, 1000, 50, 20, 90, maxBullets: 6) { Hp = 600 };
+                p137a.SetMediumSlot(0, 9); // Dan Dairam (#56 Reset at slot 3)
+                var p137b = new Wild3PartyMember("Jet", 30, 1000, 80, 20, 10, maxBullets: 6) { Hp = 1000 };
+                w137r.Party.Add(p137a);
+                w137r.Party.Add(p137b);
+                w137r.Gella = 3000;
+                w137r.SetItemCount(Wild3ItemIds.HealBerry, 4);
+                w137r.ScriptRegisters[46] = 12;
+                var e137r = new Wild3Enemy("ResetDummy", 5000, 10, 10, 10, 10, reflex: 5);
+                var b137r = new Wild3Battle(0, w137r, [e137r], randomSeed: 13702);
+                b137r.PartyUseItem(Wild3ItemIds.HealBerry, 0, userMember: 0);
+                w137r.Gella = 2500;
+                w137r.ScriptRegisters[46] = 55;
+                p137a.Fp = 100;
+                b137r.ExecuteQueuedRound([
+                    new Wild3QueuedCommand(0, Wild3BattleCommandKind.MediumArcana, TargetIndex: 0, Param: 3), // #56 Reset
+                    new Wild3QueuedCommand(1, Wild3BattleCommandKind.Attack, TargetIndex: 0), // must be aborted!
+                ]);
+                if (!b137r.LastBattleResetTriggered
+                    || b137r.BattleRoundCount != 0
+                    || b137r.Turn != 0
+                    || e137r.Hp != 5000
+                    || p137b.Bullets != 6
+                    || p137a.Hp != 600
+                    || p137a.Fp != 30
+                    || w137r.GetItemCount(Wild3ItemIds.HealBerry) != 4
+                    || w137r.Gella != 3000
+                    || w137r.ScriptRegisters[46] != 0)
+                    throw new InvalidOperationException($"Wave 137: #56 Reset queued round abort/restore mismatch: trig={b137r.LastBattleResetTriggered} rnd={b137r.BattleRoundCount} turn={b137r.Turn} eHp={e137r.Hp} jBul={p137b.Bullets} vHp={p137a.Hp} vFp={p137a.Fp} hb={w137r.GetItemCount(Wild3ItemIds.HealBerry)} gella={w137r.Gella} v46={w137r.ScriptRegisters[46]}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

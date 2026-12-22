@@ -7064,6 +7064,27 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Gets the quantity held of retail item <paramref name="itemId"/>.</summary>
     public int GetItemCount(int itemId) => itemId >= 0 && itemId < _items.Length ? _items[itemId] : 0;
 
+    /// <summary>
+    /// Captures a copy of all retail item quantities for the pre-battle save snapshot
+    /// (<c>SCUS_972.03 0x0016CF90..0x0016CFBC</c>: <c>0x664890 -> 0x66C4B0</c>, includes inventory at <c>0x668326</c>).
+    /// </summary>
+    public int[] SnapshotItemCounts() => (int[])_items.Clone();
+
+    /// <summary>
+    /// Restores retail item quantities from a pre-battle snapshot (<c>SCUS_972.03 0x00232990 / 0x00232E3C</c>:
+    /// <c>0x66C4B0 -> 0x664890</c>), refunding items consumed or stolen during a reset/retried battle.
+    /// </summary>
+    public void RestoreItemCounts(int[] snapshot)
+    {
+        if (snapshot is null) return;
+        int prevMigrant = GetItemCount(Wild3ItemIds.MigrantSeal);
+        int len = Math.Min(_items.Length, snapshot.Length);
+        for (int i = 0; i < len; i++) _items[i] = Math.Clamp(snapshot[i], 0, 99);
+        for (int i = len; i < _items.Length; i++) _items[i] = 0;
+        if (GetItemCount(Wild3ItemIds.MigrantSeal) != prevMigrant && (_sandcraftMaxHp > 0 || _lombardiaMaxHp > 0))
+            SyncVehicleMaxHp();
+    }
+
     /// <summary>Appraises one retail Dragon Fossil (item 139) for +2500 Gella.</summary>
     public int AppraiseDragonFossil()
     {

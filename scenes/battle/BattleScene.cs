@@ -2798,6 +2798,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private float _execElapsed;
     private bool _execImpactApplied;
     private bool _chronosStartedThisRound;
+    private bool _battleResetThisRound;
     private float _execDuration = 1.15f;
     public bool IsExecutingRound => _execCurrent.HasValue || _execQueue.Count > 0;
 
@@ -4194,11 +4195,27 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             }
             if (_arenaFloorMat is not null)
                 _arenaFloorMat.AlbedoColor = Battle.IsBossBattle ? new Color(0.92f, 0.48f, 0.24f) : new Color(0.84f, 0.60f, 0.36f);
+            _queuedCommands.Clear();
+            _execQueue.Clear();
+            _inertiaResumeSteps.Clear();
+            _inertiaCancelMember = -1;
+            _execCurrent = null;
+            _execImpactApplied = false;
+            _battleResetThisRound = false;
+            _chronosStartedThisRound = false;
+            _uiMode = BattleUiMode.CrossWheel;
+            _crossLevel = 0;
+            _crossDir = 0;
+            _crossCell = 0;
+            _activeMember = 0;
+            for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                if (Battle.IsPartyMemberOnField(pi) && _content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
             if (_currentBgmTrack >= 0) PlayBgmTrack(_currentBgmTrack);
             ShowDamagePopup("GIMEL COIN RETRY!", new Color(1f, 0.90f, 0.32f));
             PlayBattleSfx(1);
             _logLabel.Text = "Used Gimel Coin! Party revived for retry!";
             RefreshView();
+            RefreshInteractiveUi();
             return;
         }
         if (Battle.Outcome != Wild3BattleOutcome.Ongoing)
@@ -6685,6 +6702,25 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         // Round finished!
         _execCurrent = null;
+        if (_battleResetThisRound)
+        {
+            _battleResetThisRound = false;
+            _chronosStartedThisRound = false;
+            _queuedCommands.Clear();
+            _inertiaResumeSteps.Clear();
+            _inertiaCancelMember = -1;
+            _uiMode = BattleUiMode.CrossWheel;
+            _crossLevel = 0;
+            _crossDir = 0;
+            _crossCell = 0;
+            _activeMember = 0;
+            for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                if (battle.IsPartyMemberOnField(pi) && _content.World.Party[pi].Hp > 0) { _activeMember = pi; break; }
+            EnsureLivingTarget();
+            RefreshView();
+            RefreshInteractiveUi();
+            return;
+        }
         if (battle.Outcome == Wild3BattleOutcome.Ongoing)
         {
             string eorNotice = "";
@@ -7293,6 +7329,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         }
                         else
                         {
+                            if (battle.LastBattleResetTriggered)
+                            {
+                                _battleResetThisRound = true;
+                                _execQueue.Clear();
+                                _queuedCommands.Clear();
+                                _inertiaResumeSteps.Clear();
+                                _inertiaCancelMember = -1;
+                            }
                             ShowProjectedPopup(spell.Name.ToUpperInvariant(), new Color(0.55f, 0.88f, 1f), tPos);
                             PlayActionSfx(arcanaActionId, fallbackBattleSfx: 0x2006);
                             TriggerRetailActionVfx(arcanaActionId, tPos);

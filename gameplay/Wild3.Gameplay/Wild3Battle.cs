@@ -802,6 +802,9 @@ public sealed class Wild3Battle
         (_partyLuckUpTurns.ContainsKey(memberIndex) ? 1 : 0) - (_partyLuckDownTurns.ContainsKey(memberIndex) ? 1 : 0);
     private readonly (int Hp, int Mp, int Bullets, Wild3Status Status)[] _initialPartyState;
     private readonly (int Hp, int MaxHp, int Attack, int Defense, int Magic, int MagicDefense, int Reflex, int Eva, Wild3ElementAffinities Affinities)[] _initialEnemyState;
+    // SCUS_972.03 0x0016CF90..0x0016CFBC: battle entry copies 0x664890 -> 0x66C4B0 (0x4550 bytes incl. inventory & Gella).
+    private readonly int[] _initialInventory;
+    private readonly int _initialGella;
     private readonly Dictionary<int, int> _elementNullBoostTurns = [];
     private readonly Dictionary<int, int> _elementAbsorbBoostTurns = [];
     private readonly Dictionary<int, int> _synchronizedEnemyToAlly = [];
@@ -2959,6 +2962,8 @@ public sealed class Wild3Battle
             VehicleHp = world.LombardiaHp;
         }
         _initialVehicleHp = VehicleHp;
+        _initialInventory = world.SnapshotItemCounts();
+        _initialGella = world.Gella;
         _initialPartyState = new (int, int, int, Wild3Status)[world.Party.Count];
         for (int i = 0; i < world.Party.Count; i++)
         {
@@ -3338,6 +3343,7 @@ public sealed class Wild3Battle
                             int allyTarget = sp.TargetsAlly && cmd.AllyTargetIndex >= 0 && cmd.AllyTargetIndex < World.Party.Count ? cmd.AllyTargetIndex : -1;
                             Wild3ArcanaOutcome res = ExecuteArcanaSpell(turnActor.Index, sp, enemyTarget, allyIndex: allyTarget, extension: ext);
                             if (res.Succeeded) roundLog.Add(res.Summary);
+                            if (LastBattleResetTriggered) return roundLog;
                         }
                         else if (enemyTarget >= 0)
                         {
@@ -11439,49 +11445,57 @@ public sealed class Wild3Battle
     /// Wild Arms 3 Gimel Coin Retry: after <see cref="Wild3BattleOutcome.Defeat"/>, spends 1 Gimel Coin (item 24)
     /// to revive the entire party to full HP and restart the battle cleanly.
     /// </summary>
+    /// <summary>
+    /// Retail Gimel Coin Battle Retry (<c>SCUS_972.03 0x00232DF0..0x00232EB0 -> 0x00232990</c>):
+    /// restores the full battle-entry snapshot (<c>0x66C4B0 -> 0x664890</c>: party HP/Bullets/Status, inventory, Gella,
+    /// vehicle HP, enemy initial stats/affinities, and <c>V[45..59] = 0</c>), increments <c>ContinueCount</c> (cap 999),
+    /// consumes 1 Gimel Coin (<c>0x18</c>), and sets <c>Flag[1947] = 1</c> (<c>0x0018A05C..0x0018A068</c>).
+    /// </summary>
     public bool RetryWithGimelCoin()
     {
         if (Outcome != Wild3BattleOutcome.Defeat) return false;
-        int coins = World.GetItemCount(Wild3ItemIds.GimelCoin);
-        if (coins <= 0) return false;
-        World.SetItemCount(Wild3ItemIds.GimelCoin, coins - 1);
+        int coinsNow = World.GetItemCount(Wild3ItemIds.GimelCoin);
+        if (coinsNow <= 0) return false;
+        RestoreRetailBattleEntrySnapshot(isGimelCoinRetry: true, preRestoreGimelCoins: coinsNow);
         // SCUS_972.03 0x00232E84..0x00232EA4: Gimel Coin continue counter caps at 999.
         if (World.ContinueCount < 999) World.ContinueCount++;
         // SCUS_972.03 0x0018A05C..0x0018A068: consuming Gimel Coin sets Flag[1947] = 1.
         if (Wild3World.GunnerArenaBossBgmFlag < World.ValueCount)
             World[Wild3World.GunnerArenaBossBgmFlag] = 1;
+        return true;
+    }
+
+    /// <summary>
+    /// Shared retail battle-restart routine (<c>SCUS_972.03 0x00232990</c>, invoked by both <c>#56 Reset</c> Arcana at
+    /// <c>0x0020EBCC</c> and Gimel Coin Retry at <c>0x00232E7C</c>): zeroes <c>V[45..59]</c> (<c>0x00232998..0x00232A18</c>),
+    /// restores the battle-entry save snapshot (<c>0x66C4B0 -> 0x664890</c>: inventory, Gella, party HP/Bullets/Status,
+    /// vehicle HP), restores enemies to their battle-entry stats/affinities/HP, and resets all per-battle runtime state.
+    /// </summary>
+    private void RestoreRetailBattleEntrySnapshot(bool isGimelCoinRetry, int preRestoreGimelCoins = 0)
+    {
+        // SCUS_972.03 0x00232998..0x00232A18: clear battle-local script variables V[45..59] (0x2D..0x3B).
+        for (int reg = 45; reg < 60 && reg < World.ScriptRegisters.Count; reg++)
+            World.ScriptRegisters[reg] = 0;
+
+        // SCUS_972.03 0x00232A28..0x00232A54 / 0x00232E3C..0x00232E68: restore 0x66C4B0 -> 0x664890 (inventory + Gella).
+        World.RestoreItemCounts(_initialInventory);
+        World.Gella = _initialGella;
+        if (isGimelCoinRetry)
+        {
+            // SCUS_972.03 0x00232EA4..0x00232EA8: RemoveItem(0x18) AFTER snapshot restore so 1 Gimel Coin is consumed
+            // while all other battle-consumed/stolen items are refunded.
+            int effectiveCoins = Math.Max(World.GetItemCount(Wild3ItemIds.GimelCoin), preRestoreGimelCoins);
+            World.SetItemCount(Wild3ItemIds.GimelCoin, Math.Max(0, effectiveCoins - 1));
+        }
+
+        ApplyResetFieldAndStatus();
         _partyBronzeStage.Clear();
         _partyStatusTurns.Clear();
-        foreach (Wild3PartyMember member in World.Party)
-        {
-            member.Hp = EffectiveBattleMaxHp(member);
-            member.Mp = member.MaxMp;
-            member.Bullets = member.MaxBullets;
-            member.Status = Wild3Status.None;
-            int retryFp = IsVehicleBattle ? World.EffectiveMigrantLevel * 5 : member.Level;
-            member.Fp = Math.Clamp(retryFp, 1, 100);
-        }
-        if (IsVehicleBattle)
-        {
-            VehicleHp = Math.Max(1, _initialVehicleHp);
-            SyncVehicleHpToWorld();
-            SyncVehicleFp(Math.Clamp(World.EffectiveMigrantLevel * 5, 1, 100));
-            SandcraftAmmo = SandcraftMaxAmmo;
-            LombardiaAmmo = LombardiaMaxAmmo;
-        }
-        foreach (Wild3Enemy enemy in Enemies)
-        {
-            enemy.Hp = enemy.MaxHp;
-            enemy.ClearAllBuffs();
-            enemy.ClearAllDebuffs();
-            enemy.Airborne = false;
-            enemy.ScriptedInvulnerable = false;
-        }
-        if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
-            Enemies[0].ScriptedInvulnerable = true;
         _guarding.Clear();
         _sosGuarding.Clear();
         _enemyGuarding.Clear();
+        _luckyCardMembers.Clear();
+        _gellaCardEnemies.Clear();
         SandcraftGuardCount = 0;
         SandcraftPositionState = 0;
         SandcraftHarpoonState = 0;
@@ -11493,38 +11507,6 @@ public sealed class Wild3Battle
         LombardiaOverheatTurns = 0;
         _sandcraftSpeedTurns.Clear();
         _accelerated.Clear();
-        _hasted.Clear();
-        _hyper.Clear();
-        _fullGuarding.Clear();
-        _inspired.Clear();
-        _reflecting.Clear();
-        _invisible.Clear();
-        _luckyCardMembers.Clear();
-        _gellaCardEnemies.Clear();
-        _replaying.Clear();
-        _permanence.Clear();
-        _turbulence.Clear();
-        _valiantBuff.Clear();
-        _statusLockBuff.Clear();
-        _barrierHp.Clear();
-        _partyAimUpTurns.Clear();
-        _partyLuckUpTurns.Clear();
-        _partyLuckDownTurns.Clear();
-        _attachedElement.Clear();
-        _partyAtkHalved.Clear();
-        _partyFragile.Clear();
-        _partyMagHalved.Clear();
-        SandcraftAmmo = SandcraftMaxAmmo;
-        LombardiaAmmo = LombardiaMaxAmmo;
-        _partyFeebleMind.Clear();
-        _partyEvaHalved.Clear();
-        _partySlowed.Clear();
-        _partyAimHalved.Clear();
-        _partyCursed.Clear();
-        _partyExploderArmed.Clear();
-        _partyWeakenedElements.Clear();
-        LastExploderDetonated = false;
-        LastExploderBlastDamage = 0;
         _fledEnemies.Clear();
         _enemyStolenItems.Clear();
         _enemyStolenGella.Clear();
@@ -11532,32 +11514,85 @@ public sealed class Wild3Battle
         _restorationUsedThisRound.Clear();
         _regenerationUsedThisRound.Clear();
         _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
-        _burningAfroEnemies.Clear();
-        ActiveFieldZone = Wild3BattleFieldZone.None;
-        FieldZoneTurnsRemaining = 0;
-        BattleFlagBit0Set = false;
-        ClearLastEnemyTurnEffects();
-        LastPartyArcanaReflectedDamage = 0;
-        LastDistortionBarrierAbsorbed = 0;
-        Array.Fill(_coveredBy, -1);
-        _protected.Clear();
-        _shielded.Clear();
         _processedDeadEnemies.Clear();
         _pendingBossDeathEffects.Clear();
         _guaranteedBossDropItemId = -1;
+        Array.Clear(_battleCounters);
+        Array.Fill(_coveredBy, -1);
         SystemChronosActive = false;
         SystemChronosCasterIndex = -1;
-        BattleRoundCount = 0;
-        Turn = 0;
-        TotalDamageDealt = 0;
-        TotalDamageTaken = 0;
+        SandcraftAmmo = SandcraftMaxAmmo;
+        LombardiaAmmo = LombardiaMaxAmmo;
+        if (IsVehicleBattle)
+        {
+            VehicleHp = Math.Max(1, _initialVehicleHp);
+            SyncVehicleHpToWorld();
+            SyncVehicleFp(Math.Clamp(World.EffectiveMigrantLevel * 5, 1, 100));
+        }
+        else
+        {
+            VehicleHp = _initialVehicleHp;
+        }
+
+        for (int i = 0; i < World.Party.Count; i++)
+        {
+            Wild3PartyMember pm = World.Party[i];
+            if (i < _initialPartyState.Length)
+            {
+                pm.Hp = _initialPartyState[i].Hp;
+                pm.Mp = isGimelCoinRetry ? pm.MaxMp : _initialPartyState[i].Mp;
+                pm.Bullets = _initialPartyState[i].Bullets;
+                pm.Status = _initialPartyState[i].Status;
+            }
+            else
+            {
+                pm.Hp = EffectiveBattleMaxHp(pm);
+                pm.Mp = pm.MaxMp;
+                pm.Bullets = pm.MaxBullets;
+                pm.Status = Wild3Status.None;
+            }
+            int initFp = IsVehicleBattle ? World.EffectiveMigrantLevel * 5 : pm.Level;
+            pm.Fp = Math.Clamp(initFp, 1, 100);
+        }
+
+        for (int i = 0; i < Math.Min(Enemies.Count, _initialEnemyState.Length); i++)
+        {
+            Wild3Enemy en = Enemies[i];
+            var init = _initialEnemyState[i];
+            en.Airborne = false;
+            en.ScriptedInvulnerable = false;
+            en.SetMaxHp(init.MaxHp, refillHp: false);
+            en.Hp = init.Hp;
+            en.SetBaseStats(attack: init.Attack, defense: init.Defense, magic: init.Magic, magicDefense: init.MagicDefense, reflex: init.Reflex, eva: init.Eva);
+            en.SetElementAffinity(Wild3Element.Fire, init.Affinities.Fire);
+            en.SetElementAffinity(Wild3Element.Water, init.Affinities.Water);
+            en.SetElementAffinity(Wild3Element.Earth, init.Affinities.Earth);
+            en.SetElementAffinity(Wild3Element.Wind, init.Affinities.Wind);
+            en.SetElementAffinity(Wild3Element.Ice, init.Affinities.Ice);
+            en.SetElementAffinity(Wild3Element.Thunder, init.Affinities.Thunder);
+            en.SetElementAffinity(Wild3Element.Light, init.Affinities.Light);
+            en.SetElementAffinity(Wild3Element.Dark, init.Affinities.Dark);
+        }
+
+        _siegfriedTeardropSealed = false;
+        _lastEnemySlotIndex = -1;
+        ClearLastEnemyTurnEffects();
+        ClearLastBossGimmick();
         LastAttackCritical = false;
         LastAttackEvaded = false;
+        LastAttackBlocked = false;
+        LastAttackBlockedByArcana = false;
         LastCounterDamage = 0;
         LastReflectedDamage = 0;
+        LastPartyArcanaReflectedDamage = 0;
         LastDistortionBarrierAbsorbed = 0;
+        ApplyRetailFormationCombatantInit();
+        RefreshPartySosGuardStates();
+        Turn = 0;
+        BattleRoundCount = 0;
+        TotalDamageDealt = 0;
+        TotalDamageTaken = 0;
         Outcome = Wild3BattleOutcome.Ongoing;
-        return true;
     }
 
     /// <summary>
@@ -13782,77 +13817,7 @@ public sealed class Wild3Battle
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, effCost) || !CanCastPartyArcana(actor, isResetArcana: true)) return false;
         actor.Fp -= effCost;
-        ApplyResetFieldAndStatus();
-        _guarding.Clear();
-        _sosGuarding.Clear();
-        _enemyGuarding.Clear();
-        SandcraftGuardCount = 0;
-        SandcraftPositionState = 0;
-        SandcraftHarpoonState = 0;
-        SandcraftHarpoonCriticalLock = false;
-        LombardiaGuardCount = 0;
-        LombardiaSpeedTurns = 0;
-        LombardiaBarrierTurns = 0;
-        LombardiaOverdriveTurns = 0;
-        LombardiaOverheatTurns = 0;
-        _sandcraftSpeedTurns.Clear();
-        _accelerated.Clear();
-        _fledEnemies.Clear();
-        _enemyStolenItems.Clear();
-        _enemyStolenGella.Clear();
-        _comboMarkTargetMemberIndex = -1;
-        _restorationUsedThisRound.Clear();
-        _regenerationUsedThisRound.Clear();
-        _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
-        _burningAfroEnemies.Clear();
-        _processedDeadEnemies.Clear();
-        _pendingBossDeathEffects.Clear();
-        _guaranteedBossDropItemId = -1;
-        Array.Clear(_battleCounters);
-        Array.Fill(_coveredBy, -1);
-        SystemChronosActive = false;
-        SystemChronosCasterIndex = -1;
-        SandcraftAmmo = SandcraftMaxAmmo;
-        LombardiaAmmo = LombardiaMaxAmmo;
-        VehicleHp = _initialVehicleHp;
-        SyncVehicleHpToWorld();
-        for (int i = 0; i < Math.Min(World.Party.Count, _initialPartyState.Length); i++)
-        {
-            Wild3PartyMember pm = World.Party[i];
-            pm.Hp = _initialPartyState[i].Hp;
-            pm.Mp = _initialPartyState[i].Mp;
-            pm.Bullets = _initialPartyState[i].Bullets;
-            pm.Status = _initialPartyState[i].Status;
-        }
-        for (int i = 0; i < Math.Min(Enemies.Count, _initialEnemyState.Length); i++)
-        {
-            Wild3Enemy en = Enemies[i];
-            var init = _initialEnemyState[i];
-            en.Hp = init.Hp;
-            en.Airborne = false;
-            en.ScriptedInvulnerable = false;
-            en.SetMaxHp(init.MaxHp, refillHp: false);
-            en.Hp = init.Hp;
-            en.SetBaseStats(attack: init.Attack, defense: init.Defense, magic: init.Magic, magicDefense: init.MagicDefense, reflex: init.Reflex, eva: init.Eva);
-            en.SetElementAffinity(Wild3Element.Fire, init.Affinities.Fire);
-            en.SetElementAffinity(Wild3Element.Water, init.Affinities.Water);
-            en.SetElementAffinity(Wild3Element.Earth, init.Affinities.Earth);
-            en.SetElementAffinity(Wild3Element.Wind, init.Affinities.Wind);
-            en.SetElementAffinity(Wild3Element.Ice, init.Affinities.Ice);
-            en.SetElementAffinity(Wild3Element.Thunder, init.Affinities.Thunder);
-            en.SetElementAffinity(Wild3Element.Light, init.Affinities.Light);
-            en.SetElementAffinity(Wild3Element.Dark, init.Affinities.Dark);
-        }
-        _siegfriedTeardropSealed = false;
-        _lastEnemySlotIndex = -1;
-        ClearLastBossGimmick();
-        ApplyRetailFormationCombatantInit();
-        RefreshPartySosGuardStates();
-        Turn = 0;
-        BattleRoundCount = 0;
-        TotalDamageDealt = 0;
-        TotalDamageTaken = 0;
-        Outcome = Wild3BattleOutcome.Ongoing;
+        RestoreRetailBattleEntrySnapshot(isGimelCoinRetry: false);
         LastBattleResetTriggered = true;
         return true;
     }
