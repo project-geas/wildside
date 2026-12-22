@@ -8210,6 +8210,65 @@ public partial class StageSceneContracts : Node
                     w146[Wild3World.FirstDashTutorialEventId] = saved146_2010;
                 }
 
+                // Wave 147: Retail Controller Customize field bindings (0x002E3624), Overworld Camera Rotation, and Full-Speed Dash Wall-Bonk Recoil (0x0013B544..0x00133D88).
+                {
+                    Wild3World w147 = rcVeh.World;
+                    bool savedCust147 = w147.ControllerCustomize;
+                    w147.ControllerCustomize = false; // Normal retail DualShock 2 layout
+                    exScene.Load("d01.bin", overrideSlice: 11);
+                    exScene.ClearCarriedCrateState();
+                    w147.SetTransport(Wild3Transport.Foot);
+
+                    // 1) SelectCharacter (ps_start) cycles leader; SelectTools (ps_r2) cycles tool (not WorldMap); L1/R1 do NOT hijack leader
+                    int leaderBefore147 = w147.ActiveLeaderIndex;
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_l1", Pressed = true });
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_r1", Pressed = true });
+                    if (w147.ActiveLeaderIndex != leaderBefore147)
+                        throw new InvalidOperationException($"Wave 147: L1/R1 (RotateMapLeft/Right) must not hijack leader swap: before={leaderBefore147} after={w147.ActiveLeaderIndex}.");
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_start", Pressed = true });
+                    if (w147.ActiveLeaderIndex == leaderBefore147)
+                        throw new InvalidOperationException($"Wave 147: ps_start (SelectCharacter) must cycle field leader: stayed at {leaderBefore147}.");
+                    Wild3Tool toolBefore147 = w147.ActiveTool;
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_r2", Pressed = true });
+                    if (exScene.WorldMapOpen || w147.ActiveTool == toolBefore147)
+                        throw new InvalidOperationException($"Wave 147: ps_r2 (SelectTools) must cycle active Drifter tool without opening WorldMap: mapOpen={exScene.WorldMapOpen} tool={w147.ActiveTool} (was {toolBefore147}).");
+
+                    // 2) Full-Speed Dash Wall-Bonk Recoil (SCUS_972.03 0x0013B544..0x0013B57C -> 0x00133C20..0x00133D88) against real d01 slice 11 walls
+                    Node3D p147 = exScene.Field!.Actors["0"];
+                    bool bonked147 = false;
+                    foreach (Vector3 probeDir in new[] { Vector3.Left, Vector3.Right, Vector3.Forward, Vector3.Back })
+                    {
+                        exScene.ClearCarriedCrateState();
+                        p147.Position = new Vector3(128.3f, 245.0f, -81.7f);
+                        for (int f = 0; f < 90 && !exScene.IsDashWallBonking; f++)
+                            exScene.StepFieldMovementForTick(probeDir, dashPressed: true, fixFacing: false, 1f / 60f);
+                        if (exScene.IsDashWallBonking)
+                        {
+                            bonked147 = true;
+                            break;
+                        }
+                    }
+                    if (!bonked147 || exScene.LastDashWallBonkCount <= 0 || exScene.FieldDashState != Wild3FieldDashState.Idle || exScene.LastDashWallBonkMode is not (1 or 2))
+                        throw new InvalidOperationException($"Wave 147: Full-speed dash into d01 slice 11 wall must trigger Wall-Bonk recoil (0x00133C20): bonked={bonked147} cnt={exScene.LastDashWallBonkCount} dash={exScene.FieldDashState} mode={exScene.LastDashWallBonkMode}.");
+                    for (int f = 0; f < 16; f++)
+                        exScene.StepFieldMovementForTick(Vector3.Zero, dashPressed: false, fixFacing: false, 1f / 60f);
+                    if (exScene.IsDashWallBonking)
+                        throw new InvalidOperationException("Wave 147: Wall-Bonk recoil must recover cleanly after 15 frames (0x00133CF8).");
+
+                    // 3) Filgaia Overworld Camera Rotation (TurnOverworldCamera L1/R1 + dual-press North reset) & Overworld UseTools (ps_square)
+                    exScene.EnterFilgaiaOverworld();
+                    if (!exScene.TurnOverworldCamera(0.10, leftOverride: true, rightOverride: false) || exScene.OverworldCameraYaw <= 0.1f)
+                        throw new InvalidOperationException($"Wave 147: Overworld RotateMapLeft must turn OverworldCameraYaw > 0.1, got {exScene.OverworldCameraYaw}.");
+                    if (!exScene.TurnOverworldCamera(0.05, leftOverride: true, rightOverride: true) || MathF.Abs(exScene.OverworldCameraYaw) > 0.001f)
+                        throw new InvalidOperationException($"Wave 147: Overworld dual L1+R1 must reset OverworldCameraYaw to 0, got {exScene.OverworldCameraYaw}.");
+                    w147.SetTransport(Wild3Transport.Lombardia);
+                    exScene._UnhandledInput(new InputEventAction { Action = "ps_square", Pressed = true });
+                    if (exScene.LastLombardiaShotSfxId == 0)
+                        throw new InvalidOperationException($"Wave 147: Overworld ps_square (UseTools) while flying Lombardia must fire Lombardia shot (0x2011), got sfx=0x{exScene.LastLombardiaShotSfxId:X4}.");
+                    w147.SetTransport(Wild3Transport.Foot);
+                    w147.ControllerCustomize = savedCust147;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

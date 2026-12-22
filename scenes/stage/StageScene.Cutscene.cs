@@ -4602,7 +4602,8 @@ public partial class StageScene
     private void TurnFieldCamera(double delta)
     {
         if (_fieldCameraPitch is null) return;
-        bool left = Input.IsActionPressed("ps_l1"), right = Input.IsActionPressed("ps_r1");
+        bool left = Input.IsActionPressed(_content.World.GetEffectiveInputAction(Wild3ControllerAction.RotateMapLeft));
+        bool right = Input.IsActionPressed(_content.World.GetEffectiveInputAction(Wild3ControllerAction.RotateMapRight));
         _fieldCameraFrames += (float)delta / Ps2FrameSeconds;
         bool turned = false;
         while (_fieldCameraFrames >= 1f)
