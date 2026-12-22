@@ -77,6 +77,7 @@ public sealed class Wild3EventVm
     private readonly (float X, float Y, float Z)[] _actorPositions = new (float, float, float)[128];
     private readonly (float X, float Y, float Z)[] _actorInitialPositions = new (float, float, float)[128];
     private readonly bool[] _actorHasInitialPosition = new bool[128];
+    private readonly int[] _actorInitialFacings = new int[128];
     private readonly (float X, float Y, float Z)[] _actorEulerRad = new (float, float, float)[128];
     private readonly (int R, int G, int B)[] _actorTints = new (int, int, int)[128];
     private readonly int[] _actorAlphas = new int[128];
@@ -283,6 +284,10 @@ public sealed class Wild3EventVm
 
     /// <summary>Index of the event script entry most recently started via <see cref="Start"/>, or -1 if none.</summary>
     public int CurrentEventIndex { get; private set; } = -1;
+    /// <summary>Retail active event actor ID (<c>SCUS_972.03 0x006640B2 / 0x00172E70</c>), used when opcodes pass <c>actor == -1</c>.</summary>
+    public short CurrentEventActorId { get; private set; } = -1;
+    /// <summary>Sets <see cref="CurrentEventActorId"/> (<c>0x006640B2</c>) for scripts launched against a specific actor.</summary>
+    public void SetCurrentEventActorId(short actorId) => CurrentEventActorId = actorId;
 
     /// <summary>Stage motion/speed parameter written by global hook <c>2092</c> (<c>0x001B1350 -> 0x66460C</c>) and local hooks <c>d03:26</c>/<c>d32:27</c>.</summary>
     public short StageMotionParam { get; private set; }
@@ -606,6 +611,7 @@ public sealed class Wild3EventVm
         _currentImage = image;
         _imageStringBuffers.Clear();
         CurrentEventIndex = eventIndex;
+        CurrentEventActorId = eventIndex >= 0 && eventIndex < image.ActorDefinitions.Count ? (short)image.ActorDefinitions[eventIndex].ActorId : (short)-1;
         // SCUS_972.03 0x00177564..0x0017759C: clear transient trigger flags 2000..2003 & 2006 before applying triggerFlag.
         if (_world is not null)
         {
@@ -694,6 +700,7 @@ public sealed class Wild3EventVm
         Array.Clear(_actorPositions);
         Array.Clear(_actorInitialPositions);
         Array.Clear(_actorHasInitialPosition);
+        Array.Clear(_actorInitialFacings);
         Array.Clear(_actorEulerRad);
         Array.Clear(_actorFlagWords);
         Array.Clear(_actorAnimSpeeds);
@@ -750,6 +757,7 @@ public sealed class Wild3EventVm
         _currentEventFlag0 = -1;
         _currentEventFlag1 = -1;
         CurrentEventIndex = -1;
+        CurrentEventActorId = -1;
         _accumulator = 0;
     }
 
@@ -4121,6 +4129,25 @@ public sealed class Wild3EventVm
         }
     }
 
+    /// <summary>
+    /// Resolves retail Event VM actor ID indirection (<c>SCUS_972.03 0x00174D54..0x00174D8C</c>, <c>0x00175F38..0x00175F74</c>,
+    /// <c>0x0017618C..0x001761C8</c>, <c>0x00176EB4..0x00176F40</c>): <c>-1</c> maps to <see cref="CurrentEventActorId"/>
+    /// (<c>0x00172E70</c>), and values <c>&lt;= -200</c> read <c>V[319 + rawActorId]</c>.
+    /// </summary>
+    private short ResolveRetailOpcodeActorId(ScriptContext context, short rawActorId)
+    {
+        short actor = rawActorId;
+        if (actor == -1 && CurrentEventActorId >= 0)
+            actor = CurrentEventActorId;
+        if (actor <= -200)
+        {
+            int regIdx = 319 + actor;
+            if (regIdx >= 0 && regIdx < context.Variables.Count)
+                actor = (short)context.Variables[regIdx];
+        }
+        return actor;
+    }
+
     private void OpWarp(ScriptContext context)
     {
         short stageModule = context.Reader.ReadInt16();
@@ -4129,6 +4156,34 @@ public sealed class Wild3EventVm
         short y = context.Reader.ReadInt16();
         short z = context.Reader.ReadInt16();
         short rotation = context.Reader.ReadInt16();
+        // SCUS_972.03 0x001749B0..0x001749F8: mapSlice <= -200 reads V[319 + mapSlice].
+        if (mapSlice <= -200)
+        {
+            int sliceReg = 319 + mapSlice;
+            if (sliceReg >= 0 && sliceReg < context.Variables.Count)
+                mapSlice = (short)context.Variables[sliceReg];
+        }
+        // SCUS_972.03 0x001749FC..0x00174A5C: -230 <= rotation <= -200 reads (x, y, z) from V[idx], V[idx-1], V[idx-2].
+        if (rotation is >= -230 and <= -200)
+        {
+            int posReg = 319 + rotation;
+            if (posReg >= 2 && posReg < context.Variables.Count)
+            {
+                x = (short)context.Variables[posReg];
+                y = (short)context.Variables[posReg - 1];
+                z = (short)context.Variables[posReg - 2];
+            }
+        }
+        // SCUS_972.03 0x00174A68..0x00174B2C: stageModule == -2 restores the saved Overworld/return warp destination.
+        if (stageModule == -2 && _world?.SavedWarpReturn is { } ret)
+        {
+            stageModule = ret.StageModule;
+            mapSlice = ret.MapSlice;
+            x = ret.X;
+            y = ret.Y;
+            z = ret.Z;
+            rotation = ret.Rotation;
+        }
         PendingWarp = new Wild3EventWarp(stageModule, mapSlice, x, y, z, rotation);
         context.Host.ChangeScene($"stage:{stageModule}:{mapSlice}");
         context.Wait();
@@ -4136,7 +4191,7 @@ public sealed class Wild3EventVm
 
     private void OpPlace(ScriptContext context)
     {
-        short actorId = context.Reader.ReadInt16();
+        short actorId = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
         short x = context.Reader.ReadInt16();
         short y = context.Reader.ReadInt16();
         short z = context.Reader.ReadInt16();
@@ -4144,18 +4199,60 @@ public sealed class Wild3EventVm
         short rotY = context.Reader.ReadInt16();
         short rotZ = context.Reader.ReadInt16();
         short flags = context.Reader.ReadInt16();
+
+        // SCUS_972.03 0x00174E3C..0x00174FE8:
+        // -3 on x restores actor initial spawn (X,Y,Z); -3 on rotY restores actor initial yaw;
+        // -2 on any position/rotation component copies Player Actor 0's current value.
+        if (x == -3 && actorId >= 0 && actorId < _actorHasInitialPosition.Length && _actorHasInitialPosition[actorId])
+        {
+            var initPos = _actorInitialPositions[actorId];
+            x = (short)MathF.Round(initPos.X);
+            y = (short)MathF.Round(initPos.Y);
+            z = (short)MathF.Round(initPos.Z);
+        }
+        else
+        {
+            var p0 = _actorPositions[0];
+            if (x == -2) x = (short)MathF.Round(p0.X);
+            if (y == -2) y = (short)MathF.Round(p0.Y);
+            if (z == -2) z = (short)MathF.Round(p0.Z);
+        }
+        if (rotY == -3 && actorId >= 0 && actorId < _actorHasInitialPosition.Length && _actorHasInitialPosition[actorId])
+        {
+            rotY = (short)_actorInitialFacings[actorId];
+        }
+        else
+        {
+            var e0 = _actorEulerRad[0];
+            if (rotX == -2) rotX = (short)MathF.Round(e0.X * 2048f / MathF.PI);
+            if (rotY == -2) rotY = (short)_actorFacings[0];
+            if (rotZ == -2) rotZ = (short)MathF.Round(e0.Z * 2048f / MathF.PI);
+        }
+
         _placedActors.Add(new Wild3EventActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
-        if (actorId >= 0 && actorId < _actorFacings.Length) _actorFacings[actorId] = rotY;
         if (actorId >= 0 && actorId < _actorVisible.Length) _actorVisible[actorId] = true;
         if (actorId >= 0 && actorId < _actorPositions.Length)
         {
-            _actorPositions[actorId] = (x, y, z);
+            // SCUS_972.03 0x0017500C..0x00175118: -1 preserves each individual position/rotation component.
+            var cur = _actorPositions[actorId];
+            float nx = x == -1 ? cur.X : x;
+            float ny = y == -1 ? cur.Y : y;
+            float nz = z == -1 ? cur.Z : z;
+            _actorPositions[actorId] = (nx, ny, nz);
+
+            var curE = _actorEulerRad[actorId];
+            float nrx = rotX == -1 ? curE.X : rotX * MathF.PI / 2048f;
+            float nry = rotY == -1 ? curE.Y : rotY * MathF.PI / 2048f;
+            float nrz = rotZ == -1 ? curE.Z : rotZ * MathF.PI / 2048f;
+            _actorEulerRad[actorId] = (nrx, nry, nrz);
+            if (rotY != -1) _actorFacings[actorId] = rotY;
+
             if (!_actorHasInitialPosition[actorId])
             {
-                _actorInitialPositions[actorId] = (x, y, z);
+                _actorInitialPositions[actorId] = (nx, ny, nz);
+                _actorInitialFacings[actorId] = _actorFacings[actorId];
                 _actorHasInitialPosition[actorId] = true;
             }
-            _actorEulerRad[actorId] = (rotX * MathF.PI / 2048f, rotY * MathF.PI / 2048f, rotZ * MathF.PI / 2048f);
         }
         context.Host.PlaceActor(new WildArmsActorPlacement(actorId, x, y, z, rotX, rotY, rotZ, flags));
     }
@@ -4235,28 +4332,28 @@ public sealed class Wild3EventVm
 
     private void OpActorShow(ScriptContext context)
     {
-        short actor = context.Reader.ReadInt16();
+        short actor = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
         if (actor >= 0 && actor < _actorVisible.Length) _actorVisible[actor] = true;
         context.Host.SetActorVisible(actor, true);
     }
 
     private void OpActorHide(ScriptContext context)
     {
-        short actor = context.Reader.ReadInt16();
+        short actor = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
         if (actor >= 0 && actor < _actorVisible.Length) _actorVisible[actor] = false;
         context.Host.SetActorVisible(actor, false);
     }
 
     private void OpActorLook(ScriptContext context)
     {
-        short actor = context.Reader.ReadInt16();
-        short target = context.Reader.ReadInt16();
+        short actor = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
+        short target = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
         context.Host.LookActorAt(actor, target);
     }
 
     private void OpActorPath(ScriptContext context)
     {
-        short actor = context.Reader.ReadInt16();
+        short actor = ResolveRetailOpcodeActorId(context, context.Reader.ReadInt16());
         var steps = new List<WildArmsPathStep>();
         int destX = 0;
         int destZ = 0;

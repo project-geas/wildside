@@ -811,6 +811,18 @@ public sealed class Wild3World(int valueCount)
     /// <summary>The active map slice index (-1 if unset).</summary>
     public int MapSlice { get; set; } = -1;
 
+    /// <summary>
+    /// Saved Overworld/return warp destination (<c>SCUS_972.03 0x00174900..0x00174914</c> &amp;
+    /// <c>0x00174A68..0x00174B2C</c>: <c>0x6648C4/0x6648C6/0x664930..0x664938/0x664924</c>), restored by <c>OpWarp(-2, ...)</c>.
+    /// </summary>
+    public Wild3EventWarp? SavedWarpReturn { get; private set; }
+
+    /// <summary>Records the saved Overworld/return warp target for retail <c>OpWarp(-2, ...)</c>.</summary>
+    public void SetSavedWarpReturn(Wild3EventWarp warp) => SavedWarpReturn = warp;
+
+    /// <summary>Clears any saved Overworld/return warp target.</summary>
+    public void ClearSavedWarpReturn() => SavedWarpReturn = null;
+
     /// <summary>Retail Wild Arms 3 maximum Migrant Level (20).</summary>
     public const int MaxMigrantLevel = 20;
 
@@ -1798,6 +1810,7 @@ public sealed class Wild3World(int valueCount)
         Array.Clear(_chests);
         StageModule = -1;
         MapSlice = -1;
+        SavedWarpReturn = null;
         StoryBeat = Wild3StoryBeat.RunawayExpressIntro;
         OpenedDoors = 0;
         CurrentChapter = 0;
@@ -7056,6 +7069,7 @@ public sealed class Wild3World(int valueCount)
         Gella = 0;
         StageModule = -1;
         MapSlice = -1;
+        SavedWarpReturn = null;
         MigrantLevel = 1;
         EncounterGauge = 10;
         ActiveLeaderIndex = 0;

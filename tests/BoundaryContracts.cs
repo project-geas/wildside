@@ -17178,6 +17178,83 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 114: TryToggleRetailTracker(1) must write V[125]=29 & trigger CE 2030: f2030={w114[2030]} v125={w114.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}.");
             }
 
+            // Wave 115: SCUS_972.03 Event VM OpWarp indirect registers/saved return (0x001748D0..0x00174CE8),
+            // OpPlace -1/-2/-3 coordinate sentinels (0x00174CF0..0x00175160), and actor ID indirection (-1 CurrentEventActorId, <=-200 V[319+id]).
+            {
+                var w115 = new Wild3World(4096);
+                var vm115 = new Wild3EventVm(w115);
+                var host115 = new RecordingHost();
+                var mach115 = vm115.Create(host115);
+
+                // (1) OpWarp indirect mapSlice (slice = -298 -> V[21]=77) and indirect (x,y,z) via rot = -219 -> V[100]=120, V[99]=15, V[98]=340
+                w115.ScriptRegisters[21] = 77;
+                w115.ScriptRegisters[100] = 120;
+                w115.ScriptRegisters[99] = 15;
+                w115.ScriptRegisters[98] = 340;
+                byte[] warpIndir = [
+                    0x10,
+                    0x04, 0x00,             // stage = 4
+                    0xD6, 0xFE,             // mapSlice = -298 (319 + -298 = V[21] = 77)
+                    0x00, 0x00,             // raw x (overridden)
+                    0x00, 0x00,             // raw y (overridden)
+                    0x00, 0x00,             // raw z (overridden)
+                    0x25, 0xFF,             // rotation = -219 (319 + -219 = 100 -> V[100], V[99], V[98])
+                    0x00
+                ];
+                var prog1 = new ScriptProgram(Wild3EventVm.Name, "w115_warp_indir", Wild3EventImage.AddressBase, warpIndir, [0], 0);
+                vm115.ResetExecutionState();
+                mach115.Start(prog1, 0);
+                mach115.Run();
+                if (vm115.PendingWarp is not { StageModule: 4, MapSlice: 77, X: 120, Y: 15, Z: 340 })
+                    throw new InvalidOperationException($"Wave 115: OpWarp indirect register resolution failed (0x001749B0): got {vm115.PendingWarp}.");
+
+                // (2) OpWarp stageModule == -2 restores Wild3World.SavedWarpReturn (0x00174A68..0x00174B2C)
+                w115.SetSavedWarpReturn(new Wild3EventWarp(0, 0, 410, -20, 820, 1024));
+                byte[] warpRet = [0x10, 0xFE, 0xFF, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+                var prog2 = new ScriptProgram(Wild3EventVm.Name, "w115_warp_ret", Wild3EventImage.AddressBase, warpRet, [0], 0);
+                vm115.ResetExecutionState();
+                mach115.Start(prog2, 0);
+                mach115.Run();
+                if (vm115.PendingWarp is not { StageModule: 0, MapSlice: 0, X: 410, Y: -20, Z: 820, Rotation: 1024 })
+                    throw new InvalidOperationException($"Wave 115: OpWarp(-2) must restore SavedWarpReturn (0x00174A68): got {vm115.PendingWarp}.");
+
+                // (3) OpPlace/OpActorShow/OpActorHide actor ID indirection (-1 -> CurrentEventActorId, <= -200 -> V[319+id])
+                // plus OpPlace -2 (copy Player 0), -1 (keep current), and -3 (restore initial spawn).
+                vm115.ResetExecutionState();
+                vm115.SetCurrentEventActorId(9);
+                w115.ScriptRegisters[5] = 14; // -314 -> 319 + -314 = V[5] = 14
+                vm115.SetActorPosition(0, 500, 10, 600);
+                byte[] actorOps = [
+                    // OpPlace actor=-1 (9) at initial (100, 20, 300), rotY=512
+                    0x11, 0xFF, 0xFF, 0x64, 0x00, 0x14, 0x00, 0x2C, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00,
+                    // OpPlace actor=-1 (9) with x=-2 (copy P0=500), y=-1 (keep 20), z=-2 (copy P0=600), rotY=-1 (keep 512)
+                    0x11, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00,
+                    // OpActorHide actor=-1 (9)
+                    0x18, 0xFF, 0xFF,
+                    // OpActorShow actor=-314 (V[5]=14)
+                    0x17, 0xC6, 0xFE,
+                    0x00
+                ];
+                var prog3 = new ScriptProgram(Wild3EventVm.Name, "w115_actor_ops", Wild3EventImage.AddressBase, actorOps, [0], 0);
+                mach115.Start(prog3, 0);
+                mach115.Run();
+                var p9 = vm115.ActorPosition(9);
+                if (p9 != (500f, 20f, 600f) || vm115.ActorFacing(9) != 512 || vm115.IsActorVisible(9) || !vm115.IsActorVisible(14))
+                    throw new InvalidOperationException($"Wave 115: actor indirection / OpPlace -2/-1 mismatch: pos9={p9} rot9={vm115.ActorFacing(9)} vis9={vm115.IsActorVisible(9)} vis14={vm115.IsActorVisible(14)}.");
+
+                // Now restore actor 9 back to initial spawn (100, 20, 300) via x=-3 and rotY=-3 (0x00174F04 / 0x00174FC8)
+                byte[] restoreInit = [
+                    0x11, 0x09, 0x00, 0xFD, 0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFD, 0xFF, 0xFF, 0xFF, 0x00, 0x00,
+                    0x00
+                ];
+                var prog4 = new ScriptProgram(Wild3EventVm.Name, "w115_restore_init", Wild3EventImage.AddressBase, restoreInit, [0], 0);
+                mach115.Start(prog4, 0);
+                mach115.Run();
+                var p9Init = vm115.ActorPosition(9);
+                if (p9Init != (100f, 20f, 300f) || vm115.ActorFacing(9) != 512)
+                    throw new InvalidOperationException($"Wave 115: OpPlace -3 initial restore failed (0x00174F04): pos={p9Init} rot={vm115.ActorFacing(9)}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

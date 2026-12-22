@@ -6361,6 +6361,23 @@ public partial class StageSceneContracts : Node
                     w114Scene.SetItemCount(Wild3ItemIds.Tracker, savedTracker);
                 }
 
+                // Wave 115 (SCUS_972.03 0x00174900..0x00174914 & 0x00174A68..0x00174B2C):
+                // Live StageScene.TakeWarp out of Overworld saves SavedWarpReturn; TakeWarp(StageModule: -2) returns to Overworld.
+                {
+                    Wild3World w115Scene = rcVeh.World;
+                    Wild3EventWarp? savedWarpPrev = w115Scene.SavedWarpReturn;
+                    w115Scene.ClearSavedWarpReturn();
+                    exScene.Load("outmap.bin", 0);
+                    if (!exScene.InOverworld)
+                        throw new InvalidOperationException("Wave 115: expected InOverworld after Load(outmap.bin).");
+                    if (!exScene.TakeWarp(new Wild3EventWarp(1, 120, -1, -1, -1, -1)) || exScene.InOverworld || w115Scene.SavedWarpReturn is not { StageModule: 0 })
+                        throw new InvalidOperationException($"Wave 115: TakeWarp out of Overworld did not save SavedWarpReturn (inOw={exScene.InOverworld}, ret={w115Scene.SavedWarpReturn}).");
+                    if (!exScene.TakeWarp(new Wild3EventWarp(-2, 0, 0, 0, 0, 0)) || !exScene.InOverworld)
+                        throw new InvalidOperationException($"Wave 115: TakeWarp(StageModule: -2) did not return to Filgaia Overworld (stage={exScene.StageName}, inOw={exScene.InOverworld}).");
+                    if (savedWarpPrev is { } prevW) w115Scene.SetSavedWarpReturn(prevW);
+                    else w115Scene.ClearSavedWarpReturn();
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }
