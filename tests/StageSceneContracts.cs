@@ -8076,6 +8076,67 @@ public partial class StageSceneContracts : Node
                     w144.ScriptRegisters[Wild3World.BattleTurnsRegister] = s144_v101;
                 }
 
+                // Wave 145: Live retail Camp Personal Skill Auto-Allocate (0x0022A550..0x0022A720) & Battle SFX parity (0x4010 / 0x4007 / 0x8001).
+                {
+                    if (content.ResolveRetailSfxClip(Wild3Battle.RetailVehicleWeaponFireSfxId, inBattle: true) is null)
+                        throw new InvalidOperationException("Wave 145: BTL/BTLSE.BIN 0x4010 (RetailVehicleWeaponFireSfxId) must decode non-null audio.");
+
+                    Wild3World w145 = content.World;
+                    int savedLeader145 = w145.ActiveLeaderIndex;
+                    int savedPs145 = w145.Party[0].PsPoints;
+                    int savedM0 = w145.Party[0].GetMediumSlot(0);
+                    int savedM1 = w145.Party[0].GetMediumSlot(1);
+                    int savedM2 = w145.Party[0].GetMediumSlot(2);
+
+                    w145.ActiveLeaderIndex = 0;
+                    w145.Party[0].SetMediumSlot(0, 0); // Fiery Rage
+                    w145.Party[0].SetMediumSlot(1, -1);
+                    w145.Party[0].SetMediumSlot(2, -1);
+                    w145.RespecPersonalSkills(0, content.Executable?.PersonalSkills);
+                    w145.Party[0].PsPoints = 10;
+                    w145.PersonalSkillAutoCategory = Wild3PersonalSkillAutoCategory.Average;
+
+                    int ranks145 = exScene.AutoAllocateCampPersonalSkills();
+                    int psAfter145 = w145.Party[0].PsPoints;
+                    var allowed145 = new System.Collections.Generic.HashSet<int>(w145.GetEquippedMediumPersonalSkillIds(0));
+                    if (ranks145 <= 0 || psAfter145 >= 10)
+                        throw new InvalidOperationException($"Wave 145: AutoAllocateCampPersonalSkills must allocate equipped-Medium ranks, got ranks={ranks145} ps={psAfter145}.");
+                    foreach (Wild3PersonalSkill sk in Enum.GetValues<Wild3PersonalSkill>())
+                    {
+                        if (Wild3World.GetLearnedPersonalSkillRank(w145.Party[0], sk) <= 0) continue;
+                        int recId = Wild3World.PersonalSkillRecordIndex(sk);
+                        if (recId >= 0 && !allowed145.Contains(recId))
+                            throw new InvalidOperationException($"Wave 145: AutoAllocateCampPersonalSkills allocated unequipped skill {sk} (id={recId}).");
+                    }
+                    int refunded145 = exScene.RespecCampPersonalSkills();
+                    if (refunded145 != (10 - psAfter145) || w145.Party[0].PsPoints != 10)
+                        throw new InvalidOperationException($"Wave 145: RespecCampPersonalSkills must refund exact spent PS ({10 - psAfter145}), got refunded={refunded145} ps={w145.Party[0].PsPoints}.");
+
+                    // Live BattleScene SFX parity: Focus -> 0x4007, round-queued Reload -> 0x8001
+                    var btl145 = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                    AddChild(btl145);
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    btl145.StartEncounter(0);
+                    btl145.ExecuteFocus();
+                    if (btl145.LastBattleCoreSfxId != Wild3Battle.RetailForceActivateSfxId)
+                        throw new InvalidOperationException($"Wave 145: BattleScene.ExecuteFocus must play RetailForceActivateSfxId (0x4007), got 0x{btl145.LastBattleCoreSfxId:X4}.");
+                    w145.Party[0].Bullets = 0;
+                    for (int m = 0; m < w145.Party.Count; m++)
+                        btl145.QueueInteractiveCommand(Wild3BattleCommandKind.Reload, 0, 0);
+                    for (int f = 0; f < 240 && w145.Party[0].Bullets == 0; f++) btl145._Process(0.05);
+                    if (w145.Party[0].Bullets != w145.Party[0].MaxBullets || btl145.LastBattleUiSfxId != Wild3Executable.UiConfirmSfxId)
+                        throw new InvalidOperationException($"Wave 145: Round-queued Reload must refill ARM & play UiConfirmSfxId (0x8001), got bullets={w145.Party[0].Bullets} sfx=0x{btl145.LastBattleUiSfxId:X4}.");
+                    RemoveChild(btl145);
+                    btl145.Free();
+
+                    // Restore Virginia state
+                    w145.ActiveLeaderIndex = savedLeader145;
+                    w145.Party[0].PsPoints = savedPs145;
+                    w145.Party[0].SetMediumSlot(0, savedM0);
+                    w145.Party[0].SetMediumSlot(1, savedM1);
+                    w145.Party[0].SetMediumSlot(2, savedM2);
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

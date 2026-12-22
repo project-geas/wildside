@@ -4578,6 +4578,30 @@ public partial class StageScene : Node3D
         return -1;
     }
 
+    /// <summary>
+    /// Runs retail two-pass round-robin Personal Skill Auto-Allocation (<c>SCUS_972.03 0x0022A550..0x0022A720</c>,
+    /// tables <c>0x002EFA00..0x002EFC80</c>) across the active leader's equipped Medium skills for the active category.
+    /// </summary>
+    public int AutoAllocateCampPersonalSkills()
+    {
+        int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
+        if (idx >= _content.World.Party.Count) return 0;
+        Wild3PersonalSkillAutoCategory cat = _content.World.PersonalSkillAutoCategory;
+        int ranks = _content.World.AutoAllocatePersonalSkillsRetail(idx, cat, _content.Executable?.PersonalSkills);
+        if (ranks > 0)
+        {
+            string catLbl = RetailPersonalSkillAutoLabel(cat);
+            _campStatus = $"{_content.World.Party[idx].Name} [{catLbl}] auto-allocated +{ranks} PS rank(s) ({_content.World.Party[idx].PsPoints} PS left)!";
+        }
+        else
+        {
+            _campStatus = "No eligible Personal Skills or PS Points available.";
+        }
+        PlayRetailUiSfx(ranks > 0 ? Wild3Executable.UiConfirmSfxId : Wild3Executable.UiErrorSfxId);
+        RefreshCampMenu();
+        return ranks;
+    }
+
     /// <summary>Spends 1 PS Point on the active drifter using the active retail Auto-Allocation category (<c>Average / Attack / Defense / Elemental / Status</c>).</summary>
     public Wild3PersonalSkill? LearnNextCampPersonalSkill()
     {
@@ -5791,7 +5815,7 @@ public partial class StageScene : Node3D
             RefreshCampMenu();
             return -1;
         }
-        int removed = _content.World.RemoveGearFromMedium(medId, attached.Count - 1);
+        int removed = _content.World.RemoveGearFromMedium(medId, attached.Count - 1, _content.Executable?.PersonalSkills);
         string medName = _content.Catalog is { } c && medId < c.GuardianNames.Count ? c.GuardianNames[medId] : $"Medium #{medId}";
         string gName = _content.Catalog is { } cg && removed >= 0 && removed < cg.ItemNames.Count && cg.ItemNames[removed].Length > 0 ? cg.ItemNames[removed] : $"Gear #{removed}";
         _campStatus = $"Removed {gName} from {medName}. {RetailMenuHelp(5, "Remove gear from medium.")}";
@@ -6528,7 +6552,7 @@ public partial class StageScene : Node3D
             RefreshCampMenu();
             return -1;
         }
-        int removed = _content.World.RemoveGearFromMedium(_campGearMediumId, attached.Count - 1);
+        int removed = _content.World.RemoveGearFromMedium(_campGearMediumId, attached.Count - 1, _content.Executable?.PersonalSkills);
         string medName = _content.Catalog?.GuardianSummary(_campGearMediumId) ?? $"Medium #{_campGearMediumId}";
         string gName = _content.Catalog is { } cg && removed >= 0 && removed < cg.ItemNames.Count && cg.ItemNames[removed].Length > 0 ? cg.ItemNames[removed] : $"Gear #{removed}";
         _campStatus = $"Removed {gName} from {medName}.";
@@ -6620,7 +6644,7 @@ public partial class StageScene : Node3D
     {
         int idx = Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         if (idx >= _content.World.Party.Count) return 0;
-        int refunded = _content.World.RespecPersonalSkills(idx);
+        int refunded = _content.World.RespecPersonalSkills(idx, _content.Executable?.PersonalSkills);
         _campStatus = refunded > 0
             ? $"Respecced {_content.World.Party[idx].Name}'s Personal Skills: +{refunded} PS Points refunded!"
             : $"{_content.World.Party[idx].Name} has no Personal Skills to respec.";
@@ -9013,7 +9037,7 @@ public partial class StageScene : Node3D
                 if (@event.IsActionPressed("ps_up")) { MoveCampManualPsCursor(-1); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_down")) { MoveCampManualPsCursor(1); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_circle")) { AllocateSelectedManualPersonalSkill(); GetViewport().SetInputAsHandled(); return; }
-                if (@event.IsActionPressed("ps_l1")) { LearnNextCampPersonalSkill(); GetViewport().SetInputAsHandled(); return; }
+                if (@event.IsActionPressed("ps_l1")) { AutoAllocateCampPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
                 if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.K }) { RespecCampPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
                 GetViewport().SetInputAsHandled();
                 return;
@@ -9204,7 +9228,7 @@ public partial class StageScene : Node3D
             if (@event.IsActionPressed("ps_l1"))
             {
                 if (_campPage == 0) SwapCampLeader();
-                else if (_campPage == 1) LearnNextCampPersonalSkill();
+                else if (_campPage == 1) AutoAllocateCampPersonalSkills();
                 else if (_campPage == 2) TendCampGarden();
                 else if (_campPage == 3) { _content.World.AutoReload = !_content.World.AutoReload; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
                 else UpgradeCampArm();

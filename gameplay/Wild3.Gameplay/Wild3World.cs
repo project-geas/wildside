@@ -5066,7 +5066,9 @@ public sealed class Wild3World(int valueCount)
             Wild3PersonalSkillAutoCategory.Status => (RetailAutoAllocStatusPass1, RetailAutoAllocStatusPass2),
             _ => (RetailAutoAllocAveragePass1, Array.Empty<int>()),
         };
-        HashSet<int>? allowed = availableSkillIds is null ? null : [.. availableSkillIds];
+        HashSet<int>? allowed = availableSkillIds is not null
+            ? [.. availableSkillIds]
+            : GetEquippedMediumPersonalSkillIds(memberIndex) is { Count: > 0 } eqIds ? eqIds : null;
         int allocated = 0;
         foreach (int[] pass in new[] { pass1, pass2 })
         {

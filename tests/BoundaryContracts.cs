@@ -18765,6 +18765,39 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 144: TryTriggerFirstEcnWarningTutorialEvent (0x0013013C..0x0013016C) must latch Flag[2017]=1 once and return 2012.");
             }
 
+            // Wave 145: Retail Personal Skill Auto-Allocation equipped-Medium filtering (0x0022A59C -> 0x0018E7A0) & Vehicle Weapon Fire SFX (0x4010).
+            {
+                if (Wild3Battle.RetailVehicleWeaponFireSfxId != 0x4010)
+                    throw new InvalidOperationException($"Wave 145: RetailVehicleWeaponFireSfxId must be 0x4010 (0x0025D5FC/0x0025D9C4), got 0x{Wild3Battle.RetailVehicleWeaponFireSfxId:X4}.");
+
+                var w145 = new Wild3World(4096);
+                w145.Party.Add(new Wild3PartyMember("Virginia", 10, 400, 30, 20, 20));
+                w145.Party[0].SetMediumSlot(0, 0); // Fiery Rage
+                w145.Party[0].SetMediumSlot(1, -1);
+                w145.Party[0].SetMediumSlot(2, -1);
+                w145.RespecPersonalSkills(0);
+                w145.Party[0].PsPoints = 6;
+                var allowed145 = new System.Collections.Generic.HashSet<int>(w145.GetEquippedMediumPersonalSkillIds(0));
+                if (allowed145.Count == 0)
+                    throw new InvalidOperationException("Wave 145: Fiery Rage must expose equipped-Medium Personal Skill IDs.");
+
+                int allocated145 = w145.AutoAllocatePersonalSkillsRetail(0, Wild3PersonalSkillAutoCategory.Average, personalSkills: null, availableSkillIds: null);
+                if (allocated145 <= 0 || w145.Party[0].PsPoints >= 6)
+                    throw new InvalidOperationException($"Wave 145: AutoAllocatePersonalSkillsRetail must allocate equipped-Medium skills, got {allocated145} ps={w145.Party[0].PsPoints}.");
+
+                foreach (Wild3PersonalSkill sk in Enum.GetValues<Wild3PersonalSkill>())
+                {
+                    if (Wild3World.GetLearnedPersonalSkillRank(w145.Party[0], sk) <= 0) continue;
+                    int recId = Wild3World.PersonalSkillRecordIndex(sk);
+                    if (recId >= 0 && !allowed145.Contains(recId))
+                        throw new InvalidOperationException($"Wave 145: AutoAllocatePersonalSkillsRetail allocated skill {sk} (id={recId}) not present on equipped Mediums.");
+                }
+                int spent145 = 6 - w145.Party[0].PsPoints;
+                int refunded145 = w145.RespecPersonalSkills(0);
+                if (refunded145 != spent145 || w145.Party[0].PsPoints != 6)
+                    throw new InvalidOperationException($"Wave 145: RespecPersonalSkills must refund exact spent PS ({spent145}), got refunded={refunded145} ps={w145.Party[0].PsPoints}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
