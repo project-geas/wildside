@@ -18208,6 +18208,33 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 131: RetailSandcraftHarpoonSfxId must be 0x4000 (SCUS_972.03 0x001FCF94).");
             }
 
+            // Wave 132: Retail Camp item usage dispatcher parity (SCUS_972.03 0x00225B90..0x002264D0 & 0x0018C960..0x0018C984):
+            // Camp Nectar (0x225F28) & Ambrosia (0x226064) reject KO'd Drifters (HP <= 0), and battle-only items
+            // (#3 Revive Fruit, #6 Pixie Dust, #7 Pinwheel, #10 Breath Mint, #11 Seed Powder, #12 Magicleanser) are rejected in Camp.
+            {
+                var w132 = new Wild3World(16);
+                w132.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 50, 20, 20) { Hp = 0, KoCount = 2, Status = Wild3Status.Poison });
+                w132.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 50, 20, 20) { Hp = 500, Status = Wild3Status.Paralysis | Wild3Status.Sleep | Wild3Status.Poison });
+                w132.SetItemCount(Wild3ItemIds.Nectar, 2);
+                w132.SetItemCount(Wild3ItemIds.Ambrosia, 2);
+                w132.SetItemCount(Wild3ItemIds.ReviveFruit, 2);
+                w132.SetItemCount(Wild3ItemIds.PixieDust, 2);
+                w132.SetItemCount(Wild3ItemIds.BreathMint, 2);
+                w132.SetItemCount(Wild3ItemIds.Antidote, 2);
+
+                if (w132.UseItemOutOfBattle(Wild3ItemIds.Nectar, 0, out _) || w132.Party[0].KoCount != 2 || w132.GetItemCount(Wild3ItemIds.Nectar) != 2)
+                    throw new InvalidOperationException("Wave 132: Camp Nectar must reject KO'd Drifter (SCUS_972.03 0x00225F28).");
+                if (w132.UseItemOutOfBattle(Wild3ItemIds.Ambrosia, 0, out _) || w132.Party[0].Hp != 0 || w132.GetItemCount(Wild3ItemIds.Ambrosia) != 2)
+                    throw new InvalidOperationException("Wave 132: Camp Ambrosia must reject KO'd Drifter (SCUS_972.03 0x00226064).");
+                if (w132.UseItemOutOfBattle(Wild3ItemIds.ReviveFruit, 0, out _) || w132.Party[0].Hp != 0 || w132.GetItemCount(Wild3ItemIds.ReviveFruit) != 2)
+                    throw new InvalidOperationException("Wave 132: Camp UseItemOutOfBattle must reject battle-only #3 Revive Fruit (SCUS_972.03 0x0018C960).");
+                if (w132.UseItemOutOfBattle(Wild3ItemIds.PixieDust, 1, out _) || w132.UseItemOutOfBattle(Wild3ItemIds.BreathMint, 1, out _)
+                    || !w132.Party[1].Status.HasFlag(Wild3Status.Paralysis) || !w132.Party[1].Status.HasFlag(Wild3Status.Sleep))
+                    throw new InvalidOperationException("Wave 132: Camp UseItemOutOfBattle must reject battle-only remedies #6/#10 (SCUS_972.03 0x00225D64..0x00226058).");
+                if (!w132.UseItemOutOfBattle(Wild3ItemIds.Antidote, 1, out _) || w132.Party[1].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 132: Camp Antidote (#4) must still cure Poison on living Drifter (0x00225D68).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

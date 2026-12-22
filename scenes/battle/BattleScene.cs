@@ -6243,7 +6243,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         foreach (var (id, name, needsEnemy, needsAlly, hint) in OrderedRetailBattleItems())
         {
             int qty = _content.World.GetItemCount(id);
-            if (qty > 0 && _content.World.IsBattleItemUsable(id))
+            if (qty > 0 && _content.World.IsBattleItemUsable(id, _activeMember))
             {
                 (string rName, string rDesc) = ResolveRetailBattleItemText(id, name, hint);
                 _subMenuItems.Add(new SubMenuEntry($"{rName} x{qty}", Wild3BattleCommandKind.Item, id, needsEnemy, rDesc, NeedsAllyTarget: needsAlly));
