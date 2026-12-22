@@ -17562,6 +17562,85 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 119: ResolveRetailCrateStackTop expected top entry #3, got #{topStack.Entry}.");
             }
 
+            // Wave 120 SCUS_972.03 parity:
+            // 1) Party AIM Up (+0x26F6 / 9974, BuffBits & 0x4000, AIM * 2) & full high-byte BuffBits/DebuffBits in PartyUseCopiedEnemyPower (0x00207D58..0x00207DC0, 0x0020A5B4..0x0020AEEC).
+            // 2) Inertia Cancel (#30 Power Cancel) Auto Battle (+9914 != 0), Guard (ActionId==3), Accelerator (62(s1)!=0), Gatling continuation (68(s1)==0), and counter/auto (72(s1)!=0) gates (0x00155800..0x00156AE4).
+            {
+                var actions120 = new Wild3ActionRecord[1024];
+                actions120[467] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x00, Kind: 2, NameId: 467, SpecialFormula: 0, ActionSubKind: 1, BuffBits: 0x403F, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 0, SfxBankId: 0);
+                actions120[468] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x00, Kind: 2, NameId: 468, SpecialFormula: 0, ActionSubKind: 1, BuffBits: 0x3C00, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 0, SfxBankId: 0);
+                actions120[469] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x00, Kind: 1, NameId: 469, SpecialFormula: 0, ActionSubKind: 1, BuffBits: 0, DebuffBits: 0x00C0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 1, SfxBankId: 0);
+                actions120[470] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x00, Flags1: 0x00, Kind: 2, NameId: 470, SpecialFormula: 0, ActionSubKind: 0, BuffBits: 0, DebuffBits: 0x0100, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 1, SfxBankId: 0);
+
+                var w120 = new Wild3World(4096);
+                w120.Party.Add(new Wild3PartyMember("Virginia", 20, 800, 0, 100, 30, maxBullets: 6) { Drifter = 0, Aim = 40, Bullets = 6, Fp = 80 });
+                w120.Party[0].SetCopiedEnemyPowers([467, 468, 469]);
+                var e120a = new Wild3Enemy("Booster", 5000, 20, 10, 20, 10, eva: 100, aim: 50)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 470, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var e120b = new Wild3Enemy("Mirror", 5000, 20, 10, 20, 10, eva: 20, aim: 50) { Reflecting = true, ReflectTurns = 4 };
+                var b120 = new Wild3Battle(0, w120, [e120a, e120b], randomSeed: 120, actions: actions120);
+                w120.Party[0].Fp = 90;
+
+                // 1a) Party AIM Up via copied #467 Great Booster (BuffBits 0x403F): sets _partyAimUpTurns, [AIM+] tag, and ticks down
+                b120.PartyUseCopiedEnemyPower(0, 467, 0, allyTargetIndex: 0);
+                if (!b120.IsPartyAimUp(0) || b120.GetPartyAimUpTurns(0) is < 3 or > 6
+                    || !b120.FormatMemberBuffTags(0).Contains("[AIM+]", StringComparison.Ordinal))
+                    throw new InvalidOperationException($"Wave 120: Party AIM Up (BuffBits & 0x4000) not applied: aimUp={b120.IsPartyAimUp(0)} turns={b120.GetPartyAimUpTurns(0)} tags={b120.FormatMemberBuffTags(0)}.");
+                int aimUpBefore = b120.GetPartyAimUpTurns(0);
+                b120.TickBuffDurations(0);
+                if (b120.GetPartyAimUpTurns(0) != aimUpBefore - 1)
+                    throw new InvalidOperationException($"Wave 120: Party AIM Up must tick down in TickBuffDurations ({aimUpBefore} -> {b120.GetPartyAimUpTurns(0)}).");
+
+                // 1b) High-byte BuffBits (0x0400 Distortion, 0x0800 Permanence, 0x1000 Replay, 0x2000 Valiant clearing Hyper)
+                b120.PartyUseCopiedEnemyPower(0, 468, 0, allyTargetIndex: 0);
+                if (b120.GetBarrierHp(0) != 200 || !b120.IsReplaying(0) || !b120.IsMemberValiant(0) || b120.IsMemberHyper(0))
+                    throw new InvalidOperationException($"Wave 120: High-byte BuffBits (0x3C00) mismatch: barrier={b120.GetBarrierHp(0)} replay={b120.IsReplaying(0)} valiant={b120.IsMemberValiant(0)} hyper={b120.IsMemberHyper(0)}.");
+                int aimUnderPerm = b120.GetPartyAimUpTurns(0);
+                b120.TickBuffDurations(0);
+                if (b120.GetPartyAimUpTurns(0) != aimUnderPerm)
+                    throw new InvalidOperationException("Wave 120: Permanence (0x0800) must freeze Party AIM Up timer in TickBuffDurations.");
+
+                // 1c) Enemy AIM Down (DebuffBits & 0x0100, 0x0020AE38) clears Party AIM Up
+                b120.EnemyTakeTurn(0, 0);
+                if (!b120.IsPartyAimHalved(0) || b120.IsPartyAimUp(0))
+                    throw new InvalidOperationException($"Wave 120: Enemy AIM Down must clear Party AIM Up (0x0020AE38): halved={b120.IsPartyAimHalved(0)} up={b120.IsPartyAimUp(0)}.");
+
+                // 1d) Copied DebuffBits 0x00C0 (Luck Down + Curse): Curse lands on e120a without resistance roll; Reflect bounces both Luck Down & Curse onto caster
+                b120.PartyUseCopiedEnemyPower(0, 469, 0);
+                if (!e120a.Cursed)
+                    throw new InvalidOperationException("Wave 120: Copied DebuffBits & 0x0080 (Curse) must apply to enemy without resistance roll (0x0020AE98).");
+                b120.PartyUseCopiedEnemyPower(0, 469, 1);
+                if (!b120.IsPartyCursed(0) || b120.GetMemberLuckDelta(0) >= 0)
+                    throw new InvalidOperationException($"Wave 120: Reflected DebuffBits 0x00C0 must apply Curse & Luck Down to caster: cursed={b120.IsPartyCursed(0)} luckDelta={b120.GetMemberLuckDelta(0)}.");
+
+                // 1e) Enemy AimBoosted tag
+                e120a.AimBoosted = true;
+                if (!b120.FormatEnemyStateTags(0).Contains("[AIM+]", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Wave 120: FormatEnemyStateTags must include [AIM+] when AimBoosted is true.");
+
+                // 2) Inertia Cancel (#30 Power Cancel) gates (0x00155800..0x00156AE4)
+                var w120c = new Wild3World(4096);
+                w120c.Party.Add(new Wild3PartyMember("Jet", 20, 600, 0, 80, 30, maxBullets: 6) { Drifter = 1, Fp = 50 });
+                var b120c = new Wild3Battle(0, w120c, [new Wild3Enemy("Dummy", 5000, 10, 10, 10, 10)], randomSeed: 121);
+                w120c.Party[0].Fp = 50;
+                if (b120c.CanPartyCancelCommand(0, Wild3BattleCommandKind.Guard)
+                    || b120c.CanPartyCancelCommand(0, Wild3BattleCommandKind.Accelerator)
+                    || b120c.CanPartyCancelCommand(0, Wild3BattleCommandKind.Attack, isAccelerated: true)
+                    || b120c.CanPartyCancelCommand(0, Wild3BattleCommandKind.Gatling, isGatlingContinuation: true)
+                    || b120c.CanPartyCancelCommand(0, Wild3BattleCommandKind.Attack, isCounterOrAutoTriggered: true))
+                    throw new InvalidOperationException("Wave 120: Guard/Accelerator/Gatling-continuation/Counter steps must reject Inertia Cancel (0x00156970..0x001569DC).");
+                w120c.AutoBattleEnabled = true;
+                w120c.AutoBattleMode = Wild3AutoBattleMode.AllOutAttack;
+                if (!b120c.IsMemberUnderAutoBattle(0) || b120c.PartyCancelCommand(0, Wild3BattleCommandKind.Attack) || w120c.Party[0].Fp != 50)
+                    throw new InvalidOperationException("Wave 120: Active Auto Battle (+9914 != 0) must block Inertia Cancel (0x00155940 / 0x0015695C).");
+                w120c.AutoBattleEnabled = false;
+                w120c.AutoBattleMode = Wild3AutoBattleMode.Manual;
+                if (!b120c.PartyCancelCommand(0, Wild3BattleCommandKind.Attack) || w120c.Party[0].Fp != 25)
+                    throw new InvalidOperationException($"Wave 120: Manual non-Guard Attack with 50 FP must allow Inertia Cancel (-25 FP), got fp={w120c.Party[0].Fp}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

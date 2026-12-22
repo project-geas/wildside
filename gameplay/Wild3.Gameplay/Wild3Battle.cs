@@ -783,6 +783,8 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, int> _partyFeebleMind = [];
     private readonly Dictionary<int, int> _partyEvaHalved = [];
     private readonly Dictionary<int, int> _partySlowed = [];
+    // SCUS_972.03 0x00207D58..0x00207DC0 & 0x0020A79C..0x0020A7EC: party AIM Up buff (+0x26F6 / 9974, BuffBits & 0x4000, AIM * 2).
+    private readonly Dictionary<int, int> _partyAimUpTurns = [];
     private readonly Dictionary<int, int> _partyAimHalved = [];
     private readonly Dictionary<int, int> _partyCursed = [];
     // SCUS_972.03 0x0020E444 (+0x279A) & 0x0020A248 (+0x2730): Reflected #68 Exploder bomb & Reflected #57 Weaken on party members.
@@ -806,6 +808,8 @@ public sealed class Wild3Battle
     public bool IsPartyFeebleMind(int memberIndex) => _partyFeebleMind.ContainsKey(memberIndex);
     public bool IsPartyEvaHalved(int memberIndex) => _partyEvaHalved.ContainsKey(memberIndex);
     public bool IsPartySlowed(int memberIndex) => _partySlowed.ContainsKey(memberIndex);
+    public bool IsPartyAimUp(int memberIndex) => _partyAimUpTurns.ContainsKey(memberIndex);
+    public int GetPartyAimUpTurns(int memberIndex) => _partyAimUpTurns.GetValueOrDefault(memberIndex);
     public bool IsPartyAimHalved(int memberIndex) => _partyAimHalved.ContainsKey(memberIndex);
     public bool IsPartyCursed(int memberIndex) => _partyCursed.ContainsKey(memberIndex);
     public bool IsPartyExploderArmed(int memberIndex) => _partyExploderArmed.Contains(memberIndex);
@@ -1341,6 +1345,7 @@ public sealed class Wild3Battle
     {
         if (GetPartyBronzeStage(memberIndex) >= 4) return 0;
         int aim = actor.Aim + MediumBonus(actor).Aim;
+        if (_partyAimUpTurns.ContainsKey(memberIndex)) aim = (aim * 200) / 100;
         if (_partyAimHalved.ContainsKey(memberIndex)) aim /= 2;
         return aim;
     }
@@ -1348,12 +1353,13 @@ public sealed class Wild3Battle
     /// <summary>
     /// Retail party unarmed AIM for <c>Action #2</c> (<c>Attack</c> melee strike, <c>SCUS_972.03 0x0018DA20..0x0018DA38</c>,
     /// <c>0x0020425C..0x002042C4</c>, <c>0x00208700..0x0020875C</c>): excludes <see cref="Wild3PartyMember.ArmAim"/>,
-    /// zeroes at Bronze stage &gt;= 4, and halves under AIM Down.
+    /// zeroes at Bronze stage &gt;= 4, doubles under AIM Up (<c>0x00207D58</c>), and halves under AIM Down.
     /// </summary>
     private int EffectivePartyUnarmedAimWithMedium(int memberIndex, Wild3PartyMember actor)
     {
         if (GetPartyBronzeStage(memberIndex) >= 4) return 0;
         int aim = Math.Max(0, actor.Aim - actor.ArmAim) + MediumBonus(actor).Aim;
+        if (_partyAimUpTurns.ContainsKey(memberIndex)) aim = (aim * 200) / 100;
         if (_partyAimHalved.ContainsKey(memberIndex)) aim /= 2;
         return aim;
     }
@@ -1415,6 +1421,7 @@ public sealed class Wild3Battle
         _valiantBuff.Remove(memberIndex);
         _reflecting.Remove(memberIndex);
         _turbulence.Remove(memberIndex);
+        _partyAimUpTurns.Remove(memberIndex);
         _attachedElement.Remove(memberIndex);
         _barrierHp.Remove(memberIndex);
         _statusLockBuff.Remove(memberIndex);
@@ -1453,6 +1460,7 @@ public sealed class Wild3Battle
         _statusLockBuff.Remove(memberIndex);
         _permanence.Remove(memberIndex);
         _replaying.Remove(memberIndex);
+        _partyAimUpTurns.Remove(memberIndex);
         _partyLuckUpTurns.Remove(memberIndex);
         _elementNullBoostTurns.Remove(memberIndex);
         _elementAbsorbBoostTurns.Remove(memberIndex);
@@ -1486,6 +1494,7 @@ public sealed class Wild3Battle
         target.Status = Wild3Status.Fallen;
         ClearPartyTemporaryBuffs(memberIndex);
         ClearPartyStatusTracking(memberIndex, ~Wild3Status.Fallen);
+        _partyAimUpTurns.Remove(memberIndex);
         _partyLuckUpTurns.Remove(memberIndex);
         _partyLuckDownTurns.Remove(memberIndex);
         _partyAtkHalved.Remove(memberIndex);
@@ -4374,6 +4383,7 @@ public sealed class Wild3Battle
             DecrementTimedBuff(_protected, memberIndex);
             DecrementTimedBuff(_turbulence, memberIndex);
             DecrementTimedBuff(_hasted, memberIndex);
+            DecrementTimedBuff(_partyAimUpTurns, memberIndex);
             DecrementTimedBuff(_partyLuckUpTurns, memberIndex);
             DecrementTimedBuff(_reflecting, memberIndex);
             DecrementTimedBuff(_statusLockBuff, memberIndex);
@@ -4767,22 +4777,56 @@ public sealed class Wild3Battle
     }
 
     /// <summary>
-    /// Cancels a queued Force/turn command (<c>SCUS_972.03</c> <c>0x0015584C..0x00156AE4</c>): spends 25 FP unless
-    /// <c>#30 Power Cancel</c> is learned (0 FP cost, usable even below 25 FP).
+    /// True when <paramref name="memberIndex"/> is currently controlled by retail Auto Battle (<c>SCUS_972.03</c>
+    /// <c>0x00188B78..0x00188BB4</c> &amp; <c>0x0025AE00..0x0025AE40</c>: <c>actor[+9914] != 0</c> whenever Auto Battle is active).
     /// </summary>
-    public bool PartyCancelCommand(int memberIndex)
+    public bool IsMemberUnderAutoBattle(int memberIndex) =>
+        memberIndex >= 0 && memberIndex < World.Party.Count && World.IsAutoBattleActive;
+
+    /// <summary>
+    /// Checks retail Inertia Cancel eligibility (<c>SCUS_972.03 0x00155800..0x00155964</c> &amp; <c>0x00156880..0x00156A40</c>):
+    /// rejects once-per-round repeats (<c>+10828</c>), Auto Battle (<c>+9914 != 0</c>), Guard (<c>ActionId == 3</c>),
+    /// Accelerator (<c>62(s1) != 0</c>), Gatling continuation shots (<c>68(s1) == 0</c>), auto-triggered/counter steps
+    /// (<c>72(s1) != 0</c>), and Misery or &lt;25 FP without <c>#30 Power Cancel</c>.
+    /// </summary>
+    public bool CanPartyCancelCommand(
+        int memberIndex,
+        Wild3BattleCommandKind? queuedKind = null,
+        bool isAccelerated = false,
+        bool isGatlingContinuation = false,
+        bool isCounterOrAutoTriggered = false)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || memberIndex < 0 || memberIndex >= World.Party.Count) return false;
         // SCUS_972.03 0x00155834 / 0x00156A78: each Drifter can Cancel at most once per round (+10828).
         if (_canceledThisRound.Contains(memberIndex)) return false;
+        // SCUS_972.03 0x00155940 / 0x0015695C: Auto Battle (+9914 != 0) forbids mid-round Inertia Cancel.
+        if (IsMemberUnderAutoBattle(memberIndex)) return false;
+        // SCUS_972.03 0x00156970..0x001569DC: Guard (ActionId==3), Accelerator (62(s1)!=0), Gatling continuation (68(s1)==0), and counter/auto steps (72(s1)!=0) cannot be cancelled.
+        if (queuedKind == Wild3BattleCommandKind.Guard || queuedKind == Wild3BattleCommandKind.Accelerator || isAccelerated || isGatlingContinuation || isCounterOrAutoTriggered)
+            return false;
         Wild3PartyMember actor = World.Party[memberIndex];
         if (actor.Hp <= 0 || IsPartyIncapacitatedToAct(memberIndex, actor)) return false;
         int pcRank = SkillRank(actor, Wild3PersonalSkill.PowerCancel);
         // SCUS_972.03 0x0015584C..0x00155914: Misery (+0x2714) blocks Cancel and Cancel costs 25 FP UNLESS #30 Power Cancel (0x1E) is learned.
         if (pcRank <= 0 && IsHeartbroken(actor)) return false;
-        int cost = RetailCancelFpCost(pcRank);
-        if (actor.Fp < cost) return false;
-        actor.Fp -= cost;
+        return actor.Fp >= RetailCancelFpCost(pcRank);
+    }
+
+    /// <summary>
+    /// Cancels a queued Force/turn command (<c>SCUS_972.03</c> <c>0x0015584C..0x00156AE4</c>): spends 25 FP unless
+    /// <c>#30 Power Cancel</c> is learned (0 FP cost, usable even below 25 FP).
+    /// </summary>
+    public bool PartyCancelCommand(
+        int memberIndex,
+        Wild3BattleCommandKind? queuedKind = null,
+        bool isAccelerated = false,
+        bool isGatlingContinuation = false,
+        bool isCounterOrAutoTriggered = false)
+    {
+        if (!CanPartyCancelCommand(memberIndex, queuedKind, isAccelerated, isGatlingContinuation, isCounterOrAutoTriggered)) return false;
+        Wild3PartyMember actor = World.Party[memberIndex];
+        int pcRank = SkillRank(actor, Wild3PersonalSkill.PowerCancel);
+        actor.Fp -= RetailCancelFpCost(pcRank);
         _canceledThisRound.Add(memberIndex);
         if (pcRank > 0) RecordPersonalSkillActivation(memberIndex, 30);
         return true;
@@ -9178,7 +9222,7 @@ public sealed class Wild3Battle
                 if ((statDebuffs & 0x0020) != 0 && !_partySlowed.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partySlowed, t); _hasted.Remove(t); appliedDebuffs |= 0x0020; }
                 if ((statDebuffs & 0x0040) != 0 && !_partyLuckDownTurns.ContainsKey(t)) { SetTimedDebuff(_partyLuckDownTurns, t); _partyLuckUpTurns.Remove(t); appliedDebuffs |= 0x0040; }
                 if ((statDebuffs & 0x0080) != 0 && !_partyCursed.ContainsKey(t)) { SetTimedDebuff(_partyCursed, t); appliedDebuffs |= 0x0080; }
-                if ((statDebuffs & 0x0100) != 0 && !_partyAimHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAimHalved, t); appliedDebuffs |= 0x0100; }
+                if ((statDebuffs & 0x0100) != 0 && !_partyAimHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAimHalved, t); _partyAimUpTurns.Remove(t); appliedDebuffs |= 0x0100; }
                 SyncDrifterStateToBoundEnemies(t);
             }
             LastEnemyAppliedDebuffBits = appliedDebuffs;
@@ -9273,6 +9317,7 @@ public sealed class Wild3Battle
         || _statusLockBuff.ContainsKey(idx) || _elementNullBoostTurns.ContainsKey(idx) || _elementAbsorbBoostTurns.ContainsKey(idx)
         || (_barrierHp.TryGetValue(idx, out int bp) && bp > 0)
         || (_attachedElement.TryGetValue(idx, out Wild3Element ae) && ae != Wild3Element.None)
+        || _partyAimUpTurns.ContainsKey(idx)
         || _partyLuckUpTurns.ContainsKey(idx);
 
     /// <summary>Builds the authoritative battle snapshot for <see cref="Wild3MonsterArchive.SelectNormalTurnSlot"/>.</summary>
@@ -9541,6 +9586,7 @@ public sealed class Wild3Battle
         3 => _protected.ContainsKey(idx),
         4 => _turbulence.ContainsKey(idx),
         5 => _hasted.ContainsKey(idx),
+        6 => _partyAimUpTurns.ContainsKey(idx),
         7 => _partyLuckUpTurns.ContainsKey(idx),
         8 => _reflecting.ContainsKey(idx),
         9 => _statusLockBuff.ContainsKey(idx),
@@ -11136,6 +11182,7 @@ public sealed class Wild3Battle
         _valiantBuff.Clear();
         _statusLockBuff.Clear();
         _barrierHp.Clear();
+        _partyAimUpTurns.Clear();
         _partyLuckUpTurns.Clear();
         _partyLuckDownTurns.Clear();
         _attachedElement.Clear();
@@ -11520,8 +11567,9 @@ public sealed class Wild3Battle
             case 3: if (!_partyFeebleMind.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyFeebleMind, partyTarget); _protected.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
             case 4: if (!_partyEvaHalved.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyEvaHalved, partyTarget); _turbulence.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
             case 5: if (!_partySlowed.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partySlowed, partyTarget); _hasted.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
-            case 6: if (!_partyAimHalved.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyAimHalved, partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 6: if (!_partyAimHalved.ContainsKey(partyTarget) && RollPartyDebuff()) { SetTimedDebuff(_partyAimHalved, partyTarget); _partyAimUpTurns.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
             case 7: if (!_partyCursed.ContainsKey(partyTarget)) { SetTimedDebuff(_partyCursed, partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
+            case 13: if (!_partyLuckDownTurns.ContainsKey(partyTarget)) { SetTimedDebuff(_partyLuckDownTurns, partyTarget); _partyLuckUpTurns.Remove(partyTarget); SyncDrifterStateToBoundEnemies(partyTarget); } break;
             case 8: TryApplyContactStatusToParty(partyTarget, Wild3Status.Sleep); break;
             case 9: _partyExploderArmed.Add(partyTarget); break;
             case 10:
@@ -12906,6 +12954,13 @@ public sealed class Wild3Battle
                 if ((bb & 0x0040) != 0) { SetTimedBuff(_partyLuckUpTurns, pi); _partyLuckDownTurns.Remove(pi); }
                 if ((bb & 0x0080) != 0) SetTimedBuff(_reflecting, pi);
                 if ((bb & 0x0100) != 0) SetTimedBuff(_statusLockBuff, pi);
+                // SCUS_972.03 0x0020A79C..0x0020AAAC: high-byte BuffBits (0x0400 Distortion, 0x0800 Permanence, 0x1000 Replay, 0x2000 Valiant, 0x4000 AIM Up).
+                if ((bb & 0x0400) != 0 && _barrierHp.GetValueOrDefault(pi) <= 0) _barrierHp[pi] = Math.Max(1, EffectiveBattleMaxHp(World.Party[pi]) / 4);
+                if ((bb & 0x0800) != 0) _permanence.Add(pi);
+                if ((bb & 0x1000) != 0) _replaying.Add(pi);
+                if ((bb & 0x2000) != 0) { SetTimedBuff(_valiantBuff, pi); _hyper.Remove(pi); _attachedElement.Remove(pi); }
+                if ((bb & 0x4000) != 0) { SetTimedBuff(_partyAimUpTurns, pi); _partyAimHalved.Remove(pi); }
+                SyncDrifterStateToBoundEnemies(pi);
             }
             LastCopiedPowerSucceeded = true;
             LastCopiedPowerSummary = $"{actor.Name} bolstered the party!";
@@ -12973,6 +13028,8 @@ public sealed class Wild3Battle
                     if ((db & 0x0008) != 0) ReflectPartyDebuffArcana(memberIndex, e, 3);
                     if ((db & 0x0010) != 0) ReflectPartyDebuffArcana(memberIndex, e, 4);
                     if ((db & 0x0020) != 0) ReflectPartyDebuffArcana(memberIndex, e, 5);
+                    if ((db & 0x0040) != 0) ReflectPartyDebuffArcana(memberIndex, e, 13);
+                    if ((db & 0x0080) != 0) ReflectPartyDebuffArcana(memberIndex, e, 7);
                     if ((db & 0x0100) != 0) ReflectPartyDebuffArcana(memberIndex, e, 6);
                     continue;
                 }
@@ -12985,6 +13042,8 @@ public sealed class Wild3Battle
                 if ((db & 0x0008) != 0 && !e.MagicDefenseHalved && Roll(e.MgrDownRate)) { e.MagicDefenseHalved = true; e.MagicDefenseHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.MagicDefenseBoosted = false; e.MagicDefenseBoostedTurns = 0; hitAny = true; }
                 if ((db & 0x0010) != 0 && !e.EvaHalved && Roll(e.EvaDownRate)) { e.EvaHalved = true; e.EvaHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.EvaBoosted = false; e.EvaBoostedTurns = 0; hitAny = true; }
                 if ((db & 0x0020) != 0 && !e.SpeedHalved && Roll(e.RfxDownRate)) { e.SpeedHalved = true; e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.SpeedBoosted = false; e.SpeedBoostedTurns = 0; hitAny = true; }
+                // SCUS_972.03 0x0020AE98..0x0020AED8: Curse (0x0080) applies without resistance roll when not already cursed.
+                if ((db & 0x0080) != 0 && !e.Cursed) { e.Cursed = true; e.CursedTurns = RetailDebuffDuration(2, _buffDurationRandom); hitAny = true; }
                 if ((db & 0x0100) != 0 && !e.AimHalved && Roll(e.AimDownRate)) { e.AimHalved = true; e.AimHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.AimBoosted = false; e.AimBoostedTurns = 0; hitAny = true; }
                 if (hitAny) applied++;
             }
@@ -13325,6 +13384,7 @@ public sealed class Wild3Battle
         _replaying.Clear();
         _statusLockBuff.Clear();
         _barrierHp.Clear();
+        _partyAimUpTurns.Clear();
         _partyLuckUpTurns.Clear();
         _partyLuckDownTurns.Clear();
         _attachedElement.Clear();
@@ -14513,6 +14573,7 @@ public sealed class Wild3Battle
         if (_inspired.ContainsKey(memberIndex)) sb.Append(" [INSPIRE]");
         if (_reflecting.ContainsKey(memberIndex)) sb.Append(" [REFLECT]");
         if (_hasted.ContainsKey(memberIndex)) sb.Append(" [HASTE]");
+        if (_partyAimUpTurns.ContainsKey(memberIndex)) sb.Append(" [AIM+]");
         if (_accelerated.Contains(memberIndex)) sb.Append(" [ACCEL]");
         if (_fullGuarding.Contains(memberIndex)) sb.Append(" [F-GUARD]");
         else if (_guarding.Contains(memberIndex)) sb.Append(" [GUARD]");
@@ -14564,6 +14625,7 @@ public sealed class Wild3Battle
         if (e.MagicDefenseBoosted) sb.Append(" [MGR+]");
         if (e.EvaBoosted) sb.Append(" [EVA+]");
         if (e.SpeedBoosted) sb.Append(" [RFX+]");
+        if (e.AimBoosted) sb.Append(" [AIM+]");
         if (e.DefenseHalved) sb.Append(" [FRAGILE]");
         if (e.MagicDefenseHalved) sb.Append(" [FEEBLE]");
         if (e.SpeedHalved) sb.Append(" [SLOW]");
