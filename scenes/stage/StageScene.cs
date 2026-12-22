@@ -7658,7 +7658,8 @@ public partial class StageScene : Node3D
             _content.LoadMonsterForms,
             id => _content.ResolveRetailSfxClip(id, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank),
             () => _content.EffectiveBgmVolumeLinear,
-            () => _content.EffectiveSfxVolumeLinear);
+            () => _content.EffectiveSfxVolumeLinear,
+            () => DrawEncounterFormation(Wild3EncounterInitiative.Normal));
         WireCutsceneHostEvents(_eventHost);
         _eventHost.ActorMoveRequested += (actorId, move) =>
         {

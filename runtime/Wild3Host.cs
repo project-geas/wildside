@@ -35,6 +35,7 @@ public sealed class Wild3Host : IWildArmsHost
     private readonly Func<float>? _bgmVolume;
     private readonly Func<float>? _sfxVolume;
     private readonly Wild3Executable? _executable;
+    private readonly Func<int>? _randomFormationResolver;
 
     /// <param name="world">The campaign state the script's values live in.</param>
     /// <param name="field">The field scene the script moves actors in, when one is running.</param>
@@ -42,9 +43,10 @@ public sealed class Wild3Host : IWildArmsHost
     /// <param name="scenes">The engine's scene owner.</param>
     /// <param name="actors">The engine's actor id for each of the script's actor numbers.</param>
     /// <param name="sounds">The sound each of the game's sound numbers plays.</param>
-    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null, Wild3Executable? executable = null, Func<int, IReadOnlyList<Wild3MonsterStats>>? monsterFormsLoader = null, Func<int, AudioStream?>? sfxLoader = null, Func<float>? bgmVolume = null, Func<float>? sfxVolume = null)
+    public Wild3Host(Wild3World world, FieldScene? field, AudioDirector? audio, SceneManager? scenes, string[] actors, AudioStream[] sounds, Wild3Catalog? catalog = null, Func<int, Wild3MonsterStats?>? monsterStatsLoader = null, Func<int, AudioStream?>? bgmLoader = null, Func<int, IReadOnlyList<int>>? formationMonsters = null, Wild3Executable? executable = null, Func<int, IReadOnlyList<Wild3MonsterStats>>? monsterFormsLoader = null, Func<int, AudioStream?>? sfxLoader = null, Func<float>? bgmVolume = null, Func<float>? sfxVolume = null, Func<int>? randomFormationResolver = null)
     {
         _formationMonsters = formationMonsters;
+        _randomFormationResolver = randomFormationResolver;
         _world = world;
         _field = field;
         _audio = audio;
@@ -308,6 +310,15 @@ public sealed class Wild3Host : IWildArmsHost
     /// </summary>
     public void StartBattle(int formation, int arena)
     {
+        // SCUS_972.03 0x001769AC..0x00176A04: OpEffectBattle (0x1C) sentinel formation 9998 draws a live random
+        // encounter formation (0x1F6ED0); 9999 draws both a live random encounter formation and random arena (0x1F6F20).
+        if (formation is Wild3EventVm.RoomBattleMap or Wild3EventVm.RandomBattleMap)
+        {
+            if (formation == Wild3EventVm.RandomBattleMap)
+                arena = Wild3EventVm.RandomBattleMap;
+            formation = _randomFormationResolver?.Invoke() ?? -1;
+            if (formation < 0) return;
+        }
         ActiveBattleArena = arena;
         IReadOnlyList<int> monsters = _formationMonsters?.Invoke(formation) ?? [];
         if (monsters.Count == 0) return;

@@ -1484,7 +1484,12 @@ public partial class StageScene
                 case WildArmsPathStepKind.Move:
                 {
                     if (track.Moving) return;
-                    Vector3 dest = Ps2ToGodotPos(step.A, step.B, step.C);
+                    // SCUS_972.03 0x0013DE64..0x0013DEAC: -1 in any X/Y/Z axis preserves the actor's current coordinate.
+                    Vector3 rawDest = Ps2ToGodotPos(step.A, step.B, step.C);
+                    Vector3 dest = new(
+                        step.A == -1 ? node.Position.X : rawDest.X,
+                        step.B == -1 ? node.Position.Y : rawDest.Y,
+                        step.C == -1 ? node.Position.Z : rawDest.Z);
                     if (!_scriptCutsceneMode && _hasStaticRoomBounds && step.B == 0)
                         dest.Y = _roomFloorY;
                     int frames = step.D;
@@ -1506,6 +1511,32 @@ public partial class StageScene
                     track.Index++;
                     if (track.Moving) return;
                     break;
+                }
+                case WildArmsPathStepKind.MoveAtSpeed:
+                {
+                    if (track.Moving) return;
+                    // SCUS_972.03 0x0013DB10..0x0013DD38 & 0x001763BC..0x00176574: move to (X,Y,Z) at |speed|/100 PS2 units/frame
+                    // with -1 axis preservation; negative speed slides without turning to face (bit 0x200).
+                    Vector3 rawDest = Ps2ToGodotPos(step.A, step.B, step.C);
+                    Vector3 dest = new(
+                        step.A == -1 ? node.Position.X : rawDest.X,
+                        step.B == -1 ? node.Position.Y : rawDest.Y,
+                        step.C == -1 ? node.Position.Z : rawDest.Z);
+                    if (!_scriptCutsceneMode && _hasStaticRoomBounds && step.B == 0)
+                        dest.Y = _roomFloorY;
+                    float distXZ = MathF.Sqrt((dest.X - node.Position.X) * (dest.X - node.Position.X)
+                        + (dest.Z - node.Position.Z) * (dest.Z - node.Position.Z));
+                    float unitsPerFrame = MathF.Max(0.01f, Math.Abs(step.D) / 100f);
+                    int frames = step.D == 0 ? 1 : Math.Max(1, (int)MathF.Round(distXZ / unitsPerFrame));
+                    node.Visible = true;
+                    track.MoveStart = node.Position;
+                    track.MoveEnd = dest;
+                    track.MoveElapsed = 0f;
+                    track.MoveDuration = frames * Ps2FrameSeconds;
+                    track.FaceOnMove = step.D >= 0;
+                    track.Moving = true;
+                    track.Index++;
+                    return;
                 }
                 case WildArmsPathStepKind.Waypoint:
                 {
@@ -1564,15 +1595,16 @@ public partial class StageScene
                 case WildArmsPathStepKind.SetMode:
                     switch (step.A)
                     {
-                        case -13:
-                            node.Rotation = new Vector3(node.Rotation.X, -step.B * Ps2RotToRad, node.Rotation.Z);
+                        case -19:
+                            // SCUS_972.03 0x0013D950..0x0013DA1C: set actor facial expression (0x1E0810 Drifter / 0x1E08E0 NPC).
+                            HandleScriptActorExpression(track.ActorId, step.B);
+                            break;
+                        case -22:
+                            // SCUS_972.03 0x0013D8B0..0x0013D8DC: sh 1, 350(actor) hides actor (matching OpActorHide 0x175FC0).
+                            node.Visible = false;
                             break;
                         case -20:
-                            node.Visible = step.B == 0;
-                            break;
                         case -21:
-                        case -22:
-                            track.SpeedScale = step.B > 0 ? Math.Clamp(step.B / 100f, 0.25f, 4f) : 1f;
                             break;
                     }
                     track.Index++;
