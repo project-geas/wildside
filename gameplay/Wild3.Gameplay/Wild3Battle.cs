@@ -957,6 +957,11 @@ public sealed class Wild3Battle
     // Migrant Level table at 0x002E8DA8 while keeping the acting Drifter's own ATT/MAG/AIM/EVA unchanged.
     public int Turn { get; private set; }
     public Wild3BattleOutcome Outcome { get; private set; } = Wild3BattleOutcome.Ongoing;
+    /// <summary>True when a scripted story battle ended cleanly via retail <c>BattleModeFlags |= 0x40</c> (<c>SCUS_972.03 0x00244020..0x00245070</c>: <c>F#32/48/58/62/72/1100/1101/1102</c>).</summary>
+    public bool ScriptedBattleEnded { get; private set; }
+    /// <summary>Most recent mid-battle story event phase written to <c>V[108]</c> (<c>0x66B420</c>) alongside <c>Flag[2045]</c> by <c>SCUS_972.03 0x00244020..0x00245070</c>.</summary>
+    public int LastStoryBattleEventPhase { get; private set; }
+    private bool _storyEvent1Triggered;
 
     /// <summary>True for boss battles where Escape is forbidden (auto-detected or explicitly set).</summary>
     public bool IsBossBattle { get; }
@@ -4496,33 +4501,33 @@ public sealed class Wild3Battle
         bool scriptedBossInstantKill = false;
         if (damage > 0)
         {
-            // SCUS_972.03 0x0024563C..0x00245730: F#34 Tatzelwurm (Jet prologue) accumulates damage (>=128 -> c0=5);
+            // SCUS_972.03 0x0024563C..0x00245730: F#34 Tatzelwurm (Jet prologue) accumulates damage (>=128 & V[45]==0 -> c1=5 at -5404(0x5c));
             // Gatling finishes immediately (HP=0), while non-Gatling hits cannot reduce HP below 1.
             if (FormationId == TatzelwurmFormationId)
             {
                 int cum = GetBattleCounter(6) + damage;
                 SetBattleCounter(6, cum);
-                if (cum >= 128 && GetBattleCounter(0) == 0) SetBattleCounter(0, 5);
+                if (cum >= 128 && !_storyEvent1Triggered && GetBattleCounter(1) < 5) SetBattleCounter(1, 5);
                 if (isGatling) scriptedBossInstantKill = true;
             }
-            // SCUS_972.03 0x00245734..0x00245818: F#35 Hobgob Boss (Gallows prologue) accumulates damage (>=108 & !magic -> c0=5);
-            // Arcana/magic on slot 0 deals 2x damage & finishes immediately (HP=0), while non-magic hits cannot reduce HP below 1.
+            // SCUS_972.03 0x00245734..0x00245818: F#35 Hobgob Boss (Gallows prologue) accumulates damage (>=108 & !magic & V[45]==0 -> c1=5 at -5404(0x5c));
+            // 0x0024440C..0x0024446C then fires c0=1 & Party[0].Fp=100; Arcana/magic on slot 0 deals 2x damage & finishes immediately (HP=0).
             if (FormationId == 35)
             {
                 int cum = GetBattleCounter(6) + damage;
                 SetBattleCounter(6, cum);
-                if (cum >= 108 && !isMagic && GetBattleCounter(0) == 0) SetBattleCounter(0, 5);
+                if (cum >= 108 && !isMagic && !_storyEvent1Triggered && GetBattleCounter(1) < 5) SetBattleCounter(1, 5);
                 if (isMagic && enemyIdx == 0) { damage *= 2; scriptedBossInstantKill = true; }
             }
             // SCUS_972.03 0x0024581C..0x00245898: F#36 Goldrake (Clive prologue) accumulates damage;
-            // reaching >=238 while c0==0 sets c0=5 and drops HP=0 (shifting Form 0 -> Form 1 when applicable).
+            // reaching >=238 while V[45]==0 sets c1=5 (-5404(0x5c)) and drops HP=0 (shifting Form 0 -> Form 1 when applicable).
             if (FormationId == GoldrakeFormationId)
             {
                 int cum = GetBattleCounter(6) + damage;
                 SetBattleCounter(6, cum);
-                if (cum >= 238 && GetBattleCounter(0) == 0)
+                if (cum >= 238 && !_storyEvent1Triggered && GetBattleCounter(1) < 5)
                 {
-                    SetBattleCounter(0, 5);
+                    SetBattleCounter(1, 5);
                     scriptedBossInstantKill = true;
                 }
             }
@@ -8858,6 +8863,8 @@ public sealed class Wild3Battle
     public IReadOnlyList<Wild3RoundStartBossEvent> ExecuteRoundStartBossMechanics()
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return [];
+        EvaluateRetailStoryBattleTriggers(evaluateRoundTimers: true);
+        if (Outcome != Wild3BattleOutcome.Ongoing) return [];
         var events = new List<Wild3RoundStartBossEvent>();
         int currentRound = BattleRoundCount + 1;
         switch (FormationId)
@@ -11032,7 +11039,7 @@ public sealed class Wild3Battle
         if (_synchronizedEnemyToAlly.ContainsKey(enemyIndex) || IsEnemyBlockedByGlassOrFullBronze(e)) { Turn++; return false; }
         int rate = Math.Clamp(e.RfxDownRate, 0, 100);
         if (rate <= 0 || (rate < 100 && _random.Next(100) >= rate)) { Turn++; return false; }
-        e.SpeedHalved = true; e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.SpeedBoosted = false; e.SpeedBoostedTurns = 0; Turn++; return true;
+        e.SpeedHalved = true; e.SpeedHalvedTurns = RetailDebuffDuration(2, _buffDurationRandom); e.SpeedBoosted = false; e.SpeedBoostedTurns = 0; EvaluateRetailStoryBattleTriggers(); Turn++; return true;
     }
 
     /// <summary>Inflicts retail ATT Down (<c>SCUS_972.03 0x00207E1C</c>, <c>ATT * 50 / 100</c>) gated by <c>AttDownRate</c> (<c>+0x58</c>).</summary>
@@ -11748,6 +11755,7 @@ public sealed class Wild3Battle
         }
         e.ClearAllBuffs();
         e.ClearAllDebuffs();
+        EvaluateRetailStoryBattleTriggers();
         Turn++;
         return true;
     }
@@ -14262,11 +14270,135 @@ public sealed class Wild3Battle
         }
     }
 
+    /// <summary>
+    /// Evaluates retail mid-battle story/boss triggers and universal monster stance sync
+    /// (<c>SCUS_972.03 0x00244020..0x00245204</c>):
+    /// <list type="bullet">
+    ///   <item>Universal <c>Critter</c> (<c>M#120</c>, <c>0x00245074..0x00245204</c>): <c>SpeedBoosted</c> (<c>+0x26F5</c>) grants/clears <c>PhysicalGuard</c> (<c>+0xA8 &amp; 0x04</c>).</item>
+    ///   <item><c>F#97 Malik &amp; Melody</c> (<c>0x00244E10..0x00244EB0</c>): <c>BattleCounter[0] == 1</c> + <c>Enemies[0].SpeedHalved</c> (<c>+0x2705</c>) strips <c>PhysicalGuard</c> and sets <c>BattleCounter[0] = 2</c>.</item>
+    ///   <item><c>F#35</c> (<c>0x0024440C..0x0024446C</c>): <c>BattleCounter[1] &gt;= 5</c> grants <c>Party[0].Fp = 100</c>, <c>BattleCounter[0] = 1</c>, and <c>Flag[2045]</c>.</item>
+    ///   <item><c>F#36</c> (<c>0x00244470..0x002444DC</c>): <c>BattleCounter[1] &gt;= 5</c> sets <c>BattleCounter[0] = 1</c> and <c>Flag[2045]</c>.</item>
+    ///   <item><c>F#32</c> (<c>0x0024420C..0x00244340</c>): <c>BattleCounter[1] == 1</c> refills living party ARM bullets &amp; triggers <c>Flag[2045]</c>; <c>BattleCounter[0] == 1</c> ends the battle cleanly (<c>0x58E340 |= 0x40</c>).</item>
+    ///   <item>Scripted battle conclusions (<c>0x58E340 |= 0x40</c>): <c>F#48/62</c> (<c>c0 == 1</c>), <c>F#1100</c> (Round 3), <c>F#58/72</c> (Round 4), <c>F#1101/1102</c> (Round 5).</item>
+    /// </list>
+    /// </summary>
+    public bool EvaluateRetailStoryBattleTriggers(bool evaluateRoundTimers = false)
+    {
+        if (Outcome != Wild3BattleOutcome.Ongoing) return false;
+        bool triggered = false;
+
+        // Universal Monster #120 (Critter, SCUS_972.03 0x00245074..0x00245204): SpeedBoosted (+0x26F5) toggles PhysicalGuard (+0xA8 bit 0x04).
+        for (int ei = 0; ei < Enemies.Count; ei++)
+        {
+            Wild3Enemy e = Enemies[ei];
+            if (!e.Alive || e.MonsterId != 120) continue;
+            bool shouldGuard = e.SpeedBoosted;
+            bool hasGuard = e.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalGuard);
+            if (shouldGuard && !hasGuard)
+            {
+                e.TraitFlags |= Wild3MonsterTraits.PhysicalGuard;
+                triggered = true;
+            }
+            else if (!shouldGuard && hasGuard)
+            {
+                e.TraitFlags &= ~Wild3MonsterTraits.PhysicalGuard;
+                triggered = true;
+            }
+        }
+
+        void TriggerStoryEvent(int phase)
+        {
+            _storyEvent1Triggered = true;
+            LastStoryBattleEventPhase = phase;
+            if (World.ValueCount > 2045) World[2045] = 1;
+            triggered = true;
+        }
+
+        void ConcludeScriptedBattle()
+        {
+            ScriptedBattleEnded = true;
+            Outcome = Wild3BattleOutcome.Victory;
+            World.LastBattleRoundCount = Math.Max(1, BattleRoundCount + 1);
+            SyncVehicleHpToWorld();
+            ClearBattleOnlyStatuses();
+            triggered = true;
+        }
+
+        int round1Based = BattleRoundCount + 1;
+        switch (FormationId)
+        {
+            case 32: // Opening Train (SCUS_972.03 0x0024420C..0x00244340)
+                if (!_storyEvent1Triggered && GetBattleCounter(1) == 1)
+                {
+                    for (int mi = 0; mi < World.Party.Count && mi < 4; mi++)
+                    {
+                        Wild3PartyMember pm = World.Party[mi];
+                        if (pm.Hp > 0 && pm.MaxBullets > 0) pm.Bullets = pm.MaxBullets;
+                    }
+                    TriggerStoryEvent(1);
+                }
+                if (GetBattleCounter(0) == 1)
+                    ConcludeScriptedBattle();
+                break;
+
+            case 35: // Gallows Prologue Hobgob Boss (SCUS_972.03 0x0024440C..0x0024446C)
+                if (!_storyEvent1Triggered && GetBattleCounter(1) >= 5)
+                {
+                    SetBattleCounter(0, 1);
+                    if (World.Party.Count > 0) World.Party[0].Fp = 100;
+                    TriggerStoryEvent(1);
+                }
+                break;
+
+            case GoldrakeFormationId: // F#36 Clive Prologue Goldrake (SCUS_972.03 0x00244470..0x002444DC)
+                if (!_storyEvent1Triggered && GetBattleCounter(1) >= 5)
+                {
+                    SetBattleCounter(0, 1);
+                    TriggerStoryEvent(1);
+                }
+                break;
+
+            case 48 or 62: // Schrodinger Family (SCUS_972.03 0x002445A4..0x00244660)
+                if (FormationId == 62 && !_storyEvent1Triggered && GetBattleCounter(1) == 1)
+                    TriggerStoryEvent(1);
+                if (GetBattleCounter(0) == 1)
+                    ConcludeScriptedBattle();
+                break;
+
+            case 58 or 72: // Timed Janus Story Encounters (SCUS_972.03 0x00244860 / 0x002449F4: Round 4)
+                if (evaluateRoundTimers && round1Based >= 4)
+                    ConcludeScriptedBattle();
+                break;
+
+            case MalikMelodyFormationId: // F#97 Malik & Melody (SCUS_972.03 0x00244E10..0x00244EB0)
+                if (GetBattleCounter(0) == 1 && Enemies.Count > 0 && Enemies[0].Alive && Enemies[0].SpeedHalved)
+                {
+                    Enemies[0].TraitFlags &= ~Wild3MonsterTraits.PhysicalGuard;
+                    SetBattleCounter(0, 2);
+                    triggered = true;
+                }
+                break;
+
+            case 1100: // Timed Story Encounter (SCUS_972.03 0x00245000: Round 3)
+                if (evaluateRoundTimers && round1Based >= 3)
+                    ConcludeScriptedBattle();
+                break;
+
+            case SiegfriedStoryFormationId or 1102: // F#1101/1102 Siegfried Story Duel (SCUS_972.03 0x0024503C: Round 5)
+                if (evaluateRoundTimers && round1Based >= 5)
+                    ConcludeScriptedBattle();
+                break;
+        }
+        return triggered;
+    }
+
     private void EvaluateOutcome()
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return;
         CheckMultiFormTransitions();
         ProcessRetailOnEnemyDeathHooks();
+        EvaluateRetailStoryBattleTriggers(evaluateRoundTimers: false);
+        if (Outcome != Wild3BattleOutcome.Ongoing) return;
         bool anyEnemyAlive = false;
         foreach (Wild3Enemy enemy in Enemies)
             if (enemy.Alive) { anyEnemyAlive = true; break; }
