@@ -165,6 +165,25 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>True when this Overworld actor reacts to Lombardia's homing Dragon Cannon shot (<c>SCUS_972.03 0x001ECB2C..0x001ECB34</c>: <c>TransitionFlags (+0x18) &amp; 0x0001 != 0</c>, covering Actor 50, Telepath Towers 185..194, and Actor 196).</summary>
     public bool ReactsToLombardiaShot => (TransitionFlags & 0x0001) != 0;
 
+    /// <summary>True when this field actor is a liftable crate, barrel, or boulder (<c>SCUS_972.03 0x001307CC / 0x001783DC</c>: <c>ContactFlags (+0x12) &amp; 0x0010 != 0</c>).</summary>
+    public bool IsLiftableCrate => (ContactFlags & 0x0010) != 0;
+
+    /// <summary>
+    /// Resolves the retail crate lift weight class (<c>SCUS_972.03 0x00130A58..0x00130AE8</c> + <c>0x001C4CF4..0x001C4CF8</c>):
+    /// <c>0</c> (light) when <paramref name="halfX"/> &lt; 30; <c>1</c> (medium) when <paramref name="halfX"/> &gt;= 30 with
+    /// <see cref="ModelSlot"/> != 206 and <c>EventFlags &amp; 0x0008 != 0</c>; <c>2</c> (heavy, requires Mighty Gloves #7 and
+    /// plays SFX <c>0x403D</c>) when <paramref name="halfX"/> &gt;= 30 and (<see cref="ModelSlot"/> == 206 or <c>EventFlags &amp; 0x0008 == 0</c>).
+    /// </summary>
+    public int ResolveRetailCrateWeightClass(short halfX)
+    {
+        if (Math.Abs((int)halfX) < 30) return 0;
+        if (ModelSlot == 206 || (EventFlags & 0x0008) == 0) return 2;
+        return 1;
+    }
+
+    /// <summary>True when lifting this crate requires Clive's Mighty Gloves (<c>retailToolId == 7</c>, <c>SCUS_972.03 0x00130A9C..0x00130AE0</c>).</summary>
+    public bool RequiresMightyGlovesToLift(short halfX) => ResolveRetailCrateWeightClass(halfX) == 2;
+
     /// <summary>
     /// Retail Secret Garden growth ticks triggered upon interacting with this actor (<c>SCUS_972.03 0x001781E4..0x0017821C</c>):
     /// <c>0</c> when <c>TransitionFlags (+0x18) &amp; 0x02 == 0</c>, <c>+1</c> when <c>SubFlags (+0x1A) == 0</c>, and <c>+10</c> when <c>SubFlags != 0</c>.
@@ -249,6 +268,44 @@ public readonly record struct Wild3StageActorDef(
         }
 
         return new Wild3ResolvedStageActorState(visible, chestOpened, x, y, z, rx, ry, rz, hx, hy, hz);
+    }
+
+    /// <summary>
+    /// Resolves the topmost liftable crate stacked on <paramref name="basePoint"/> per <c>SCUS_972.03 0x001306D0..0x0013085C</c>:
+    /// recursively walks visible <c>ContactFlags &amp; 0x0010</c> crates with <c>dy &lt; -65</c> (PS2 Y-down) and 3D distance &lt;= <c>70.5</c>.
+    /// </summary>
+    public static Wild3EventPoint ResolveRetailCrateStackTop(
+        Wild3EventPoint basePoint,
+        IReadOnlyList<Wild3EventPoint> points,
+        IReadOnlyList<Wild3StageActorDef> defs,
+        Func<int, int> getFlag,
+        int maxDepth = 8)
+    {
+        Wild3EventPoint current = basePoint;
+        for (int depth = 0; depth < maxDepth; depth++)
+        {
+            bool foundAbove = false;
+            for (int i = 0; i < points.Count; i++)
+            {
+                Wild3EventPoint cand = points[i];
+                if (cand.Entry == current.Entry || cand.Entry < 0 || cand.Entry >= defs.Count) continue;
+                Wild3StageActorDef cDef = defs[cand.Entry];
+                if (!cDef.IsLiftableCrate || (cDef.ContactFlags & 0x8000) != 0) continue;
+                Wild3ResolvedStageActorState st = cDef.ResolveRetailActorState(cand, getFlag);
+                if (!st.Visible) continue;
+                float dx = st.X - current.X;
+                float dy = st.Y - current.Y;
+                float dz = st.Z - current.Z;
+                if (dy < -65f && (dx * dx + dy * dy + dz * dz) <= 70.5f * 70.5f)
+                {
+                    current = cand with { X = st.X, Y = st.Y, Z = st.Z, HalfX = st.HalfX, Height = st.Height, HalfZ = st.HalfZ };
+                    foundAbove = true;
+                    break;
+                }
+            }
+            if (!foundAbove) break;
+        }
+        return current;
     }
 }
 
