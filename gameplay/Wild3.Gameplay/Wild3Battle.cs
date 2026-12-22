@@ -1222,6 +1222,9 @@ public sealed class Wild3Battle
     /// <summary>Retail Battle Core SFX base ID for physical melee hit impacts (<c>SCUS_972.03 0x00148F98..0x00149018</c>: <c>0x4000..0x4002</c> via <c>rand() % 3</c>).</summary>
     public const int RetailMeleeHitBaseSfxId = 0x4000;
 
+    /// <summary>Retail Battle Core SFX ID played when Sandcraft launches Harpoon (<c>ActionId == 97</c>, <c>SCUS_972.03 0x001FCF64..0x001FCF98</c>: <c>0x4000</c>).</summary>
+    public const int RetailSandcraftHarpoonSfxId = 0x4000;
+
     /// <summary>Resolves the retail physical melee hit impact SFX ID (<c>SCUS_972.03 0x00148F98..0x00149018</c>: <c>0x4000</c>, <c>0x4001</c>, or <c>0x4002</c>).</summary>
     public static int ResolveMeleeHitSfxId(int variant) => RetailMeleeHitBaseSfxId + (Math.Abs(variant) % 3);
 
@@ -8378,11 +8381,11 @@ public sealed class Wild3Battle
                     if ((rec.BuffBits & 0x0008) != 0) { if (!ally.MagicDefenseBoosted) ally.MagicDefenseBoostedTurns = NextEnemyBuffTurns(); ally.MagicDefenseBoosted = true; ally.MagicDefenseHalved = false; ally.MagicDefenseHalvedTurns = 0; }
                     if ((rec.BuffBits & 0x0010) != 0) { if (!ally.EvaBoosted) ally.EvaBoostedTurns = NextEnemyBuffTurns(); ally.EvaBoosted = true; ally.EvaHalved = false; ally.EvaHalvedTurns = 0; }
                     if ((rec.BuffBits & 0x0020) != 0) { if (!ally.SpeedBoosted) ally.SpeedBoostedTurns = NextEnemyBuffTurns(); ally.SpeedBoosted = true; ally.SpeedHalved = false; ally.SpeedHalvedTurns = 0; }
-                    if ((rec.BuffBits & 0x0080) != 0 && !ally.Reflecting) { ally.Reflecting = true; if (!ally.HasInnateReflect) ally.ReflectTurns = NextEnemyBuffTurns(); }
-                    if ((rec.BuffBits & 0x0100) != 0) { if (!ally.StatusLocked) ally.StatusLockedTurns = NextEnemyBuffTurns(); ally.StatusLocked = true; }
+                    if (!IsVehicleBattle && (rec.BuffBits & 0x0080) != 0 && !ally.Reflecting) { ally.Reflecting = true; if (!ally.HasInnateReflect) ally.ReflectTurns = NextEnemyBuffTurns(); }
+                    if (!IsVehicleBattle && (rec.BuffBits & 0x0100) != 0) { if (!ally.StatusLocked) ally.StatusLockedTurns = NextEnemyBuffTurns(); ally.StatusLocked = true; }
                     if ((rec.BuffBits & 0x4000) != 0) { if (!ally.AimBoosted) ally.AimBoostedTurns = NextEnemyBuffTurns(); ally.AimBoosted = true; ally.AimHalved = false; ally.AimHalvedTurns = 0; }
                 }
-                LastEnemyAppliedBuffBits = rec.BuffBits;
+                LastEnemyAppliedBuffBits = IsVehicleBattle ? (ushort)(rec.BuffBits & 0x403F) : rec.BuffBits;
             }
 
             // Battle-wide field zones (Flags1 & 0x20: #404 Anti-Arcana Zone, #497 Defense Field, #498 Resistance Field, #499 Haste Field).
@@ -9289,7 +9292,8 @@ public sealed class Wild3Battle
         }
 
         // Apply retail status ailments (+0x14 / +0x16), gated by #44 Arcana Blocker (Kind==1), Status Wards, Status Lock, and Gear immunity.
-        if (inflictMask != Wild3Status.None && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        // SCUS_972.03 0x0015C878..0x0015C8DC, 0x00215580 (Sandcraft), & 0x00216DE0 (Lombardia): vehicle battles never inflict statuses or Fallen.
+        if (inflictMask != Wild3Status.None && !IsVehicleBattle && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
         {
             ReadOnlySpan<Wild3Status> allStatuses =
             [
@@ -9345,28 +9349,48 @@ public sealed class Wild3Battle
         }
 
         // Retail party stat debuffs & Curse (SCUS_972.03 0x00206244..0x002062D8 & 0x0020AA80..0x0020AED8, +0x12 DebuffBits):
-        // 0x0001 ATT, 0x0002 DEF, 0x0004 MAG, 0x0008 MGR, 0x0010 EVA, 0x0020 RFX, 0x0100 AIM (#407 Thumbing) roll
+        // Foot/Horseback: 0x0001 ATT, 0x0002 DEF, 0x0004 MAG, 0x0008 MGR, 0x0010 EVA, 0x0020 RFX, 0x0100 AIM (#407 Thumbing) roll
         // rand()%100 < 100 - (LuckTier * 25) / 4; 0x0040 LCK (0x20AE48) and 0x0080 Curse (0x20AE98) apply unconditionally.
+        // Sandcraft (0x002154AC..0x00215500): Slot 5 accepts ONLY 0x0002 (Fragile) & 0x0008 (Feeble Mind), unconditionally, for a fixed 3 turns.
+        // Lombardia (0x00216C38..0x00216C58): Slot 5 is immune to all debuffs and Curse.
         ushort statDebuffs = (ushort)(rec.DebuffBits & 0x01FF);
-        if (statDebuffs != 0 && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
+        if (statDebuffs != 0 && !IsLombardiaBattle && actor.Alive && Outcome == Wild3BattleOutcome.Ongoing)
         {
             ushort appliedDebuffs = 0;
-            foreach (int t in targets)
+            if (IsSandcraftBattle)
             {
-                if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(t)) continue;
-                if (IsTargetBlockedByArcanaBlocker(t)) continue;
-                int debuffRate = RetailPartyStatDebuffSusceptibility(LuckTierOf(World.Party[t]));
-                bool RollStatDebuff() => debuffRate >= 100 || _random.Next(100) < debuffRate;
-                if ((statDebuffs & 0x0001) != 0 && !_partyAtkHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAtkHalved, t); _hyper.Remove(t); appliedDebuffs |= 0x0001; }
-                if ((statDebuffs & 0x0002) != 0 && !_partyFragile.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyFragile, t); _shielded.Remove(t); appliedDebuffs |= 0x0002; }
-                if ((statDebuffs & 0x0004) != 0 && !_partyMagHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyMagHalved, t); _inspired.Remove(t); appliedDebuffs |= 0x0004; }
-                if ((statDebuffs & 0x0008) != 0 && !_partyFeebleMind.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyFeebleMind, t); _protected.Remove(t); appliedDebuffs |= 0x0008; }
-                if ((statDebuffs & 0x0010) != 0 && !_partyEvaHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyEvaHalved, t); _turbulence.Remove(t); appliedDebuffs |= 0x0010; }
-                if ((statDebuffs & 0x0020) != 0 && !_partySlowed.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partySlowed, t); _hasted.Remove(t); appliedDebuffs |= 0x0020; }
-                if ((statDebuffs & 0x0040) != 0 && !_partyLuckDownTurns.ContainsKey(t)) { SetTimedDebuff(_partyLuckDownTurns, t); _partyLuckUpTurns.Remove(t); appliedDebuffs |= 0x0040; }
-                if ((statDebuffs & 0x0080) != 0 && !_partyCursed.ContainsKey(t)) { SetTimedDebuff(_partyCursed, t); appliedDebuffs |= 0x0080; }
-                if ((statDebuffs & 0x0100) != 0 && !_partyAimHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAimHalved, t); _partyAimUpTurns.Remove(t); appliedDebuffs |= 0x0100; }
-                SyncDrifterStateToBoundEnemies(t);
+                if ((statDebuffs & 0x0002) != 0 && _partyFragile.Count == 0)
+                {
+                    for (int p = 0; p < World.Party.Count; p++)
+                        if (World.Party[p].Hp > 0) _partyFragile[p] = 3;
+                    if (_partyFragile.Count > 0) appliedDebuffs |= 0x0002;
+                }
+                if ((statDebuffs & 0x0008) != 0 && _partyFeebleMind.Count == 0)
+                {
+                    for (int p = 0; p < World.Party.Count; p++)
+                        if (World.Party[p].Hp > 0) _partyFeebleMind[p] = 3;
+                    if (_partyFeebleMind.Count > 0) appliedDebuffs |= 0x0008;
+                }
+            }
+            else
+            {
+                foreach (int t in targets)
+                {
+                    if (t < 0 || t >= World.Party.Count || World.Party[t].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(t)) continue;
+                    if (IsTargetBlockedByArcanaBlocker(t)) continue;
+                    int debuffRate = RetailPartyStatDebuffSusceptibility(LuckTierOf(World.Party[t]));
+                    bool RollStatDebuff() => debuffRate >= 100 || _random.Next(100) < debuffRate;
+                    if ((statDebuffs & 0x0001) != 0 && !_partyAtkHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAtkHalved, t); _hyper.Remove(t); appliedDebuffs |= 0x0001; }
+                    if ((statDebuffs & 0x0002) != 0 && !_partyFragile.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyFragile, t); _shielded.Remove(t); appliedDebuffs |= 0x0002; }
+                    if ((statDebuffs & 0x0004) != 0 && !_partyMagHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyMagHalved, t); _inspired.Remove(t); appliedDebuffs |= 0x0004; }
+                    if ((statDebuffs & 0x0008) != 0 && !_partyFeebleMind.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyFeebleMind, t); _protected.Remove(t); appliedDebuffs |= 0x0008; }
+                    if ((statDebuffs & 0x0010) != 0 && !_partyEvaHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyEvaHalved, t); _turbulence.Remove(t); appliedDebuffs |= 0x0010; }
+                    if ((statDebuffs & 0x0020) != 0 && !_partySlowed.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partySlowed, t); _hasted.Remove(t); appliedDebuffs |= 0x0020; }
+                    if ((statDebuffs & 0x0040) != 0 && !_partyLuckDownTurns.ContainsKey(t)) { SetTimedDebuff(_partyLuckDownTurns, t); _partyLuckUpTurns.Remove(t); appliedDebuffs |= 0x0040; }
+                    if ((statDebuffs & 0x0080) != 0 && !_partyCursed.ContainsKey(t)) { SetTimedDebuff(_partyCursed, t); appliedDebuffs |= 0x0080; }
+                    if ((statDebuffs & 0x0100) != 0 && !_partyAimHalved.ContainsKey(t) && RollStatDebuff()) { SetTimedDebuff(_partyAimHalved, t); _partyAimUpTurns.Remove(t); appliedDebuffs |= 0x0100; }
+                    SyncDrifterStateToBoundEnemies(t);
+                }
             }
             LastEnemyAppliedDebuffBits = appliedDebuffs;
         }
@@ -11803,6 +11827,7 @@ public sealed class Wild3Battle
     public bool EnemyInflictStatus(int enemyIndex, int memberIndex, Wild3Status status)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing || status == Wild3Status.None || status.HasFlag(Wild3Status.Fallen)) return false;
+        if (IsVehicleBattle) return false;
         if (IsHorsebackBattle && (status & HorsebackBlockedStatuses) != Wild3Status.None) return false;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return false;
         if (memberIndex < 0 || memberIndex >= World.Party.Count) return false;

@@ -18144,6 +18144,70 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 130: Lombardia incoming physical must ignore BackRow & DefenseField (0x0015C898): base={lomHitBase}, iso={lomHitIso}.");
             }
 
+            // Wave 131: Sandcraft (0x002152E0..0x0021556C) & Lombardia (0x00216BB0..0x00216DD0) status/debuff/buff parity + Harpoon 0x4000 SFX (0x001FCF64..0x001FCF98):
+            {
+                var acts131 = new Wild3ActionRecord[500];
+                // Action 480: Inflicts Poison + Sleep + Fallen (StatusBits=0x0303) & all 9 DebuffBits (0x01FF)
+                acts131[480] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 2, NameId: 480, SpecialFormula: 0, ActionSubKind: 0,
+                    BuffBits: 0, DebuffBits: 0x01FF, StatusBits: 0x0303, SpecialStatusBits: 0, TargetScope: 1);
+                // Action 481: Enemy self-buff with ATT/DEF/MAG/MGR/EVA/RFX/Reflect/StatusLock/AIM (0x41BF)
+                acts131[481] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 2, NameId: 481, SpecialFormula: 0, ActionSubKind: 1,
+                    BuffBits: 0x41BF, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 0);
+
+                // (1) Sandcraft: immune to statuses & Fallen; accepts ONLY Fragile (0x0002) & Feeble Mind (0x0008) unconditionally for fixed 3 turns; ignores other DebuffBits.
+                var wS131 = new Wild3World(16);
+                wS131.UnlockTransport(Wild3Transport.Sandcraft);
+                wS131.SetTransport(Wild3Transport.Sandcraft);
+                wS131.Party.Add(new Wild3PartyMember("Virginia", 20, 5000, 60, 20, 20, maxBullets: 8) { Luck = Wild3Luck.Best }); // BEST luck (would resist foot debuffs)
+                wS131.Party.Add(new Wild3PartyMember("Jet", 20, 5000, 60, 20, 20, maxBullets: 8) { Luck = Wild3Luck.Best });
+                var eS131 = new Wild3Enemy("SandFiend131", 50000, 120, 20, 10, 10, magic: 120);
+                var bS131 = new Wild3Battle(0, wS131, [eS131], actions: acts131, randomSeed: 11);
+                if (bS131.EnemyInflictStatus(0, 0, Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 131: Sandcraft must block EnemyInflictStatus (0x00215580).");
+                bS131.ExecuteEnemyAction(0, 0, 480);
+                if (wS131.Party[0].Hp <= 0 || wS131.Party[0].Status != Wild3Status.None || bS131.LastEnemyInflictedStatus != Wild3Status.None)
+                    throw new InvalidOperationException($"Wave 131: Sandcraft must block Fallen & all statuses: hp={wS131.Party[0].Hp}, st={wS131.Party[0].Status}.");
+                if (bS131.LastEnemyAppliedDebuffBits != 0x000A
+                    || !bS131.IsPartyFragile(0) || !bS131.IsPartyFragile(1)
+                    || !bS131.IsPartyFeebleMind(0) || !bS131.IsPartyFeebleMind(1)
+                    || bS131.IsPartyAtkHalved(0) || bS131.IsPartyMagHalved(0) || bS131.IsPartyEvaHalved(0)
+                    || bS131.IsPartySlowed(0) || bS131.IsPartyCursed(0) || bS131.IsPartyAimHalved(0))
+                    throw new InvalidOperationException($"Wave 131: Sandcraft must apply ONLY Fragile (0x0002) & FeebleMind (0x0008) unconditionally across hull (0x002154AC..0x00215500): bits=0x{bS131.LastEnemyAppliedDebuffBits:X}.");
+                // Fixed 3-turn duration (active after 2 ticks, cleared on 3rd)
+                bS131.TickBuffDurations(0); bS131.TickBuffDurations(0);
+                if (!bS131.IsPartyFragile(0) || !bS131.IsPartyFeebleMind(0))
+                    throw new InvalidOperationException("Wave 131: Sandcraft Fragile/FeebleMind must still be active after 2 turns (fixed 3 turns).");
+                bS131.TickBuffDurations(0);
+                if (bS131.IsPartyFragile(0) || bS131.IsPartyFeebleMind(0))
+                    throw new InvalidOperationException("Wave 131: Sandcraft Fragile/FeebleMind must expire after 3 turns (0x002154D0/0x002154FC).");
+
+                // Enemy buff in Sandcraft applies 0x403F for fixed 3 turns and ignores Reflect (0x0080) & StatusLock (0x0100)
+                bS131.ExecuteEnemyAction(0, 0, 481);
+                if (!eS131.Charged || eS131.ChargedTurns != 3 || !eS131.AimBoosted || eS131.AimBoostedTurns != 3
+                    || eS131.Reflecting || eS131.StatusLocked || bS131.LastEnemyAppliedBuffBits != 0x403F)
+                    throw new InvalidOperationException($"Wave 131: Sandcraft enemy buffs must apply 0x403F for 3 turns without Reflect/StatusLock (0x0021537C): bits=0x{bS131.LastEnemyAppliedBuffBits:X}, refl={eS131.Reflecting}, lock={eS131.StatusLocked}.");
+
+                // (2) Lombardia: immune to ALL statuses, Fallen, AND ALL party stat debuffs & Curse (0x00216C38..0x00216C58)
+                var wL131 = new Wild3World(16);
+                wL131.UnlockTransport(Wild3Transport.Lombardia);
+                wL131.SetTransport(Wild3Transport.Lombardia);
+                wL131.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 80, 30, 20, maxBullets: 8));
+                var eL131 = new Wild3Enemy("SkyFiend131", 99999, 600, 20, 10, 10, magic: 600);
+                var bL131 = new Wild3Battle(0, wL131, [eL131], actions: acts131, randomSeed: 11);
+                if (bL131.EnemyInflictStatus(0, 0, Wild3Status.Sleep))
+                    throw new InvalidOperationException("Wave 131: Lombardia must block EnemyInflictStatus (0x00216DE0).");
+                bL131.ExecuteEnemyAction(0, 0, 480);
+                if (wL131.Party[0].Hp <= 0 || wL131.Party[0].Status != Wild3Status.None
+                    || bL131.LastEnemyAppliedDebuffBits != 0 || bL131.IsPartyFragile(0) || bL131.IsPartyFeebleMind(0) || bL131.IsPartyCursed(0))
+                    throw new InvalidOperationException($"Wave 131: Lombardia must block Fallen, statuses, and ALL debuffs/Curse (0x00216C38): hp={wL131.Party[0].Hp}, deb=0x{bL131.LastEnemyAppliedDebuffBits:X}.");
+                bL131.ExecuteEnemyAction(0, 0, 481);
+                if (!eL131.DefenseBoosted || eL131.DefenseBoostedTurns != 3 || eL131.Reflecting || eL131.StatusLocked || bL131.LastEnemyAppliedBuffBits != 0x403F)
+                    throw new InvalidOperationException($"Wave 131: Lombardia enemy buffs must apply 0x403F for 3 turns without Reflect/StatusLock (0x00216C60): bits=0x{bL131.LastEnemyAppliedBuffBits:X}.");
+
+                if (Wild3Battle.RetailSandcraftHarpoonSfxId != 0x4000)
+                    throw new InvalidOperationException("Wave 131: RetailSandcraftHarpoonSfxId must be 0x4000 (SCUS_972.03 0x001FCF94).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
