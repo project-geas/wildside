@@ -3542,6 +3542,12 @@ public sealed class Wild3World(int valueCount)
 
     private bool ReadFlagSafe(int flagId) => flagId >= 0 && flagId < _values.Length && _values[flagId] != 0;
 
+    /// <summary>Sets retail event/story flag <paramref name="flagId"/> if within this world's flag array bounds.</summary>
+    public void SetFlagSafe(int flagId, int value = 1)
+    {
+        if (flagId >= 0 && flagId < _values.Length) _values[flagId] = value;
+    }
+
     /// <summary>
     /// Retail <c>#36 Sonar Kit</c> Overworld actor visibility gate (<c>SCUS_972.03 0x0025F000..0x0025F084</c>):
     /// requires <see cref="HasSonarKit"/>, <c>Flags &amp; 0x0800</c>, undiscovered <c>Flag0</c>, and either

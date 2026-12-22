@@ -187,6 +187,14 @@ public sealed class Wild3Enemy(
     public IReadOnlyList<Wild3MonsterAiRule> AiRules { get; set; } = [];
     /// <summary>Optional multi-form stat tables decoded from <c>BTLMON.BIN</c> sub-block 7 (<c>0x8B0</c> stride, up to 4 forms).</summary>
     public IReadOnlyList<Wild3MonsterStats> Forms { get; init; } = [];
+    private Wild3MonsterStats[]? _mutableForms;
+    internal Wild3MonsterStats GetFormStats(int formIndex) => _mutableForms is not null ? _mutableForms[formIndex] : Forms[formIndex];
+    internal void OverrideFormStats(int formIndex, Func<Wild3MonsterStats, Wild3MonsterStats> transform)
+    {
+        if (formIndex < 0 || formIndex >= Forms.Count) return;
+        _mutableForms ??= [.. Forms];
+        _mutableForms[formIndex] = transform(_mutableForms[formIndex]);
+    }
     /// <summary>Active form index (0..3) for multi-form bosses.</summary>
     public int CurrentFormIndex { get; private set; }
     /// <summary>Last party member targeted by this enemy (<c>Wild3MonsterAiCondition.HasLastTarget</c>), or -1.</summary>
@@ -227,6 +235,11 @@ public sealed class Wild3Enemy(
     }
     public int Hp { get; set; } = maxHp;
     public int MaxHp { get; private set; } = maxHp;
+    internal void SetMaxHp(int maxHp, bool refillHp = false)
+    {
+        MaxHp = Math.Max(1, maxHp);
+        Hp = refillHp ? MaxHp : Math.Clamp(Hp, 0, MaxHp);
+    }
     public int Attack { get; private set; } = attack;
     public int Defense { get; private set; } = defense;
     public int GellaReward { get; } = gellaReward;
@@ -242,11 +255,11 @@ public sealed class Wild3Enemy(
     public bool TransformToForm(int formIndex, Wild3Catalog? catalog = null, bool refillHp = false)
     {
         if (formIndex < 0 || formIndex >= Forms.Count) return false;
-        Wild3MonsterStats f = Forms[formIndex];
+        Wild3MonsterStats f = GetFormStats(formIndex);
         CurrentFormIndex = formIndex;
         if (f.MaxHp > 0) MaxHp = f.MaxHp;
         Hp = refillHp ? MaxHp : Math.Clamp(Hp, 1, MaxHp);
-        if (f.Atp > 0 || f.Dfp > 0 || f.Mag > 0 || f.Mgr > 0)
+        if (f.Atp > 0 || f.Dfp > 0 || f.Mag > 0 || f.Mgr > 0 || f.Rfx > 0 || f.Eva > 0)
         {
             Attack = Math.Max(1, f.Atp);
             Defense = Math.Max(0, f.Dfp);
@@ -257,6 +270,15 @@ public sealed class Wild3Enemy(
             Eva = f.Eva;
         }
         if (f.Level > 0) Level = f.Level;
+        DropItemId = f.DropItemId;
+        DropRate = f.DropRate;
+        StealItemId = f.StealItemId;
+        StealRate = f.StealRate;
+        StealItem2Id = f.StealItem2Id;
+        StealRate2 = f.StealRate2;
+        RareDropItemId = f.RareDropItemId;
+        RareDropRate = f.RareDropRate;
+        WeakenRate = f.WeakenRate;
         Affinities = f.Affinities;
         WeakElement = f.WeakElement;
         ResistElement = f.ResistElement;
@@ -274,6 +296,7 @@ public sealed class Wild3Enemy(
         BossDeathAnimId = f.BossDeathAnimId;
         ClearAllBuffs();
         ApplyStartBuffs();
+        if (HasInnateReflect) Reflecting = true;
         ActionIds = f.Actions ?? [];
         AiRules = f.AiRules ?? [];
         if (catalog is not null)
@@ -286,16 +309,16 @@ public sealed class Wild3Enemy(
         }
         return true;
     }
-    public int DropItemId { get; } = dropItemId;
-    public int DropRate { get; } = dropRate;
-    public int StealItemId { get; } = stealItemId;
-    public int StealRate { get; } = stealRate;
-    public int StealItem2Id { get; } = stealItem2Id;
-    public int StealRate2 { get; } = stealRate2;
+    public int DropItemId { get; internal set; } = dropItemId;
+    public int DropRate { get; internal set; } = dropRate;
+    public int StealItemId { get; internal set; } = stealItemId;
+    public int StealRate { get; internal set; } = stealRate;
+    public int StealItem2Id { get; internal set; } = stealItem2Id;
+    public int StealRate2 { get; internal set; } = stealRate2;
     /// <summary>Retail rare drop item ID from <c>BTLMON.BIN</c> sub-block 7 (<c>+0x2E</c>, <c>SCUS_972.03</c> <c>0x1FF500</c>).</summary>
-    public int RareDropItemId { get; } = rareDropItemId;
+    public int RareDropItemId { get; internal set; } = rareDropItemId;
     /// <summary>Retail rare drop percentage from <c>BTLMON.BIN</c> sub-block 7 (<c>+0x30</c>, <c>SCUS_972.03</c> <c>0x1FF434</c>).</summary>
-    public int RareDropRate { get; } = rareDropRate;
+    public int RareDropRate { get; internal set; } = rareDropRate;
     public Wild3Element WeakElement { get; set; } = weakElement;
     public Wild3Element ResistElement { get; private set; } = resistElement;
     public Wild3ElementAffinities Affinities { get; private set; } = affinities;
@@ -649,7 +672,7 @@ public sealed class Wild3Enemy(
     /// <summary>Retail Grav vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x6C</c> (<c>0x208DB0</c>).</summary>
     public int GravRate { get; init; } = 100;
     /// <summary>Retail Weaken vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x6E</c> (<c>0x20DC84</c>).</summary>
-    public int WeakenRate { get; init; } = 100;
+    public int WeakenRate { get; set; } = 100;
     /// <summary>Retail Copy Ability vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x70</c> (<c>0x20DD28</c>).</summary>
     public int CopyAbilityRate { get; init; } = 100;
     /// <summary>Retail Synchronizer vulnerability from <c>BTLMON.BIN</c> sub-block 7 <c>+0x72</c> (<c>0x20E2B4</c>).</summary>
@@ -748,7 +771,7 @@ public sealed class Wild3Battle
     public int GetMemberLuckDelta(int memberIndex) =>
         (_partyLuckUpTurns.ContainsKey(memberIndex) ? 1 : 0) - (_partyLuckDownTurns.ContainsKey(memberIndex) ? 1 : 0);
     private readonly (int Hp, int Mp, int Bullets, Wild3Status Status)[] _initialPartyState;
-    private readonly (int Hp, int MaxHp, int Attack, int Defense, int Magic, int MagicDefense, int Reflex, Wild3ElementAffinities Affinities)[] _initialEnemyState;
+    private readonly (int Hp, int MaxHp, int Attack, int Defense, int Magic, int MagicDefense, int Reflex, int Eva, Wild3ElementAffinities Affinities)[] _initialEnemyState;
     private readonly Dictionary<int, int> _elementNullBoostTurns = [];
     private readonly Dictionary<int, int> _elementAbsorbBoostTurns = [];
     private readonly Dictionary<int, int> _synchronizedEnemyToAlly = [];
@@ -2438,6 +2461,236 @@ public sealed class Wild3Battle
     public int IncrementBattleCounter(int index) =>
         index >= 0 && index < _battleCounters.Length ? ++_battleCounters[index] : 0;
 
+    /// <summary>
+    /// Maps <see cref="Wild3Element"/> to its retail <c>SCUS_972.03</c> element index (<c>0..7</c>:
+    /// Fire, Ice, Earth, Wind, Water, Thunder, Light, Dark; <c>0x002E3538</c> / <c>0x002EF1B0</c>), or <c>-1</c>.
+    /// </summary>
+    public static int RetailElementIndex(Wild3Element element) => element switch
+    {
+        Wild3Element.Fire => 0,
+        Wild3Element.Ice => 1,
+        Wild3Element.Earth => 2,
+        Wild3Element.Wind => 3,
+        Wild3Element.Water => 4,
+        Wild3Element.Thunder => 5,
+        Wild3Element.Light => 6,
+        Wild3Element.Dark => 7,
+        _ => -1,
+    };
+
+    /// <summary>
+    /// Returns the retail elemental choices available to <paramref name="memberIndex"/> for <c>#57 Weaken</c>
+    /// and <c>#66 Attachment</c> (<c>SCUS_972.03 0x001E8460..0x001E8510</c> &amp; <c>0x002EF1B0</c> byte 2):
+    /// scans the caster's 3 equipped Medium slots (<c>0..2</c>) and 4 Arcana per Medium in slot order,
+    /// collecting every elemental Arcana element (e.g. Gorg=Earth, Schturdark=Water/Ice, Moor Gault=Fire,
+    /// Fengalon=Wind/Thunder, Flash=Light, Luceid=Dark). Returns empty when no elemental Medium is equipped.
+    /// </summary>
+    public IReadOnlyList<Wild3Element> GetAvailableArcanaElements(int memberIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) return [];
+        Wild3PartyMember actor = World.Party[memberIndex];
+        var result = new List<Wild3Element>(8);
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int medId = actor.GetMediumSlot(slot);
+            if (medId < 0) continue;
+            IReadOnlyList<Wild3ArcanaSpell> spells = Wild3Catalog.ResolveMediumArcana(medId);
+            for (int i = 0; i < spells.Count; i++)
+            {
+                Wild3Element el = spells[i].Element;
+                if (el != Wild3Element.None) result.Add(el);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// True when <paramref name="memberIndex"/> has at least one elemental Arcana equipped and may therefore
+    /// select <c>#57 Weaken</c> or <c>#66 Attachment</c> in the battle Arcana menu (<c>SCUS_972.03 0x001E8658..0x001E867C</c>).
+    /// </summary>
+    public bool CanUseElementalSelectorArcana(int memberIndex) => GetAvailableArcanaElements(memberIndex).Count > 0;
+
+    /// <summary>
+    /// Applies retail battle-start formation overrides from <c>SCUS_972.03 0x00240E30..0x00243760</c>
+    /// (initial boss forms, saved base stats in <c>BattleCounter[0..3]</c>, temporary 999/300 stat barriers,
+    /// <c>F#42</c> Raftina Weaken immunity, <c>F#122</c> 4-body elemental clone pairs, drop/steal overrides,
+    /// <c>F#313</c> Darkness zone, and <c>F#1100..1102</c> Flag[1944] + story forms).
+    /// </summary>
+    private void ApplyRetailFormationBattleStartInit()
+    {
+        // 0x0024206C..0x002420A8: F#313 Gespenst opens shrouded in Zone 13 Darkness (-0x1750 |= 1, -0x174E = 13, -0x174C = 10000);
+        // intentionally NOT re-applied by #56 Reset so Reset lifts Darkness (0x0015CD34).
+        if (FormationId == 313 && Enemies.Count > 0)
+        {
+            BattleFlagBit0Set = true;
+            ActiveFieldZone = Wild3BattleFieldZone.Darkness;
+            FieldZoneTurnsRemaining = 10000;
+        }
+        if (FormationId is 1100 or SiegfriedStoryFormationId or 1102)
+            World.SetFlagSafe(1944, 1);
+        ApplyRetailFormationCombatantInit();
+    }
+
+    private void ApplyRetailFormationCombatantInit()
+    {
+        void ShiftStartForm(int enemyIndex, int formIndex)
+        {
+            if (enemyIndex >= 0 && enemyIndex < Enemies.Count && Enemies[enemyIndex].Forms.Count > formIndex)
+                Enemies[enemyIndex].TransformToForm(formIndex, _catalog, refillHp: true);
+        }
+
+        switch (FormationId)
+        {
+            // 0x0024170C..0x00241754: F#36 Goldrake starts at 999,999 HP/MaxHP and sets Form 1 MaxHP=1, EVA=9999.
+            case GoldrakeFormationId when Enemies.Count > 0:
+                Enemies[0].SetMaxHp(999999, refillHp: true);
+                if (Enemies[0].Forms.Count >= 2)
+                    Enemies[0].OverrideFormStats(1, static f => f with { MaxHp = 1, Eva = 9999 });
+                break;
+
+            // 0x00241758: F#37 Goldrake opens in Form 2.
+            case 37:
+                ShiftStartForm(0, 2);
+                break;
+
+            // 0x00241768: F#42 Raftina clears Enemy[0].WeakenRate (+0x6E) to 0 (player Weaken fails; reflected F#42 Weaken bypasses WeakenRate).
+            case 42 when Enemies.Count > 0:
+                Enemies[0].WeakenRate = 0;
+                break;
+
+            // 0x00241840..0x00241878: F#49 Trask saves base DEF in BattleCounter[1] and raises shell DEF to 999.
+            case 49 when Enemies.Count > 0:
+                SetBattleCounter(1, Enemies[0].Defense);
+                Enemies[0].SetBaseStats(defense: 999);
+                break;
+
+            // 0x0024187C..0x0024189C: F#57 Jasna / Vendidurt / Wisrapt open in Form 1.
+            case 57:
+                ShiftStartForm(0, 1);
+                ShiftStartForm(1, 1);
+                ShiftStartForm(2, 1);
+                break;
+
+            // 0x00241934..0x00241994: F#66 Asgard + Melody switches Melody (slot 1) to Form 1.
+            case AsgardMelodyFormationId:
+                ShiftStartForm(1, 1);
+                break;
+
+            // 0x00241A60: F#312 Asgard + Robed Woman switches Asgard (slot 0) to Form 1 (2600 HP).
+            case 312:
+                ShiftStartForm(0, 1);
+                break;
+
+            // 0x00241A70..0x00241B18: F#71 Asgard + Janus saves base RFX/DEF/MGR in BattleCounter[1..3] and sets RFX=999, DEF=300, MGR=300.
+            case 71 when Enemies.Count > 0:
+                SetBattleCounter(1, Enemies[0].Reflex);
+                SetBattleCounter(2, Enemies[0].Defense);
+                SetBattleCounter(3, Enemies[0].MagicDefense);
+                Enemies[0].SetBaseStats(defense: 300, magicDefense: 300, reflex: 999);
+                break;
+
+            // 0x00241C14..0x00241C50 & 0x00241F70..0x00241FAC: F#53 Slickster, F#78 Malik, F#97 Malik+Melody save Enemy[0] base EVA in BattleCounter[3] and set EVA=999.
+            case 53 or 78 or MalikMelodyFormationId when Enemies.Count > 0:
+                SetBattleCounter(3, Enemies[0].Eva);
+                Enemies[0].SetBaseStats(eva: 999);
+                break;
+
+            // 0x00241E7C..0x00241EA4: F#81 Buer forces Form 0 drop to Item #26 (Duplicator) at 100%.
+            case BuerFormationId when Enemies.Count > 0:
+                Enemies[0].DropItemId = 26;
+                Enemies[0].DropRate = 100;
+                break;
+
+            // 0x00241EE4..0x00241F24: F#90 Leehalt+Melody+Malik saves Malik (slot 2) base EVA in BattleCounter[3] and sets EVA=999.
+            case 90 when Enemies.Count >= 3:
+                SetBattleCounter(3, Enemies[2].Eva);
+                Enemies[2].SetBaseStats(eva: 999);
+                break;
+
+            // 0x00241F50..0x00241F64: F#92 Luranaire Zein x3 zeroes DropRate on clones 1 & 2 so only Enemy[0] drops #96 Booster Kit.
+            case 92:
+                if (Enemies.Count > 1) Enemies[1].DropRate = 0;
+                if (Enemies.Count > 2) Enemies[2].DropRate = 0;
+                break;
+
+            // 0x00242050..0x00242058: F#102 Siegfried patches StealItemId to #140 (Teardrop).
+            case 102 when Enemies.Count > 0:
+                Enemies[0].StealItemId = 140;
+                break;
+
+            // 0x0024205C: F#118 Beatrice opens in Form 1 (18,000 HP).
+            case 118:
+                ShiftStartForm(0, 1);
+                break;
+
+            // 0x002421C8..0x002421E8: F#150 Black Box guarantees DropRate=100% (#97 EX File Key) on V[106] == 99.
+            case Wild3World.BlackBoxFormationId when Enemies.Count > 0:
+                if (Wild3World.BlackBoxEncountersRegister < World.ScriptRegisters.Count
+                    && World.ScriptRegisters[Wild3World.BlackBoxEncountersRegister] == 99)
+                    Enemies[0].DropRate = 100;
+                break;
+
+            // 0x002421EC..0x002421F8: F#1096 Adult Mag ambush guarantees Enemy[0] DropRate=100% (#164 Adventure 10).
+            case 1096 when Enemies.Count > 0:
+                Enemies[0].DropRate = 100;
+                break;
+
+            // 0x002421FC: F#296 Vacuumon opens in Form 1 (600 HP, 100% #139 Dragon Fossil).
+            case 296:
+                ShiftStartForm(0, 1);
+                break;
+
+            // 0x002428C0..0x002429DC: F#122 Nega Filgaia 4-body clones start with distinct Weak/Null element pairs.
+            case 122 when Enemies.Count >= 4:
+                Enemies[0].SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+                Enemies[0].SetElementAffinity(Wild3Element.Ice, Wild3Affinity.Null);
+                Enemies[1].SetElementAffinity(Wild3Element.Water, Wild3Affinity.Weak);
+                Enemies[1].SetElementAffinity(Wild3Element.Thunder, Wild3Affinity.Null);
+                Enemies[2].SetElementAffinity(Wild3Element.Earth, Wild3Affinity.Weak);
+                Enemies[2].SetElementAffinity(Wild3Element.Wind, Wild3Affinity.Null);
+                Enemies[3].SetElementAffinity(Wild3Element.Light, Wild3Affinity.Weak);
+                Enemies[3].SetElementAffinity(Wild3Element.Dark, Wild3Affinity.Null);
+                break;
+
+            // 0x002429E0: F#123 Nega Filgaia 2-body switches slot 1 to Form 1 (InnateReflect).
+            case 123:
+                ShiftStartForm(1, 1);
+                break;
+
+            // 0x002429F0: F#126 Nega Filgaia + 2 Spirit Servants switches slot 2 to Form 1 (MagicImmune).
+            case NegaFilgaiaServantsFormationId:
+                ShiftStartForm(2, 1);
+                break;
+
+            // 0x00243400..0x00243598 & 0x0024777C..0x00247AB4: F#128 Final Boss Nega Filgaia saves base RFX/MGR/DEF/MAG in BattleCounter[0..3];
+            // while Vanda/Krukmer/Matricaria/Oricoflagamus are active, sealed stats are 999 (0x3E7) and all 8 elements are Normal (each orb's death at 0x0024AEE0..0x0024B058 restores the saved stat and exposes Weak 0x01 on its element pair).
+            case NegaFilgaiaFinalFormationId when Enemies.Count >= 5:
+            {
+                Wild3Enemy nf = Enemies[0];
+                SetBattleCounter(0, nf.Reflex);
+                SetBattleCounter(1, nf.MagicDefense);
+                SetBattleCounter(2, nf.Defense);
+                SetBattleCounter(3, nf.Magic);
+                nf.SetBaseStats(defense: 999, magic: 999, magicDefense: 999, reflex: 999);
+                foreach (Wild3Element el in AllRetailElements)
+                    nf.SetElementAffinity(el, Wild3Affinity.Normal);
+                break;
+            }
+
+            // 0x0024359C..0x002435F8 & 0x0024A770..0x0024A79C: F#1100/1101/1102 set Flag[1944], shift story forms (slot 1 for 1100; slots 0 & 1 for 1101/1102),
+            // and F#1101 Siegfried begins with scripted invulnerability (bit 0x04) until end of round 4.
+            case 1100:
+                ShiftStartForm(1, 1);
+                break;
+            case SiegfriedStoryFormationId or 1102:
+                ShiftStartForm(0, 1);
+                ShiftStartForm(1, 1);
+                if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
+                    Enemies[0].ScriptedInvulnerable = true;
+                break;
+        }
+    }
+
     private void ClearLastEnemyCounter()
     {
         LastEnemyCounterActionId = -1;
@@ -2506,11 +2759,11 @@ public sealed class Wild3Battle
             Wild3PartyMember pm = world.Party[i];
             _initialPartyState[i] = (pm.Hp, pm.Mp, pm.Bullets, pm.Status);
         }
-        _initialEnemyState = new (int, int, int, int, int, int, int, Wild3ElementAffinities)[_enemies.Count];
+        _initialEnemyState = new (int, int, int, int, int, int, int, int, Wild3ElementAffinities)[_enemies.Count];
         for (int i = 0; i < _enemies.Count; i++)
         {
             Wild3Enemy en = _enemies[i];
-            _initialEnemyState[i] = (en.Hp, en.MaxHp, en.Attack, en.Defense, en.Magic, en.MagicDefense, en.Reflex, en.Affinities);
+            _initialEnemyState[i] = (en.Hp, en.MaxHp, en.Attack, en.Defense, en.Magic, en.MagicDefense, en.Reflex, en.Eva, en.Affinities);
         }
         _random = new Random(randomSeed);
         _buffDurationRandom = new Random(unchecked(randomSeed * 1103515245 + 12345));
@@ -2557,19 +2810,6 @@ public sealed class Wild3Battle
             foreach (Wild3Enemy enemy in Enemies)
                 if (enemy.MonsterId >= 0 && world.HasDefeatedMonster(enemy.MonsterId)) enemy.Analyzed = true;
         }
-        // SCUS_972.03 0x00243400..0x00243598 & 0x0024777C..0x00247AB4: F#128 Final Boss Nega Filgaia saves base RFX/MGR/DEF/MAG in BattleCounter[0..3];
-        // while Vanda/Krukmer/Matricaria/Oricoflagamus are active, sealed stats are 999 (0x3E7) and all 8 elements are Normal (each orb's death at 0x0024AEE0..0x0024B058 restores the saved stat and exposes Weak 0x01 on its element pair).
-        if (FormationId == NegaFilgaiaFinalFormationId && Enemies.Count >= 5)
-        {
-            Wild3Enemy nf = Enemies[0];
-            SetBattleCounter(0, nf.Reflex);
-            SetBattleCounter(1, nf.MagicDefense);
-            SetBattleCounter(2, nf.Defense);
-            SetBattleCounter(3, nf.Magic);
-            nf.SetBaseStats(defense: 999, magic: 999, magicDefense: 999, reflex: 999);
-            foreach (Wild3Element el in AllRetailElements)
-                nf.SetElementAffinity(el, Wild3Affinity.Normal);
-        }
         // SCUS_972.03 0x0016FAB4..0x0016FCB8: apply BTLMON.BIN +0xAA..+0xBA timed start buffs (3..6 turns via 0x206A80) and +0xA8 bit 0 permanent InnateReflect.
         foreach (Wild3Enemy en in Enemies)
         {
@@ -2579,16 +2819,7 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x001B6FC0..0x001B6FD4: encountering Black Box (F#150) records StageModule (0x664894) into V[107] (0x66B41C).
         if (FormationId == Wild3World.BlackBoxFormationId)
             World.RecordBlackBoxEncounterStage();
-        // SCUS_972.03 0x0024A770..0x0024A79C: F#1101 Siegfried begins with scripted invulnerability (bit 0x04) until end of round 4.
-        if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
-            Enemies[0].ScriptedInvulnerable = true;
-        // SCUS_972.03 0x0024206C..0x002420A8: F#313 Gespenst opens shrouded in Zone 13 darkness (-0x1750 |= 1, -0x174E = 13, -0x174C = 10000).
-        if (FormationId == 313 && Enemies.Count > 0)
-        {
-            BattleFlagBit0Set = true;
-            ActiveFieldZone = Wild3BattleFieldZone.Darkness;
-            FieldZoneTurnsRemaining = 10000; // SCUS_972.03 0x00242088..0x002420A8
-        }
+        ApplyRetailFormationBattleStartInit();
         EvaluateOutcome();
     }
 
@@ -4762,8 +4993,8 @@ public sealed class Wild3Battle
                 else if (element == Wild3Element.Ice && shellState == 1)
                 {
                     SetBattleCounter(0, 10);
-                    int baseDef = GetBattleCounter(1) > 0 ? GetBattleCounter(1) : Math.Max(10, target.Defense / 4);
-                    target.SetBaseStats(defense: baseDef);
+                    // SCUS_972.03 0x00245B34..0x00245B4C: restores BattleCounter[1] directly (retail Trask base DEF is 0).
+                    target.SetBaseStats(defense: GetBattleCounter(1));
                     foreach (Wild3Element el in AllRetailElements)
                         if (target.AffinityOf(el) == Wild3Affinity.Resist)
                             target.SetElementAffinity(el, Wild3Affinity.Normal);
@@ -4782,10 +5013,8 @@ public sealed class Wild3Battle
                 SetBattleCounter(0, 1);
                 target.DefenseBoosted = false;
                 target.MagicDefenseBoosted = false;
-                int restoredDef = GetBattleCounter(2) > 0 ? GetBattleCounter(2) : (target.Defense >= 900 ? 120 : target.Defense);
-                int restoredMgr = GetBattleCounter(3) > 0 ? GetBattleCounter(3) : (target.MagicDefense >= 900 ? 120 : target.MagicDefense);
-                int restoredRfx = GetBattleCounter(1) > 0 ? GetBattleCounter(1) : (target.Reflex >= 900 ? 60 : target.Reflex);
-                target.SetBaseStats(defense: restoredDef, magicDefense: restoredMgr, reflex: restoredRfx);
+                // SCUS_972.03 0x00246068..0x002460D8: restores saved RFX (c1), DEF (c2), MGR (c3) from 0x00241A70.
+                target.SetBaseStats(defense: GetBattleCounter(2), magicDefense: GetBattleCounter(3), reflex: GetBattleCounter(1));
                 target.Slot1CounterDisarmed = true;
                 RecordBossGimmick(enemyIdx, $"{target.Name}'s barrier shattered!");
                 break;
@@ -11871,8 +12100,8 @@ public sealed class Wild3Battle
             if (GetBattleCounter(0) == 0 && ((FormationId is 53 or 78 or 97 && ei == 0) || (FormationId == 90 && ei == 2)))
             {
                 SetBattleCounter(0, 1);
-                int baseEva = GetBattleCounter(3) > 0 ? GetBattleCounter(3) : Math.Min(e.Eva, 15);
-                e.SetBaseStats(eva: baseEva);
+                // SCUS_972.03 0x00245BB0 / 0x00241C3C: restores saved base EVA from BattleCounter[3].
+                e.SetBaseStats(eva: GetBattleCounter(3));
                 e.EvaBoosted = false;
                 RecordBossGimmick(ei, $"{e.Name}'s speed blur vanished!");
             }
@@ -12841,7 +13070,9 @@ public sealed class Wild3Battle
             en.Hp = init.Hp;
             en.Airborne = false;
             en.ScriptedInvulnerable = false;
-            en.SetBaseStats(attack: init.Attack, defense: init.Defense, magic: init.Magic, magicDefense: init.MagicDefense, reflex: init.Reflex);
+            en.SetMaxHp(init.MaxHp, refillHp: false);
+            en.Hp = init.Hp;
+            en.SetBaseStats(attack: init.Attack, defense: init.Defense, magic: init.Magic, magicDefense: init.MagicDefense, reflex: init.Reflex, eva: init.Eva);
             en.SetElementAffinity(Wild3Element.Fire, init.Affinities.Fire);
             en.SetElementAffinity(Wild3Element.Water, init.Affinities.Water);
             en.SetElementAffinity(Wild3Element.Earth, init.Affinities.Earth);
@@ -12854,23 +13085,7 @@ public sealed class Wild3Battle
         _siegfriedTeardropSealed = false;
         _lastEnemySlotIndex = -1;
         ClearLastBossGimmick();
-        if (FormationId == NegaFilgaiaFinalFormationId && Enemies.Count >= 5)
-        {
-            Wild3Enemy nf = Enemies[0];
-            SetBattleCounter(0, nf.Reflex);
-            SetBattleCounter(1, nf.MagicDefense);
-            SetBattleCounter(2, nf.Defense);
-            SetBattleCounter(3, nf.Magic);
-            nf.SetBaseStats(
-                defense: Math.Min(999, Math.Max(nf.Defense * 2, nf.Defense + 1)),
-                magic: Math.Min(999, Math.Max(nf.Magic * 2, nf.Magic + 1)),
-                magicDefense: Math.Min(999, Math.Max(nf.MagicDefense * 2, nf.MagicDefense + 1)),
-                reflex: Math.Min(999, Math.Max(nf.Reflex * 2, nf.Reflex + 1)));
-            foreach (Wild3Element el in new[] { Wild3Element.Fire, Wild3Element.Wind, Wild3Element.Light, Wild3Element.Thunder, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Dark, Wild3Element.Water })
-                nf.SetElementAffinity(el, Wild3Affinity.Resist);
-        }
-        if (FormationId == SiegfriedStoryFormationId && Enemies.Count > 0)
-            Enemies[0].ScriptedInvulnerable = true;
+        ApplyRetailFormationCombatantInit();
         Turn = 0;
         BattleRoundCount = 0;
         TotalDamageDealt = 0;
@@ -13145,7 +13360,8 @@ public sealed class Wild3Battle
                     : new Wild3ArcanaOutcome(false, 0, false, $"{actor.Name} needs {fpCost} FP for {spell.Name}!");
             case Wild3ArcanaKind.Weaken:
             {
-                Wild3Element weakElem = spell.Element != Wild3Element.None ? spell.Element : Wild3Element.Fire;
+                IReadOnlyList<Wild3Element> availWk = GetAvailableArcanaElements(memberIndex);
+                Wild3Element weakElem = spell.Element != Wild3Element.None ? spell.Element : (availWk.Count > 0 ? availWk[0] : Wild3Element.Fire);
                 return PartyWeakenArcana(memberIndex, enemyIndex, weakElem, fpCost)
                     ? new Wild3ArcanaOutcome(true, 0, false, $"{actor.Name} weakened target to {weakElem}!")
                     : new Wild3ArcanaOutcome(false, 0, false, $"{spell.Name} resisted or needs {fpCost} FP!");
@@ -13203,7 +13419,8 @@ public sealed class Wild3Battle
             case Wild3ArcanaKind.Attachment:
             {
                 int target = allyIndex >= 0 && allyIndex < World.Party.Count ? allyIndex : memberIndex;
-                Wild3Element attElem = spell.Element != Wild3Element.None ? spell.Element : Wild3Element.Fire;
+                IReadOnlyList<Wild3Element> availAt = GetAvailableArcanaElements(memberIndex);
+                Wild3Element attElem = spell.Element != Wild3Element.None ? spell.Element : (availAt.Count > 0 ? availAt[0] : Wild3Element.Fire);
                 return PartyAttachmentArcana(memberIndex, target, attElem, fpCost)
                     ? new Wild3ArcanaOutcome(true, 0, true, $"{actor.Name} imbues {World.Party[target].Name} with {attElem}!")
                     : new Wild3ArcanaOutcome(false, 0, true, $"{spell.Name} unavailable (needs {fpCost} FP)!");
@@ -13361,7 +13578,8 @@ public sealed class Wild3Battle
             {
                 int applied = 0;
                 int totalBarrier = 0;
-                Wild3Element attElem = spell.Element != Wild3Element.None ? spell.Element : Wild3Element.Fire;
+                IReadOnlyList<Wild3Element> availExtAt = GetAvailableArcanaElements(memberIndex);
+                Wild3Element attElem = spell.Element != Wild3Element.None ? spell.Element : (availExtAt.Count > 0 ? availExtAt[0] : Wild3Element.Fire);
                 for (int i = 0; i < World.Party.Count; i++)
                 {
                     if (!IsPartyMemberOnField(i)) continue;
@@ -13419,7 +13637,8 @@ public sealed class Wild3Battle
             {
                 int applied = 0;
                 bool reflectedOrNullified = false;
-                Wild3Element weakElem = spell.Element != Wild3Element.None ? spell.Element : Wild3Element.Fire;
+                IReadOnlyList<Wild3Element> availExtWk = GetAvailableArcanaElements(memberIndex);
+                Wild3Element weakElem = spell.Element != Wild3Element.None ? spell.Element : (availExtWk.Count > 0 ? availExtWk[0] : Wild3Element.Fire);
                 for (int ei = 0; ei < Enemies.Count; ei++)
                 {
                     if (!Enemies[ei].Alive || Outcome != Wild3BattleOutcome.Ongoing) continue;

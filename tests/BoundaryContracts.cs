@@ -6403,8 +6403,8 @@ public partial class BoundaryContracts : Node
                     gold36.Hp = 1;
                     b36.PartyArcana(0, 0, 0, Wild3Element.None, power: 50); // lethal -> Form 0 dies -> transforms to Form 1 with refilled HP
                 }
-                if (gold36.CurrentFormIndex != 1 || !gold36.Alive || gold36.Hp != 168 || b36.Outcome != Wild3BattleOutcome.Ongoing)
-                    throw new InvalidOperationException($"F#36 Goldrake on-death Form 0->1 failed: form={gold36.CurrentFormIndex} hp={gold36.Hp} outcome={b36.Outcome}");
+                if (gold36.CurrentFormIndex != 1 || !gold36.Alive || gold36.Hp != 1 || gold36.Eva != 9999 || b36.Outcome != Wild3BattleOutcome.Ongoing)
+                    throw new InvalidOperationException($"F#36 Goldrake on-death Form 0->1 failed (0x00241734): form={gold36.CurrentFormIndex} hp={gold36.Hp} eva={gold36.Eva} outcome={b36.Outcome}");
 
                 var leehalt90 = new Wild3Enemy("Leehalt", 3000, 40, 20, 0, 0, monsterId: 390) { DefenseBoosted = true };
                 var melody90 = new Wild3Enemy("Melody", 1, 40, 20, 0, 0, monsterId: 404);
@@ -7097,21 +7097,25 @@ public partial class BoundaryContracts : Node
                 gActs[552] = new Wild3ActionRecord(0x0000, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 6, -1, 0);
                 gActs[587] = new Wild3ActionRecord(0x0000, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, -1, 0);
 
-                // 1) F#49 Trask: Fire heats shell (c0=1), Ice shatters shell (c0=10), dropping DEF and clearing resistances.
+                // 1) F#49 Trask (0x00241840): battle start saves base DEF (0) in c1 and sets DEF=999; Fire heats shell (c0=1), Ice shatters shell (c0=10), restoring DEF=0 and clearing resistances.
                 var traskAff = new Wild3ElementAffinities(Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist, Wild3Affinity.Resist);
-                var trask = new Wild3Enemy("Trask", 5000, 60, 800, 100, 100, magic: 40, magicDefense: 10, reflex: 20, aim: 90, eva: 0, affinities: traskAff, monsterId: 281);
+                var trask = new Wild3Enemy("Trask", 5000, 60, 0, 100, 100, magic: 40, magicDefense: 10, reflex: 20, aim: 90, eva: 0, affinities: traskAff, monsterId: 281);
                 var bTrask = new Wild3Battle(49, MakeGimmickWorld(), [trask], randomSeed: 1, actions: gActs);
+                if (trask.Defense != 999 || bTrask.GetBattleCounter(1) != 0)
+                    throw new InvalidOperationException($"F#49 Trask battle-start init (0x00241840) failed: DEF={trask.Defense} c1={bTrask.GetBattleCounter(1)}");
                 bTrask.PartyFireArcana(0, 0);
-                if (bTrask.GetBattleCounter(0) != 1 || trask.Defense != 800)
+                if (bTrask.GetBattleCounter(0) != 1 || trask.Defense != 999)
                     throw new InvalidOperationException($"F#49 Trask Fire did not heat shell: c0={bTrask.GetBattleCounter(0)} DEF={trask.Defense}");
                 bTrask.PartyIceArcana(0, 0);
-                if (bTrask.GetBattleCounter(0) != 10 || trask.Defense >= 400 || trask.AffinityOf(Wild3Element.Earth) != Wild3Affinity.Normal)
+                if (bTrask.GetBattleCounter(0) != 10 || trask.Defense != 0 || trask.AffinityOf(Wild3Element.Earth) != Wild3Affinity.Normal)
                     throw new InvalidOperationException($"F#49 Trask Fire->Ice shell shatter failed: c0={bTrask.GetBattleCounter(0)} DEF={trask.Defense} earth={trask.AffinityOf(Wild3Element.Earth)}");
 
-                // 2) F#53 Slickster: #28 Decelerate strips high EVA blur (c0=1).
-                var slick = new Wild3Enemy("Slickster", 3000, 60, 40, 100, 100, eva: 999, monsterId: 328);
+                // 2) F#53 Slickster (0x00241C14): battle start saves base EVA (68) in c3 and sets EVA=999; #28 Decelerate restores base EVA (68).
+                var slick = new Wild3Enemy("Slickster", 3000, 60, 40, 100, 100, eva: 68, monsterId: 328);
                 var bSlick = new Wild3Battle(53, MakeGimmickWorld(), [slick], randomSeed: 1, actions: gActs);
-                if (!bSlick.PartyDecelerateArcana(0) || bSlick.GetBattleCounter(0) != 1 || slick.Eva > 15)
+                if (slick.Eva != 999 || bSlick.GetBattleCounter(3) != 68)
+                    throw new InvalidOperationException($"F#53 Slickster battle-start EVA=999 init (0x00241C14) failed: EVA={slick.Eva} c3={bSlick.GetBattleCounter(3)}");
+                if (!bSlick.PartyDecelerateArcana(0) || bSlick.GetBattleCounter(0) != 1 || slick.Eva != 68)
                     throw new InvalidOperationException($"F#53 Slickster Decelerate EVA strip failed: c0={bSlick.GetBattleCounter(0)} EVA={slick.Eva}");
 
                 // 3) F#64 Olivier: healing 8 times triggers -999,999 overfeed self-destruct!
@@ -7140,12 +7144,14 @@ public partial class BoundaryContracts : Node
                 if (undRev >= 0 || zombie.Alive || wUnd.GetItemCount(Wild3ItemIds.ReviveFruit) != 0)
                     throw new InvalidOperationException($"Undead ReviveFruit instant-KO failed: res={undRev} hp={zombie.Hp}");
 
-                // 4) F#71 Asgard: Thunder weakness/crit hit shatters barrier (c0=1) & restores DEF/MGR.
-                var asg71 = new Wild3Enemy("Asgard", 6000, 60, 999, 100, 100, magicDefense: 999, weakElement: Wild3Element.Thunder, monsterId: 345);
+                // 4) F#71 Asgard (0x00241A70): battle start saves RFX/DEF/MGR in c1..c3 and sets RFX=999, DEF=300, MGR=300; Thunder restores 130/167/137.
+                var asg71 = new Wild3Enemy("Asgard", 6000, 60, 167, 100, 100, magicDefense: 137, reflex: 130, weakElement: Wild3Element.Thunder, monsterId: 345);
                 var bAsg71 = new Wild3Battle(71, MakeGimmickWorld(), [asg71], randomSeed: 1, actions: gActs);
+                if (asg71.Defense != 300 || asg71.MagicDefense != 300 || asg71.Reflex != 999)
+                    throw new InvalidOperationException($"F#71 Asgard battle-start barrier init (0x00241A70) failed: DEF={asg71.Defense} MGR={asg71.MagicDefense} RFX={asg71.Reflex}");
                 bAsg71.PartyThunderArcana(0, 0);
-                if (bAsg71.GetBattleCounter(0) != 1 || asg71.Defense >= 900 || asg71.MagicDefense >= 900)
-                    throw new InvalidOperationException($"F#71 Asgard Thunder barrier shatter failed: c0={bAsg71.GetBattleCounter(0)} DEF={asg71.Defense} MGR={asg71.MagicDefense}");
+                if (bAsg71.GetBattleCounter(0) != 1 || asg71.Defense != 167 || asg71.MagicDefense != 137 || asg71.Reflex != 130)
+                    throw new InvalidOperationException($"F#71 Asgard Thunder barrier shatter failed: c0={bAsg71.GetBattleCounter(0)} DEF={asg71.Defense} MGR={asg71.MagicDefense} RFX={asg71.Reflex}");
 
                 // 5) F#74 Leehalt counter-echo & F#77 Melody -350 flat shield.
                 var leehalt = new Wild3Enemy("Leehalt", 5000, 10, 10, 100, 100, magic: 10, magicDefense: 10, aim: 200, eva: 0, monsterId: 322)
@@ -15660,6 +15666,143 @@ public partial class BoundaryContracts : Node
                 var pPoisMys = b93Auto.PlanAutoBattleRound();
                 if (pPoisMys[0] is not { Kind: Wild3BattleCommandKind.Mystic, Param: Wild3ItemIds.Antidote })
                     throw new InvalidOperationException($"Wave 93: >=2 Poisoned allies with Virginia FP>=25 must upgrade to Mystic Antidote (#4, 0x24D2C8), got {pPoisMys[0]}.");
+            }
+
+            // Wave 94 SCUS_972.03 parity:
+            // 1) 0x001E8460..0x001E86A8: #57 Weaken & #66 Attachment element availability strictly from caster's 3 equipped Mediums.
+            // 2) 0x00240E30..0x00243760: retail battle-start formation initializers (F#36/37/42/49/53/57/66/71/78/81/90/92/97/102/118/122/123/126/150/296/312/1096/1100/1101/1102).
+            {
+                var w94 = new Wild3World(2048);
+                w94.Party.Add(w94.NewDrifter("Virginia", 0));
+                w94.Party[0].Fp = 100;
+                // 1) Only non-elemental Mediums (Raftina=3, Justine=4, Zephyr=5) -> 0 available elements, CanUseElementalSelectorArcana == false
+                w94.Party[0].SetMediumSlot(0, 3);
+                w94.Party[0].SetMediumSlot(1, 4);
+                w94.Party[0].SetMediumSlot(2, 5);
+                var b94El = new Wild3Battle(1, w94, [new Wild3Enemy("Slime", 500, 10, 10, 0, 0)], randomSeed: 9401);
+                if (b94El.CanUseElementalSelectorArcana(0) || b94El.GetAvailableArcanaElements(0).Count != 0)
+                    throw new InvalidOperationException("Wave 94: non-elemental Mediums must yield 0 available Weaken/Attachment elements (0x001E8460).");
+                // Equip Schturdark (0: Water, Ice), Raftina (3: none), Fengalon (2: Wind, Thunder) -> exact slot order [Water, Ice, Wind, Thunder]
+                w94.Party[0].SetMediumSlot(0, 0);
+                w94.Party[0].SetMediumSlot(1, 3);
+                w94.Party[0].SetMediumSlot(2, 2);
+                var avail94 = b94El.GetAvailableArcanaElements(0);
+                if (!b94El.CanUseElementalSelectorArcana(0) || avail94.Count != 4
+                    || avail94[0] != Wild3Element.Water || avail94[1] != Wild3Element.Ice
+                    || avail94[2] != Wild3Element.Wind || avail94[3] != Wild3Element.Thunder)
+                    throw new InvalidOperationException($"Wave 94: expected [Water,Ice,Wind,Thunder] in equipped slot order, got [{string.Join(",", avail94)}].");
+                if (Wild3Battle.RetailElementIndex(Wild3Element.Fire) != 0 || Wild3Battle.RetailElementIndex(Wild3Element.Water) != 4 || Wild3Battle.RetailElementIndex(Wild3Element.Dark) != 7)
+                    throw new InvalidOperationException("Wave 94: RetailElementIndex mismatch against 0x002E3538/0x002EF1B0.");
+
+                // 2a) F#42 Raftina (0x00241768): WeakenRate forced to 0 at battle start -> player #57 Weaken fails even when BTLMON had 100
+                var raf94 = new Wild3Enemy("Raftina", 16000, 100, 157, 0, 0, monsterId: 423) { WeakenRate = 100 };
+                var b94Raf = new Wild3Battle(42, w94, [raf94], randomSeed: 9402);
+                w94.Party[0].Fp = 100;
+                if (raf94.WeakenRate != 0 || b94Raf.PartyWeakenArcana(0, 0, Wild3Element.Fire))
+                    throw new InvalidOperationException($"Wave 94: F#42 Raftina must start with WeakenRate=0 (0x00241768) and block player Weaken: rate={raf94.WeakenRate}.");
+
+                // 2b) F#78 Malik & F#90 Malik (slot 2) & F#97 Malik (0x00241C14 / 0x00241EE4 / 0x00241F70): battle-start EVA=999, Decelerate restores base EVA
+                var mal90 = new Wild3Enemy("Malik", 5800, 60, 68, 0, 0, eva: 198, monsterId: 408);
+                var b94M90 = new Wild3Battle(90, w94, [new Wild3Enemy("Leehalt", 6000, 60, 78, 0, 0, eva: 198, monsterId: 390), new Wild3Enemy("Melody", 5600, 60, 58, 0, 0, eva: 198, monsterId: 404), mal90], randomSeed: 9403);
+                w94.Party[0].Fp = 100;
+                if (mal90.Eva != 999 || b94M90.GetBattleCounter(3) != 198 || b94M90.Enemies[0].Eva != 198)
+                    throw new InvalidOperationException($"Wave 94: F#90 must set only slot 2 Malik EVA=999 & c3=198 (0x00241EE4): malEva={mal90.Eva}, c3={b94M90.GetBattleCounter(3)}.");
+                if (!b94M90.PartyDecelerateArcana(0) || mal90.Eva != 198)
+                    throw new InvalidOperationException($"Wave 94: F#90 Decelerate must restore Malik EVA=198: got {mal90.Eva}.");
+
+                // 2c) F#81 Buer (0x00241E7C): DropItemId=26 (Duplicator), DropRate=100; F#92 Luranaire Zein x3 (0x00241F50): clones 1 & 2 DropRate=0;
+                //     F#102 Siegfried (0x00242050): StealItemId=140 (Teardrop); F#150 Black Box V[106]==99 (0x002421C8): DropRate=100; F#1096 Adult Mag (0x002421EC): DropRate=100
+                var buer94 = new Wild3Enemy("Buer", 2000, 50, 500, 0, 0, dropItemId: 0, dropRate: 0, monsterId: 198);
+                _ = new Wild3Battle(81, w94, [buer94], randomSeed: 9404);
+                if (buer94.DropItemId != 26 || buer94.DropRate != 100)
+                    throw new InvalidOperationException($"Wave 94: F#81 Buer must start with drop #26 Duplicator 100% (0x00241E7C): id={buer94.DropItemId} rate={buer94.DropRate}.");
+
+                var lz0 = new Wild3Enemy("Luranaire Zein", 12000, 50, 4, 0, 0, dropItemId: 96, dropRate: 100, monsterId: 257);
+                var lz1 = new Wild3Enemy("Luranaire Zein", 12000, 50, 4, 0, 0, dropItemId: 96, dropRate: 100, monsterId: 257);
+                var lz2 = new Wild3Enemy("Luranaire Zein", 12000, 50, 4, 0, 0, dropItemId: 96, dropRate: 100, monsterId: 257);
+                _ = new Wild3Battle(92, w94, [lz0, lz1, lz2], randomSeed: 9405);
+                if (lz0.DropRate != 100 || lz1.DropRate != 0 || lz2.DropRate != 0)
+                    throw new InvalidOperationException($"Wave 94: F#92 must zero DropRate on slots 1 & 2 (0x00241F50): rates=[{lz0.DropRate},{lz1.DropRate},{lz2.DropRate}].");
+
+                var sieg94 = new Wild3Enemy("Siegfried", 24000, 100, 251, 0, 0, stealItemId: 0, stealRate: 100, monsterId: 354);
+                _ = new Wild3Battle(102, w94, [sieg94], randomSeed: 9406);
+                if (sieg94.StealItemId != 140)
+                    throw new InvalidOperationException($"Wave 94: F#102 Siegfried must patch StealItemId=140 Teardrop (0x00242050): got {sieg94.StealItemId}.");
+
+                var bb94Low = new Wild3Enemy("Arioch", 10, 10, 0, 0, 0, dropItemId: 97, dropRate: 0, monsterId: 91);
+                w94.ScriptRegisters[Wild3World.BlackBoxEncountersRegister] = 98;
+                _ = new Wild3Battle(150, w94, [bb94Low], randomSeed: 9407);
+                if (bb94Low.DropRate != 0)
+                    throw new InvalidOperationException($"Wave 94: F#150 Black Box with V[106]=98 must keep DropRate=0: got {bb94Low.DropRate}.");
+                var bb94Max = new Wild3Enemy("Arioch", 10, 10, 0, 0, 0, dropItemId: 97, dropRate: 0, monsterId: 91);
+                w94.ScriptRegisters[Wild3World.BlackBoxEncountersRegister] = 99;
+                _ = new Wild3Battle(150, w94, [bb94Max], randomSeed: 9408);
+                if (bb94Max.DropRate != 100)
+                    throw new InvalidOperationException($"Wave 94: F#150 Black Box with V[106]=99 must set DropRate=100% (0x002421C8): got {bb94Max.DropRate}.");
+
+                var am94 = new Wild3Enemy("Adult Mag", 12000, 100, 250, 0, 0, dropItemId: 164, dropRate: 0, monsterId: 237);
+                _ = new Wild3Battle(1096, w94, [am94], randomSeed: 9409);
+                if (am94.DropRate != 100)
+                    throw new InvalidOperationException($"Wave 94: F#1096 Adult Mag must set DropRate=100% (0x002421EC): got {am94.DropRate}.");
+
+                // 2d) F#122 4-body Nega Filgaia elemental pairs (0x002428C0..0x002429DC)
+                var nf122 = new[]
+                {
+                    new Wild3Enemy("Nega Filgaia", 5800, 80, 180, 0, 0, monsterId: 381),
+                    new Wild3Enemy("Nega Filgaia", 5800, 80, 180, 0, 0, monsterId: 381),
+                    new Wild3Enemy("Nega Filgaia", 5800, 80, 180, 0, 0, monsterId: 381),
+                    new Wild3Enemy("Nega Filgaia", 5800, 80, 180, 0, 0, monsterId: 381),
+                };
+                _ = new Wild3Battle(122, w94, nf122, randomSeed: 9410);
+                if (nf122[0].AffinityOf(Wild3Element.Fire) != Wild3Affinity.Weak || nf122[0].AffinityOf(Wild3Element.Ice) != Wild3Affinity.Null
+                    || nf122[1].AffinityOf(Wild3Element.Water) != Wild3Affinity.Weak || nf122[1].AffinityOf(Wild3Element.Thunder) != Wild3Affinity.Null
+                    || nf122[2].AffinityOf(Wild3Element.Earth) != Wild3Affinity.Weak || nf122[2].AffinityOf(Wild3Element.Wind) != Wild3Affinity.Null
+                    || nf122[3].AffinityOf(Wild3Element.Light) != Wild3Affinity.Weak || nf122[3].AffinityOf(Wild3Element.Dark) != Wild3Affinity.Null)
+                    throw new InvalidOperationException("Wave 94: F#122 4-body Nega Filgaia battle-start Weak/Null element pairs (0x002428C0) mismatch.");
+
+                // 2e) Battle-start FormChg: F#126 Spirit Servant slot 2 -> Form 1 (MagicImmune), F#123 slot 1 -> Form 1 (InnateReflect),
+                //     F#296 Vacuumon -> Form 1 (600 HP, drop #139 100%), F#1101 -> Flag[1944]=1 & slots 0/1 Form 1
+                var servForms = new Wild3MonsterStats[]
+                {
+                    new(387, 2000, 0, 0, 50, 100, 999, 330, 8, 100, 185, 230, 0, 0, 17, 100, Wild3Element.None, Wild3Element.None, default, [], TraitFlags: Wild3MonsterTraits.PhysicalImmune, FormIndex: 0),
+                    new(387, 2000, 0, 0, 50, 100, 8, 330, 999, 100, 185, 230, 0, 0, 17, 100, Wild3Element.None, Wild3Element.None, default, [], TraitFlags: Wild3MonsterTraits.MagicImmune, FormIndex: 1),
+                };
+                var sv0 = new Wild3Enemy("Spirit Servant", 2000, 100, 999, 0, 0, monsterId: 387) { Forms = servForms, TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var sv1 = new Wild3Enemy("Nega Filgaia", 12000, 100, 16, 0, 0, monsterId: 385);
+                var sv2 = new Wild3Enemy("Spirit Servant", 2000, 100, 999, 0, 0, monsterId: 387) { Forms = servForms, TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                _ = new Wild3Battle(126, w94, [sv0, sv1, sv2], randomSeed: 9411);
+                if (sv0.CurrentFormIndex != 0 || !sv0.IsPhysicalImmune || sv2.CurrentFormIndex != 1 || !sv2.IsMagicImmune || sv2.MagicDefense != 999)
+                    throw new InvalidOperationException($"Wave 94: F#126 must switch slot 2 Spirit Servant to Form 1 MagicImmune (0x002429F0): f0={sv0.CurrentFormIndex} f2={sv2.CurrentFormIndex} magImm={sv2.IsMagicImmune}.");
+
+                var nf123Forms = new Wild3MonsterStats[]
+                {
+                    new(382, 8000, 0, 0, 50, 100, 180, 56, 180, 100, 185, 230, 0, 0, 17, 100, Wild3Element.None, Wild3Element.None, default, [], TraitFlags: Wild3MonsterTraits.None, FormIndex: 0),
+                    new(382, 8000, 0, 0, 50, 100, 281, 56, 228, 100, 185, 230, 0, 0, 17, 100, Wild3Element.None, Wild3Element.None, default, [], TraitFlags: Wild3MonsterTraits.InnateReflect, FormIndex: 1),
+                };
+                var nf123b = new Wild3Enemy("Nega Filgaia", 8000, 100, 180, 0, 0, monsterId: 382) { Forms = nf123Forms };
+                _ = new Wild3Battle(123, w94, [new Wild3Enemy("Nega Filgaia", 8000, 100, 180, 0, 0, monsterId: 382) { Forms = nf123Forms }, nf123b], randomSeed: 9412);
+                if (nf123b.CurrentFormIndex != 1 || !nf123b.HasInnateReflect || !nf123b.Reflecting)
+                    throw new InvalidOperationException($"Wave 94: F#123 slot 1 must open in Form 1 with InnateReflect active (0x002429E0): form={nf123b.CurrentFormIndex} refl={nf123b.Reflecting}.");
+
+                var vacForms = new Wild3MonsterStats[]
+                {
+                    new(228, 230, 0, 0, 20, 40, 92, 109, 88, 90, 91, 104, 106, 30, 106, 100, Wild3Element.Thunder, Wild3Element.None, default, [], FormIndex: 0),
+                    new(228, 600, 0, 0, 20, 40, 92, 109, 88, 90, 91, 104, 139, 100, 0, 0, Wild3Element.Thunder, Wild3Element.None, default, [], FormIndex: 1),
+                };
+                var vac94 = new Wild3Enemy("Vacuumon", 230, 40, 92, 0, 0, dropItemId: 106, dropRate: 30, monsterId: 228) { Forms = vacForms };
+                _ = new Wild3Battle(296, w94, [vac94], randomSeed: 9413);
+                if (vac94.CurrentFormIndex != 1 || vac94.MaxHp != 600 || vac94.Hp != 600 || vac94.DropItemId != 139 || vac94.DropRate != 100)
+                    throw new InvalidOperationException($"Wave 94: F#296 Vacuumon must start in Form 1 (600 HP, #139 100%, 0x002421FC): form={vac94.CurrentFormIndex} hp={vac94.Hp} drop={vac94.DropItemId}/{vac94.DropRate}.");
+
+                var sieg1101Forms = new Wild3MonsterStats[]
+                {
+                    new(354, 24000, 0, 0, 50, 100, 251, 363, 203, 100, 158, 207, 0, 0, 0, 0, Wild3Element.None, Wild3Element.None, default, [], FormIndex: 0),
+                    new(354, 999999, 0, 0, 50, 0, 0, 0, 0, 0, 0, 500, 0, 0, 0, 0, Wild3Element.None, Wild3Element.None, default, [], TraitFlags: Wild3MonsterTraits.PhysicalGuard, FormIndex: 1),
+                };
+                var s1101 = new Wild3Enemy("Siegfried", 24000, 100, 251, 0, 0, monsterId: 354) { Forms = sieg1101Forms };
+                _ = new Wild3Battle(1101, w94, [s1101], randomSeed: 9414);
+                if (w94[1944] != 1 || s1101.CurrentFormIndex != 1 || s1101.MaxHp != 999999 || s1101.Reflex != 500 || !s1101.ScriptedInvulnerable)
+                    throw new InvalidOperationException($"Wave 94: F#1101 must set Flag[1944]=1 & Form 1 (999999 HP, RFX=500, 0x0024359C): f1944={w94[1944]} form={s1101.CurrentFormIndex} hp={s1101.MaxHp} rfx={s1101.Reflex}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

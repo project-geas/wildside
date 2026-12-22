@@ -5372,6 +5372,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         if (entry.Param >= 0 && entry.Param < chkSpells.Count
                             && chkSpells[entry.Param].Kind is Wild3ArcanaKind.Weaken or Wild3ArcanaKind.Attachment)
                         {
+                            // SCUS_972.03 0x001E8658..0x001E867C & 0x001E8BD4..0x001E8CA8: disable Weaken/Attachment when caster has 0 elemental Arcana equipped.
+                            if (!Battle.CanUseElementalSelectorArcana(_activeMember))
+                            {
+                                _logLabel.Text = RetailBattleNotice(1, "No elements available.");
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                                GetViewport().SetInputAsHandled();
+                                return;
+                            }
                             OpenArcanaElementSubMenu(entry.Kind, entry.Param, entry.NeedsEnemyTarget, entry.NeedsAllyTarget, _uiMode);
                             PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId);
                             GetViewport().SetInputAsHandled();
@@ -5736,7 +5744,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     bool needsAlly = sp.TargetsAlly && sp.Kind is not (Wild3ArcanaKind.Protect or Wild3ArcanaKind.Shield or Wild3ArcanaKind.Escape or Wild3ArcanaKind.Reset);
                     bool needsEnemy = !sp.TargetsAlly && !sp.TargetsAllEnemies && sp.Kind != Wild3ArcanaKind.Reset;
                     string desc = _content.Catalog?.ResolveArcanaDescription(sp.Kind) ?? "";
-                    string hint = desc.Length > 0 ? desc : $"{sp.Element} Arcana ({sp.FpCost} FP)";
+                    bool noElemLock = sp.Kind is Wild3ArcanaKind.Weaken or Wild3ArcanaKind.Attachment && !battle.CanUseElementalSelectorArcana(_activeMember);
+                    string hint = noElemLock
+                        ? RetailBattleNotice(1, "No elements available.")
+                        : (desc.Length > 0 ? desc : $"{sp.Element} Arcana ({sp.FpCost} FP)");
                     _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{sp.FpCost} FP]", Wild3BattleCommandKind.MediumArcana, ai, needsEnemy, hint, NeedsAllyTarget: needsAlly));
                 }
             }
@@ -6213,7 +6224,10 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             int extFp = Battle is { } btl ? btl.ResolveExtensionArcanaCost(_activeMember, sp) : (Wild3Battle.ExtensionForceFpCost + sp.FpCost);
             string scope = sp.TargetsAlly ? "All Allies" : "All Foes";
             string desc = _content.Catalog?.ResolveArcanaDescription(sp.Kind) ?? "";
-            string detail = desc.Length > 0 ? desc : $"{sp.Element} Arcana";
+            bool noElemLock = Battle is { } extChk && sp.Kind is Wild3ArcanaKind.Weaken or Wild3ArcanaKind.Attachment && !extChk.CanUseElementalSelectorArcana(_activeMember);
+            string detail = noElemLock
+                ? RetailBattleNotice(1, "No elements available.")
+                : (desc.Length > 0 ? desc : $"{sp.Element} Arcana");
             _subMenuItems.Add(new SubMenuEntry($"{sp.Name} [{extFp} FP]", Wild3BattleCommandKind.Extension, ai, false, $"Extension ({scope}, {extFp} FP): {detail}"));
         }
         _subMenuIndex = 0;
@@ -6230,10 +6244,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _elementPendingNeedsAlly = needsAlly;
         _elementReturnMode = returnMode;
         _subMenuItems.Clear();
+        // SCUS_972.03 0x001E8460..0x001E8510 & 0x001E8E88..0x001E9090: list ONLY elements from elemental Arcana on the caster's 3 equipped Mediums.
         IReadOnlyList<string>? labels = _content.Executable?.ArcanaElementLabels;
-        for (int ei = 0; ei < Wild3Executable.ArcanaElementLabelCount; ei++)
+        IReadOnlyList<Wild3Element> available = Battle is { } btl ? btl.GetAvailableArcanaElements(_activeMember) : [];
+        for (int i = 0; i < available.Count; i++)
         {
-            Wild3Element elem = Wild3World.SandcraftShellElement(ei);
+            Wild3Element elem = available[i];
+            int ei = Wild3Battle.RetailElementIndex(elem);
+            if (ei < 0) continue;
             string label = labels is { Count: > 7 } && labels[ei].Length > 0 ? labels[ei] : $"{elem} element";
             _subMenuItems.Add(new SubMenuEntry(label, kind, ei, false, $"Choose {label} ({(needsAlly ? "imbue ally ARM" : "force enemy weakness")})"));
         }
