@@ -2447,7 +2447,7 @@ public sealed class Wild3Battle
         World = world;
         _enemies = [.. enemies];
         Actions = actions ?? [];
-        MediumStatBonuses = mediumStatBonuses ?? [];
+        MediumStatBonuses = mediumStatBonuses ?? (world.MediumStatBonuses.Count >= 12 ? world.MediumStatBonuses : []);
         _catalog = catalog;
         ChestTrapId = Math.Clamp(chestTrapId, 0, 11);
         ChestTrapRate = Math.Max(0, chestTrapRate);
@@ -3546,15 +3546,33 @@ public sealed class Wild3Battle
     /// Retail post-battle VIT auto-recovery &amp; <c>#58 Lifebringer</c> formula (<c>SCUS_972.03</c> <c>0x00234A70..0x00234BC0</c>):
     /// <c>pctNeeded = (missing * 100 + 99) / maxHp</c>; <c>vitCost = max(1, pctNeeded / (lifebringerRank + 1))</c>, clamped to available VIT.
     /// </summary>
+    /// <summary>
+    /// Exact retail post-battle VIT recovery (<c>SCUS_972.03 0x00234A88..0x00234DDC</c>): computes 100x fixed-point
+    /// <c>s6 = (maxHp - currentHp) * 100 + 99</c>, <c>vitCost = (s6 / maxHp) / (lifebringerRank + 1)</c>,
+    /// per-VIT 100x HP step (<c>s6 / vitCost</c> when <c>vitCost &gt; 0</c>, else <c>vitCost = 1</c> and
+    /// <c>max(1, ((maxHp * div) / 100) * 100)</c>), and <c>newHp = min(maxHp, (currentHp * 100 + hpStep100 * vitSpent) / 100)</c>.
+    /// </summary>
     public static (int VitSpent, int RecoveredHp) RetailVitRecovery(int currentHp, int maxHp, int currentVit, int lifebringerRank = 0)
     {
         if (currentHp <= 0 || currentHp >= maxHp || currentVit <= 0 || maxHp <= 0) return (0, 0);
         int missing = maxHp - currentHp;
-        int pctNeeded = (missing * 100 + 99) / maxHp;
+        int s6 = missing * 100 + 99;
         int div = Math.Max(1, lifebringerRank + 1);
-        int vitCost = Math.Max(1, pctNeeded / div);
+        int vitCost = (s6 / maxHp) / div;
+        int hpStep100;
+        if (vitCost != 0)
+        {
+            hpStep100 = s6 / vitCost;
+        }
+        else
+        {
+            vitCost = 1;
+            hpStep100 = ((maxHp * div) / 100) * 100;
+            if (hpStep100 == 0) hpStep100 = 1;
+        }
         int vitSpent = Math.Min(currentVit, vitCost);
-        int recovered = vitSpent == vitCost ? missing : Math.Min(missing, Math.Max(1, maxHp * vitSpent * div / 100));
+        int newHp = Math.Min(maxHp, (int)(((long)currentHp * 100L + (long)hpStep100 * vitSpent) / 100L));
+        int recovered = Math.Max(0, newHp - currentHp);
         return (vitSpent, recovered);
     }
 
@@ -14396,13 +14414,12 @@ public sealed class Wild3Battle
             // SCUS_972.03 0x00234070..0x002340A8 runs before Level-Up MaxHP delta (0x0018E1E8), so sync post-battle VehicleHp first.
             SyncVehicleHpToWorld();
             if (_leveledUpMembers.Count > 0) World.SyncVehicleMaxHp();
-            // SCUS_972.03 0x00234A24..0x00234BC8: separate post-battle VIT recovery loop runs AFTER KO'd Drifters revive to 1 HP
-            // (so revived Drifters recover from 1 HP up to their new -20% EffectiveMaxHp unless Diseased, Vit == 0, or #146 Corpse Ring is held).
+            // SCUS_972.03 0x00234A24..0x00234BC8: post-battle VIT recovery iterates ALL active party slots (0x6648A0[0..3] != -1),
+            // NOT just on-field Surrounded actors, and runs AFTER KO'd Drifters revive to 1 HP.
             if (!hasCorpseRingVictory)
             {
                 for (int mi = 0; mi < World.Party.Count; mi++)
                 {
-                    if (!IsPartyMemberOnField(mi)) continue;
                     Wild3PartyMember member = World.Party[mi];
                     int vitEffMax = EffectiveBattleMaxHp(member);
                     if (member.Hp < vitEffMax && member.Vit > 0 && !member.Status.HasFlag(Wild3Status.Disease))

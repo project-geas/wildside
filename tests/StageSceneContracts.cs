@@ -1690,7 +1690,7 @@ public partial class StageSceneContracts : Node
                 throw new InvalidOperationException("StageScene.ReloadAllCampArms did not refill ARM bullets.");
             overlayContent.World.SetItemCount(Wild3ItemIds.HealBerry, 2);
             overlayContent.World.Party[0].Hp = 10;
-            if (!scene.UseCampTentRest() || overlayContent.World.Party[0].Hp != overlayContent.World.Party[0].MaxHp)
+            if (!scene.UseCampTentRest() || overlayContent.World.Party[0].Hp != overlayContent.World.EffectiveMaxHp(overlayContent.World.Party[0]))
                 throw new InvalidOperationException("StageScene.UseCampTentRest did not restore party HP.");
 
             // Field -> StartBattleOverlay -> Retail SCUS_972.03 0x00208C20 Escape (FP% roll: 0 FP fails, 100 FP escapes) -> Return-to-Field contract.
