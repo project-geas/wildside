@@ -612,7 +612,9 @@ public sealed class Wild3EventVm
         _imageStringBuffers.Clear();
         CurrentEventIndex = eventIndex;
         CurrentEventActorId = eventIndex >= 0 && eventIndex < image.ActorDefinitions.Count ? (short)image.ActorDefinitions[eventIndex].ActorId : (short)-1;
-        // SCUS_972.03 0x00177564..0x0017759C: clear transient trigger flags 2000..2003 & 2006 before applying triggerFlag.
+        // SCUS_972.03 0x00177564..0x0017759C: clear V[122] (-19368(0x67)) and transient trigger flags 2000..2003 & 2006 before applying triggerFlag.
+        if (machine.Variables.Count > EventStatusRegister)
+            machine.Variables[EventStatusRegister] = 0;
         if (_world is not null)
         {
             if (EventTriggerFlagTalk < _world.ValueCount) _world[EventTriggerFlagTalk] = 0;
@@ -4597,12 +4599,16 @@ public sealed class Wild3EventVm
     public const int TriggerToolRegister = 125;
     /// <summary>Retail <c>V[125]</c> value written on Circle-button or walk-on contact event launch (<c>SCUS_972.03 0x178508</c>).</summary>
     public const int TriggerInteractionAction = 10;
+    /// <summary>Retail script register <c>V[122]</c> (<c>SCUS_972.03 0x0017756C</c>: <c>-19368(0x67)</c>) cleared to <c>0</c> on every <c>StartEvent</c>.</summary>
+    public const int EventStatusRegister = 122;
     /// <summary>Retail <c>0x001774A0</c> event trigger flags cleared on every event start (<c>SCUS_972.03 0x00177564..0x0017759C</c>).</summary>
     public const int EventTriggerFlagTalk = 2000;
     public const int EventTriggerFlagChest = 2001;
     public const int EventTriggerFlagKeyItem = 2002;
     public const int EventTriggerFlagFieldTool = 2003;
     public const int EventTriggerFlagSpecial = 2006;
+    /// <summary>Retail Overworld Lombardia homing Dragon Cannon hit trigger flag (<c>SCUS_972.03 0x001ECC94 / 0x001ECCC8 / 0x001ECCF4</c>).</summary>
+    public const int EventTriggerFlagLombardiaShot = 2031;
     /// <summary>Retail <c>V[125]</c> value written when a lifted crate/object strikes a tool-reactive actor (<c>SCUS_972.03 0x230D60</c>).</summary>
     public const int TriggerThrownCrateAction = 100;
 

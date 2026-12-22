@@ -5510,13 +5510,23 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("Wave 106: Flag[128]=1 & Flag[2474]=0 must suppress Kramer Dolls encounter & keep Flag[2043]=0 (0x001F71C4).");
                 rcVeh.World[128] = 0;
                 exScene.UseFieldTool();
-                if (!exScene.LastKramerDollsAttractedEncounter || !exScene.EncounterWarningActive || exScene.LastEncounterSfxId != Wild3Executable.EncounterWarningSfxId
+                // Wave 118 (0x001381AC -> 0x001E01F0): Kramer Dolls immediately enters battle (bypassing cancelable ECN "!") and sets Flag[2043]=1.
+                if (!exScene.LastKramerDollsAttractedEncounter || !exScene.BattleOverlayOpen || exScene.EncounterWarningActive
                     || rcVeh.World[Wild3World.BattleStartedFlag] != 1)
-                    throw new InvalidOperationException($"Wave 106: Gallows Kramer Dolls encounter parity failed (0x001381C4): attracted={exScene.LastKramerDollsAttractedEncounter} warn={exScene.EncounterWarningActive} sfx=0x{exScene.LastEncounterSfxId:X4} f2043={rcVeh.World[Wild3World.BattleStartedFlag]}");
-                // Wave 109 (0x001386E0..0x001386FC): active ECN "!" warning from Kramer Dolls must block subsequent UseFieldTool calls.
+                    throw new InvalidOperationException($"Wave 118: Gallows Kramer Dolls immediate battle parity failed (0x001381AC): attracted={exScene.LastKramerDollsAttractedEncounter} battle={exScene.BattleOverlayOpen} warn={exScene.EncounterWarningActive} f2043={rcVeh.World[Wild3World.BattleStartedFlag]}");
+                if (exScene.ActiveBattleOverlay is { } kramerBattle)
+                {
+                    kramerBattle.QueueFree();
+                    await Frames(2);
+                }
+                // Wave 109 (0x001386E0..0x001386FC): active ECN "!" warning from field traversal must block UseFieldTool calls.
+                for (int step = 0; step < 4200 && !exScene.EncounterWarningActive; step++) exScene.RecordFieldStep(4f);
+                if (!exScene.EncounterWarningActive)
+                    throw new InvalidOperationException("Wave 109: failed to raise ECN '!' warning on d01.bin slice 8.");
                 exScene.UseFieldTool();
                 if (!exScene.LastFieldToolBlocked)
                     throw new InvalidOperationException("Wave 109: UseFieldTool must be blocked while ECN '!' warning is active (0x001386E0).");
+                exScene.CancelEncounterWarningOnInterrupt();
                 rcVeh.World[Wild3World.BattleStartedFlag] = savedKramer2043;
                 // Wave 109 (0x00138330..0x001383E8): Millennium Puzzle chamber odd slice 439 must block UseFieldTool.
                 exScene.Load("d39.bin", 439);
@@ -6180,11 +6190,9 @@ public partial class StageSceneContracts : Node
                     w110Scene[Wild3World.RetailEcnTutorialFlagA] = 1;
                     w110Scene[Wild3World.RetailEcnTutorialFlagB] = 1;
                     exScene.Load("d01.bin", 9);
-                    w110Scene.SetActiveLeaderByDrifterId(3, requireInParty: false);
-                    w110Scene.SetActiveToolSlot(3, 2); // Kramer Dolls (#11)
-                    exScene.UseFieldTool();
+                    for (int step = 0; step < 4200 && !exScene.EncounterWarningActive; step++) exScene.RecordFieldStep(4f);
                     if (!exScene.EncounterWarningActive)
-                        throw new InvalidOperationException("Wave 110: expected active ECN '!' warning from Kramer Dolls on d01:9.");
+                        throw new InvalidOperationException("Wave 110: expected active ECN '!' warning from field traversal on d01:9.");
                     // With BOTH Flag[2012]=1 and Flag[2017]=1, opening Camp preserves the standing "!" (0x001F7D4C..0x001F7D64).
                     exScene.OpenCampMenuOnPage(0);
                     if (!exScene.EncounterWarningActive)
@@ -6471,6 +6479,137 @@ public partial class StageSceneContracts : Node
                     w117s[Wild3World.BattleEscapedOrLostFlag] = saved2009;
                     w117s.ScriptRegisters[Wild3World.BattleCountRegister] = savedV40;
                     _ = sfxLoadedId;
+                }
+
+                // Wave 118 (SCUS_972.03 0x001EC990..0x001ED1B0, 0x001EB3B0, 0x0017756C, 0x0013893C..0x001389A8):
+                // 1) Stage 0 (outmap.bin) actors 50, 185..194, 196 carry ReactsToLombardiaShot (+0x18 & 1), and FireLombardiaOverworldShot
+                //    fires 0x2011 -> locks onto Telepath Tower 185, sets Flag[1909]=1, plays 0x200F, and sets Flag[2031]=1.
+                // 2) Overworld Square Radar discovery passes EventTriggerFlagSpecial (2006) rather than Talk (2000).
+                // 3) StartEvent zeroes V[122] (EventStatusRegister).
+                // 4) Radical Sneakers (#5) triggers an adjacent EventFlags & 0x1000 target BEFORE dashing (no +65u overshoot).
+                {
+                    Wild3World w118s = rcVeh.World;
+                    int saved1909 = w118s[1909];
+                    int saved2031 = w118s[Wild3EventVm.EventTriggerFlagLombardiaShot];
+                    int saved2006 = w118s[Wild3EventVm.EventTriggerFlagSpecial];
+                    int saved2163 = w118s[Wild3World.RetailOverworldSearchUnlockedFlag];
+                    exScene.Load("outmap.bin", 0);
+                    Wild3EventImage? ow118 = exScene.EventImage;
+                    if (ow118 is null || !ow118.ActorDefinitions[50].ReactsToLombardiaShot
+                        || !ow118.ActorDefinitions[185].ReactsToLombardiaShot || !ow118.ActorDefinitions[196].ReactsToLombardiaShot)
+                        throw new InvalidOperationException("Wave 118: outmap.bin actors 50/185/196 must expose ReactsToLombardiaShot (+0x18 & 1).");
+
+                    // Fire Lombardia Dragon Cannon against Telepath Tower 185 on Overworld
+                    w118s.UnlockTransport(Wild3Transport.Lombardia);
+                    w118s.SetTransport(Wild3Transport.Lombardia);
+                    w118s[1909] = 0;
+                    w118s[Wild3EventVm.EventTriggerFlagLombardiaShot] = 0;
+                    Wild3EventPoint? towerPt = null;
+                    foreach (Wild3EventPoint pt in exScene.EventPoints)
+                        if (pt.Entry == 185) { towerPt = pt; break; }
+                    if (towerPt is { } t185 && exScene.Field is { } owField && owField.Actors.TryGetValue("0", out Node3D? lombPlayer))
+                    {
+                        // Place Lombardia 1200u south of tower 185 facing north (yaw=0 -> fx=0, fz=-1; wait: in PS2 coords Z_scene = -Z_ps2, yaw=0 -> fz=-1 in PS2)
+                        lombPlayer.Position = new Vector3(t185.X, -t185.Y, -(t185.Z + 1200f));
+                        lombPlayer.Rotation = new Vector3(0f, 0f, 0f);
+                        int hitTower = exScene.FireLombardiaOverworldShot();
+                        if (hitTower != 185 || exScene.LastLombardiaShotHitEntry != 185
+                            || exScene.LastLombardiaShotSfxId != Wild3Executable.LombardiaShotHitTowerSfxId
+                            || w118s[1909] != 1)
+                            throw new InvalidOperationException($"Wave 118: live FireLombardiaOverworldShot on Tower 185 failed (hit={hitTower}, sfx=0x{exScene.LastLombardiaShotSfxId:X4}, f1909={w118s[1909]}).");
+                    }
+
+                    // Overworld Radar Search discovery sets Flag[2006] (EventTriggerFlagSpecial) rather than Flag[2000]
+                    w118s.SetTransport(Wild3Transport.Foot);
+                    w118s[Wild3World.RetailOverworldSearchUnlockedFlag] = 1;
+                    Wild3EventPoint? searchPt = null;
+                    int searchFlag0Saved = 0;
+                    int searchPrereqSaved = 0;
+                    int searchPrereqFlag = -1;
+                    foreach (Wild3EventPoint pt in exScene.EventPoints)
+                    {
+                        if (pt.Entry <= 0 || pt.Entry >= ow118.ActorDefinitions.Count) continue;
+                        Wild3StageActorDef def = ow118.ActorDefinitions[pt.Entry];
+                        if (def.IsSonarDetectable && !def.IsOverworldHiddenChest && def.Flag0 >= 0 && def.OverworldPrerequisiteFlag >= 0)
+                        {
+                            searchPt = pt;
+                            searchFlag0Saved = w118s[def.Flag0];
+                            searchPrereqFlag = def.OverworldPrerequisiteFlag;
+                            searchPrereqSaved = w118s[searchPrereqFlag];
+                            w118s[def.Flag0] = 0;
+                            w118s[searchPrereqFlag] = 1;
+                            break;
+                        }
+                    }
+                    if (searchPt is { } sp && exScene.Field is { } owField2 && owField2.Actors.TryGetValue("0", out Node3D? owP2))
+                    {
+                        owP2.Position = new Vector3(sp.X, 0f, -sp.Z);
+                        w118s[Wild3EventVm.EventTriggerFlagTalk] = 0;
+                        w118s[Wild3EventVm.EventTriggerFlagSpecial] = 0;
+                        exScene.UseFieldTool();
+                        if (exScene.LastFieldToolHitEntry != sp.Entry || w118s[Wild3EventVm.EventTriggerFlagSpecial] != 1)
+                            throw new InvalidOperationException($"Wave 118: Overworld Radar discovery must trigger Flag[2006] (hit={exScene.LastFieldToolHitEntry}, expected={sp.Entry}, f2006={w118s[2006]}, f2000={w118s[2000]}).");
+                        w118s[ow118.ActorDefinitions[sp.Entry].Flag0] = searchFlag0Saved;
+                        if (searchPrereqFlag >= 0) w118s[searchPrereqFlag] = searchPrereqSaved;
+                    }
+
+                    // StartEvent zeroes V[122] (SCUS_972.03 0x0017756C)
+                    var vm118Check = new Wild3EventVm(w118s);
+                    var m118Check = vm118Check.Create(new Wol.Games.Wild3.Runtime.Wild3Host(w118s, null, null, null, [], [], rcVeh.Catalog));
+                    m118Check.Variables[Wild3EventVm.EventStatusRegister] = 12345;
+                    vm118Check.Start(m118Check, ow118, 1, "outmap.bin", Wild3EventVm.EventTriggerFlagLombardiaShot);
+                    if (m118Check.Variables[Wild3EventVm.EventStatusRegister] != 0
+                        || w118s[Wild3EventVm.EventTriggerFlagLombardiaShot] != 1)
+                        throw new InvalidOperationException($"Wave 118: StartEvent must clear V[122] and latch triggerFlag 2031 (v122={m118Check.Variables[122]}, f2031={w118s[2031]}).");
+
+                    // Radical Sneakers (#5, SCUS_972.03 0x0013893C..0x001389A8):
+                    // (a) Standing next to a retail EventFlags & 0x1000 actor fires V[125]=5 / Flag[2003]=1 WITHOUT dashing forward;
+                    // (b) Open space with no 0x1000 target dashes forward and activates AcceleratorActive.
+                    w118s.SetActiveLeaderByDrifterId(1, requireInParty: false);
+                    w118s.SetActiveToolSlot(1, 1); // Jet Radical Sneakers (#5)
+                    bool testedPreDashTarget = false;
+                    if (rcVeh.Interpreter is { } w118Interp)
+                    {
+                        foreach (var st in w118Interp.Stages)
+                        {
+                            if (testedPreDashTarget || st.Index <= 0 || !st.Name.StartsWith("d", StringComparison.OrdinalIgnoreCase)) continue;
+                            exScene.Load(st.Name);
+                            if (exScene.ScriptCutsceneActive || exScene.EventStatus is Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting) continue;
+                            if (exScene.EventImage is not { } sImg || exScene.Field is not { } rsField || !rsField.Actors.TryGetValue("0", out Node3D? jetRs))
+                                continue;
+                            Wild3EventPoint? rsPt = null;
+                            foreach (Wild3EventPoint pt in exScene.EventPoints)
+                                if (pt.Entry > 0 && pt.Entry < sImg.EventEntries.Count && pt.Entry < sImg.ActorDefinitions.Count && sImg.ActorDefinitions[pt.Entry].ReactsToRadicalSneakers)
+                                { rsPt = pt; break; }
+                            if (rsPt is not { } targetRs) continue;
+                            w118s.SetActiveLeaderByDrifterId(1, requireInParty: false);
+                            w118s.SetActiveToolSlot(1, 1); // Jet Radical Sneakers (#5)
+                            jetRs.Position = new Vector3(targetRs.X + targetRs.OffsetX, jetRs.Position.Y, -(targetRs.Z + targetRs.OffsetZ));
+                            Vector3 prePos = jetRs.Position;
+                            Wild3Tool usedRs = exScene.UseFieldTool();
+                            if (exScene.LastFieldToolHitEntry != targetRs.Entry || jetRs.Position.DistanceTo(prePos) > 1f)
+                                throw new InvalidOperationException($"Wave 118: Radical Sneakers adjacent 0x1000 target #{targetRs.Entry} in {st.Name} must trigger without dashing (used={usedRs}, hit={exScene.LastFieldToolHitEntry}, moved={jetRs.Position.DistanceTo(prePos)}, accel={exScene.AcceleratorActive}, ow={exScene.InOverworld}, blocked={exScene.LastFieldToolBlocked}, ev={exScene.EventStatus}, fb={exScene.LastToolFeedback}).");
+                            testedPreDashTarget = true;
+                        }
+                    }
+                    if (!testedPreDashTarget)
+                        throw new InvalidOperationException("Wave 118: failed to locate a retail dungeon stage with a ReactsToRadicalSneakers (0x1000) EventPoint.");
+                    exScene.Load("t01.bin", 120);
+                    w118s.SetActiveLeaderByDrifterId(1, requireInParty: false);
+                    w118s.SetActiveToolSlot(1, 1); // Jet Radical Sneakers (#5)
+                    if (exScene.Field is { } d01Field && d01Field.Actors.TryGetValue("0", out Node3D? jetP))
+                    {
+                        Vector3 beforeDash = jetP.Position;
+                        exScene.UseFieldTool();
+                        if (!exScene.AcceleratorActive || jetP.Position.DistanceTo(beforeDash) < 1f)
+                            throw new InvalidOperationException($"Wave 118: Radical Sneakers with no adjacent 0x1000 target must still dash (accel={exScene.AcceleratorActive}, dist={jetP.Position.DistanceTo(beforeDash)}).");
+                    }
+
+                    w118s[1909] = saved1909;
+                    w118s[Wild3EventVm.EventTriggerFlagLombardiaShot] = saved2031;
+                    w118s[Wild3EventVm.EventTriggerFlagSpecial] = saved2006;
+                    w118s[Wild3World.RetailOverworldSearchUnlockedFlag] = saved2163;
+                    w118s.SetActiveLeaderByDrifterId(0, requireInParty: false);
                 }
 
                 RemoveChild(exScene);

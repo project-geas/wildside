@@ -522,6 +522,7 @@ public partial class StageScene : Node3D
     private int _launchedBattleFormation = -1;
     private Scenes.Battle.BattleScene? _activeBattleOverlay;
     public bool BattleOverlayOpen => _activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay);
+    public Scenes.Battle.BattleScene? ActiveBattleOverlay => BattleOverlayOpen ? _activeBattleOverlay : null;
     public MoviePlayer? EndingMovie { get; private set; }
     public bool EndingMoviePlaying => EndingMovie is not null && GodotObject.IsInstanceValid(EndingMovie);
     private const int EncounterGaugePerFrame = 10, EncounterGaugeRestart = 90;
@@ -3705,29 +3706,96 @@ public partial class StageScene : Node3D
         return best;
     }
 
-    /// <summary>Triggers an immediate retail random encounter warning via Gallows's Kramer Dolls (<c>SCUS_972.03 0x00138188..0x001381D4</c> &amp; <c>0x001F7190..0x001F71EC</c>).</summary>
+    /// <summary>Triggers an immediate retail random battle via Gallows's Kramer Dolls (<c>SCUS_972.03 0x00138188..0x001381D4</c> -> <c>0x001F7190</c> + <c>0x001E01F0</c>), bypassing the cancelable ECN <c>"!"</c> warning.</summary>
     private bool TriggerKramerDollsEncounter()
     {
-        if (FieldEventRunning || _encounterWarningActive) return false;
+        if (FieldEventRunning || _encounterWarningActive || BattleOverlayOpen) return false;
         // SCUS_972.03 0x00138190 -> 0x001F71C4..0x001F71EC: Flag[128]=1 & Flag[2474]=0 suppresses Kramer Dolls encounters.
         if (_content.World.AreDungeonEncountersSuppressed) return false;
         Wild3EncounterInitiative rolledInit = RollEncounterInitiative();
         int drawn = DrawEncounterFormation(rolledInit);
         if (drawn < 0) return false;
-        // SCUS_972.03 0x001381B4..0x001381D0: Kramer Dolls encounter resets passes (28294=0), gauge (28292=26258), & sets Flag[2043]=1.
+        // SCUS_972.03 0x001381AC..0x001381D0: Kramer Dolls directly calls 0x1E01F0 (immediate battle entry, no cancelable ECN "!"),
+        // resets passes (28294=0), resets encounter gauge (28292=26258), and sets Flag[2043]=1.
         _encounterPasses = 0;
         _encounterGauge = EncounterGaugeRestart;
-        if (Wild3World.BattleStartedFlag < _content.World.ValueCount)
-            _content.World[Wild3World.BattleStartedFlag] = 1;
+        _encounterWarningActive = false;
+        _encounterWarningTimer = 0f;
         _encounterInitiative = rolledInit;
         _encounterFormation = drawn;
-        _encounterWarningActive = true;
-        // SCUS_972.03 0x001F7FE8 (90 frames = 1.5s) & 0x001F80C0 (8 frames for Red Forced "!").
-        Wild3EncounterTier warnTier = _content.World.EvaluateEncounterTier(EncounterFormationLevel, rolledInit);
-        _encounterWarningTimer = warnTier == Wild3EncounterTier.RedForced ? (8f / 60f) : (90f / 60f);
-        LastEncounterSfxId = Wild3Executable.EncounterWarningSfxId;
-        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.EncounterWarningSfxId));
+        StartRandomBattle();
+        if (Wild3World.BattleStartedFlag < _content.World.ValueCount)
+            _content.World[Wild3World.BattleStartedFlag] = 1;
         return true;
+    }
+
+    /// <summary>Most recent Overworld actor struck by <see cref="FireLombardiaOverworldShot"/>, or <c>-1</c>.</summary>
+    public int LastLombardiaShotHitEntry { get; private set; } = -1;
+    /// <summary>Most recent retail SFX ID played by <see cref="FireLombardiaOverworldShot"/> (<c>0x2011</c> launch / <c>0x200F</c> tower hit / <c>0x2010</c> special hit).</summary>
+    public int LastLombardiaShotSfxId { get; private set; } = -1;
+
+    /// <summary>
+    /// Fires Lombardia's Filgaia Overworld homing Dragon Cannon shot (<c>SCUS_972.03 0x001EC990..0x001ED1B0</c>, <c>R1</c>):
+    /// plays launch SFX <c>0x2011</c> (<c>8209</c>), locks onto the nearest active <c>TransitionFlags &amp; 1</c> / Actor 50 / Actor 196
+    /// target in <c>(700u, 3500u)</c> within <c>±30°</c> (or probes immediate range), resolves hit SFX (<c>0x200F</c>/<c>0x2010</c>),
+    /// sets <c>Flag[def.Flag1] = 1</c>, and runs <c>StartEvent(actorId, 2031)</c> when triggered.
+    /// </summary>
+    public int FireLombardiaOverworldShot()
+    {
+        LastLombardiaShotHitEntry = -1;
+        LastLombardiaShotSfxId = -1;
+        if (!InOverworld || _content.World.ActiveTransport != Wild3Transport.Lombardia || FieldEventRunning)
+            return -1;
+        LastLombardiaShotSfxId = Wild3Executable.LombardiaShotFireSfxId;
+        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.LombardiaShotFireSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        if (_eventImage is not { } owImg || _eventPoints.Count == 0 || _field is null || !_field.Actors.TryGetValue("0", out Node3D? lombNode))
+            return -1;
+        (float lx, float lz) = CurrentOverworldPs2Position();
+        float ly = -lombNode.Position.Y;
+        float yaw = lombNode.Rotation.Y;
+        float fx = MathF.Sin(yaw), fz = -MathF.Cos(yaw);
+        var lockCandidates = new List<(Wild3StageActorDef Def, float WorldX, float WorldZ, bool Active)>(_eventPoints.Count);
+        var hitCandidates = new List<(Wild3StageActorDef Def, float WorldX, float WorldY, float WorldZ, bool Active)>(_eventPoints.Count);
+        foreach (Wild3EventPoint pt in _eventPoints)
+        {
+            if (pt.Entry <= 0 || pt.Entry >= owImg.ActorDefinitions.Count) continue;
+            Wild3StageActorDef def = owImg.ActorDefinitions[pt.Entry];
+            bool active = def.Flag0 < 0 || (def.Flag0 < _content.World.ValueCount && _content.World[def.Flag0] != 0);
+            lockCandidates.Add((def, pt.X, pt.Z, active));
+            hitCandidates.Add((def, pt.X, pt.Y, pt.Z, active));
+        }
+        int lockedActor = Wild3World.FindRetailLombardiaShotTarget(lx, lz, fx, fz, lockCandidates);
+        (int hitActor, int hitSfx, bool trigger2031) = (-1, -1, false);
+        if (lockedActor >= 0)
+        {
+            foreach (var c in hitCandidates)
+            {
+                if (c.Def.ActorId != lockedActor) continue;
+                (hitActor, hitSfx, trigger2031) = _content.World.EvaluateRetailLombardiaShotHit(c.WorldX, c.WorldY, c.WorldZ, [c]);
+                break;
+            }
+        }
+        else
+        {
+            // Unguided forward shot along Lombardia heading (up to 180 frames * 30u/frame).
+            for (float step = 60f; step <= 3500f && hitActor < 0; step += 60f)
+                (hitActor, hitSfx, trigger2031) = _content.World.EvaluateRetailLombardiaShotHit(lx + fx * step, ly, lz + fz * step, hitCandidates);
+        }
+        if (hitActor >= 0)
+        {
+            LastLombardiaShotHitEntry = hitActor;
+            if (hitSfx >= 0)
+            {
+                LastLombardiaShotSfxId = hitSfx;
+                PlaySfxClip(_content.ResolveRetailSfxClip(hitSfx, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+            }
+            if (trigger2031 && hitActor < owImg.EventEntries.Count)
+                RunEvent(hitActor, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagLombardiaShot);
+            _toolFeedback = $"Lombardia Dragon Cannon — hit #{hitActor}!";
+            _toolFeedbackTimer = 2.0f;
+            RefreshEcnHud();
+        }
+        return hitActor;
     }
 
     /// <summary>Uses the active lead character's equipped Wild Arms 3 field Tool (all 12 retail Drifter Tools from <c>SCUS_972.03 0x002D6478</c>).</summary>
@@ -3787,8 +3855,9 @@ public partial class StageScene : Node3D
                 if (foundEntry >= 0)
                 {
                     LastFieldToolHitEntry = foundEntry;
+                    // SCUS_972.03 0x001EB390..0x001EB3B8: Overworld Square Radar discovery launches StartEvent(actorId, 2006).
                     if (!FieldEventRunning && foundEntry < searchImg.EventEntries.Count)
-                        RunEvent(foundEntry, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagTalk);
+                        RunEvent(foundEntry, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagSpecial);
                 }
             }
             _toolFeedback = foundEntry >= 0
@@ -3866,7 +3935,12 @@ public partial class StageScene : Node3D
             }
             _toolFeedback = LastDetectorPingSummary;
         }
-        if (tool == Wild3Tool.Accelerator)
+        // SCUS_972.03 0x0013893C..0x001389A8: Radical Sneakers (#5) checks adjacent EventFlags & 0x1000 targets BEFORE dashing;
+        // if an immediate target matches, it fires V[125]=5 / Flag[2003]=1 without dashing forward.
+        Wild3EventPoint? preDashRadicalHit = (!InOverworld && !FieldEventRunning && tool == Wild3Tool.Accelerator)
+            ? FindToolTargetPoint(retailToolId)
+            : null;
+        if (tool == Wild3Tool.Accelerator && preDashRadicalHit is null)
         {
             _acceleratorTimer = 5.0f;
             if (!FieldEventRunning && _field is not null && _field.Actors.TryGetValue("0", out Node3D? dashPlayer))
@@ -3888,7 +3962,7 @@ public partial class StageScene : Node3D
         if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar && tool != Wild3Tool.Detector)
         {
             int dispatchAction = retailToolId;
-            Wild3EventPoint? hit = FindToolTargetPoint(retailToolId);
+            Wild3EventPoint? hit = preDashRadicalHit ?? FindToolTargetPoint(retailToolId);
             if (hit is null && tool == Wild3Tool.MightyGloves)
             {
                 hit = FindToolTargetPoint(100);
@@ -8608,7 +8682,10 @@ public partial class StageScene : Node3D
         }
         if (IsFieldActionPressed(@event, Wild3ControllerAction.RotateMapRight))
         {
-            CycleFieldLeader(1);
+            if (InOverworld && _content.World.ActiveTransport == Wild3Transport.Lombardia)
+                FireLombardiaOverworldShot();
+            else
+                CycleFieldLeader(1);
             GetViewport().SetInputAsHandled();
             return;
         }

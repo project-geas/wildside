@@ -17407,6 +17407,77 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 117: OpFade mode=5 must be a no-op (got {vm117.ActiveFade}).");
             }
 
+            // Wave 118 (SCUS_972.03 0x0017756C, 0x001EC990..0x001ECD40):
+            // 1) StartEvent clears V[122] (EventStatusRegister) and supports EventTriggerFlagLombardiaShot = 2031.
+            // 2) Lombardia Overworld homing Dragon Cannon lock-on (0x001EC990..0x001ECAE8): (700u, 3500u) & +-30 deg.
+            // 3) Lombardia Overworld shot impact (0x001ECAF0..0x001ECD40): r=40u Actor 50 (Flag[1908] gate, SFX 8208),
+            //    r=100u Telepath Towers 185..194 (SFX 8207, sets Flag[Flag1]=1), hidden Actor 196 (SFX 8208), dy in [-250, 46).
+            {
+                var w118 = new Wild3World(2500);
+                var host118 = new FlagMapHost();
+                var vm118 = new Wild3EventVm(w118);
+                ScriptMachine mach118 = vm118.Create(host118);
+                mach118.Variables[Wild3EventVm.EventStatusRegister] = 77;
+                // Build minimal valid 1-entry Wild3EventImage with Actor 185 (Flag1=1909, Flags=0x8100, TransitionFlags=1)
+                byte[] imgBytes = new byte[0x400];
+                // Header[0..8]: base=0x700000; Header[0]=program/entry table, Header[1]=actor defs, Header[2]=end of actor defs, Header[3]=event entry table
+                // Use direct ScriptProgram + StartEvent register check via Wild3EventImage? Instead test StartEvent V[122] clearing on a live disc image in StageSceneContracts,
+                // and verify EventTriggerFlagLombardiaShot / EventStatusRegister constants + Lombardia lock-on & impact math here.
+                if (Wild3EventVm.EventTriggerFlagLombardiaShot != 2031 || Wild3EventVm.EventStatusRegister != 122
+                    || Wild3Executable.LombardiaShotFireSfxId != 0x2011
+                    || Wild3Executable.LombardiaShotHitTowerSfxId != 0x200F
+                    || Wild3Executable.LombardiaShotHitSpecialSfxId != 0x2010)
+                    throw new InvalidOperationException("Wave 118: retail Lombardia shot SFX or Event VM constants mismatch.");
+
+                var tower185 = new Wild3StageActorDef(185, 0, unchecked((short)0x8100), 0, 0, 0, -1, 1909, 0, -1, 0, 1, 0);
+                var tower186 = new Wild3StageActorDef(186, 0, unchecked((short)0x8100), 0, 0, 0, -1, 1910, 0, -1, 0, 1, 0);
+                var dragna50 = new Wild3StageActorDef(50, 0, unchecked((short)0x8200), 0, 0, 1, -1, -1, 0, -1, 0, 1, 0);
+                var hidden196 = new Wild3StageActorDef(196, 0, 0, 0, 0, 1, -1, -1, 0, -1, 0, 1, 0);
+                var nonReactive = new Wild3StageActorDef(12, 0, unchecked((short)0x8000), 0, 0, 0, -1, -1, 0, -1, 0, 0, 0);
+                if (!tower185.ReactsToLombardiaShot || !dragna50.ReactsToLombardiaShot || !hidden196.ReactsToLombardiaShot || nonReactive.ReactsToLombardiaShot)
+                    throw new InvalidOperationException("Wave 118: Wild3StageActorDef.ReactsToLombardiaShot (+0x18 bit 0) mismatch.");
+
+                // Lock-on range (700, 3500) & +-30 deg cone facing +X (fx=1, fz=0):
+                // - tower185 at dist 650 (too close <= 700), tower186 at dist 1500 & 10 deg (valid!), nonReactive at 1000 (ignored), dragna50 at 1200 & 45 deg (outside +-30 deg)
+                var lockList = new (Wild3StageActorDef Def, float WorldX, float WorldZ, bool Active)[]
+                {
+                    (tower185, 650f, 0f, true),
+                    (nonReactive, 1000f, 0f, true),
+                    (dragna50, 850f, 850f, true), // 45 deg > 30 deg
+                    (tower186, 1500f, 200f, true), // ~7.6 deg, dist ~1513 in (700, 3500)
+                };
+                int locked = Wild3World.FindRetailLombardiaShotTarget(0f, 0f, 1f, 0f, lockList);
+                if (locked != 186)
+                    throw new InvalidOperationException($"Wave 118: Lombardia lock-on expected Actor 186, got {locked}.");
+
+                // Impact checks: Telepath Tower 185 (r=100u, SFX 8207, Event 2031, sets Flag[1909]=1)
+                w118[1909] = 0;
+                var hitT = w118.EvaluateRetailLombardiaShotHit(1050f, -100f, 2040f, [(tower185, 1000f, -120f, 2000f, true)]);
+                if (hitT.ActorId != 185 || hitT.ImpactSfxId != Wild3Executable.LombardiaShotHitTowerSfxId || !hitT.TriggerEvent2031 || w118[1909] != 1)
+                    throw new InvalidOperationException($"Wave 118: Telepath Tower 185 impact mismatch: {hitT} f1909={w118[1909]}.");
+                // Out of Y bounds (dy = +46 >= 46) must miss
+                var missY = w118.EvaluateRetailLombardiaShotHit(1000f, -100f, 2000f, [(tower185, 1000f, -54f, 2000f, true)]);
+                if (missY.ActorId != -1)
+                    throw new InvalidOperationException($"Wave 118: Lombardia shot dy=+46 must miss (got {missY}).");
+                // Actor 50 uses tighter r=40u (dx=50 must miss, dx=30 must hit with SFX 8208; Flag[1908]=1 suppresses Event 2031!)
+                var miss50 = w118.EvaluateRetailLombardiaShotHit(550f, -200f, 500f, [(dragna50, 500f, -200f, 500f, true)]);
+                if (miss50.ActorId != -1)
+                    throw new InvalidOperationException("Wave 118: Actor 50 must enforce tighter 40u hit radius (0x001ECC34).");
+                w118[Wild3World.AirborneActor50ClearedFlag] = 0;
+                var hit50a = w118.EvaluateRetailLombardiaShotHit(530f, -200f, 500f, [(dragna50, 500f, -200f, 500f, true)]);
+                if (hit50a.ActorId != 50 || hit50a.ImpactSfxId != Wild3Executable.LombardiaShotHitSpecialSfxId || !hit50a.TriggerEvent2031)
+                    throw new InvalidOperationException($"Wave 118: Actor 50 hit (Flag[1908]=0) mismatch: {hit50a}.");
+                w118[Wild3World.AirborneActor50ClearedFlag] = 1;
+                var hit50b = w118.EvaluateRetailLombardiaShotHit(530f, -200f, 500f, [(dragna50, 500f, -200f, 500f, true)]);
+                if (hit50b.ActorId != 50 || hit50b.ImpactSfxId != Wild3Executable.LombardiaShotHitSpecialSfxId || hit50b.TriggerEvent2031)
+                    throw new InvalidOperationException($"Wave 118: Actor 50 hit with Flag[1908]=1 must suppress Event 2031: {hit50b}.");
+                // Non-0x8000 Actor 196 still hits with SFX 8208 & triggers Event 2031 (0x001ECCE0..0x001ECCFC)
+                var hit196 = w118.EvaluateRetailLombardiaShotHit(800f, -150f, 800f, [(hidden196, 820f, -150f, 820f, true)]);
+                if (hit196.ActorId != 196 || hit196.ImpactSfxId != Wild3Executable.LombardiaShotHitSpecialSfxId || !hit196.TriggerEvent2031)
+                    throw new InvalidOperationException($"Wave 118: Hidden Actor 196 hit mismatch: {hit196}.");
+                _ = mach118;
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
