@@ -6277,6 +6277,90 @@ public partial class StageSceneContracts : Node
                     w113Scene.SetItemCount(Wild3ItemIds.ExodusOrb, savedExoCount);
                 }
 
+                // Wave 114 (SCUS_972.03 0x0013865C->0x001EAC60, 0x0018EA70, 0x00225488..0x00225590, outmap hook 8 0x8b27b0):
+                // 1) Overworld Foot/Horse UseFieldTool never triggers dungeon tools; blocked when Flag[2163]==0, plays SFX 0x2000 & runs Overworld Search when Flag[2163]==1.
+                // 2) UseFieldKeyItem routes #132/#133/#147/#150/#175 -> V[125]+CE 2002 (even on Overworld); #29 Tracker in Town writes V[125]=29+CE 2030.
+                // 3) CycleFieldLeader respects solo active roster; outmap.bin hook 8 completes Event 198 (V[0]=0, V[9]=1); UseCampCallWhistle writes V[125]=32.
+                {
+                    Wild3World w114Scene = rcVeh.World;
+                    int saved2163 = w114Scene[Wild3World.RetailOverworldSearchUnlockedFlag];
+                    int saved2002 = w114Scene[2002];
+                    int saved2030 = w114Scene[2030];
+                    int savedV125 = w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister];
+                    int savedWhistle = w114Scene.GetItemCount(Wild3ItemIds.CallWhistle);
+                    int savedTracker = w114Scene.GetItemCount(Wild3ItemIds.Tracker);
+
+                    exScene.Load("outmap.bin", 0);
+                    w114Scene.SetTransport(Wild3Transport.Foot);
+                    w114Scene.SetActiveLeaderByDrifterId(1, requireInParty: false);
+                    w114Scene.SetActiveToolSlot(1, 1); // Jet Radical Sneakers (#5)
+                    w114Scene[Wild3World.RetailOverworldSearchUnlockedFlag] = 0;
+                    exScene.UseFieldTool();
+                    if (!exScene.LastFieldToolBlocked || exScene.AcceleratorActive)
+                        throw new InvalidOperationException($"Wave 114: Overworld Foot Square with Flag[2163]=0 must be blocked and never trigger dungeon tools (blocked={exScene.LastFieldToolBlocked}, accel={exScene.AcceleratorActive}).");
+
+                    w114Scene[Wild3World.RetailOverworldSearchUnlockedFlag] = 1;
+                    exScene.UseFieldTool();
+                    if (exScene.LastFieldToolBlocked || exScene.AcceleratorActive || exScene.LastFieldToolSfxId != Wild3Executable.OverworldSearchSfxId)
+                        throw new InvalidOperationException($"Wave 114: Overworld Foot Square with Flag[2163]=1 must play SFX 0x2000 and run Overworld Search (blocked={exScene.LastFieldToolBlocked}, accel={exScene.AcceleratorActive}, sfx=0x{exScene.LastFieldToolSfxId:X4}).");
+
+                    // Story key item #150 (Memo) via UseFieldKeyItem on Overworld must write V[125]=150 and dispatch Common Event 2002 (0x00225488..0x002254C0).
+                    w114Scene[2002] = 0;
+                    w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = -1;
+                    if (!exScene.UseFieldKeyItem(150)
+                        || w114Scene[2002] != 1
+                        || w114Scene.LastTriggeredCommonEventFlag != 2002
+                        || w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != 150)
+                        throw new InvalidOperationException($"Wave 114: UseFieldKeyItem(#150) on Overworld must write V[125]=150 & trigger CE 2002 (f2002={w114Scene[2002]} v125={w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}).");
+
+                    // outmap.bin hook 8 (Call Whistle Event 198 clearance check): must write V[0]=0 & V[9]=1 on Overworld Foot.
+                    w114Scene.ScriptRegisters[0] = 1;
+                    w114Scene.ScriptRegisters[9] = 0;
+                    exScene.HandleLocalStageHook(8, 0, 0, 0, 0, 0, 0);
+                    if (w114Scene.ScriptRegisters[0] != 0 || w114Scene.ScriptRegisters[9] != 1)
+                        throw new InvalidOperationException($"Wave 114: outmap.bin hook 8 on Foot must set V[0]=0, V[9]=1 (got V[0]={w114Scene.ScriptRegisters[0]}, V[9]={w114Scene.ScriptRegisters[9]}).");
+
+                    // UseCampCallWhistle writes V[125]=32 (0x002252A8 / 0x00225538).
+                    w114Scene.UnlockTransport(Wild3Transport.Horse);
+                    w114Scene.SetTransport(Wild3Transport.Foot);
+                    w114Scene.SetItemCount(Wild3ItemIds.CallWhistle, 1);
+                    w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = -1;
+                    if (!exScene.UseCampCallWhistle() || w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != Wild3ItemIds.CallWhistle)
+                        throw new InvalidOperationException($"Wave 114: UseCampCallWhistle must write V[125]=32 (got {w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}).");
+                    w114Scene.SetTransport(Wild3Transport.Foot);
+
+                    // #29 Tracker used in Town (t01.bin) via UseSelectedCampItem writes V[125]=29 and triggers CE 2030.
+                    exScene.Load("t01.bin", 120);
+                    w114Scene.SetItemCount(Wild3ItemIds.Tracker, 1);
+                    exScene.OpenCampItemInventory();
+                    var w114Held = w114Scene.GetSortedHeldItemIds(rcVeh.Catalog?.ItemNames.Count ?? 256, rcVeh.Executable?.ItemRecords);
+                    int trackerIdx = w114Held.IndexOf(Wild3ItemIds.Tracker);
+                    if (trackerIdx < 0) throw new InvalidOperationException("Wave 114: Tracker missing from held item list.");
+                    exScene.MoveCampItemCursor(trackerIdx - exScene.CampItemMenuCursor);
+                    w114Scene[2030] = 0;
+                    w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = -1;
+                    if (exScene.UseSelectedCampItem()
+                        || w114Scene[2030] != 1
+                        || w114Scene.LastTriggeredCommonEventFlag != 2030
+                        || w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != Wild3ItemIds.Tracker)
+                        throw new InvalidOperationException($"Wave 114: Tracker in Town must write V[125]=29 & trigger CE 2030 (f2030={w114Scene[2030]} v125={w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}).");
+                    exScene.CloseCampItemInventory();
+
+                    // CycleFieldLeader skips inactive slots (0x0018EA70).
+                    w114Scene.ActiveLeaderIndex = 0;
+                    w114Scene.SetScriptPartyRoster(0, -1, -1, -1);
+                    if (exScene.CycleFieldLeader(1) != 0)
+                        throw new InvalidOperationException($"Wave 114: CycleFieldLeader must stay on solo active leader (got {w114Scene.ActiveLeaderIndex}).");
+                    w114Scene.SetScriptPartyRoster(0, 1, 2, 3);
+
+                    w114Scene[Wild3World.RetailOverworldSearchUnlockedFlag] = saved2163;
+                    w114Scene[2002] = saved2002;
+                    w114Scene[2030] = saved2030;
+                    w114Scene.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = savedV125;
+                    w114Scene.SetItemCount(Wild3ItemIds.CallWhistle, savedWhistle);
+                    w114Scene.SetItemCount(Wild3ItemIds.Tracker, savedTracker);
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

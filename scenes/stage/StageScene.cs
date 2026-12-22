@@ -402,11 +402,22 @@ public partial class StageScene : Node3D
     public bool UseFieldKeyItem(int itemId)
     {
         LastFieldToolHitEntry = -1;
-        if (InOverworld || FieldEventRunning || itemId < 0) return false;
-        // SCUS_972.03 0x002252A8 & 0x002255A8..0x00225678: non-camp-usable items (Flags1 & 0x01 == 0) cannot unlock actors;
-        // #138 Paperback or missing AcceptsKeyItem (+0x14 & 0x0004) target writes V[125]=itemId and dispatches Common Event 2030.
+        if (FieldEventRunning || itemId < 0) return false;
+        // SCUS_972.03 0x002252A8, 0x00225488..0x002254C0, & 0x002255A8..0x00225678:
+        // non-camp-usable items (Flags1 & 0x01 == 0) cannot be used; readable story Key Items (#132/#133/#147/#150/#175)
+        // write V[125]=itemId and dispatch Common Event 2002 (even on Overworld without an adjacent actor);
+        // #138 Paperback or a missing AcceptsKeyItem (+0x14 & 0x0004) target writes V[125]=itemId and dispatches Common Event 2030.
         if (!Wild3World.IsRetailCampUsableItem(itemId)) return false;
-        if (itemId == Wild3ItemIds.Paperback || FindKeyItemTargetPoint() is not { } hit)
+        int specialCommonEvent = Wild3World.ResolveRetailFieldItemCommonEvent(itemId);
+        if (specialCommonEvent >= 0)
+        {
+            if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
+                _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = itemId;
+            _content.World.TriggerRetailCommonEvent(specialCommonEvent, StageSlice);
+            return specialCommonEvent == 2002;
+        }
+        if (InOverworld) return false;
+        if (FindKeyItemTargetPoint() is not { } hit)
         {
             if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
                 _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = itemId;
@@ -1311,6 +1322,7 @@ public partial class StageScene : Node3D
     {
         if (_prologueTaken && _prologuePanel is not null) _prologuePanel.Visible = false;
         _prologueTaken = false;
+        _acceleratorTimer = 0f;
         // a stage starts with the field's display on; a script going on in the new room keeps what it set
         if (!preserveLiveEvent) _scriptHidesFieldDisplay = false;
         ClearSliceCutsceneState();
@@ -3748,6 +3760,43 @@ public partial class StageScene : Node3D
                 }
                 return tool;
             }
+            // SCUS_972.03 0x0013865C -> 0x001EAC60..0x001EAD48 & 0x00231250..0x002314CC:
+            // Overworld Foot/Horse Square never fires dungeon Field Tools; it checks Flag[2163] (Search unlocked),
+            // plays SFX 0x2000 (8192), and evaluates the 315u Filgaia Radar Search against Stage 0 actors.
+            bool searchUnlocked = Wild3World.RetailOverworldSearchUnlockedFlag < _content.World.ValueCount
+                && _content.World[Wild3World.RetailOverworldSearchUnlockedFlag] != 0;
+            if (!searchUnlocked)
+            {
+                LastFieldToolBlocked = true;
+                return tool;
+            }
+            LastFieldToolSfxId = Wild3Executable.OverworldSearchSfxId;
+            AudioStreamWav? searchClip = _content.ResolveRetailSfxClip(Wild3Executable.OverworldSearchSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank);
+            PlaySfxClip(searchClip);
+            SpawnFieldToolEffect(Wild3Tool.Radar);
+            int foundEntry = -1;
+            if (_eventImage is { } searchImg && _eventPoints.Count > 0 && _field is not null && _field.Actors.TryGetValue("0", out Node3D? owPlayer))
+            {
+                var candidates = new List<(Wild3StageActorDef Def, float WorldX, float WorldZ)>(_eventPoints.Count);
+                foreach (Wild3EventPoint pt in _eventPoints)
+                {
+                    if (pt.Entry <= 0 || pt.Entry >= searchImg.ActorDefinitions.Count) continue;
+                    candidates.Add((searchImg.ActorDefinitions[pt.Entry], pt.X, pt.Z));
+                }
+                foundEntry = _content.World.EvaluateRetailOverworldSearch(owPlayer.Position.X, -owPlayer.Position.Z, candidates);
+                if (foundEntry >= 0)
+                {
+                    LastFieldToolHitEntry = foundEntry;
+                    if (!FieldEventRunning && foundEntry < searchImg.EventEntries.Count)
+                        RunEvent(foundEntry, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagTalk);
+                }
+            }
+            _toolFeedback = foundEntry >= 0
+                ? $"Filgaia Search pulse — discovered target #{foundEntry}!"
+                : "Filgaia Search pulse — nothing within range.";
+            _toolFeedbackTimer = 2.0f;
+            RefreshEcnHud();
+            return tool;
         }
         else if (_encounterWarningActive || Wild3World.IsFieldToolBlockedInSlice(StageSlice))
         {
@@ -5334,9 +5383,13 @@ public partial class StageScene : Node3D
                 : campUsable;
             if (!campUsable || !stageAllowed)
             {
-                // SCUS_972.03 0x00225528: when selectable in Camp (non-Overworld) but rejected by 0x0025E9A0, dispatch Common Event 2030.
+                // SCUS_972.03 0x002252A8 & 0x00225528: when selectable in Camp (non-Overworld) but rejected by 0x0025E9A0, write V[125]=29 and dispatch Common Event 2030.
                 if (campUsable && !stageAllowed)
+                {
+                    if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
+                        _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = Wild3ItemIds.Tracker;
                     _content.World.TriggerRetailCommonEvent(2030, StageSlice);
+                }
                 _campStatus = "Tracker can only be used inside a dungeon.";
                 PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
                 RefreshCampMenu();
@@ -5948,6 +6001,9 @@ public partial class StageScene : Node3D
             RefreshCampMenu();
             return false;
         }
+        // SCUS_972.03 0x002252A8 & 0x00225538..0x00225590: #32 Call Whistle writes V[125]=32 before invoking Overworld Event 198.
+        if (Wild3EventVm.TriggerToolRegister < _content.World.ScriptRegisters.Count)
+            _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = Wild3ItemIds.CallWhistle;
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
         _campStatus = "Call Whistle sounded! Mounted Horse!";
         if (_campPanel is not null) _campPanel.Visible = false;
