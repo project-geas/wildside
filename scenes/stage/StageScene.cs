@@ -419,6 +419,46 @@ public partial class StageScene : Node3D
 
     /// <summary>True while Jet's Accelerator field tool speed burst is active.</summary>
     public bool AcceleratorActive => _acceleratorTimer > 0f;
+    private float _fieldHazardInvulnTimer;
+    /// <summary>
+    /// Retail field hazard / trap knockback state (<c>SCUS_972.03 0x00664590</c>, <c>17808(0x66)</c>):
+    /// <c>0</c> = none, <c>1</c> = ground knockback, <c>2</c> = ledge/air knockback (<c>0x00133C20</c>).
+    /// Polled by <c>d06:4, d11:6, d12:6, d15:7, d23:19, d25:5, d26:3</c> and suppresses random battles (<c>0x001F8254</c>).
+    /// </summary>
+    public int FieldKnockbackState { get; private set; }
+    /// <summary>Most recent leader HP lost to <see cref="TriggerRetailFieldHazard"/> (<c>SCUS_972.03 0x00230F34</c>).</summary>
+    public int LastFieldHazardDamage { get; private set; }
+
+    /// <summary>
+    /// Retail field hazard / dungeon trap damage &amp; knockback (<c>SCUS_972.03 0x00230DE0..0x00231038</c>):
+    /// deals <paramref name="hpPercent"/>% HP to active party members (min 1 when HP &gt;= 2, non-lethal), starts
+    /// the 16-frame hazard invulnerability timer (<c>0x00664520</c>), enters knockback (<c>0x00664590 = 1</c>)
+    /// when <paramref name="knockbackDir"/> &gt;= -1, and plays repel SFX <c>0x4009</c>.
+    /// </summary>
+    public int TriggerRetailFieldHazard(int hpPercent, int knockbackDir = -1, bool forceReapply = false)
+    {
+        if (_fieldHazardInvulnTimer > 0f && !forceReapply) return 0;
+        int leaderDmg = 0;
+        if (_fieldHazardInvulnTimer <= 0f && hpPercent > 0)
+            leaderDmg = _content.World.ApplyRetailFieldHazardDamage(hpPercent);
+        LastFieldHazardDamage = leaderDmg;
+        _fieldHazardInvulnTimer = 16f / 60f;
+        if (knockbackDir >= -1)
+        {
+            FieldKnockbackState = 1;
+            LastEncounterSfxId = Wild3World.LombardiaRepelSfxId;
+            PlaySfxClip(_content.ResolveRetailSfxClip(Wild3World.LombardiaRepelSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        }
+        RefreshEcnHud();
+        return leaderDmg;
+    }
+
+    /// <summary>Clears active field hazard knockback &amp; invulnerability state (<c>SCUS_972.03 0x0012EB84</c>).</summary>
+    public void ClearFieldKnockbackState()
+    {
+        _fieldHazardInvulnTimer = 0f;
+        FieldKnockbackState = 0;
+    }
     private int _launchedBattleFormation = -1;
     private Scenes.Battle.BattleScene? _activeBattleOverlay;
     public bool BattleOverlayOpen => _activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay);
@@ -1247,6 +1287,8 @@ public partial class StageScene : Node3D
         _encounterCancelBannerTimer = 0f;
         _toolFeedback = "";
         _toolFeedbackTimer = 0f;
+        _fieldHazardInvulnTimer = 0f;
+        FieldKnockbackState = 0;
         RefreshEcnHud();
         _lastPlayerPos = null;
         InOverworld = overrideSlice == 0;
@@ -7762,6 +7804,11 @@ public partial class StageScene : Node3D
                 cmHide.Visible = false;
         }
         if (_acceleratorTimer > 0f) _acceleratorTimer = Math.Max(0f, _acceleratorTimer - (float)delta);
+        if (_fieldHazardInvulnTimer > 0f)
+        {
+            _fieldHazardInvulnTimer = Math.Max(0f, _fieldHazardInvulnTimer - (float)delta);
+            if (_fieldHazardInvulnTimer <= 0f) FieldKnockbackState = 0;
+        }
         if (_toolFeedbackTimer > 0f)
         {
             _toolFeedbackTimer -= (float)delta;
@@ -8560,6 +8607,8 @@ public partial class StageScene : Node3D
 
     private void StartRandomBattle()
     {
+        // SCUS_972.03 0x001F815C / 0x001F8254: suppress random battle entry while field hazard knockback (0x00664590) is active.
+        if (FieldKnockbackState != 0) return;
         Wild3EncounterInitiative init = _encounterFormation >= 0 ? _encounterInitiative : RollEncounterInitiative();
         int[] monsters = StageEncounterFormation(out int formation, init);
         if (monsters.Length > 0)

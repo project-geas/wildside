@@ -2949,9 +2949,8 @@ public partial class StageScene
             || (stage == "d15.bin" && hook == 7) || (stage == "d23.bin" && hook == 19)
             || (stage == "d25.bin" && hook == 5) || (stage == "d26.bin" && hook == 3))
         {
-            // STG/STGEVTP.BIN shared carry/mount state query (0x00664590 == 1 || 2) -> V[0].
-            bool mounted = InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot;
-            WriteScriptRegister(0, mounted ? 1 : 0);
+            // STG/STGEVTP.BIN shared field hazard knockback query (SCUS_972.03 0x00664590 == 1 || 2) -> V[0].
+            WriteScriptRegister(0, FieldKnockbackState is 1 or 2 ? 1 : 0);
             return;
         }
         if ((stage == "d06.bin" && hook == 21) || (stage == "d16.bin" && hook == 17)
@@ -3062,7 +3061,8 @@ public partial class StageScene
             }
             else if (hook == 8)
             {
-                // STG/STGEVTP.BIN d09.bin hook 8 (0x8b14f0 -> 0x230de0): start stage countdown timer with (V[28], V[29]).
+                // STG/STGEVTP.BIN d09.bin hook 8 (0x8b14d0 -> 0x230de0(V[28], V[29], 1)): retail field hazard damage & knockback.
+                TriggerRetailFieldHazard(ReadScriptRegister(28), ReadScriptRegister(29), forceReapply: true);
                 _eventVm?.SetEventPauseFlag(false);
             }
             else if (hook is 21 or 22)
@@ -3084,7 +3084,7 @@ public partial class StageScene
             else if (hook == 13)
             {
                 // STG/STGEVTP.BIN d09.bin hook 13 (0x8b2150, 14 calls): if V[1]==0 activate current actor (state=1),
-                // else dismiss active field tool (0x230de0(5,-1,0)) and clear pause flag (0x668DE2=0).
+                // else trigger retail field hazard 0x230de0(5, -1, 0) and clear pause flag (0x668DE2=0).
                 if (a1 == 0)
                 {
                     int activeActor = _eventVm?.CurrentEventIndex ?? 0;
@@ -3093,6 +3093,7 @@ public partial class StageScene
                 }
                 else
                 {
+                    TriggerRetailFieldHazard(5, -1, forceReapply: false);
                     _eventVm?.SetEventPauseFlag(false);
                 }
             }
@@ -3266,7 +3267,8 @@ public partial class StageScene
             }
             else if (hook == 10)
             {
-                // STG/STGEVTP.BIN d04.bin hook 10 (0x8b1c40 -> 0x230de0(5,-1,0)): dismiss active field tool & clear pause flag (0x668DE2=0).
+                // STG/STGEVTP.BIN d04.bin hook 10 (0x8b1c20 -> 0x230de0(5, -1, 0)): retail field hazard 5% HP damage & knockback.
+                TriggerRetailFieldHazard(5, -1, forceReapply: false);
                 _eventVm?.SetEventPauseFlag(false);
             }
             else if (hook == 11)
@@ -3305,9 +3307,8 @@ public partial class StageScene
         {
             if (hook == 6)
             {
-                // STG/STGEVTP.BIN d12.bin hook 6 (0x8b24c0): carry/mount state query (0x00664590 == 1 || 2) -> V[20].
-                bool mounted = InOverworld && _content.World.ActiveTransport != Wild3Transport.Foot;
-                WriteScriptRegister(20, mounted ? 1 : 0);
+                // STG/STGEVTP.BIN d12.bin hook 6 (0x8b24c0): field hazard knockback query (SCUS_972.03 0x00664590 == 1 || 2) -> V[20].
+                WriteScriptRegister(20, FieldKnockbackState is 1 or 2 ? 1 : 0);
             }
             else if (hook == 7)
             {
@@ -3687,7 +3688,8 @@ public partial class StageScene
             }
             else if (hook == 8)
             {
-                // STG/STGEVTP.BIN d20.bin hook 8 (0x8b0b10 -> 0x230de0): start stage timer (5, -1, 1).
+                // STG/STGEVTP.BIN d20.bin hook 8 (0x8b0af0 -> 0x230de0(5, -1, 1)): retail field hazard 5% HP damage & knockback.
+                TriggerRetailFieldHazard(5, -1, forceReapply: true);
                 _eventVm?.SetEventPauseFlag(false);
             }
             else if (hook == 10)
@@ -3851,7 +3853,8 @@ public partial class StageScene
         {
             if (hook == 2)
             {
-                // STG/STGEVTP.BIN d23.bin hook 2 (-> 0x230de0): start stage timer & clear EventPauseFlag (0x668DD2 = 0).
+                // STG/STGEVTP.BIN d23.bin hook 2 (0x8b0ae0 -> 0x230de0(5, -1, 0)): retail field hazard 5% HP damage & knockback.
+                TriggerRetailFieldHazard(5, -1, forceReapply: false);
                 _eventVm?.SetEventPauseFlag(false);
             }
             else if (hook == 3)

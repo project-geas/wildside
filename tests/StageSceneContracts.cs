@@ -2156,6 +2156,23 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[0] != 0)
                     throw new InvalidOperationException($"d06.bin hook 4 (unshadowed) expected V[0]=0 indoors, got {overlayContent.World.ScriptRegisters[0]}.");
+                // Wave 102: Retail field hazard knockback (SCUS_972.03 0x00230DE0 / 0x00664590):
+                // d04:10 / d09:8 / d20:8 / d23:2 deal % HP damage & set FieldKnockbackState=1, which d06:4 (V[0]) & d12:6 (V[20]) report as 1.
+                overlayContent.World.Party[0].Hp = 100;
+                scene.Load("d04.bin");
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                if (scene.FieldKnockbackState != 1 || overlayContent.World.Party[0].Hp != 95)
+                    throw new InvalidOperationException($"Wave 102: d04.bin hook 10 (0x230de0(5,-1,0)) failed: kb={scene.FieldKnockbackState} hp={overlayContent.World.Party[0].Hp}.");
+                scene.Load("d06.bin");
+                scene.TriggerRetailFieldHazard(5, -1, forceReapply: false);
+                overlayContent.World.ScriptRegisters[0] = 0;
+                scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 1)
+                    throw new InvalidOperationException($"Wave 102: d06.bin hook 4 must report V[0]=1 during active field knockback (0x00664590), got {overlayContent.World.ScriptRegisters[0]}.");
+                scene.ClearFieldKnockbackState();
+                scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
+                if (overlayContent.World.ScriptRegisters[0] != 0)
+                    throw new InvalidOperationException($"Wave 102: d06.bin hook 4 must report V[0]=0 after ClearFieldKnockbackState, got {overlayContent.World.ScriptRegisters[0]}.");
                 scene.HandleLocalStageHook(21, 1, 0, 0, 0, 0, 0);
                 scene.HandleLocalStageHook(23, 0, 0, 0, 0, 0, 0);
                 scene.Load("d07.bin");
