@@ -16520,7 +16520,36 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 103: Grappling Hook (#8) ReactsToGrapplePost / MatchesRetailTool(8) gate mismatch (0x00230344..0x00230378).");
             }
 
-            GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
+            // Wave 105: Retail Field Tool actor masks from SCUS_972.03 (0x00135160 Detector, 0x001389E8 Mighty Gloves,
+            // 0x0022FB04 projectile 0x8000 ContactFlags disable bit, 0x00230C38 thrown-crate 0x8001 ContactFlags mask).
+            {
+                var projOk = new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x0002);
+                var projDisabled = new Wild3StageActorDef(2, 0, 0, 0, ContactFlags: unchecked((short)0x8000), EventFlags: 0x0002);
+                var projContactBit0 = new Wild3StageActorDef(3, 0, 0, 0, ContactFlags: 0x0001, EventFlags: 0x0002);
+                var changeOk = new Wild3StageActorDef(4, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x0020);
+                var changeDisabled = new Wild3StageActorDef(5, 0, 0, 0, ContactFlags: unchecked((short)0x8000), EventFlags: 0x0020);
+                var detEvent40 = new Wild3StageActorDef(6, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x0040);
+                var detContact20 = new Wild3StageActorDef(7, 0, 0, 0, ContactFlags: 0x0020, EventFlags: 0x0000);
+                var glovesPush100 = new Wild3StageActorDef(8, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x0100);
+                var glovesLift80 = new Wild3StageActorDef(9, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x0080);
+                var glovesPot10 = new Wild3StageActorDef(10, 0, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0000);
+                if (!projOk.ReactsToProjectileTool || !projOk.MatchesRetailTool(0) || !projOk.ReactsToThrownObject || !projOk.MatchesRetailTool(100)
+                    || projDisabled.ReactsToProjectileTool || projDisabled.MatchesRetailTool(0) || projDisabled.MatchesRetailTool(9) || projDisabled.MatchesRetailTool(100)
+                    || !projContactBit0.MatchesRetailTool(0) || projContactBit0.ReactsToThrownObject || projContactBit0.MatchesRetailTool(100))
+                    throw new InvalidOperationException("Wave 105: Projectile (0x0022FB04) / Thrown-object #100 (0x00230C38) ContactFlags gate mismatch.");
+                if (!changeOk.ReactsToChangeCrest || !changeOk.MatchesRetailTool(2)
+                    || changeDisabled.ReactsToChangeCrest || changeDisabled.MatchesRetailTool(2))
+                    throw new InvalidOperationException("Wave 105: Changecrest (#2) ContactFlags & 0x8000 disable gate mismatch (0x0022FB04/0x00230018).");
+                if (!detEvent40.MatchesRetailTool(4) || !detContact20.MatchesRetailTool(4) || projOk.MatchesRetailTool(4))
+                    throw new InvalidOperationException("Wave 105: Detector (#4) MatchesRetailTool(4) mismatch (0x00135160..0x00135184).");
+                if (!glovesPush100.ReactsToMightyGloves || !glovesPush100.MatchesRetailTool(7)
+                    || !glovesLift80.ReactsToMightyGloves || !glovesLift80.MatchesRetailTool(7)
+                    || !glovesPot10.ReactsToMightyGloves || !glovesPot10.MatchesRetailTool(7)
+                    || detEvent40.ReactsToMightyGloves || detEvent40.MatchesRetailTool(7))
+                    throw new InvalidOperationException("Wave 105: Mighty Gloves (#7) ReactsToMightyGloves mismatch (0x001389E8..0x00138AAC: +0x14 & 0x0180 or +0x12 & 0x0010, NOT +0x14 & 0x0040).");
+            }
+
+                        GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
         catch (Exception error)
