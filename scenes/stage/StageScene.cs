@@ -423,6 +423,16 @@ public partial class StageScene : Node3D
     public bool IsLedgeBracing => _isLedgeBracing;
     /// <summary>Retail SFX ID emitted on the most recent Ledge Edge Brace (<c>0x4007</c>, <c>SCUS_972.03 0x0013378C</c>).</summary>
     public int LastLedgeBraceSfxId { get; private set; }
+    private float _overworldCameraYaw;
+    private float _dashWallBonkFrames;
+    /// <summary>Current Filgaia Overworld horizontal camera yaw in radians (rotated via <see cref="Wild3ControllerAction.RotateMapLeft"/> / <see cref="Wild3ControllerAction.RotateMapRight"/>).</summary>
+    public float OverworldCameraYaw => _overworldCameraYaw;
+    /// <summary>True while recovering from a retail full-speed Dash Wall-Bonk recoil (<c>SCUS_972.03 0x00133C20..0x00133D88</c>: 15 frames).</summary>
+    public bool IsDashWallBonking => _dashWallBonkFrames > 0f;
+    /// <summary>Count of full-speed Dash Wall-Bonk recoils triggered in this room (<c>SCUS_972.03 0x0013B544..0x0013B57C</c>).</summary>
+    public int LastDashWallBonkCount { get; private set; }
+    /// <summary>Retail Wall-Bonk recoil mode (<c>1</c>=knockback when 70u behind is clear, <c>2</c>=in-place stun at <c>0x00133CA8</c>).</summary>
+    public int LastDashWallBonkMode { get; private set; }
 
     /// <summary>Resets retail on-foot Dash/Skid inertia (<c>SCUS_972.03 0x0012EB10</c>).</summary>
     public void ResetFieldDashState()
@@ -492,6 +502,9 @@ public partial class StageScene : Node3D
         CancelLedgeBrace();
         LastFieldFacingLocked = false;
         LastLedgeBraceSfxId = 0;
+        _dashWallBonkFrames = 0f;
+        LastDashWallBonkCount = 0;
+        LastDashWallBonkMode = 0;
     }
 
     private void BeginCarryCrate(Wild3EventPoint liftedPoint, int weightClass)
@@ -4023,9 +4036,9 @@ public partial class StageScene : Node3D
         if (playerNode.GetNodeOrNull<Node3D>("FieldTransportMount3D") is { } oldMount) oldMount.QueueFree();
         Wild3Transport mode = _content.World.ActiveTransport;
         if (mode == Wild3Transport.Lombardia)
-            _field.SetCameraGeometry(390f, 38f, 0f, 52f);
+            _field.SetCameraGeometry(390f, 38f, _overworldCameraYaw, 52f);
         else if (mode == Wild3Transport.Sandcraft)
-            _field.SetCameraGeometry(345f, 41f, 0f, 48f);
+            _field.SetCameraGeometry(345f, 41f, _overworldCameraYaw, 48f);
         else if (!InOverworld && ApplyFieldCamera()) { }
         else if (!InOverworld && _isDynamicVehicleStage)
             _field.SetCameraGeometry(205f, 52f, MathF.PI + 0.62f, 11f);
@@ -4036,7 +4049,7 @@ public partial class StageScene : Node3D
         else if (!InOverworld)
             _field.SetCameraGeometry(115f, 44f, 0.35f, 34f);
         else
-            _field.SetCameraGeometry(310f, 44f, 0f, 45f);
+            _field.SetCameraGeometry(310f, 44f, _overworldCameraYaw, 45f);
 
         if (playerNode.GetNodeOrNull<Node3D>("DrifterAvatar") is { } avatar)
         {
@@ -8601,7 +8614,11 @@ public partial class StageScene : Node3D
                 && (_worldMapPanel is null || !_worldMapPanel.Visible)
                 && _choiceAnswers == 0;
             bool movedThisFrame = false;
-            if (canWalk && !InOverworld) TurnFieldCamera(delta);
+            if (canWalk)
+            {
+                if (InOverworld) TurnOverworldCamera(delta);
+                else TurnFieldCamera(delta);
+            }
             if (canWalk && (StageField is { HasExtent: true } || _hasStaticRoomBounds || _isDynamicVehicleStage || InOverworld))
             {
                 float mx = (Input.IsActionPressed("ps_right") ? 1f : 0f) - (Input.IsActionPressed("ps_left") ? 1f : 0f);
@@ -8832,9 +8849,41 @@ public partial class StageScene : Node3D
     /// <see cref="Wild3ControllerAction.FixCharacter"/> facing lock, and Ledge Edge Brace (<c>0x00133650..0x00133814</c>,
     /// <c>0x0013C424..0x0013C4C8</c>). Shared by <see cref="_Process"/> and live scene contracts.
     /// </summary>
+    /// <summary>
+    /// Rotates the Filgaia Overworld camera horizontally via <see cref="Wild3ControllerAction.RotateMapLeft"/> /
+    /// <see cref="Wild3ControllerAction.RotateMapRight"/> (dual-press resets yaw to North <c>0</c>, matching <see cref="TurnFieldCamera"/>).
+    /// </summary>
+    public bool TurnOverworldCamera(double delta, bool? leftOverride = null, bool? rightOverride = null)
+    {
+        if (!InOverworld || _field is null) return false;
+        bool left = leftOverride ?? Input.IsActionPressed(_content.World.GetEffectiveInputAction(Wild3ControllerAction.RotateMapLeft));
+        bool right = rightOverride ?? Input.IsActionPressed(_content.World.GetEffectiveInputAction(Wild3ControllerAction.RotateMapRight));
+        if (!left && !right) return false;
+        if (left && right)
+        {
+            _overworldCameraYaw = 0f;
+        }
+        else
+        {
+            float frames = (float)delta * 60f;
+            float step = (MathF.PI / 64f) * frames * (left ? 1f : -1f);
+            _overworldCameraYaw = Mathf.Wrap(_overworldCameraYaw + step, -MathF.PI, MathF.PI);
+        }
+        Wild3Transport mode = _content.World.ActiveTransport;
+        if (mode == Wild3Transport.Lombardia) _field.SetCameraGeometry(390f, 38f, _overworldCameraYaw, 52f);
+        else if (mode == Wild3Transport.Sandcraft) _field.SetCameraGeometry(345f, 41f, _overworldCameraYaw, 48f);
+        else _field.SetCameraGeometry(310f, 44f, _overworldCameraYaw, 45f);
+        return true;
+    }
+
     public bool StepFieldMovementForTick(Vector3 worldMoveDir, bool dashPressed, bool fixFacing, float delta)
     {
         if (_field is null || !_field.Actors.TryGetValue("0", out Node3D? playerNode)) return false;
+        if (_dashWallBonkFrames > 0f)
+        {
+            _dashWallBonkFrames = MathF.Max(0f, _dashWallBonkFrames - delta * 60f);
+            return false;
+        }
         bool hasMoveInput = worldMoveDir.LengthSquared() > 0.0001f;
         Vector3 dir = hasMoveInput ? worldMoveDir.Normalized() : Vector3.Zero;
 
@@ -8883,14 +8932,50 @@ public partial class StageScene : Node3D
         }
         else if (_hasStaticRoomBounds)
         {
-            // SCUS_972.03 0x0013C3DC..0x0013C4C8: Check for a non-hazard ledge drop ahead before stepping off.
-            if (ActiveSliceCollisionCells.Count > 0
-                && !Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, playerNode.Position.X, playerNode.Position.Z, next.X, next.Z, playerNode.Position.Y)
-                && !TrySampleRoomFloorSurface(next.X, next.Z, playerNode.Position.Y, out _, out Wild3StageSurfaceSample directCheck)
-                && !directCheck.Blocked)
+            // SCUS_972.03 0x0013B544..0x0013B57C -> 0x00133C20..0x00133D88: Full-speed Dash (9.0f) into a solid wall/barrier triggers 15-frame Wall-Bonk recoil.
+            bool blockedByWall = ActiveSliceCollisionCells.Count > 0
+                && Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, playerNode.Position.X, playerNode.Position.Z, next.X, next.Z, playerNode.Position.Y);
+            Wild3StageSurfaceSample directCheck = Wild3StageSurfaceSample.Miss;
+            bool hasDirectFloor = !blockedByWall
+                && TrySampleRoomFloorSurface(next.X, next.Z, playerNode.Position.Y, out _, out directCheck);
+            Wild3StageSurfaceSample dropCheck = (!blockedByWall && !hasDirectFloor && !directCheck.Blocked && ActiveSliceCollisionCells.Count > 0)
+                ? Wild3StageField.SampleCollisionDropBelow(ActiveSliceCollisionCells, next.X, next.Z, playerNode.Position.Y)
+                : Wild3StageSurfaceSample.Miss;
+            bool solidBarrierAhead = blockedByWall || (!hasDirectFloor && (directCheck.Blocked || !dropCheck.Hit));
+            if (solidBarrierAhead && (IsFieldDashFullSpeed || wasFullSpeedDash))
             {
-                Wild3StageSurfaceSample dropCheck = Wild3StageField.SampleCollisionDropBelow(ActiveSliceCollisionCells, next.X, next.Z, playerNode.Position.Y);
-                if (dropCheck.Hit && !dropCheck.IsFallRespawnHazard)
+                // Verify player cannot cleanly slide forward along the wall before bonking head-on.
+                if (blockedByWall || directCheck.Blocked || !TryResolveRoomStep(playerNode.Position, next, out Vector3 slideTest) || slideTest.DistanceSquaredTo(playerNode.Position) < 0.25f)
+                {
+                    ResetFieldDashState();
+                    _ledgeBraceWalkFrames = 0;
+                    _dashWallBonkFrames = 15f; // SCUS_972.03 0x00133CF8: PI / 15 rad/frame recoil arc
+                    LastDashWallBonkCount++;
+                    // SCUS_972.03 0x00133B98/0x00133CA8: probe 70u behind; if clear -> mode 1 knockback, else mode 2 in-place stun.
+                    Vector3 backProbe = playerNode.Position - stepDir * 70f;
+                    bool backClear = !Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, playerNode.Position.X, playerNode.Position.Z, backProbe.X, backProbe.Z, playerNode.Position.Y)
+                        && TrySampleRoomFloorSurface(backProbe.X, backProbe.Z, playerNode.Position.Y, out _, out Wild3StageSurfaceSample backSample)
+                        && !backSample.Blocked && !backSample.IsFallRespawnHazard;
+                    LastDashWallBonkMode = backClear ? 1 : 2;
+                    if (backClear)
+                    {
+                        Vector3 knockback = playerNode.Position - stepDir * 24f;
+                        if (TrySampleRoomFloorSurface(knockback.X, knockback.Z, playerNode.Position.Y, out float kbY, out Wild3StageSurfaceSample kbSample)
+                            && !kbSample.Blocked && !kbSample.IsFallRespawnHazard)
+                        {
+                            playerNode.Position = new Vector3(knockback.X, kbY, knockback.Z);
+                            if (IsCarryingCrate && _field.Actors.TryGetValue(_carriedCrateEntry.ToString(), out Node3D? bonkCrate))
+                                bonkCrate.Position = playerNode.Position + new Vector3(0f, 38f, 0f);
+                        }
+                    }
+                    PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldLandSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                    return false;
+                }
+            }
+            // SCUS_972.03 0x0013C3DC..0x0013C4C8: Check for a non-hazard ledge drop ahead before stepping off.
+            if (dropCheck.Hit)
+            {
+                if (!dropCheck.IsFallRespawnHazard)
                 {
                     bool fullDashAutoLeap = (IsFieldDashFullSpeed || wasFullSpeedDash) && _content.World.HasCompletedFirstDashTutorial;
                     if (!fullDashAutoLeap)
@@ -9495,36 +9580,26 @@ public partial class StageScene : Node3D
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (IsFieldActionPressed(@event, Wild3ControllerAction.RotateMapLeft))
+        // SCUS_972.03 0x002E3624 retail Controller Customize field bindings:
+        // SelectCharacter (Start) cycles leader; SelectTools (R2) cycles active Drifter tool;
+        // RotateMapLeft/Right (L1/R1) rotate Field/Overworld camera in _Process;
+        // FixCharacter (L2) locks facing while strafing in dungeons/towns;
+        // UseTools (Square) uses Tool in dungeons/towns, fires Lombardia shot in flight, or pings Filgaia Search on Overworld.
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.SelectCharacter))
         {
-            CycleFieldLeader(-1);
+            CycleFieldLeader(1);
             GetViewport().SetInputAsHandled();
             return;
         }
-        if (IsFieldActionPressed(@event, Wild3ControllerAction.RotateMapRight))
-        {
-            if (InOverworld && _content.World.ActiveTransport == Wild3Transport.Lombardia)
-                FireLombardiaOverworldShot();
-            else
-                CycleFieldLeader(1);
-            GetViewport().SetInputAsHandled();
-            return;
-        }
-        if (IsFieldActionPressed(@event, Wild3ControllerAction.FixCharacter))
-        {
-            PingFilgaiaSearch();
-            GetViewport().SetInputAsHandled();
-            return;
-        }
-        if (IsFieldActionPressed(@event, Wild3ControllerAction.SelectTools))
-        {
-            ToggleWorldMap();
-            GetViewport().SetInputAsHandled();
-            return;
-        }
-        if (@event is InputEventKey { Pressed: true, Keycode: Key.V })
+        if (IsFieldActionPressed(@event, Wild3ControllerAction.SelectTools) || @event is InputEventKey { Pressed: true, Keycode: Key.V })
         {
             CycleFieldTool(1);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (InOverworld && IsFieldActionPressed(@event, Wild3ControllerAction.FixCharacter))
+        {
+            PingFilgaiaSearch();
             GetViewport().SetInputAsHandled();
             return;
         }
@@ -9546,7 +9621,17 @@ public partial class StageScene : Node3D
         }
         if (IsFieldActionPressed(@event, Wild3ControllerAction.UseTools))
         {
-            UseFieldTool();
+            if (InOverworld)
+            {
+                if (_content.World.ActiveTransport == Wild3Transport.Lombardia)
+                    FireLombardiaOverworldShot();
+                else
+                    PingFilgaiaSearch();
+            }
+            else
+            {
+                UseFieldTool();
+            }
             GetViewport().SetInputAsHandled();
             return;
         }
