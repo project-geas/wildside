@@ -4992,7 +4992,7 @@ public partial class BoundaryContracts : Node
                 wAuto.SetAutoBattleTactic(1, Wild3AutoBattleTactic.Guard);
                 wAuto.SetAutoBattleTactic(2, Wild3AutoBattleTactic.ForceAbility);
                 wAuto.SetAutoBattleTactic(3, Wild3AutoBattleTactic.Arcana);
-                wAuto.Party[1].Hp = 200; // < 65% HP triggers Virginia HealSupport
+                wAuto.Party[1].Hp = 150; // < 30% HP triggers Virginia HealSupport (SCUS_972.03 0x0024CE20)
                 wAuto.Party[2].Bullets = 2; // Clive LockOn (25 FP, bullets >= 1)
                 var planBal = bAuto.PlanAutoBattleRound();
                 if (planBal.Count != 4
@@ -10377,7 +10377,7 @@ public partial class BoundaryContracts : Node
                 if (b26Pc.PartyCancelCommand(2))
                     throw new InvalidOperationException("Wave 26: Incapacitated (Sleep) Drifter must not be able to PartyCancelCommand.");
             }
-            // 2. Gatling per-shot Critical Hit (0x1495E0 / 0x2045C0) & per-shot damage application (wakes Sleep on shot 1).
+            // 2. Gatling per-shot damage application (wakes Sleep on shot 1) & retail Critical Hit suppression (SCUS_972.03 0x00149548..0x00149554: 20(s1)==2 zeroes 10464).
             {
                 var w26G = new Wild3World(16);
                 w26G.Party.Add(new Wild3PartyMember("Clive", 30, 1000, 100, 40, 40, 4) { Bullets = 4, Aim = 200, Luck = Wild3Luck.Best, CritLevel = 45, CriticalHitRank = 2 });
@@ -10385,8 +10385,8 @@ public partial class BoundaryContracts : Node
                 var b26G = new Wild3Battle(0, w26G, [sleepFoe], randomSeed: 2);
                 w26G.Party[0].Fp = 100;
                 int gatDmg = b26G.PartyRetailGatling(0, 0, requestedShots: 2);
-                if (gatDmg <= 0 || !b26G.LastAttackCritical || sleepFoe.Asleep)
-                    throw new InvalidOperationException($"Wave 26: Gatling must roll per-shot Critical Hit (0x1495E0) and wake Sleep per shot: dmg={gatDmg} crit={b26G.LastAttackCritical} asleep={sleepFoe.Asleep}.");
+                if (gatDmg <= 0 || b26G.LastAttackCritical || sleepFoe.Asleep)
+                    throw new InvalidOperationException($"Wave 26: Gatling must wake Sleep per shot and NEVER trigger Critical Hit (0x149548): dmg={gatDmg} crit={b26G.LastAttackCritical} asleep={sleepFoe.Asleep}.");
             }
             // 3. Special offensive & debuff Arcana obey Reflect (0x14D8AC) & MagicImmune (#34 Devastate, #52 Familiar, #65 Arc Impulse, #71 Dark Luceid, #44 Grav, #35 Fragile, #42 Sleep, #72 Curse) + #45 Necronomicon PS activation on Devastate.
             {
@@ -15500,6 +15500,166 @@ public partial class BoundaryContracts : Node
                 int act78Alive3 = b78Alive3.LastEnemyActionId;
                 if (act78Ko3 != 1 || act78Alive3 != 2)
                     throw new InvalidOperationException($"Wave 92: F#78 Malik must check Party[3] (0x5967E0), not Party[1]: ko3={act78Ko3}, alive3={act78Alive3}.");
+            }
+
+            // Wave 93 SCUS_972.03 parity:
+            // 1) Gatling (20(s1)==2) NEVER Critical Hits (0x00149548..0x00149554) across both PartyGatling and PartyRetailGatling.
+            // 2) Enemy #57 Weaken & F#42 Raftina (M#423) all-8-element Weak + Reflect bounce (0x0020DB7C..0x0020DCBC).
+            // 3) Enemy #43 Eraser (0x0020D9F4..0x0020DA08) dispels party buffs/debuffs.
+            // 4) #44 Arcana Blocker (0x0020D610..0x0020D690) blocks non-damage Kind==1 enemy Arcana (#43 Eraser, #57 Weaken, #42 Sleep, #35 Fragile) without blocking Kind==2 monster skills.
+            // 5) #23 Counterattack suppressed cleanly by Gremlin (#122, 0x00214514..0x00214524) with 0 Bonus EXP activation.
+            // 6) Auto-Battle retail HealSupport (0x0024C150..0x0024DA5C): <30% HP threshold, Disease skip, cure-item priority before heal, Potion Berry (>=10 & missing>=1000) vs Heal Berry, Virginia Mystic on >=2.
+            {
+                // 1) Gatling never rolls Critical Hit even at max Luck/CritLevel/CriticalHitRank
+                var w93G = new Wild3World(64);
+                w93G.Party.Add(new Wild3PartyMember("Jet", 30, 1000, 120, 40, 40, maxBullets: 8) { Bullets = 8, Aim = 250, Luck = Wild3Luck.Best, CritLevel = 45, CriticalHitRank = 4 });
+                var foe93G = new Wild3Enemy("Dummy", 999999, 10, 10, 10, 10, eva: 0);
+                var b93G = new Wild3Battle(0, w93G, [foe93G], randomSeed: 9301);
+                w93G.Party[0].Fp = 100;
+                int gat1 = b93G.PartyGatling(0, 0, fpCost: 25);
+                if (gat1 <= 0 || b93G.LastAttackCritical)
+                    throw new InvalidOperationException($"Wave 93: PartyGatling must NEVER Critical Hit (0x00149548): dmg={gat1}, crit={b93G.LastAttackCritical}.");
+
+                // 2) F#42 Raftina (M#423) #57 Weaken auto-extends to all living party & weakens ALL 8 elements (and Reflects all 8 back onto Raftina)
+                var w93R = new Wild3World(64);
+                w93R.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 50, 40, 40) { Fp = 0 });
+                w93R.Party.Add(new Wild3PartyMember("Jet", 30, 2000, 50, 40, 40) { Fp = 100, ArcanaBlockerRank = 1 });
+                w93R.Party.Add(new Wild3PartyMember("Clive", 30, 2000, 50, 40, 40) { Fp = 50 });
+                var acts93 = new Wild3ActionRecord[601];
+                acts93[57] = new Wild3ActionRecord(0, 32, 32, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 57, SpecialFormula: 0, ActionSubKind: 2, TargetScope: 1);
+                acts93[43] = new Wild3ActionRecord(0, 24, 24, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 43, SpecialFormula: 0, ActionSubKind: 7, TargetScope: 3);
+                acts93[42] = new Wild3ActionRecord(0, 12, 12, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 42, SpecialFormula: 0, ActionSubKind: 2, StatusBits: 0x0080, TargetScope: 3);
+                acts93[35] = new Wild3ActionRecord(0, 12, 12, 0, Flags0: 0, Flags1: 0, Kind: 1, NameId: 35, SpecialFormula: 0, ActionSubKind: 2, DebuffBits: 0x0002, TargetScope: 3);
+                acts93[600] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 2, NameId: 600, SpecialFormula: 0, ActionSubKind: 0, DebuffBits: 0x0080, TargetScope: 3);
+                var raftina = new Wild3Enemy("Raftina", 50000, 60, 40, 40, 40, monsterId: 423)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 57, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, StatusChancePercent: 100)],
+                };
+                var b93R = new Wild3Battle(42, w93R, [raftina], randomSeed: 9302, actions: acts93);
+                w93R.Party[0].Fp = 0;
+                w93R.Party[1].Fp = 100; // #44 Arcana Blocker Rank 1 triggers at FP >= 100
+                w93R.Party[2].Fp = 50;
+                b93R.PartyReflectArcana(2, 2, fpCost: 0); // Clive reflects Raftina's #57 Weaken back onto Raftina
+                b93R.EnemyTakeTurn(0, 0);
+                Wild3Element[] all8 = [Wild3Element.Fire, Wild3Element.Ice, Wild3Element.Earth, Wild3Element.Wind, Wild3Element.Water, Wild3Element.Thunder, Wild3Element.Light, Wild3Element.Dark];
+                foreach (Wild3Element el in all8)
+                {
+                    if (!b93R.IsPartyWeakenedTo(0, el))
+                        throw new InvalidOperationException($"Wave 93: F#42 Raftina #57 Weaken must set all 8 elements Weak on Virginia (missing {el}).");
+                    if (b93R.IsPartyWeakenedTo(1, el))
+                        throw new InvalidOperationException($"Wave 93: #44 Arcana Blocker must block F#42 Raftina #57 Weaken on Jet ({el}).");
+                    if (b93R.IsPartyWeakenedTo(2, el))
+                        throw new InvalidOperationException($"Wave 93: Reflected #57 Weaken must not weaken Clive ({el}).");
+                    if (raftina.AffinityOf(el) != Wild3Affinity.Weak)
+                        throw new InvalidOperationException($"Wave 93: Reflected F#42 #57 Weaken must weaken all 8 elements on Raftina (got {raftina.AffinityOf(el)} for {el}).");
+                }
+                if (b93R.GetBonusTenths(1) <= 0)
+                    throw new InvalidOperationException("Wave 93: #44 Arcana Blocker blocking #57 Weaken must record PS#44 activation.");
+
+                // 3 & 4) Enemy #43 Eraser + #44 Arcana Blocker on Kind==1 (#43 Eraser, #42 Sleep, #35 Fragile) vs Kind==2 monster skill
+                var w93Ab = new Wild3World(64);
+                w93Ab.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 50, 40, 40) { Fp = 0 });
+                w93Ab.Party.Add(new Wild3PartyMember("Jet", 30, 2000, 50, 40, 40) { Fp = 100, ArcanaBlockerRank = 1 });
+                var caster93 = new Wild3Enemy("ArcanaFoe", 10000, 60, 40, 40, 40)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 43, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, StatusChancePercent: 100)],
+                };
+                var b93Ab = new Wild3Battle(0, w93Ab, [caster93], randomSeed: 9303, actions: acts93);
+                w93Ab.Party[0].Fp = 0;
+                w93Ab.Party[1].Fp = 100;
+                b93Ab.PartyShieldArcana(0, fpCost: 0, targetMember: 0);
+                b93Ab.PartyShieldArcana(1, fpCost: 0, targetMember: 1);
+                b93Ab.EnemyTakeTurn(0, 0); // Slot 0: #43 Eraser (Kind=1)
+                if (!b93Ab.LastEnemyErasedPartyBuffs || b93Ab.IsMemberShielded(0) || !b93Ab.IsMemberShielded(1))
+                    throw new InvalidOperationException($"Wave 93: Enemy #43 Eraser must dispel Virginia's Shield while #44 Arcana Blocker protects Jet: erased={b93Ab.LastEnemyErasedPartyBuffs}, vShield={b93Ab.IsMemberShielded(0)}, jShield={b93Ab.IsMemberShielded(1)}.");
+                // Test #42 Sleep (Kind=1) & #35 Fragile (Kind=1) blocked on Jet by #44 Arcana Blocker, while Kind=2 Curse hits Jet
+                var sleepFoe93 = new Wild3Enemy("SleepFoe", 10000, 60, 40, 40, 40)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 42, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, StatusChancePercent: 100)],
+                };
+                var b93Sl = new Wild3Battle(0, w93Ab, [sleepFoe93], randomSeed: 9304, actions: acts93);
+                w93Ab.Party[0].Status = Wild3Status.None; w93Ab.Party[1].Status = Wild3Status.None;
+                w93Ab.Party[0].Fp = 0; w93Ab.Party[1].Fp = 100;
+                b93Sl.EnemyTakeTurn(0, 0);
+                if (!w93Ab.Party[0].Status.HasFlag(Wild3Status.Sleep) || w93Ab.Party[1].Status.HasFlag(Wild3Status.Sleep))
+                    throw new InvalidOperationException($"Wave 93: #44 Arcana Blocker must block Kind==1 #42 Sleep on Jet while Virginia sleeps: v={w93Ab.Party[0].Status}, j={w93Ab.Party[1].Status}.");
+                var debuffFoe93 = new Wild3Enemy("DebuffFoe", 10000, 60, 40, 40, 40)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 35, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, StatusChancePercent: 100)],
+                };
+                var b93Fr = new Wild3Battle(0, w93Ab, [debuffFoe93], randomSeed: 9305, actions: acts93);
+                w93Ab.Party[0].Status = Wild3Status.None; w93Ab.Party[1].Status = Wild3Status.None;
+                w93Ab.Party[0].Fp = 0; w93Ab.Party[1].Fp = 100;
+                b93Fr.EnemyTakeTurn(0, 0);
+                if (!b93Fr.IsPartyFragile(0) || b93Fr.IsPartyFragile(1))
+                    throw new InvalidOperationException($"Wave 93: #44 Arcana Blocker must block Kind==1 #35 Fragile on Jet while Virginia gets Fragile: v={b93Fr.IsPartyFragile(0)}, j={b93Fr.IsPartyFragile(1)}.");
+                var monsterFoe93 = new Wild3Enemy("MonsterFoe", 10000, 60, 40, 40, 40)
+                {
+                    AiRules = [new Wild3MonsterAiRule(0, 600, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0, StatusChancePercent: 100)],
+                };
+                var b93K2 = new Wild3Battle(0, w93Ab, [monsterFoe93], randomSeed: 9306, actions: acts93);
+                w93Ab.Party[1].Fp = 100;
+                b93K2.EnemyTakeTurn(0, 0);
+                if (!b93K2.IsPartyCursed(1))
+                    throw new InvalidOperationException("Wave 93: #44 Arcana Blocker must NOT block Kind==2 monster Curse debuff.");
+
+                // 5) Gremlin (#122) ARM Jam blocks #23 Counterattack before recording PS#23 Bonus EXP activation (0x00214514)
+                var w93Ctr = new Wild3World(64);
+                w93Ctr.Party.Add(new Wild3PartyMember("Virginia", 30, 5000, 80, 40, 40, maxBullets: 6) { Bullets = 6, CounterRank = 10, Luck = Wild3Luck.Best });
+                var grem93 = new Wild3Enemy("Gremlin", 5000, 100, 20, 20, 20, monsterId: Wild3Battle.GremlinMonsterId);
+                var b93Ctr = new Wild3Battle(0, w93Ctr, [grem93], randomSeed: 9307);
+                b93Ctr.EnemyAttack(0, 0);
+                if (b93Ctr.LastCounterDamage != 0 || b93Ctr.GetBonusTenths(0) != 0)
+                    throw new InvalidOperationException($"Wave 93: Gremlin (#122) must block #23 Counterattack without recording PS#23 Bonus EXP: ctrDmg={b93Ctr.LastCounterDamage}, bonus={b93Ctr.GetBonusTenths(0)}.");
+
+                // 6) Auto-Battle retail HealSupport (0x0024C150..0x0024DA5C):
+                //    a) 35% HP does NOT trigger Heal; <30% HP DOES; Diseased <30% HP is skipped for HP heal and cured with Medicine (#5) first.
+                //    b) Potion Berry (>=10 & missing>=1000) vs Heal Berry, plus Virginia Mystic upgrade when >=2 allies need heal/cure/revive.
+                var w93Ab2 = new Wild3World(64) { AutoBattleEnabled = true, AutoBattleMode = Wild3AutoBattleMode.BalancedAttack };
+                w93Ab2.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 50, 40, 40, maxBullets: 6) { Bullets = 6, Fp = 30 });
+                w93Ab2.Party.Add(new Wild3PartyMember("Jet", 30, 2000, 50, 40, 40, maxBullets: 6) { Bullets = 6, Fp = 0 });
+                w93Ab2.SetAutoBattleTactic(0, Wild3AutoBattleTactic.HealSupport);
+                w93Ab2.SetAutoBattleTactic(1, Wild3AutoBattleTactic.Shoot);
+                w93Ab2.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                w93Ab2.SetItemCount(Wild3ItemIds.PotionBerry, 10);
+                w93Ab2.SetItemCount(Wild3ItemIds.Medicine, 2);
+                w93Ab2.SetItemCount(Wild3ItemIds.Antidote, 2);
+                var b93Auto = new Wild3Battle(0, w93Ab2, [new Wild3Enemy("Foe", 5000, 10, 10, 10, 10)], randomSeed: 9308);
+                w93Ab2.Party[0].Fp = 30;
+                // 35% HP (700/2000 >= 30%) must NOT trigger healing -> falls back to Shoot
+                w93Ab2.Party[1].Hp = 700;
+                var p35 = b93Auto.PlanAutoBattleRound();
+                if (p35[0].Kind != Wild3BattleCommandKind.Attack)
+                    throw new InvalidOperationException($"Wave 93: 35% HP (>=30% retail threshold 0x24CE20) must not trigger HealSupport, got {p35[0]}.");
+                // 20% HP (400/2000 < 30%, missing=1600 >= 1000, PotionBerry=10 >= 10) -> single-target Item PotionBerry
+                w93Ab2.Party[1].Hp = 400;
+                var pPb = b93Auto.PlanAutoBattleRound();
+                if (pPb[0] is not { Kind: Wild3BattleCommandKind.Item, TargetIndex: 1, Param: Wild3ItemIds.PotionBerry })
+                    throw new InvalidOperationException($"Wave 93: <30% HP with >=10 PotionBerries & missing>=1000 must use PotionBerry Item, got {pPb[0]}.");
+                // <10 PotionBerries -> uses HealBerry instead
+                w93Ab2.SetItemCount(Wild3ItemIds.PotionBerry, 9);
+                var pHb = b93Auto.PlanAutoBattleRound();
+                if (pHb[0] is not { Kind: Wild3BattleCommandKind.Item, TargetIndex: 1, Param: Wild3ItemIds.HealBerry })
+                    throw new InvalidOperationException($"Wave 93: <10 PotionBerries must prefer HealBerry (0x24D9AC), got {pHb[0]}.");
+                // Both allies <30% HP + Virginia FP >= 25 -> upgrades to Mystic HealBerry (0x24DA50)
+                w93Ab2.Party[0].Hp = 400;
+                var pMys = b93Auto.PlanAutoBattleRound();
+                if (pMys[0] is not { Kind: Wild3BattleCommandKind.Mystic, Param: Wild3ItemIds.HealBerry })
+                    throw new InvalidOperationException($"Wave 93: >=2 injured allies with Virginia FP>=25 must upgrade to Mystic HealBerry (0x24DA50), got {pMys[0]}.");
+                // Diseased <30% ally -> skips HP healing and cures Disease with Medicine (#5) first (0x24CDF8 + 0x24D618)
+                w93Ab2.Party[0].Hp = 2000;
+                w93Ab2.Party[1].Hp = 400;
+                w93Ab2.Party[1].Status = Wild3Status.Disease;
+                var pDis = b93Auto.PlanAutoBattleRound();
+                if (pDis[0] is not { Kind: Wild3BattleCommandKind.Item, TargetIndex: 1, Param: Wild3ItemIds.Medicine })
+                    throw new InvalidOperationException($"Wave 93: Diseased <30% ally must be cured with Medicine (#5) before HP healing (0x24D618), got {pDis[0]}.");
+                // Both allies Poisoned + Virginia FP >= 25 -> Mystic Antidote (#4) (0x24D2C8)
+                w93Ab2.Party[0].Status = Wild3Status.Poison;
+                w93Ab2.Party[1].Status = Wild3Status.Poison;
+                w93Ab2.Party[1].Hp = 2000;
+                var pPoisMys = b93Auto.PlanAutoBattleRound();
+                if (pPoisMys[0] is not { Kind: Wild3BattleCommandKind.Mystic, Param: Wild3ItemIds.Antidote })
+                    throw new InvalidOperationException($"Wave 93: >=2 Poisoned allies with Virginia FP>=25 must upgrade to Mystic Antidote (#4, 0x24D2C8), got {pPoisMys[0]}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
