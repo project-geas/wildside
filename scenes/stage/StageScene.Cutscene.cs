@@ -2479,6 +2479,12 @@ public partial class StageScene
                 };
                 _content.World[1905] = keep ? 1 : 0;
             }
+            else if (hook == 10)
+            {
+                // STG/STGEVTP.BIN outmap.bin hook 10 (0x8b3220 -> 0x230de0(0, -1, 0)): Filgaia Overworld knockback repel & clear pause.
+                TriggerRetailFieldHazard(0, -1, forceReapply: false);
+                _eventVm?.SetEventPauseFlag(false);
+            }
             else if (hook == 11)
             {
                 // STG/STGEVTP.BIN outmap.bin hook 11 (0x8b3430 / 0x8b3a30): Filgaia Overworld cutscene reposition by V[0] (10..17, 56); V[1]=1 when ready.
@@ -3539,9 +3545,12 @@ public partial class StageScene
             }
             else if (hook == 2)
             {
-                // STG/STGEVTP.BIN d17.bin hook 2 (0x8b0100): clear field effect params V[28]=0, V[29]=0.
+                // STG/STGEVTP.BIN d17.bin hook 2 (0x8b0100 -> 0x230de0(V[28], V[29], 0)): read & clear V[28]/V[29], trigger field hazard.
+                int hpPct = ReadScriptRegister(28);
+                int kbDir = ReadScriptRegister(29);
                 WriteScriptRegister(28, 0);
                 WriteScriptRegister(29, 0);
+                TriggerRetailFieldHazard(hpPct, kbDir, forceReapply: false);
             }
             else if (hook == 11)
             {
@@ -3552,7 +3561,8 @@ public partial class StageScene
             }
             else if (hook == 12)
             {
-                // STG/STGEVTP.BIN d17.bin hook 12 (0x8b0140 -> 0x230dc0): clear stage countdown timer (0x664520 = 0).
+                // STG/STGEVTP.BIN d17.bin hook 12 (0x8b0140 -> 0x230dc0): clear field hazard invuln/knockback state (0x664520/0x664526 = 0).
+                ClearFieldKnockbackState();
                 _eventVm?.SetEventPauseFlag(false);
             }
             else if (hook == 17)
@@ -3968,6 +3978,11 @@ public partial class StageScene
                 WriteScriptRegister(125, 99);
                 WriteScriptRegister(20, ReadScriptRegister(20) + 1);
             }
+            else if (hook == 9)
+            {
+                // STG/STGEVTP.BIN d29.bin hook 9 (0x8b1ae0 -> 0x230de0(5, -1, 1)): retail 5% HP field hazard & knockback.
+                TriggerRetailFieldHazard(5, -1, forceReapply: true);
+            }
             else if (hook == 13)
             {
                 // STG/STGEVTP.BIN d29.bin hook 13 (0x8b2390/0x8b2440): button-sequence minigame completion (V[0]=1, V[5]=remaining seconds).
@@ -4172,9 +4187,12 @@ public partial class StageScene
             }
             else if (hook == 2)
             {
-                // STG/STGEVTP.BIN d33.bin hook 2 (0x8b0100): clear field effect params V[28]=0, V[29]=0.
+                // STG/STGEVTP.BIN d33.bin hook 2 (0x8b0100 -> 0x230de0(V[28], V[29], 0)): read & clear V[28]/V[29], trigger field hazard.
+                int hpPct = ReadScriptRegister(28);
+                int kbDir = ReadScriptRegister(29);
                 WriteScriptRegister(28, 0);
                 WriteScriptRegister(29, 0);
+                TriggerRetailFieldHazard(hpPct, kbDir, forceReapply: false);
             }
             else if (hook == 9)
             {

@@ -16499,6 +16499,27 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 102: ApplyRetailFieldHazardDamage(5) mismatch (0x00230E88): lead={leadHaz} hp=[{wHaz.Party[0].Hp},{wHaz.Party[1].Hp},{wHaz.Party[2].Hp},{wHaz.Party[3].Hp}].");
             }
 
+            // Wave 103: Steady Doll (#10) actor eligibility mask (SCUS_972.03 0x00177E40..0x00177E6C) & Grappling Hook (#8) projectile/post gate (0x00230344..0x00230378).
+            {
+                var sdRemote = new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0, EventFlags: 0x0200);
+                var sdChest = new Wild3StageActorDef(2, 0, 0, 0, ContactFlags: 0x0020, EventFlags: 0);
+                var sdSwitch = new Wild3StageActorDef(3, 0, 0, 0, ContactFlags: 0x0002, EventFlags: 0);
+                var sdNpc = new Wild3StageActorDef(4, 0, 0, 0, ContactFlags: 0, EventFlags: 0);
+                if (!sdRemote.ReactsToSteadyDoll || !sdRemote.MatchesRetailTool(10)
+                    || !sdChest.ReactsToSteadyDoll || !sdChest.MatchesRetailTool(10)
+                    || !sdSwitch.ReactsToSteadyDoll || !sdSwitch.MatchesRetailTool(10)
+                    || sdNpc.ReactsToSteadyDoll || sdNpc.MatchesRetailTool(10))
+                    throw new InvalidOperationException("Wave 103: Steady Doll (#10) ReactsToSteadyDoll / MatchesRetailTool(10) gate mismatch (0x00177E40..0x00177E6C).");
+
+                var grapPost = new Wild3StageActorDef(5, 0, 0, 0, ContactFlags: 0, EventFlags: 0x0012);
+                var grapSwitchOnly = new Wild3StageActorDef(6, 0, 0, 0, ContactFlags: 0, EventFlags: 0x0002);
+                var grapNoProj = new Wild3StageActorDef(7, 0, 0, 0, ContactFlags: 0, EventFlags: 0x0010);
+                if (!grapPost.ReactsToGrapplePost || !grapPost.MatchesRetailTool(8)
+                    || grapSwitchOnly.ReactsToGrapplePost || !grapSwitchOnly.MatchesRetailTool(8)
+                    || grapNoProj.ReactsToGrapplePost || grapNoProj.MatchesRetailTool(8))
+                    throw new InvalidOperationException("Wave 103: Grappling Hook (#8) ReactsToGrapplePost / MatchesRetailTool(8) gate mismatch (0x00230344..0x00230378).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

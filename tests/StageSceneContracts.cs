@@ -2173,6 +2173,41 @@ public partial class StageSceneContracts : Node
                 scene.HandleLocalStageHook(4, 0, 0, 0, 0, 0, 0);
                 if (overlayContent.World.ScriptRegisters[0] != 0)
                     throw new InvalidOperationException($"Wave 102: d06.bin hook 4 must report V[0]=0 after ClearFieldKnockbackState, got {overlayContent.World.ScriptRegisters[0]}.");
+                // Wave 103: First-time field hazard common event 2014 gated by Flag[2019] (0x002310C4..0x00231154),
+                // plus remaining STGEVTP.BIN 0x230DE0/0x230DC0 hooks (d17:2/12, d29:9, d33:2, outmap:10).
+                int savedF2014 = overlayContent.World[Wild3World.FieldHazardCommonEventFlag];
+                int savedF2019 = overlayContent.World[Wild3World.FirstFieldHazardSeenFlag];
+                overlayContent.World[Wild3World.FieldHazardCommonEventFlag] = 0;
+                overlayContent.World[Wild3World.FirstFieldHazardSeenFlag] = 0;
+                overlayContent.World.Party[0].Hp = 100;
+                scene.Load("d17.bin");
+                overlayContent.World.ScriptRegisters[28] = 10;
+                overlayContent.World.ScriptRegisters[29] = -1;
+                scene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0);
+                if (scene.FieldKnockbackState != 1 || overlayContent.World.Party[0].Hp != 90
+                    || overlayContent.World.ScriptRegisters[28] != 0 || overlayContent.World.ScriptRegisters[29] != 0
+                    || overlayContent.World[Wild3World.FirstFieldHazardSeenFlag] != 1
+                    || overlayContent.World[Wild3World.FieldHazardCommonEventFlag] != 1)
+                    throw new InvalidOperationException($"Wave 103: d17.bin hook 2 (0x230de0 + Flag[2019]/2014) failed: kb={scene.FieldKnockbackState} hp={overlayContent.World.Party[0].Hp} f2019={overlayContent.World[2019]} f2014={overlayContent.World[2014]}.");
+                scene.HandleLocalStageHook(12, 0, 0, 0, 0, 0, 0); // 0x230dc0 clears hazard/knockback
+                if (scene.FieldKnockbackState != 0)
+                    throw new InvalidOperationException($"Wave 103: d17.bin hook 12 (0x230dc0) must clear FieldKnockbackState, got {scene.FieldKnockbackState}.");
+                // Second hazard with Flag[2019]==1 must NOT re-fire common event 2014.
+                overlayContent.World[Wild3World.FieldHazardCommonEventFlag] = 0;
+                scene.Load("d29.bin");
+                scene.HandleLocalStageHook(9, 0, 0, 0, 0, 0, 0);
+                if (scene.FieldKnockbackState != 1 || overlayContent.World.Party[0].Hp != 86
+                    || overlayContent.World[Wild3World.FieldHazardCommonEventFlag] != 0)
+                    throw new InvalidOperationException($"Wave 103: d29.bin hook 9 (0x230de0(5,-1,1)) failed: kb={scene.FieldKnockbackState} hp={overlayContent.World.Party[0].Hp} f2014={overlayContent.World[2014]}.");
+                scene.Load("outmap.bin");
+                int hpBeforeOwRepel = overlayContent.World.Party[0].Hp;
+                scene.HandleLocalStageHook(10, 0, 0, 0, 0, 0, 0);
+                if (scene.FieldKnockbackState != 1 || overlayContent.World.Party[0].Hp != hpBeforeOwRepel)
+                    throw new InvalidOperationException($"Wave 103: outmap.bin hook 10 (0x230de0(0,-1,0)) must knock back without HP loss: kb={scene.FieldKnockbackState} hp={overlayContent.World.Party[0].Hp} vs {hpBeforeOwRepel}.");
+                scene.ClearFieldKnockbackState();
+                overlayContent.World[Wild3World.FieldHazardCommonEventFlag] = savedF2014;
+                overlayContent.World[Wild3World.FirstFieldHazardSeenFlag] = savedF2019;
+                scene.Load("d06.bin");
                 scene.HandleLocalStageHook(21, 1, 0, 0, 0, 0, 0);
                 scene.HandleLocalStageHook(23, 0, 0, 0, 0, 0, 0);
                 scene.Load("d07.bin");
