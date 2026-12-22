@@ -16920,7 +16920,7 @@ public partial class BoundaryContracts : Node
             {
                 var ng = new Wild3World(4096)
                 {
-                    ExperienceTable = [0, 100, 350, 900, 1800],
+                    ExperienceTable = [7, 26, 63, 124, 215], // Retail 0x004DBB34 starts at Level 2
                     MigrantLevel = 12,
                     EncounterGauge = 3,
                 };
@@ -16969,7 +16969,7 @@ public partial class BoundaryContracts : Node
                     || ng.GetAutoBattleTactic(0) != Wild3AutoBattleTactic.Shoot)
                     throw new InvalidOperationException($"Wave 111: StartNewGamePlus world/tactics/transport reset mismatch: mig={ng.MigrantLevel} ecn={ng.EncounterGauge} trans={ng.UnlockedTransports} tactic={ng.GetAutoBattleTactic(0)}.");
                 Wild3PartyMember vNg = ng.Party[0];
-                if (vNg.Experience != 900 || vNg.EquippedGearId != -1
+                if (vNg.Experience != 63 || ng.Party[1].Experience != 26 || vNg.EquippedGearId != -1
                     || vNg.ArmUpgradeLevel != 0 || vNg.ShotLevel != 0 || vNg.HitLevel != 0
                     || vNg.BulletLevel != 0 || vNg.WeightLevel != 0 || vNg.CritLevel != 0)
                     throw new InvalidOperationException($"Wave 111: StartNewGamePlus Drifter EXP/Gear/ARM reset mismatch (0x0012F6DC/0x0012FA10): exp={vNg.Experience} gear={vNg.EquippedGearId} arm={vNg.ArmUpgradeLevel}/{vNg.ShotLevel}/{vNg.HitLevel}/{vNg.BulletLevel}/{vNg.WeightLevel}/{vNg.CritLevel}.");
@@ -17112,6 +17112,38 @@ public partial class BoundaryContracts : Node
                 bVehEcn.PartyAttack(0, 0);
                 if (w112.EncounterGauge != 3)
                     throw new InvalidOperationException($"Wave 112: Sandcraft victory must recharge +1 ECN only (0x0018EE48), got {w112.EncounterGauge}.");
+            }
+
+            // Wave 113 retail SCUS_972.03 parity contracts:
+            // 1) StartNewGamePlus ExperienceTable Level-2 base offset (0x004DBB34): Level 1 -> 0 EXP, Level 2 -> [0]=7, Level 4 -> [2]=63.
+            // 2) Wild3ArcanaKind.Escape enforces System Chronos caster-only restriction (0x0020E8A8..0x0020E8DC).
+            {
+                var w113 = new Wild3World(4096) { ExperienceTable = [7, 26, 63, 124, 215] };
+                w113.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 0, 20, 10, maxBullets: 6) { Level = 1, Experience = 5 });
+                w113.Party.Add(new Wild3PartyMember("Jet", 2, 220, 0, 25, 12, maxBullets: 6) { Level = 2, Experience = 20 });
+                w113.StartNewGamePlus();
+                if (w113.Party[0].Experience != 0 || w113.Party[1].Experience != 7)
+                    throw new InvalidOperationException($"Wave 113: StartNewGamePlus EXP floor off-by-one (0x004DBB34): lv1={w113.Party[0].Experience} lv2={w113.Party[1].Experience}.");
+
+                // Escape Arcana under System Chronos (0x0020E8A8..0x0020E8DC): non-caster blocked, Chronos caster succeeds at 100 FP.
+                w113.Party[0].SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                w113.Party[0].Mtc = 5;
+                w113.Party[0].MaxMtc = 5;
+                var b113 = new Wild3Battle(0, w113, [new Wild3Enemy("Goblin", 50, 10, 5, 5, 5, 0, 0)], randomSeed: 3);
+                w113.Party[0].Fp = 100;
+                w113.Party[1].Fp = 100;
+                b113.PartySummonGuardian(0, 0);
+                if (!b113.SystemChronosActive || b113.SystemChronosCasterIndex != 0)
+                    throw new InvalidOperationException("Wave 113: System Chronos setup failed.");
+                w113.Party[0].Fp = 100;
+                w113.Party[1].Fp = 100;
+                var escapeSpell = new Wild3ArcanaSpell(Wild3ArcanaKind.Escape, "Escape", 8, Wild3Element.None, true);
+                var nonCasterEsc = b113.ExecuteArcanaSpell(1, escapeSpell, 0);
+                if (nonCasterEsc.Succeeded || b113.Outcome != Wild3BattleOutcome.Ongoing)
+                    throw new InvalidOperationException("Wave 113: Escape Arcana must be blocked for non-caster during System Chronos (0x0020E8A8).");
+                var casterEsc = b113.ExecuteArcanaSpell(0, escapeSpell, 0);
+                if (!casterEsc.Succeeded || b113.Outcome != Wild3BattleOutcome.Escaped)
+                    throw new InvalidOperationException("Wave 113: Escape Arcana must succeed for the System Chronos caster at 100 FP.");
             }
 
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

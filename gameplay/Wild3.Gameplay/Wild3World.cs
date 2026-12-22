@@ -1833,9 +1833,11 @@ public sealed class Wild3World(int valueCount)
         for (int i = 0; i < _party.Count; i++)
         {
             Wild3PartyMember m = _party[i];
-            // SCUS_972.03 0x0012F6DC..0x0012F704: sync Experience to carried-over Level floor in 0x004DBB30.
-            if (m.Level >= 1 && m.Level - 1 < ExperienceTable.Count)
-                m.Experience = ExperienceTable[m.Level - 1];
+            // SCUS_972.03 0x0012F6DC..0x0012F704: sync Experience to carried-over Level floor in 0x004DBB30
+            // (Wild3Executable.ExperienceTable begins at 0x004DBB34 = Level 2, so Level 1 floor is 0 and Level L >= 2 is ExperienceTable[L - 2]).
+            m.Experience = m.Level >= 2 && m.Level - 2 < ExperienceTable.Count
+                ? ExperienceTable[m.Level - 2]
+                : 0;
             // SCUS_972.03 0x0012F714..0x0012F78C & 0x0012FA10..0x0012FA80: unequip Mediums/Gear, reset ARM upgrades, clear KoCount & Personal Skills, set PsPoints = Level.
             RespecPersonalSkills(i);
             m.PsPoints = Math.Max(0, m.Level);
