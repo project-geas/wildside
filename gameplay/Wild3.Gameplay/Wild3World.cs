@@ -1669,6 +1669,7 @@ public sealed class Wild3World(int valueCount)
         solo.EquippedMediumId = -1;
         _party.Add(solo);
         ActiveLeaderIndex = 0;
+        SetScriptPartyRoster(idx, -1, -1, -1);
         StoryBeat = (Wild3StoryBeat)(1 + idx);
     }
 
@@ -1696,6 +1697,8 @@ public sealed class Wild3World(int valueCount)
         _party.Clear();
         _party.AddRange(ordered);
         ActiveLeaderIndex = 0;
+        _scriptPartySlots[0] = 0; _scriptPartySlots[1] = 1; _scriptPartySlots[2] = 2; _scriptPartySlots[3] = 3;
+        _hasScriptPartySlots = false;
         AdvanceStoryBeat(Wild3StoryBeat.TrainHeistJanus);
     }
 
@@ -3799,6 +3802,9 @@ public sealed class Wild3World(int valueCount)
     public static bool IsWithinRetailSonarKitRange(float playerWorldX, float playerWorldZ, float pinWorldX, float pinWorldZ) =>
         MathF.Abs(pinWorldX - playerWorldX) <= RetailSonarKitRangePs2
         && MathF.Abs(pinWorldZ - playerWorldZ) <= RetailSonarKitRangePs2;
+
+    /// <summary>Retail Filgaia Overworld <c>Square</c> Radar Search unlock flag (<c>SCUS_972.03 0x001EAC98</c>: <c>Flag[2163]</c>).</summary>
+    public const int RetailOverworldSearchUnlockedFlag = 2163;
 
     /// <summary>Retail Filgaia Overworld <c>Square</c> Radar Search discovery radius in PS2 world units (<c>SCUS_972.03 0x00231350</c>, <c>0x439D8000 = 315.0f</c>).</summary>
     public const float RetailOverworldSearchRadiusPs2 = 315f;
@@ -6015,9 +6021,13 @@ public sealed class Wild3World(int valueCount)
         if (!HasTracker) return false;
         if (!CanUseTrackerInStage(stageModule))
         {
-            // SCUS_972.03 0x002254E8..0x00225530: non-Overworld disallowed stages (Towns 1..13, d39 51, d40 52) dispatch Common Event 2030.
+            // SCUS_972.03 0x002252A8 & 0x002254E8..0x00225530: non-Overworld disallowed stages (Towns 1..13, d39 51, d40 52) write V[125]=29 and dispatch Common Event 2030.
             if (stageModule != 0)
+            {
+                if (Wild3EventVm.TriggerToolRegister < ScriptRegisters.Count)
+                    ScriptRegisters[Wild3EventVm.TriggerToolRegister] = Wild3ItemIds.Tracker;
                 TriggerRetailCommonEvent(2030, MapSlice);
+            }
             return false;
         }
         if (RetailTrackerActiveFlag < _values.Length)
@@ -6512,11 +6522,28 @@ public sealed class Wild3World(int valueCount)
         return m.BackRow;
     }
 
-    /// <summary>Cycles <see cref="ActiveLeaderIndex"/> across the party roster.</summary>
+    /// <summary>
+    /// Cycles <see cref="ActiveLeaderIndex"/> across active party roster slots (<c>0x6648A0[0..3]</c>), matching
+    /// <c>SCUS_972.03 0x0018EA70..0x0018EC20</c>: returns immediately when <see cref="ActivePartySlotCount"/> &lt;= 1
+    /// and skips inactive Drifters.
+    /// </summary>
     public int CycleLeader(int delta)
     {
-        int count = Math.Max(1, _party.Count);
-        ActiveLeaderIndex = ((ActiveLeaderIndex + delta) % count + count) % count;
+        int count = _party.Count;
+        if (count <= 1 || ActivePartySlotCount <= 1 || delta == 0)
+            return ActiveLeaderIndex;
+        int step = delta > 0 ? 1 : -1;
+        int steps = Math.Abs(delta);
+        int cur = Math.Clamp(ActiveLeaderIndex, 0, count - 1);
+        for (int s = 0; s < steps; s++)
+        {
+            for (int tries = 0; tries < count; tries++)
+            {
+                cur = ((cur + step) % count + count) % count;
+                if (IsPartyMemberInActiveSlots(cur)) break;
+            }
+        }
+        ActiveLeaderIndex = cur;
         return ActiveLeaderIndex;
     }
 

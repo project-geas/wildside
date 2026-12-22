@@ -1191,6 +1191,9 @@ public sealed class Wild3Executable
     /// <summary>Retail <c>SYS/SYS.BIN[12]</c> Slot 0 SFX ID for Migrant Encounter <c>CANCELLED!!</c> (<c>SCUS_972.03 0x001F82F0</c>).</summary>
     public const int EncounterCancelSfxId = 0x800F;
 
+    /// <summary>Retail Filgaia Overworld <c>Square</c> Radar Search pulse SFX ID (<c>SCUS_972.03 0x001EACAC</c>: <c>0x2000</c> / <c>8192</c>).</summary>
+    public const int OverworldSearchSfxId = 0x2000;
+
     /// <summary>
     /// Resolves the exact retail <c>SCUS_972.03 0x004D9EC0</c> (<c>0x00133E30..0x00138A14</c>) <c>STG/STGSE.BIN[104]</c>
     /// (<c>0x40xx</c>) or indirect stage (<c>0x00010144</c>) SFX ID for retail Field Tool <paramref name="retailToolId"/> (<c>0..11</c>).

@@ -17146,6 +17146,38 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 113: Escape Arcana must succeed for the System Chronos caster at 100 FP.");
             }
 
+            // Wave 114: SCUS_972.03 CycleLeader active-slot filtering (0x0018EA70), #29 Tracker V[125]=29 + CE 2030 (0x002252A8/0x00225528),
+            // and Overworld Search Flag[2163] / SFX 0x2000 constants (0x001EAC98/0x001EACAC).
+            {
+                if (Wild3World.RetailOverworldSearchUnlockedFlag != 2163 || Wild3Executable.OverworldSearchSfxId != 0x2000)
+                    throw new InvalidOperationException($"Wave 114: Overworld Search constants mismatch: flag={Wild3World.RetailOverworldSearchUnlockedFlag} sfx=0x{Wild3Executable.OverworldSearchSfxId:X4}.");
+
+                var w114 = new Wild3World(4096);
+                w114.Party.Add(new Wild3PartyMember("Virginia", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 0 });
+                w114.Party.Add(new Wild3PartyMember("Jet", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 1 });
+                w114.Party.Add(new Wild3PartyMember("Clive", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 2 });
+                w114.Party.Add(new Wild3PartyMember("Gallows", 1, 200, 0, 20, 10, maxBullets: 6) { Drifter = 3 });
+                w114.ActiveLeaderIndex = 0;
+                // Solo active slot [0, -1, -1, -1]: CycleLeader must keep ActiveLeaderIndex unchanged (0x0018EA78).
+                w114.SetScriptPartyRoster(0, -1, -1, -1);
+                if (w114.CycleLeader(1) != 0 || w114.CycleLeader(-1) != 0)
+                    throw new InvalidOperationException($"Wave 114: CycleLeader must not leave solo active slot (got {w114.ActiveLeaderIndex}).");
+                // Two active slots [0, 2, -1, -1] (Virginia + Clive): CycleLeader must skip Jet (1) and Gallows (3) (0x0018EAA0).
+                w114.SetScriptPartyRoster(0, 2, -1, -1);
+                if (w114.CycleLeader(1) != 2 || w114.CycleLeader(1) != 0 || w114.CycleLeader(-1) != 2)
+                    throw new InvalidOperationException($"Wave 114: CycleLeader must cycle only active slots [0, 2] (got {w114.ActiveLeaderIndex}).");
+
+                // #29 Tracker rejected in a town (stageModule=1) must write V[125]=29 and dispatch Common Event 2030 (0x002252A8 / 0x00225528).
+                w114.SetItemCount(Wild3ItemIds.Tracker, 1);
+                w114.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = -1;
+                w114[2030] = 0;
+                if (w114.TryToggleRetailTracker(1)
+                    || w114[2030] != 1
+                    || w114.LastTriggeredCommonEventFlag != 2030
+                    || w114.ScriptRegisters[Wild3EventVm.TriggerToolRegister] != Wild3ItemIds.Tracker)
+                    throw new InvalidOperationException($"Wave 114: TryToggleRetailTracker(1) must write V[125]=29 & trigger CE 2030: f2030={w114[2030]} v125={w114.ScriptRegisters[Wild3EventVm.TriggerToolRegister]}.");
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

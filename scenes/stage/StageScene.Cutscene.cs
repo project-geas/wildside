@@ -2457,7 +2457,11 @@ public partial class StageScene
         {
             if (hook == 8)
             {
-                // STG/STGEVTP.BIN outmap.bin hook 8 (0x8b27b0): Filgaia Overworld cutscene actor/camera sync.
+                // STG/STGEVTP.BIN outmap.bin hook 8 (0x8b27b0 / 0x8b2810): Overworld Call Whistle (Event 198) Horse summon clearance check.
+                // Signals completion via V[9]=1 and clearance via V[0]=0 (on Foot/Overworld) so Event 198 exits its while(V[9]==0) wait loop.
+                bool canSummon = InOverworld && _content.World.ActiveTransport == Wild3Transport.Foot;
+                WriteScriptRegister(0, canSummon ? 0 : 1);
+                WriteScriptRegister(9, 1);
                 _eventVm?.SetAccumulator(0);
             }
             else if (hook == 9)
