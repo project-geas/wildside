@@ -3688,6 +3688,9 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Retail first Field Gem pickup tutorial Common Event (<c>SCUS_972.03 0x0022FDB0: jal 0x177650(0, 2011)</c>).</summary>
     public const int RetailFirstFieldGemEventId = 2011;
 
+    /// <summary>Retail pit/water fall respawn Common Event (<c>SCUS_972.03 0x00133368 / 0x00133518: jal 0x177650(0, 2004)</c>).</summary>
+    public const int RetailPitFallEventId = 2004;
+
     private void RecordFirstFieldGemTutorial()
     {
         // SCUS_972.03 0x0022FD94..0x0022FDB4: if Flag[2016] == 0, set Flag[2016] = 1 and dispatch Common Event 2011.

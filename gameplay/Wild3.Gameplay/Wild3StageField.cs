@@ -29,8 +29,14 @@ public readonly record struct Wild3StageSurfaceSample(ushort Attribute, float Fl
     public static Wild3StageSurfaceSample Miss => new(0, 0f, false, false);
     /// <summary>Per-triangle footstep surface override (<c>0</c> = stage default, <c>1..7</c> = row <c>SurfaceOverride - 1</c>).</summary>
     public int SurfaceOverride => Hit ? ((Attribute & 0x001C) >> 2) : 0;
-    /// <summary>True when the floor quad carries the retail <c>0x4000</c> platform/shadow mask (<c>SCUS_972.03 0x001D8D70</c>).</summary>
+    /// <summary>True when the floor quad carries the retail <c>0x4000</c> pit/fall mask (<c>SCUS_972.03 0x001D8D70 / 0x00132D84</c>).</summary>
     public bool HasPlatformFlag => Hit && (Attribute & 0x4000) != 0;
+    /// <summary>True when the floor quad carries the retail <c>0x4000</c> pit/abyss fall respawn mask (<c>SCUS_972.03 0x00132D84 / 0x0013C1DC</c>).</summary>
+    public bool IsPitFallSurface => Hit && (Attribute & 0x4000) != 0;
+    /// <summary>True when the floor quad carries the retail <c>0x2000</c> water/quicksand sink respawn mask (<c>SCUS_972.03 0x00132D8C / 0x0013C1E4</c>).</summary>
+    public bool IsWaterSinkSurface => Hit && (Attribute & 0x2000) != 0;
+    /// <summary>True when the floor quad triggers a retail field fall/sink respawn and Common Event 2004 (<c>SCUS_972.03 0x00132D84..0x00133518</c>).</summary>
+    public bool IsFallRespawnHazard => IsPitFallSurface || IsWaterSinkSurface;
     /// <summary>True when the <c>"215"</c> triangle carries the retail <c>0x0040</c> Sea-of-Sand/water hazard bit (<c>SCUS_972.03 0x001EE134</c>).</summary>
     public bool IsHazardSurface => (Attribute & 0x0040) != 0;
     /// <summary>True when the <c>"215"</c> triangle carries the retail <c>0x0003</c> blocking wall/cliff mask.</summary>
@@ -229,6 +235,71 @@ public sealed class Wild3StageField
         if (found) return new Wild3StageSurfaceSample(bestAttr, bestY, Hit: true, Blocked: false);
         if (blocked) return new Wild3StageSurfaceSample(blockedAttr, blockedY, Hit: false, Blocked: true);
         return Wild3StageSurfaceSample.Miss;
+    }
+
+    /// <summary>
+    /// Samples the highest <c>"215"</c> collision surface below <paramref name="refY"/> (in Godot Y-up space,
+    /// <c>refY - maxDropY &lt;= y &lt; refY - minDropY</c>) for retail dungeon ledge drops, pit falls (<c>0x4000</c>),
+    /// and water/quicksand drops (<c>0x2000</c>, <c>SCUS_972.03 0x00132C30..0x00132E7C</c> &amp; <c>0x0013C578..0x0013C64C</c>).
+    /// </summary>
+    public static Wild3StageSurfaceSample SampleCollisionDropBelow(
+        IReadOnlyList<Wild3StageCell> cells,
+        float godotX,
+        float godotZ,
+        float refY,
+        float minDropY = 34f,
+        float maxDropY = 600f)
+    {
+        if (cells.Count == 0) return Wild3StageSurfaceSample.Miss;
+        float bestY = float.NegativeInfinity;
+        ushort bestAttr = 0;
+        bool found = false;
+        bool bestBlocked = false;
+        float minYAllowed = refY - maxDropY;
+        float maxYAllowed = refY - minDropY;
+        for (int ci = 0; ci < cells.Count; ci++)
+        {
+            Wild3StageCell cell = cells[ci];
+            IReadOnlyList<Wild3MapVertex> places = cell.Places;
+            IReadOnlyList<Wild3CollisionTriangle> tris = cell.CollisionTriangles;
+            for (int ti = 0; ti < tris.Count; ti++)
+            {
+                Wild3CollisionTriangle tri = tris[ti];
+                if (tri.I0 >= places.Count || tri.I1 >= places.Count || tri.I2 >= places.Count) continue;
+                Wild3MapVertex pa = places[tri.I0], pb = places[tri.I1], pc = places[tri.I2];
+                float ax = pa.X, ay = -pa.Y, az = -pa.Z;
+                float bx = pb.X, by = -pb.Y, bz = -pb.Z;
+                float cx = pc.X, cy = -pc.Y, cz = -pc.Z;
+                float ux = bx - ax, uy = by - ay, uz = bz - az;
+                float vx = cx - ax, vy = cy - ay, vz = cz - az;
+                float nx = uy * vz - uz * vy;
+                float ny = uz * vx - ux * vz;
+                float nz = ux * vy - uy * vx;
+                float nLenSq = nx * nx + ny * ny + nz * nz;
+                if (nLenSq < 1e-6f || ny * ny < 0.3025f * nLenSq) continue;
+                if (godotX < MathF.Min(ax, MathF.Min(bx, cx)) - 1f || godotX > MathF.Max(ax, MathF.Max(bx, cx)) + 1f) continue;
+                if (godotZ < MathF.Min(az, MathF.Min(bz, cz)) - 1f || godotZ > MathF.Max(az, MathF.Max(bz, cz)) + 1f) continue;
+                float denom = (bz - cz) * (ax - cx) + (cx - bx) * (az - cz);
+                if (MathF.Abs(denom) < 1e-4f) continue;
+                float inv = 1f / denom;
+                float w0 = ((bz - cz) * (godotX - cx) + (cx - bx) * (godotZ - cz)) * inv;
+                float w1 = ((cz - az) * (godotX - cx) + (ax - cx) * (godotZ - cz)) * inv;
+                float w2 = 1f - w0 - w1;
+                if (w0 < -0.02f || w1 < -0.02f || w2 < -0.02f) continue;
+                float y = w0 * ay + w1 * by + w2 * cy;
+                if (y < minYAllowed || y > maxYAllowed) continue;
+                bool isBlockedTri = (tri.Attribute & 0x0040) != 0 || (tri.Attribute & 0x0003) == 3;
+                if (y > bestY)
+                {
+                    bestY = y;
+                    bestAttr = tri.Attribute;
+                    bestBlocked = isBlockedTri;
+                    found = true;
+                }
+            }
+        }
+        if (!found) return Wild3StageSurfaceSample.Miss;
+        return new Wild3StageSurfaceSample(bestAttr, bestY, Hit: !bestBlocked, Blocked: bestBlocked);
     }
 
     /// <summary>

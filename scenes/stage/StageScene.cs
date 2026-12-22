@@ -504,15 +504,38 @@ public partial class StageScene : Node3D
         }
         else
         {
-            // SCUS_972.03 0x00131C68..0x00131D20: medium/heavy crates snap to the 35-unit grid and remain interactive at the new spot.
-            _eventPoints.Add(landedPoint);
-            int landSfx = weightClass == 2 ? Wild3Executable.CrateLiftHeavySfxId : Wild3Executable.CrateLiftLightSfxId;
-            LastCrateThrowSfxId = landSfx;
-            PlaySfxClip(_content.ResolveRetailSfxClip(landSfx, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
-            if (_field.Actors.TryGetValue(entry.ToString(), out Node3D? crateNode))
+            // SCUS_972.03 0x001360C0..0x00136114: placed/thrown crates over a 0x4000 pit fall into the abyss instead of floating.
+            bool fellIntoPit = false;
+            if (ActiveSliceCollisionCells.Count > 0)
             {
-                crateNode.Visible = true;
-                crateNode.Position = new Vector3(landedPoint.X, -landedPoint.Y, -landedPoint.Z);
+                float gx = landedPoint.X, gy = -landedPoint.Y, gz = -landedPoint.Z;
+                Wild3StageSurfaceSample surf = Wild3StageField.SampleCollisionCells(ActiveSliceCollisionCells, gx, gz, gy, maxDeltaY: 34f);
+                if (surf.IsPitFallSurface) fellIntoPit = true;
+                else if (!surf.Hit && !surf.Blocked)
+                {
+                    Wild3StageSurfaceSample drop = Wild3StageField.SampleCollisionDropBelow(ActiveSliceCollisionCells, gx, gz, gy);
+                    if (drop.IsPitFallSurface) fellIntoPit = true;
+                }
+            }
+            if (fellIntoPit)
+            {
+                LastCrateThrowSfxId = Wild3Executable.FieldFallSfxId;
+                PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldFallSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                if (_field.Actors.TryGetValue(entry.ToString(), out Node3D? crateNode))
+                    crateNode.Visible = false;
+            }
+            else
+            {
+                // SCUS_972.03 0x00131C68..0x00131D20: medium/heavy crates snap to the 35-unit grid and remain interactive at the new spot.
+                _eventPoints.Add(landedPoint);
+                int landSfx = weightClass == 2 ? Wild3Executable.CrateLiftHeavySfxId : Wild3Executable.CrateLiftLightSfxId;
+                LastCrateThrowSfxId = landSfx;
+                PlaySfxClip(_content.ResolveRetailSfxClip(landSfx, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                if (_field.Actors.TryGetValue(entry.ToString(), out Node3D? crateNode))
+                {
+                    crateNode.Visible = true;
+                    crateNode.Position = new Vector3(landedPoint.X, -landedPoint.Y, -landedPoint.Z);
+                }
             }
         }
         return true;
@@ -1673,6 +1696,10 @@ public partial class StageScene : Node3D
         _contactEntry = -1;
         _collectedFieldGemEntries.Clear();
         ClearCarriedCrateState();
+        _hasSafeFieldPosition = false;
+        LastFieldFallKind = 0;
+        LastFieldFallSfxId = 0;
+        LastFieldFallRespawnCount = 0;
 
         // The stage's own area: the cells and the numbers the disc's map holds for it.
         Wild3MapSlice? area = null;
@@ -2454,6 +2481,11 @@ public partial class StageScene : Node3D
             _field.SetCameraView(postEye, postTarget);
             if (_field.Camera is { } postCam && postEye.DistanceSquaredTo(postTarget) > 0.0001f)
                 postCam.LookAtFromPosition(postEye, postTarget, Vector3.Up);
+        }
+        if (_field.Actors.TryGetValue("0", out Node3D? spawnActor))
+        {
+            LastSafeFieldPosition = spawnActor.Position;
+            _hasSafeFieldPosition = true;
         }
     }
 
@@ -10858,41 +10890,141 @@ public partial class StageScene : Node3D
         return fallbackSlice;
     }
 
+    private bool _hasSafeFieldPosition;
+    /// <summary>Last safe walkable ground position saved for retail pit/water fall respawn (<c>SCUS_972.03 0x00668DA4..0x00668DAC</c>).</summary>
+    public Vector3 LastSafeFieldPosition { get; private set; }
+    /// <summary>Most recent field fall event kind (<c>0</c>=none, <c>1</c>=ledge drop landing, <c>2</c>=pit fall respawn <c>0x4000</c>/<c>0x0800</c>, <c>3</c>=water/quicksand sink respawn <c>0x2000</c>/<c>0x0400</c>).</summary>
+    public int LastFieldFallKind { get; private set; }
+    /// <summary>Most recent retail field fall/land SFX ID (<c>0x4008</c> fall or <c>0x4020</c> ledge landing, <c>SCUS_972.03 0x00132C54 / 0x00132E6C</c>).</summary>
+    public int LastFieldFallSfxId { get; private set; }
+    /// <summary>Total pit/water fall respawns triggered in the current slice.</summary>
+    public int LastFieldFallRespawnCount { get; private set; }
+
+    private bool TriggerFieldFallRespawn(bool isWater, out Vector3 respawnPos)
+    {
+        LastFieldFallKind = isWater ? 3 : 2;
+        LastFieldFallSfxId = Wild3Executable.FieldFallSfxId;
+        LastFieldFallRespawnCount++;
+        PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldFallSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        if (IsCarryingCrate) ClearCarriedCrateState();
+        // SCUS_972.03 0x00133368 / 0x00133518: pit/water respawn dispatches Common Event 2004 (0x7D4) after restoring 0x00668DA4.
+        _content.World.TriggerRetailCommonEvent(Wild3World.RetailPitFallEventId, StageSlice);
+        respawnPos = _hasSafeFieldPosition ? LastSafeFieldPosition : new Vector3(_roomSpawnX, _roomFloorY, _roomSpawnZ);
+        return true;
+    }
+
+    private bool TryDetectDynamicFallHazardActor(float godotX, float godotY, float godotZ, out bool isWater)
+    {
+        isWater = false;
+        if (_eventImage is not { } image || _eventPoints.Count == 0) return false;
+        float ps2X = godotX, ps2Y = -godotY, ps2Z = -godotZ;
+        foreach (Wild3EventPoint pt in _eventPoints)
+        {
+            if (pt.Entry <= 0 || pt.Entry >= image.ActorDefinitions.Count) continue;
+            Wild3StageActorDef def = image.ActorDefinitions[pt.Entry];
+            if (!def.IsRetailPitFallActor && !def.IsRetailWaterSinkActor) continue;
+            Wild3ResolvedStageActorState st = def.ResolveRetailActorState(
+                pt, flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
+            if (!st.Visible || st.HalfX == 0 || st.HalfZ == 0) continue;
+            float cx = st.X + pt.OffsetX;
+            float cz = st.Z + pt.OffsetZ;
+            if (MathF.Abs(ps2X - cx) <= MathF.Abs(st.HalfX) && MathF.Abs(ps2Z - cz) <= MathF.Abs(st.HalfZ)
+                && MathF.Abs(ps2Y - (st.Y + pt.OffsetY)) <= MathF.Max(60f, MathF.Abs(st.Height) + 34f))
+            {
+                isWater = def.IsRetailWaterSinkActor && !def.IsRetailPitFallActor;
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>
     /// Resolves an indoor/town field step against the active slice's retail <c>"215"</c> vertical walls
-    /// (<c>0x0003</c>), non-walkable hazards (<c>0x0040</c>), and walkable floor height, sliding cleanly along X or Z.
+    /// (<c>0x0003</c>), non-walkable Sea-of-Sand hazards (<c>0x0040</c>), pit/water fall hazards (<c>0x4000</c>/<c>0x2000</c>
+    /// and dynamic <c>0x0800</c>/<c>0x0400</c> actors, <c>SCUS_972.03 0x00132C30..0x00133520</c>), and ledge drops, sliding cleanly along X or Z.
     /// </summary>
     public bool TryResolveRoomStep(Vector3 from, Vector3 target, out Vector3 resolved)
     {
         float curY = from.Y;
-        if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, target.X, target.Z, curY)
-            && TrySampleRoomFloorY(target.X, target.Z, curY, out float fy))
+        // Record safe ground checkpoint whenever starting on a non-hazard walkable surface (SCUS_972.03 0x00668DA4).
+        if (TrySampleRoomFloorSurface(from.X, from.Z, curY, out float fromY, out Wild3StageSurfaceSample fromSample)
+            && !fromSample.IsFallRespawnHazard && !fromSample.Blocked)
         {
-            resolved = new Vector3(target.X, fy, target.Z);
-            return true;
+            LastSafeFieldPosition = new Vector3(from.X, fromY, from.Z);
+            _hasSafeFieldPosition = true;
+        }
+        else if (!_hasSafeFieldPosition)
+        {
+            LastSafeFieldPosition = from;
+            _hasSafeFieldPosition = true;
+        }
+
+        if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, target.X, target.Z, curY))
+        {
+            if (TryDetectDynamicFallHazardActor(target.X, curY, target.Z, out bool dynWater))
+                return TriggerFieldFallRespawn(dynWater, out resolved);
+
+            if (TrySampleRoomFloorSurface(target.X, target.Z, curY, out float fy, out Wild3StageSurfaceSample directSample))
+            {
+                if (directSample.IsFallRespawnHazard)
+                    return TriggerFieldFallRespawn(directSample.IsWaterSinkSurface, out resolved);
+                resolved = new Vector3(target.X, fy, target.Z);
+                LastSafeFieldPosition = resolved;
+                _hasSafeFieldPosition = true;
+                return true;
+            }
+            if (!directSample.Blocked && ActiveSliceCollisionCells.Count > 0)
+            {
+                // SCUS_972.03 0x0013C640..0x0013C648 -> 0x00132C30..0x00132E7C: step off a ledge to a lower floor or pit/water plane.
+                Wild3StageSurfaceSample drop = Wild3StageField.SampleCollisionDropBelow(ActiveSliceCollisionCells, target.X, target.Z, curY);
+                if (drop.Hit)
+                {
+                    if (drop.IsFallRespawnHazard)
+                        return TriggerFieldFallRespawn(drop.IsWaterSinkSurface, out resolved);
+                    resolved = new Vector3(target.X, drop.FloorY, target.Z);
+                    LastSafeFieldPosition = resolved;
+                    _hasSafeFieldPosition = true;
+                    LastFieldFallKind = 1;
+                    LastFieldFallSfxId = Wild3Executable.FieldLandSfxId;
+                    PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldFallSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                    PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldLandSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+                    return true;
+                }
+            }
         }
         if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, target.X, from.Z, curY)
-            && TrySampleRoomFloorY(target.X, from.Z, curY, out float fxY))
+            && TrySampleRoomFloorSurface(target.X, from.Z, curY, out float fxY, out Wild3StageSurfaceSample fxSample)
+            && !fxSample.IsFallRespawnHazard)
         {
             resolved = new Vector3(target.X, fxY, from.Z);
+            LastSafeFieldPosition = resolved;
+            _hasSafeFieldPosition = true;
             return true;
         }
         if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, from.X, target.Z, curY)
-            && TrySampleRoomFloorY(from.X, target.Z, curY, out float fzY))
+            && TrySampleRoomFloorSurface(from.X, target.Z, curY, out float fzY, out Wild3StageSurfaceSample fzSample)
+            && !fzSample.IsFallRespawnHazard)
         {
             resolved = new Vector3(from.X, fzY, target.Z);
+            LastSafeFieldPosition = resolved;
+            _hasSafeFieldPosition = true;
             return true;
         }
         resolved = from;
         return false;
     }
 
-    private bool TrySampleRoomFloorY(float x, float z, float refY, out float floorY)
+    private bool TrySampleRoomFloorY(float x, float z, float refY, out float floorY) =>
+        TrySampleRoomFloorSurface(x, z, refY, out floorY, out _);
+
+    private bool TrySampleRoomFloorSurface(float x, float z, float refY, out float floorY, out Wild3StageSurfaceSample surface)
     {
         floorY = refY;
+        surface = Wild3StageSurfaceSample.Miss;
         if (ActiveSliceCollisionCells.Count > 0)
         {
             Wild3StageSurfaceSample colHit = Wild3StageField.SampleCollisionCells(ActiveSliceCollisionCells, x, z, refY, maxDeltaY: 34f);
+            surface = colHit;
             if (colHit.Hit)
             {
                 floorY = colHit.FloorY;

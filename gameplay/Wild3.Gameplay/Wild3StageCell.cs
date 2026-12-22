@@ -97,6 +97,12 @@ public sealed class Wild3StageCell
     /// <summary>How many corners the cell holds.</summary>
     public int CornerCount => Places.Count;
 
+    /// <summary>Constructs a standalone collision cell from explicit vertices and <c>"215"</c> collision triangles.</summary>
+    public static Wild3StageCell FromCollisionMesh(
+        IReadOnlyList<Wild3MapVertex> places,
+        IReadOnlyList<Wild3CollisionTriangle> collisionTriangles) =>
+        new(places, [], [], collisionTriangles.Count, [], collisionTriangles);
+
     private Wild3StageCell(
         IReadOnlyList<Wild3MapVertex> places,
         IReadOnlyList<byte> kinds,

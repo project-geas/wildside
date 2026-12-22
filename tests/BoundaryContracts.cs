@@ -18706,6 +18706,50 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 142: SnapRetailCrateCoordinate (0x00131C80) did not snap cleanly to the 35-unit PS2 grid.");
             }
 
+            // Wave 143: Retail Field Pit (0x4000/0x0800), Water/Quicksand (0x2000/0x0400), Ledge-Drop (0x4008/0x4020), and Common Event 2004 constants & classifiers
+            {
+                if (Wild3Executable.FieldSlideSfxId != 0x4007
+                    || Wild3Executable.FieldFallSfxId != 0x4008
+                    || Wild3Executable.FieldLandSfxId != 0x4020
+                    || Wild3World.RetailPitFallEventId != 2004)
+                    throw new InvalidOperationException("Wave 143: Retail Field Slide/Fall/Land SFX or PitFall Common Event 2004 constants mismatch SCUS_972.03.");
+
+                var pitSurf = new Wild3StageSurfaceSample(0x4000, 35f, Hit: true);
+                var waterSurf = new Wild3StageSurfaceSample(0x2000, 280f, Hit: true);
+                var safeSurf = new Wild3StageSurfaceSample(0x0000, 245f, Hit: true);
+                if (!pitSurf.IsPitFallSurface || pitSurf.IsWaterSinkSurface || !pitSurf.IsFallRespawnHazard
+                    || waterSurf.IsPitFallSurface || !waterSurf.IsWaterSinkSurface || !waterSurf.IsFallRespawnHazard
+                    || safeSurf.IsFallRespawnHazard)
+                    throw new InvalidOperationException("Wave 143: Wild3StageSurfaceSample Pit (0x4000) / Water (0x2000) classification mismatch.");
+
+                var pitAct = new Wild3StageActorDef(1, 0, 0, 0, ContactFlags: 0x0800, EventFlags: 0);
+                var waterAct = new Wild3StageActorDef(2, 0, 0, 0, ContactFlags: 0x0400, EventFlags: 0);
+                var platAct = new Wild3StageActorDef(3, 0, 0, 0, ContactFlags: 0, EventFlags: unchecked((short)0x8000));
+                if (!pitAct.IsRetailPitFallActor || pitAct.IsRetailWaterSinkActor
+                    || !waterAct.IsRetailWaterSinkActor || waterAct.IsRetailPitFallActor
+                    || !platAct.IsRetailWalkablePlatformActor)
+                    throw new InvalidOperationException("Wave 143: Wild3StageActorDef dynamic collision flags (0x001D8D34..0x001D8D68) mismatch.");
+
+                // SampleCollisionDropBelow finds the highest surface below refY - 34f (ledge drop & pit below).
+                var dropCell = Wild3StageCell.FromCollisionMesh(
+                    [
+                        new Wild3MapVertex(0, -300, 0, 1), new Wild3MapVertex(100, -300, 0, 1), new Wild3MapVertex(0, -300, 100, 1),
+                        new Wild3MapVertex(0, -150, 0, 1), new Wild3MapVertex(100, -150, 0, 1), new Wild3MapVertex(0, -150, 100, 1),
+                        new Wild3MapVertex(0, -35, 0, 1),  new Wild3MapVertex(100, -35, 0, 1),  new Wild3MapVertex(0, -35, 100, 1),
+                    ],
+                    [
+                        new Wild3CollisionTriangle(0, 1, 2, 0x0000),
+                        new Wild3CollisionTriangle(3, 4, 5, 0x0000),
+                        new Wild3CollisionTriangle(6, 7, 8, 0x4000),
+                    ]);
+                Wild3StageSurfaceSample drop1 = Wild3StageField.SampleCollisionDropBelow([dropCell], 20f, -20f, 300f);
+                if (!drop1.Hit || drop1.IsFallRespawnHazard || MathF.Abs(drop1.FloorY - 150f) > 1f)
+                    throw new InvalidOperationException($"Wave 143: SampleCollisionDropBelow from Y=300 must hit lower safe floor Y=150, got {drop1}.");
+                Wild3StageSurfaceSample drop2 = Wild3StageField.SampleCollisionDropBelow([dropCell], 20f, -20f, 150f);
+                if (!drop2.Hit || !drop2.IsPitFallSurface || MathF.Abs(drop2.FloorY - 35f) > 1f)
+                    throw new InvalidOperationException($"Wave 143: SampleCollisionDropBelow from Y=150 must hit 0x4000 pit Y=35, got {drop2}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
