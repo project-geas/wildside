@@ -4552,6 +4552,16 @@ public sealed class Wild3World(int valueCount)
             if (GetItemCount(i) > 0 && seen.Add(i)) remaining.Add(i);
         remaining.Sort((a, b) =>
         {
+            // SCUS_972.03 0x00220E30 / 0x00220F60 / 0x00221090: sort by 2-bit Flags0 bucket for the selected mode, then byte +14 SortOrder.
+            if (itemRecords is not null && a >= 0 && a < itemRecords.Count && b >= 0 && b < itemRecords.Count)
+            {
+                Wild3ItemRecord ra = itemRecords[a];
+                Wild3ItemRecord rb = itemRecords[b];
+                int bucketCmp = ra.RetailSortPriorityBucket(ItemSortPriority).CompareTo(rb.RetailSortPriorityBucket(ItemSortPriority));
+                if (bucketCmp != 0) return bucketCmp;
+                int orderCmp = ra.SortOrder.CompareTo(rb.SortOrder);
+                return orderCmp != 0 ? orderCmp : a.CompareTo(b);
+            }
             Wild3ItemCategory ca = ClassifyItemCategory(a, itemRecords);
             Wild3ItemCategory cb = ClassifyItemCategory(b, itemRecords);
             int pa = ca == ItemSortPriority ? 0 : (1 + (int)ca);
@@ -5980,6 +5990,13 @@ public sealed class Wild3World(int valueCount)
     /// <c>#132 Right Half</c>, <c>#133 Taped Photo</c>, <c>#147 Map Shred</c>, <c>#150 Last Letter</c>, and <c>#175 Left Half</c>
     /// trigger Common Event <c>2002</c>; <c>#138 Paperback</c> triggers Common Event <c>2030</c>; returns <c>-1</c> otherwise.
     /// </summary>
+    /// <summary>
+    /// True when <paramref name="stageSlice"/> is one of the 20 retail Millennium Puzzle chamber slices
+    /// (<c>439, 441, ..., 477</c>) where all Drifter Field Tools are locked out (<c>SCUS_972.03 0x00138330..0x001383E8</c>).
+    /// </summary>
+    public static bool IsFieldToolBlockedInSlice(int stageSlice) =>
+        stageSlice >= 439 && stageSlice <= 477 && (stageSlice & 1) == 1;
+
     public static int ResolveRetailFieldItemCommonEvent(int itemId) => itemId switch
     {
         Wild3ItemIds.RightHalf or Wild3ItemIds.TapedPhoto or Wild3ItemIds.MapShred

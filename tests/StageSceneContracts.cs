@@ -5513,7 +5513,17 @@ public partial class StageSceneContracts : Node
                 if (!exScene.LastKramerDollsAttractedEncounter || !exScene.EncounterWarningActive || exScene.LastEncounterSfxId != Wild3Executable.EncounterWarningSfxId
                     || rcVeh.World[Wild3World.BattleStartedFlag] != 1)
                     throw new InvalidOperationException($"Wave 106: Gallows Kramer Dolls encounter parity failed (0x001381C4): attracted={exScene.LastKramerDollsAttractedEncounter} warn={exScene.EncounterWarningActive} sfx=0x{exScene.LastEncounterSfxId:X4} f2043={rcVeh.World[Wild3World.BattleStartedFlag]}");
+                // Wave 109 (0x001386E0..0x001386FC): active ECN "!" warning from Kramer Dolls must block subsequent UseFieldTool calls.
+                exScene.UseFieldTool();
+                if (!exScene.LastFieldToolBlocked)
+                    throw new InvalidOperationException("Wave 109: UseFieldTool must be blocked while ECN '!' warning is active (0x001386E0).");
                 rcVeh.World[Wild3World.BattleStartedFlag] = savedKramer2043;
+                // Wave 109 (0x00138330..0x001383E8): Millennium Puzzle chamber odd slice 439 must block UseFieldTool.
+                exScene.Load("d39.bin", 439);
+                exScene.UseFieldTool();
+                if (!exScene.LastFieldToolBlocked)
+                    throw new InvalidOperationException("Wave 109: UseFieldTool must be blocked inside Millennium Puzzle chamber slice 439 (0x00138330).");
+                exScene.Load("d01.bin", 8);
                 rcVeh.World.SetActiveLeaderByDrifterId(0, false);
 
                 // Interactive Camp Page 0 Formation Manager (0x002E35B0 / 0x002E4288 / 0x002E2360[9])

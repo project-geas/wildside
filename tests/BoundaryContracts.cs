@@ -16764,6 +16764,52 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 108: Field Tool trigger mismatch: F2003={wVm108[2003]} F2001={wVm108[2001]}.");
             }
 
+            // Wave 109 SCUS_972.03 parity:
+            // 1. Camp Item Auto-Sort 3 retail modes using Flags0 2-bit bucket + byte +14 SortOrder (0x00220E30 / 0x00220F60 / 0x00221090).
+            // 2. Millennium Puzzle chamber Field Tool lockout slice table 439,441,...,477 (0x00138330..0x001383E8).
+            {
+                // (1) Camp Item Auto-Sort with retail ItemRecords (Flags0 & Raw3 byte +14 SortOrder)
+                var recs109 = new Wild3ItemRecord[160];
+                recs109[0] = new Wild3ItemRecord(0x14, 0x01, 0, 50, 0, 0u << 16);
+                recs109[13] = new Wild3ItemRecord(0x14, 0x01, 0, 500, 0, 24u << 16);
+                recs109[24] = new Wild3ItemRecord(0x14, 0x01, 0, 1000, 0, 4u << 16);
+                recs109[28] = new Wild3ItemRecord(0x14, 0x01, 0, 0, 0, 39u << 16);
+                recs109[106] = new Wild3ItemRecord(0x14, 0x01, 0, 100, 0, 38u << 16);
+                recs109[37] = new Wild3ItemRecord(0x21, 0x04, 0, 500, 0, 9u << 16);
+                recs109[48] = new Wild3ItemRecord(0x21, 0x04, 0, 1000, 0, 2u << 16);
+                recs109[128] = new Wild3ItemRecord(0x0A, 0xC9, 0, 0, 0, 3u << 16);
+                recs109[132] = new Wild3ItemRecord(0x0A, 0xC1, 0, 0, 0, 2u << 16);
+
+                var w109 = new Wild3World(256);
+                foreach (int id in new[] { 0, 13, 24, 28, 37, 48, 106, 128, 132 }) w109.SetItemCount(id, 1);
+
+                w109.ItemSortPriority = Wild3ItemCategory.Consumables;
+                var m0 = w109.GetSortedHeldItemIds(160, recs109);
+                int[] expM0 = [0, 24, 13, 106, 28, 48, 37, 132, 128];
+                if (!m0.SequenceEqual(expM0))
+                    throw new InvalidOperationException($"Wave 109: Mode 0 Auto-Sort (0x00220E30) mismatch: got [{string.Join(",", m0)}], expected [{string.Join(",", expM0)}].");
+
+                w109.ItemSortPriority = Wild3ItemCategory.Gear;
+                var m1 = w109.GetSortedHeldItemIds(160, recs109);
+                int[] expM1 = [48, 37, 0, 24, 13, 106, 28, 132, 128];
+                if (!m1.SequenceEqual(expM1))
+                    throw new InvalidOperationException($"Wave 109: Mode 1 Auto-Sort (0x00220F60) mismatch: got [{string.Join(",", m1)}], expected [{string.Join(",", expM1)}].");
+
+                w109.ItemSortPriority = Wild3ItemCategory.EventItems;
+                var m2 = w109.GetSortedHeldItemIds(160, recs109);
+                int[] expM2 = [132, 128, 0, 24, 13, 106, 28, 48, 37];
+                if (!m2.SequenceEqual(expM2))
+                    throw new InvalidOperationException($"Wave 109: Mode 2 Auto-Sort (0x00221090) mismatch: got [{string.Join(",", m2)}], expected [{string.Join(",", expM2)}].");
+
+                // (2) Millennium Puzzle chamber odd slices 439..477 block Field Tools; even entrance slices & outside slices allow them
+                for (int s = 438; s <= 478; s++)
+                {
+                    bool expectedBlocked = s >= 439 && s <= 477 && (s & 1) == 1;
+                    if (Wild3World.IsFieldToolBlockedInSlice(s) != expectedBlocked)
+                        throw new InvalidOperationException($"Wave 109: IsFieldToolBlockedInSlice({s}) expected {expectedBlocked} (0x00138330).");
+                }
+            }
+
                         GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -223,6 +223,20 @@ public readonly record struct Wild3ItemRecord(
         _ => Wild3ItemCategory.Consumables,
     };
 
+    /// <summary>Retail intra-category Auto-Sort key (<c>SCUS_972.03 0x002E7A88 + id*16 + 14</c>, compared at <c>0x00220EC4/0x00220FF4/0x00221124</c>).</summary>
+    public byte SortOrder => (byte)((Raw3 >> 16) & 0xFF);
+
+    /// <summary>
+    /// Retail Camp Auto-Sort primary category bucket (<c>SCUS_972.03 0x00220E30</c> mode 0 = <c>Flags0 &amp; 3</c>,
+    /// <c>0x00220F60</c> mode 1 = <c>(Flags0 &gt;&gt; 2) &amp; 3</c>, <c>0x00221090</c> mode 2 = <c>(Flags0 &gt;&gt; 4) &amp; 3</c>).
+    /// </summary>
+    public int RetailSortPriorityBucket(Wild3ItemCategory mode) => mode switch
+    {
+        Wild3ItemCategory.Gear => (Flags0 >> 2) & 0x03,
+        Wild3ItemCategory.EventItems => (Flags0 >> 4) & 0x03,
+        _ => Flags0 & 0x03,
+    };
+
     /// <summary>Retail <c>Flags1 &amp; 0x01</c>: usable on the field or from Camp.</summary>
     public bool IsFieldUsable => (Flags1 & 0x01) != 0;
     /// <summary>Retail <c>Flags1 &amp; 0x02</c>: consumed when used in battle.</summary>
