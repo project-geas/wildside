@@ -1732,6 +1732,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _victoryChestMesh3D.Visible = true;
             _victoryChestMesh3D.Mesh = _victoryChestFrames[0];
         }
+        // SCUS_972.03 0x0023290C -> 0x0026ECE0 -> 0x0026ED64: post-battle treasure chest spawn plays 0x4002.
+        PlayBattleCoreSfx(Wild3Battle.RetailBattleChestSpawnSfxId);
         string promptText = _content.Executable is { BattleChestPrompts.Count: >= 3 }
             ? _content.Executable.BattleChestPrompts[0] : "You find a treasure chest.";
         string openText = _content.Executable is { BattleChestPrompts.Count: >= 3 }
