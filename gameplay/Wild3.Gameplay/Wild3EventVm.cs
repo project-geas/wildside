@@ -122,6 +122,8 @@ public sealed class Wild3EventVm
         LightColorFade,
         ActorLinearMove,
         ActorBlink,
+        CameraRollFade,
+        ActorWaypointPath,
         BackgroundVisualEffect,
     }
 
@@ -153,6 +155,7 @@ public sealed class Wild3EventVm
         public float Target1;
         public float Target2;
         public float Target3;
+        public (float X, float Y, float Z, int SegmentFrames)[]? Waypoints;
     }
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
@@ -2059,10 +2062,16 @@ public sealed class Wild3EventVm
                 }
                 break;
             case 2062:
-                // SCUS_972.03 0x001aaf70 / 0x001ab140 (34 calls / 34 stages): timed actor alpha fade (V[1]=actor, V[2]=enable, V[3]=start, V[4]=end, V[5]=frames).
+            case 2083:
+                // SCUS_972.03 0x001aaf70 / 0x001ab140 (2062) & 0x001b0b00 / 0x001b0c30 (2083):
+                // timed actor alpha fade (V[1]=actor, V[2]=mode [0=opaque 128], V[3]=start, V[4]=end, V[5]=frames; hidden actor -> V[0]=-3).
                 {
                     int aid = ResolveHookActorSlot(v1);
-                    if (aid < 0 || aid >= _actorAlphas.Length) break;
+                    if (aid < 0 || aid >= _actorAlphas.Length)
+                    {
+                        if (hook == 2083 && context.Variables.Count > 0) context.Variables[0] = 0;
+                        break;
+                    }
                     if (aid > 0 && !_actorVisible[aid])
                     {
                         if (context.Variables.Count > 0) context.Variables[0] = -3;
@@ -2079,11 +2088,11 @@ public sealed class Wild3EventVm
                     }
                     else
                     {
-                        int targetAlpha = Math.Clamp(v4, 0, 255);
+                        int targetAlpha = v2 == 0 ? 128 : Math.Clamp(v4, 0, 255);
                         _timedHooks.Add(new TimedHookTask
                         {
                             Kind = TimedHookKind.ActorAlphaFade,
-                            HookId = 2062,
+                            HookId = hook,
                             ActorId = v1,
                             RemainingFrames = v5,
                             TotalFrames = v5,
@@ -3405,19 +3414,181 @@ public sealed class Wild3EventVm
                 // SCUS_972.03 0x001b1110 -> 0x0012eb10: stop active field camera shake and reset player camera offset.
                 SetCameraShake(0, 0f);
                 break;
-            case 2051:
-            case 2052:
             case 2078:
-            case 2083:
+            {
+                // SCUS_972.03 0x001aefa0 / 0x001af130: linear camera FOV/focal-length tween (V[1]=FOV*100 deg, V[2]=frames).
+                // Returns V[0]=0 if already active (0x1a3be0); V[2]<=0 applies immediately and returns V[0]=1.
+                if (_timedHooks.Exists(t => t.HookId == 2078))
+                {
+                    if (context.Variables.Count > 0) context.Variables[0] = 0;
+                    break;
+                }
+                float fovDeg = Math.Clamp(v1 / 100f, 1f, 179f);
+                float tanHalf = MathF.Tan((fovDeg * MathF.PI) / 360f);
+                float targetFocal = tanHalf > 1e-4f ? 320f / tanHalf : DefaultCameraFocalLength;
+                if (v2 <= 0)
+                {
+                    CameraFovDegrees = fovDeg;
+                    CameraFocalLength = targetFocal;
+                    if (context.Variables.Count > 0) context.Variables[0] = 1;
+                }
+                else
+                {
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.CameraFocalZoom,
+                        HookId = 2078,
+                        RemainingFrames = v2,
+                        TotalFrames = v2,
+                        ElapsedFrames = 0,
+                        Value0 = CameraFocalLength,
+                        Target0 = targetFocal,
+                        Value1 = CameraFovDegrees,
+                        Target1 = fovDeg,
+                    });
+                }
+                break;
+            }
             case 2098:
+            {
+                // SCUS_972.03 0x001b19b0 / 0x001b1b50: linear camera Z-roll tween (V[3]=angle*2048/PI wrapped to [-PI,PI], V[6]=frames).
+                // Returns V[0]=0 if already active (0x1a3be0); V[6]<=0 applies immediately and returns V[0]=1.
+                if (_timedHooks.Exists(t => t.HookId == 2098))
+                {
+                    if (context.Variables.Count > 0) context.Variables[0] = 0;
+                    break;
+                }
+                float targetRoll = (v3 * MathF.PI) / 2048f;
+                while (targetRoll > MathF.PI) targetRoll -= 2f * MathF.PI;
+                while (targetRoll < -MathF.PI) targetRoll += 2f * MathF.PI;
+                if (v6 <= 0)
+                {
+                    CameraRotationRad = (CameraRotationRad.X, CameraRotationRad.Y, targetRoll);
+                    if (context.Variables.Count > 0) context.Variables[0] = 1;
+                }
+                else
+                {
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.CameraRollFade,
+                        HookId = 2098,
+                        RemainingFrames = v6,
+                        TotalFrames = v6,
+                        ElapsedFrames = 0,
+                        Value0 = CameraRotationRad.Z,
+                        Target0 = targetRoll,
+                    });
+                }
+                break;
+            }
             case 2121:
-            case 2167:
+            {
+                // SCUS_972.03 0x001b72b0 / 0x001b7410 & 0x0018f770: actor multi-waypoint spline/path motion
+                // (V[1]=moving actor, V[2..9]=waypoint actor IDs, V[12..19]=segment frames, -1 terminated; missing actor -> V[0]=-1).
+                int actorSlot = ResolveHookActorSlot(v1);
+                if (actorSlot < 0 || actorSlot >= _actorPositions.Length)
+                {
+                    if (context.Variables.Count > 0) context.Variables[0] = -1;
+                    break;
+                }
+                var pts = new List<(float X, float Y, float Z, int SegmentFrames)>(8);
+                bool badWaypoint = false;
+                for (int wi = 0; wi < 8; wi++)
+                {
+                    if (wi > 0 && (1 + wi >= context.Variables.Count || context.Variables[1 + wi] == 0)) break;
+                    if (2 + wi >= context.Variables.Count) break;
+                    int wpActorId = context.Variables[2 + wi];
+                    int wpSlot = ResolveHookActorSlot(wpActorId);
+                    if (wpSlot < 0 || wpSlot >= _actorPositions.Length) { badWaypoint = true; break; }
+                    int segFrames = (12 + wi) < context.Variables.Count ? context.Variables[12 + wi] : -1;
+                    var wpPos = _actorPositions[wpSlot];
+                    pts.Add((wpPos.X, wpPos.Y, wpPos.Z, segFrames));
+                    if (segFrames == -1) break;
+                }
+                if (badWaypoint)
+                {
+                    if (context.Variables.Count > 0) context.Variables[0] = -1;
+                    break;
+                }
+                int totalPathFrames = 0;
+                foreach (var pt in pts)
+                {
+                    if (pt.SegmentFrames == -1) break;
+                    if (pt.SegmentFrames > 0) totalPathFrames += pt.SegmentFrames;
+                }
+                if (pts.Count > 0 && totalPathFrames <= 0)
+                {
+                    var last = pts[^1];
+                    _actorPositions[actorSlot] = (last.X, last.Y, last.Z);
+                    context.Host.MoveActor(v1, new WildArmsMove((int)MathF.Round(last.X), (int)MathF.Round(last.Z), (int)MathF.Round(last.Y), 0, false));
+                }
+                else if (pts.Count > 0)
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.ActorWaypointPath && t.ActorId == v1);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.ActorWaypointPath,
+                        HookId = 2121,
+                        ActorId = v1,
+                        RemainingFrames = totalPathFrames,
+                        TotalFrames = totalPathFrames,
+                        ElapsedFrames = 0,
+                        Waypoints = pts.ToArray(),
+                    });
+                }
+                break;
+            }
             case 2168:
             {
-                // SCUS_972.03 timed cutscene visual/actor/camera tween hooks (0x1a96c0, 0x1a9bf0, 0x1aefa0, 0x1b0b00, 0x1b19b0, 0x1b72b0, 0x1c3400, 0x1c36a0).
+                // SCUS_972.03 0x001c36a0 / 0x001c3780: linear scene ambient/fog RGB fade (V[2..4]=RGB or -1 keep current, V[6]=frames).
+                // Returns V[0]=0 if already active (0x1a3be0); writes 0x6690D0..0x6690DC (same RGB/enable struct as 2073).
+                if (_timedHooks.Exists(t => t.HookId == 2168))
+                {
+                    if (context.Variables.Count > 0) context.Variables[0] = 0;
+                    break;
+                }
+                var cur = SceneAmbientColor;
+                int nr = v2 == -1 ? cur.R : Math.Clamp(v2, 0, 255);
+                int ng = v3 == -1 ? cur.G : Math.Clamp(v3, 0, 255);
+                int nb = v4 == -1 ? cur.B : Math.Clamp(v4, 0, 255);
+                if (v6 <= 0)
+                {
+                    SceneAmbientColor = (1, nr, ng, nb, cur.Param);
+                    var fog = new WildArmsStageFog(cur.Param > 0, nr, ng, nb, cur.Param);
+                    LastStageFog = fog;
+                    context.Host.SetStageFog(fog);
+                }
+                else
+                {
+                    _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.SceneAmbientFade);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.SceneAmbientFade,
+                        HookId = 2168,
+                        Phase = 1,
+                        RemainingFrames = v6,
+                        TotalFrames = v6,
+                        ElapsedFrames = 0,
+                        Value0 = cur.R,
+                        Value1 = cur.G,
+                        Value2 = cur.B,
+                        Value3 = cur.Param,
+                        Target0 = nr,
+                        Target1 = ng,
+                        Target2 = nb,
+                        Target3 = cur.Param,
+                    });
+                }
+                break;
+            }
+            case 2051:
+            case 2052:
+            case 2167:
+            {
+                // SCUS_972.03 timed cutscene particle/prop visual hooks (0x1a96c0, 0x1a9bf0, 0x1c3400).
                 if (hook == 2167 && v2 > 0)
                     context.Host.ScaleActor(v1, v2, v2, v2);
-                int frames = Math.Max(1, hook == 2168 && v6 > 0 ? v6 : (v2 > 0 && v2 <= 600 ? v2 : 16));
+                int frames = Math.Max(1, v2 > 0 && v2 <= 600 ? v2 : 16);
                 _timedHooks.Add(new TimedHookTask
                 {
                     Kind = TimedHookKind.BackgroundVisualEffect,
@@ -3572,17 +3743,68 @@ public sealed class Wild3EventVm
                 }
                 case TimedHookKind.CameraFocalZoom:
                 {
+                    t.ElapsedFrames++;
                     t.RemainingFrames--;
                     if (t.RemainingFrames <= 0)
                     {
                         CameraFocalLength = t.Target0;
+                        if (t.HookId == 2078) CameraFovDegrees = t.Target1;
                         done = true;
+                    }
+                    else if (t.HookId == 2078)
+                    {
+                        float u = t.TotalFrames > 0 ? Math.Clamp(t.ElapsedFrames / (float)t.TotalFrames, 0f, 1f) : 1f;
+                        CameraFocalLength = t.Value0 + (t.Target0 - t.Value0) * u;
+                        CameraFovDegrees = t.Value1 + (t.Target1 - t.Value1) * u;
                     }
                     else
                     {
                         float s = MathF.Sin((MathF.PI * 0.5f) * t.RemainingFrames / Math.Max(1, t.TotalFrames));
                         CameraFocalLength = t.Target0 + (t.Value0 - t.Target0) * s;
                     }
+                    break;
+                }
+                case TimedHookKind.CameraRollFade:
+                {
+                    t.ElapsedFrames++;
+                    t.RemainingFrames--;
+                    float u = t.TotalFrames > 0 ? Math.Clamp(t.ElapsedFrames / (float)t.TotalFrames, 0f, 1f) : 1f;
+                    float roll = t.RemainingFrames <= 0 ? t.Target0 : t.Value0 + (t.Target0 - t.Value0) * u;
+                    CameraRotationRad = (CameraRotationRad.X, CameraRotationRad.Y, roll);
+                    if (t.RemainingFrames <= 0) done = true;
+                    break;
+                }
+                case TimedHookKind.ActorWaypointPath:
+                {
+                    t.ElapsedFrames++;
+                    t.RemainingFrames--;
+                    int slot = ResolveHookActorSlot(t.ActorId);
+                    var wps = t.Waypoints;
+                    if (slot >= 0 && slot < _actorPositions.Length && wps is { Length: > 0 })
+                    {
+                        float px = wps[^1].X, py = wps[^1].Y, pz = wps[^1].Z;
+                        if (t.RemainingFrames > 0 && wps.Length >= 2)
+                        {
+                            int acc = 0;
+                            for (int wi = 0; wi < wps.Length - 1; wi++)
+                            {
+                                int seg = wps[wi].SegmentFrames;
+                                if (seg <= 0) continue;
+                                if (t.ElapsedFrames <= acc + seg)
+                                {
+                                    float u = Math.Clamp((t.ElapsedFrames - acc) / (float)seg, 0f, 1f);
+                                    px = wps[wi].X + (wps[wi + 1].X - wps[wi].X) * u;
+                                    py = wps[wi].Y + (wps[wi + 1].Y - wps[wi].Y) * u;
+                                    pz = wps[wi].Z + (wps[wi + 1].Z - wps[wi].Z) * u;
+                                    break;
+                                }
+                                acc += seg;
+                            }
+                        }
+                        _actorPositions[slot] = (px, py, pz);
+                        host.MoveActor(t.ActorId, new WildArmsMove((int)MathF.Round(px), (int)MathF.Round(pz), (int)MathF.Round(py), 0, false));
+                    }
+                    if (t.RemainingFrames <= 0) done = true;
                     break;
                 }
                 case TimedHookKind.CameraTargetGlide:
