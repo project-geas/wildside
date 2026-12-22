@@ -18303,6 +18303,66 @@ public partial class BoundaryContracts : Node
                 }
             }
 
+            // Wave 134: Retail #31 SOS Guard & #36 SOS Invisible lifecycle parity
+            // (SCUS_972.03 0x00218774..0x0021881C, 0x00219008..0x00219378, 0x00212508..0x00212EE0).
+            {
+                // 1) Battle-start already-in-SOS activates #31 SOS Guard (+0x2798 = 2) immediately without firing entry-only #35/#36,
+                //    and taking a hit while SOS-Guarding records hit-time Bonus-EXP (0x00212560).
+                var w134a = new Wild3World(16);
+                w134a.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 20)
+                {
+                    Hp = 150, Fp = 0, SosGuardRank = 1, SosInvisibleRank = 1, SosFpBoostRank = 2
+                });
+                w134a.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 40, 20, 20) { Hp = 1000, Fp = 0 });
+                var b134a = new Wild3Battle(0, w134a, [new Wild3Enemy("Tap", 5000, 30, 10, 10, 10, aim: 200)], randomSeed: 13401);
+                if (!b134a.IsMemberGuarding(0) || !b134a.IsMemberSosGuarding(0) || b134a.IsInvisible(0) || w134a.Party[0].Fp != 20)
+                    throw new InvalidOperationException($"Wave 134: battle-start already-in-SOS must set SOS Guard (2) without entry-only #35/#36 (0x218774/0x2190E0): guard={b134a.IsMemberGuarding(0)}, sosG={b134a.IsMemberSosGuarding(0)}, inv={b134a.IsInvisible(0)}, fp={w134a.Party[0].Fp}.");
+                int bonusBefore = b134a.GetBonusTenths(0);
+                b134a.EnemyAttack(0, 0);
+                if (b134a.GetBonusTenths(0) <= bonusBefore)
+                    throw new InvalidOperationException($"Wave 134: incoming hit while SOS-Guarding must trigger #31 Bonus-EXP (0x00212560): before={bonusBefore}, after={b134a.GetBonusTenths(0)}.");
+
+                // 2) End-of-round clears manual Guard (non-SOS) while re-applying #31 SOS Guard for Drifters still in SOS (0x002054C0 -> 0x00219204).
+                b134a.PartyGuard(1);
+                if (!b134a.IsMemberGuarding(1) || b134a.IsMemberSosGuarding(1))
+                    throw new InvalidOperationException("Wave 134: manual PartyGuard must set Guard (1), not SOS Guard (2).");
+                b134a.TickEndOfRoundStatusDurations();
+                if (b134a.IsMemberGuarding(1) || !b134a.IsMemberGuarding(0) || !b134a.IsMemberSosGuarding(0))
+                    throw new InvalidOperationException($"Wave 134: EOR must clear manual Guard on Jet while refreshing #31 SOS Guard on Virginia: vGuard={b134a.IsMemberGuarding(0)}/{b134a.IsMemberSosGuarding(0)}, jGuard={b134a.IsMemberGuarding(1)}.");
+
+                // 3) Healing out of SOS clears both #31 SOS Guard (2 -> 0) and #36 SOS Invisible (0x002192F4..0x00219354).
+                var w134b = new Wild3World(16);
+                w134b.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 20)
+                {
+                    Hp = 220, SosGuardRank = 1, SosInvisibleRank = 1
+                });
+                w134b.SetItemCount(Wild3ItemIds.HealBerry, 4);
+                var b134b = new Wild3Battle(0, w134b, [new Wild3Enemy("Tap", 5000, 50, 10, 10, 10, aim: 200)], randomSeed: 13402);
+                b134b.EnemyAttack(0, 0);
+                if (!w134b.Party[0].IsInSos || !b134b.IsMemberSosGuarding(0) || !b134b.IsInvisible(0))
+                    throw new InvalidOperationException($"Wave 134: entering SOS must activate #31 SOS Guard and #36 SOS Invisible: hp={w134b.Party[0].Hp}, sosG={b134b.IsMemberSosGuarding(0)}, inv={b134b.IsInvisible(0)}.");
+                int berryHealed = b134b.PartyUseItem(Wild3ItemIds.HealBerry, 0, userMember: 0);
+                if (berryHealed <= 0 || w134b.Party[0].IsInSos || b134b.IsMemberGuarding(0) || b134b.IsMemberSosGuarding(0) || b134b.IsInvisible(0))
+                    throw new InvalidOperationException($"Wave 134: healing out of SOS must clear #31 SOS Guard (2) and #36 SOS Invisible (0x00219310..0x00219344): hp={w134b.Party[0].Hp}, guard={b134b.IsMemberGuarding(0)}, sosG={b134b.IsMemberSosGuarding(0)}, inv={b134b.IsInvisible(0)}.");
+
+                // 4) Manual Guard (1) supersedes SOS Guard (2) and survives healing out of SOS while #36 SOS Invisible still clears (0x00219320..0x00219344).
+                var w134c = new Wild3World(16);
+                w134c.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 20)
+                {
+                    Hp = 220, SosGuardRank = 1, SosInvisibleRank = 1
+                });
+                w134c.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 40, 20, 20) { Hp = 1000 });
+                w134c.SetItemCount(Wild3ItemIds.HealBerry, 4);
+                var b134c = new Wild3Battle(0, w134c, [new Wild3Enemy("Tap", 5000, 50, 10, 10, 10, aim: 200)], randomSeed: 13403);
+                b134c.EnemyAttack(0, 0);
+                b134c.PartyGuard(0); // manual Guard (1)
+                if (!b134c.IsMemberGuarding(0) || b134c.IsMemberSosGuarding(0) || !b134c.IsInvisible(0))
+                    throw new InvalidOperationException($"Wave 134: manual Guard must clear SOS Guard marker (2->1) while preserving SOS Invisible: guard={b134c.IsMemberGuarding(0)}, sosG={b134c.IsMemberSosGuarding(0)}, inv={b134c.IsInvisible(0)}.");
+                b134c.PartyUseItem(Wild3ItemIds.HealBerry, 0, userMember: 1);
+                if (w134c.Party[0].IsInSos || !b134c.IsMemberGuarding(0) || b134c.IsMemberSosGuarding(0) || b134c.IsInvisible(0))
+                    throw new InvalidOperationException($"Wave 134: healing out of SOS must preserve manual Guard (1) while clearing #36 SOS Invisible (0x00219324): hp={w134c.Party[0].Hp}, guard={b134c.IsMemberGuarding(0)}, sosG={b134c.IsMemberSosGuarding(0)}, inv={b134c.IsInvisible(0)}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
