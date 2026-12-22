@@ -2543,7 +2543,7 @@ public partial class StageContracts : Node
                 vWorld.UnlockTransport(Wild3Transport.Sandcraft);
                 vWorld.SetTransport(Wild3Transport.Sandcraft);
                 vWorld.SetSandcraftHp(Math.Max(1, vWorld.SandcraftMaxHp / 2));
-                var scFoe = new Wild3Enemy("Sand Worm", 5000, 30, 10, 100, 100, level: 20);
+                var scFoe = new Wild3Enemy("Sand Worm", 20000, 30, 10, 100, 100, level: 20);
                 var scBtl = new Wild3Battle(0, vWorld, [scFoe], actions: executable.Actions, catalog: arcCatalog);
                 foreach (Wild3PartyMember pm in vWorld.Party) pm.Fp = 100;
                 if (scBtl.AvailableVehicleActions(0).Count != 3 || scBtl.AvailableVehicleActions(2)[0] != 100 || scBtl.AvailableVehicleActions(3)[2] != 105)
@@ -2873,7 +2873,7 @@ public partial class StageContracts : Node
                 throw new InvalidOperationException($"Sandcraft Helmsman action split mismatch: arm={sandLogic.AvailableSandcraftArmamentActions(0).Count} force={sandLogic.AvailableSandcraftForceAction(0)}.");
             vehWorld.SetTransport(Wild3Transport.Lombardia);
             var lombLogic = new Wild3Battle(0, vehWorld, [new Wild3Enemy("Sky Wyvern", 200, 10, 5, 10, 5, 5)], catalog: arcCatalog);
-            if (lombLogic.AvailableLombardiaDragonArmActions().Count != 4 || lombLogic.AvailableLombardiaForceActions().Count != 2 || lombLogic.AvailableLombardiaForceActions()[0] != 117)
+            if (lombLogic.AvailableLombardiaDragonArmActions().Count != 3 || lombLogic.AvailableLombardiaForceActions().Count != 2 || lombLogic.AvailableLombardiaForceActions()[0] != 116 || lombLogic.AvailableLombardiaForceActions()[1] != 117)
                 throw new InvalidOperationException($"Lombardia Dragon ARM / Force split mismatch: arm={lombLogic.AvailableLombardiaDragonArmActions().Count} force={lombLogic.AvailableLombardiaForceActions().Count}.");
 
                         // Retail Accelerator same-turn first-action priority (SCUS_972.03 0x002EF660 / MenuHelps[23]):

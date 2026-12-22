@@ -4743,13 +4743,13 @@ public partial class StageSceneContracts : Node
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_right", Pressed = true });  // Right = Dragon ARM (icon 26)
                 if (lombBtl.ActiveCommandCrossIconIndex != 26)
                     throw new InvalidOperationException($"Lombardia Right Dragon ARM icon expected 26, got {lombBtl.ActiveCommandCrossIconIndex}.");
-                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens DRAGON ARM sub-menu (4 actions: 112/113/115/116)
-                if (lombBtl.ActiveBattleUiModeName != "ArcanaSubMenu" || !lombBtl.SubMenuHeaderText.Contains("DRAGON ARM", StringComparison.Ordinal) || lombBtl.SubMenuItemCount != 4)
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens DRAGON ARM sub-menu (3 retail actions: 112/113/115, 0x0025A940)
+                if (lombBtl.ActiveBattleUiModeName != "ArcanaSubMenu" || !lombBtl.SubMenuHeaderText.Contains("DRAGON ARM", StringComparison.Ordinal) || lombBtl.SubMenuItemCount != 3)
                     throw new InvalidOperationException($"Lombardia Dragon ARM sub-menu mismatch: mode={lombBtl.ActiveBattleUiModeName} hdr='{lombBtl.SubMenuHeaderText}' count={lombBtl.SubMenuItemCount}.");
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Neutral -> Center
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true });   // Left = Force Ability (icon 20)
-                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens Lombardia Force (117, 116, Full Guard, Escape = 4 items)
+                lombBtl._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Opens Lombardia Force (116, 117, Full Guard, Escape = 4 items, 0x0025A880)
                 if (lombBtl.ActiveBattleUiModeName != "ForceSubMenu" || lombBtl.SubMenuItemCount != 4)
                     throw new InvalidOperationException($"Lombardia Force sub-menu mismatch (expected 4 vehicle-only items): mode={lombBtl.ActiveBattleUiModeName} count={lombBtl.SubMenuItemCount}.");
                 lombBtl._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });

@@ -15805,6 +15805,147 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 94: F#1101 must set Flag[1944]=1 & Form 1 (999999 HP, RFX=500, 0x0024359C): f1944={w94[1944]} form={s1101.CurrentFormIndex} hp={s1101.MaxHp} rfx={s1101.Reflex}.");
             }
 
+            // Wave 95: SCUS_972.03 shared Slot 5 vehicle FP (0x59E374), FpMin vs FpSpend (0x1FA630 / 0x25E670),
+            // Sandcraft state gating & Lombardia submenus (0x258690 / 0x25A880), F#82 #236 Current Spark exact-HP KO (0x216AC8),
+            // and F#66 / F#76 / F#107 story battle triggers (0x24489C..0x244F98).
+            {
+                var acts95 = new Wild3ActionRecord[250];
+                acts95[94]  = new Wild3ActionRecord(0, FpMin: 8,  FpMax: 0,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[95]  = new Wild3ActionRecord(0, FpMin: 16, FpMax: 0,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[96]  = new Wild3ActionRecord(0, FpMin: 25, FpMax: 25,  Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[97]  = new Wild3ActionRecord(0, FpMin: 8,  FpMax: 0,   Power: 2, 0, 0, Kind: 0, 0, 0, 0, 1);
+                acts95[98]  = new Wild3ActionRecord(0, FpMin: 8,  FpMax: 0,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[99]  = new Wild3ActionRecord(0, FpMin: 25, FpMax: 25,  Power: 0, 0, 0, Kind: 0, 0, 0, 2, 1);
+                acts95[100] = new Wild3ActionRecord(0, FpMin: 16, FpMax: 0,   Power: 0, 0, 0, Kind: 0, 0, 0, 0, 1);
+                acts95[101] = new Wild3ActionRecord(0, FpMin: 24, FpMax: 0,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[102] = new Wild3ActionRecord(0, FpMin: 25, FpMax: 25,  Power: 0, 0, 0, Kind: 0, 0, 0, 0, 1);
+                acts95[103] = new Wild3ActionRecord(0, FpMin: 4,  FpMax: 4,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[104] = new Wild3ActionRecord(0, FpMin: 24, FpMax: 0,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[105] = new Wild3ActionRecord(0, FpMin: 25, FpMax: 25,  Power: 2, 0, 0, Kind: 0, 0, 0, 2, 1);
+                acts95[110] = new Wild3ActionRecord(0, FpMin: 0,  FpMax: 0,   Power: 2, 0, 0, Kind: 0, 0, 0, 0, 1);
+                acts95[112] = new Wild3ActionRecord(0, FpMin: 10, FpMax: 0,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[113] = new Wild3ActionRecord(0, FpMin: 10, FpMax: 0,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[114] = new Wild3ActionRecord(0, FpMin: 0,  FpMax: 0,   Power: 3, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[115] = new Wild3ActionRecord(0, FpMin: 50, FpMax: 0,   Power: 0, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[116] = new Wild3ActionRecord(0, FpMin: 25, FpMax: 25,  Power: 2, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[117] = new Wild3ActionRecord(0, FpMin: 1,  FpMax: 100, Power: 8, 0, 0, Kind: 2, 0, 0, 2, 1);
+                acts95[236] = new Wild3ActionRecord(0, FpMin: 16, FpMax: 16,  Power: 3, 0, 1, Kind: 2, 0, 0, 2, 1);
+
+                // 1) Sandcraft shared Slot 5 FP pool, FpMin vs FpSpend (0x1FA630), and state gating (0x258690..0x2589A8)
+                var wSc95 = new Wild3World(Wild3World.RetailFlagCount);
+                wSc95.UnlockTransport(Wild3Transport.Sandcraft);
+                wSc95.SetTransport(Wild3Transport.Sandcraft);
+                wSc95.Party.Add(new Wild3PartyMember("Virginia", 25, 3000, 80, 40, 40, 6) { Aim = 300 });
+                wSc95.Party.Add(new Wild3PartyMember("Jet", 25, 3000, 80, 40, 40, 6) { Aim = 300 });
+                wSc95.Party.Add(new Wild3PartyMember("Clive", 25, 3000, 80, 40, 40, 6) { Aim = 300 });
+                wSc95.Party.Add(new Wild3PartyMember("Gallows", 25, 3000, 80, 40, 40, 6) { Aim = 300 });
+                wSc95.GrantSandcraftShell(0, 2);
+                var bSc95 = new Wild3Battle(0, wSc95, [new Wild3Enemy("SandBeast95", 99999, 20, 10, 10, 10, eva: 0)], randomSeed: 9501, actions: acts95);
+                // Migrant Level 1 -> shared Slot 5 FP starts at 5
+                if (bSc95.VehicleFp != 5 || wSc95.Party[0].Fp != 5 || wSc95.Party[3].Fp != 5)
+                    throw new InvalidOperationException($"Wave 95: Sandcraft shared Slot 5 FP init mismatch: veh={bSc95.VehicleFp} p0={wSc95.Party[0].Fp} p3={wSc95.Party[3].Fp}.");
+                // #94 requires 8 FP -> fails at 5 FP; #103 disabled while ammo full (0x258968)
+                if (bSc95.ExecuteVehicleAction(0, 94, 0).Succeeded || bSc95.IsVehicleActionEnabled(3, 103, out _))
+                    throw new InvalidOperationException("Wave 95: #94 must require 8 FP and #103 must be disabled at full ammo (0x258968).");
+                // Virginia Wait (+12 FP) updates shared Slot 5 FP -> all 4 crew now have 17 FP
+                bSc95.PartyWait(0);
+                if (bSc95.VehicleFp != 17 || wSc95.Party[1].Fp != 17 || wSc95.Party[2].Fp != 17 || wSc95.Party[3].Fp != 17)
+                    throw new InvalidOperationException($"Wave 95: Sandcraft Wait must update shared Slot 5 FP for all crew: veh={bSc95.VehicleFp} p1={wSc95.Party[1].Fp} p3={wSc95.Party[3].Fp}.");
+                // #94 succeeds twice (0->1->2) spending 0 FP, then disabled at state 2 (0x258884)
+                if (!bSc95.ExecuteVehicleAction(0, 94, 0).Succeeded || !bSc95.ExecuteVehicleAction(0, 94, 0).Succeeded
+                    || bSc95.VehicleFp != 17 || bSc95.SandcraftPositionState != 2
+                    || bSc95.ExecuteVehicleAction(0, 94, 0).Succeeded || bSc95.IsVehicleActionEnabled(0, 94, out _))
+                    throw new InvalidOperationException($"Wave 95: #94 must spend 0 FP and gate at pos==2 (0x258884): fp={bSc95.VehicleFp} pos={bSc95.SandcraftPositionState}.");
+                // #98 Retract disabled at HarpoonState==0 (0x2588D8); #97 Harpoon spends 0 FP (+6 hit -> 23 FP) and blocks second #97/#99 (0x2588B0/0x25875C)
+                if (bSc95.ExecuteVehicleAction(1, 98, 0).Succeeded || bSc95.IsVehicleActionEnabled(1, 98, out _))
+                    throw new InvalidOperationException("Wave 95: #98 Retract Harpoon must fail when HarpoonState == 0 (0x2588D8).");
+                if (!bSc95.ExecuteVehicleAction(1, 97, 0).Succeeded || bSc95.SandcraftHarpoonState != 1 || bSc95.VehicleFp != 23
+                    || bSc95.ExecuteVehicleAction(1, 97, 0).Succeeded || bSc95.IsVehicleActionEnabled(1, 99, out _))
+                    throw new InvalidOperationException($"Wave 95: #97 Harpoon must spend 0 FP (+6 hit -> 23) and disable #97/#99 while anchored: state={bSc95.SandcraftHarpoonState} fp={bSc95.VehicleFp}.");
+                // #98 Retract succeeds at state 1 (spends 0 FP -> still 23), then disabled at state 2 (0x2588E0)
+                if (!bSc95.ExecuteVehicleAction(1, 98, 0).Succeeded || bSc95.SandcraftHarpoonState != 2 || bSc95.VehicleFp != 23
+                    || bSc95.ExecuteVehicleAction(1, 98, 0).Succeeded || bSc95.IsVehicleActionEnabled(1, 98, out _))
+                    throw new InvalidOperationException($"Wave 95: #98 must succeed at state 1 with 0 FP spend and fail at state 2: state={bSc95.SandcraftHarpoonState} fp={bSc95.VehicleFp}.");
+                // #101 PrepareSandcraftElementalShell requires 24 FP -> fails at 23 FP; after Wait (+12 -> 35 FP), succeeds spending 0 FP (still 35 FP!)
+                if (bSc95.PrepareSandcraftElementalShell(2, 0).Succeeded)
+                    throw new InvalidOperationException("Wave 95: #101 PrepareSandcraftElementalShell must fail below 24 FP.");
+                bSc95.PartyWait(3); // 23 + 12 = 35 FP across all crew
+                if (!bSc95.PrepareSandcraftElementalShell(2, 0).Succeeded || bSc95.VehicleFp != 35 || wSc95.Party[0].Fp != 35)
+                    throw new InvalidOperationException($"Wave 95: #101 must require 24 FP and spend 0 FP (0x1FA630): fp={bSc95.VehicleFp}.");
+                // #104 Support requires 24 FP and spends 0 FP (still 35 FP)
+                if (!bSc95.ExecuteVehicleAction(3, 104, 0).Succeeded || bSc95.VehicleFp != 35)
+                    throw new InvalidOperationException($"Wave 95: #104 Support must spend 0 FP: fp={bSc95.VehicleFp}.");
+                // #102 Full Salvo spends 25 FP (35 - 25 = 10, +6 hit = 16 FP synced to ALL crew), then #103 Reload requires 4 FP and spends 0 FP (still 16 FP!)
+                if (!bSc95.ExecuteVehicleAction(2, 102, 0).Succeeded || bSc95.VehicleFp != 16 || wSc95.Party[0].Fp != 16 || wSc95.Party[3].Fp != 16)
+                    throw new InvalidOperationException($"Wave 95: #102 Full Salvo must deduct 25 FP (+6 hit -> 16) from shared pool: veh={bSc95.VehicleFp} p0={wSc95.Party[0].Fp} p3={wSc95.Party[3].Fp}.");
+                if (!bSc95.ExecuteVehicleAction(3, 103, 0).Succeeded || bSc95.VehicleFp != 16 || bSc95.SandcraftAmmo != bSc95.SandcraftMaxAmmo)
+                    throw new InvalidOperationException($"Wave 95: #103 Reload must spend 0 FP (0x1FA630) and refill ammo: fp={bSc95.VehicleFp} ammo={bSc95.SandcraftAmmo}/{bSc95.SandcraftMaxAmmo}.");
+
+                // 2) Lombardia submenus (0x25A880/0x25A940), non-spending #112/#113/#115 (0x25E670), spending #116 (25 FP) & #117 (ALL -> 0 FP)
+                var wLom95 = new Wild3World(Wild3World.RetailFlagCount);
+                wLom95.UnlockTransport(Wild3Transport.Lombardia);
+                wLom95.SetTransport(Wild3Transport.Lombardia);
+                wLom95.SetItemCount(Wild3ItemIds.MigrantSeal, 9); // EffectiveMigrantLevel = 10 -> start FP = 50
+                wLom95.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 80, 40, 40, 6) { Magic = 40 });
+                wLom95.Party.Add(new Wild3PartyMember("Jet", 30, 3000, 80, 40, 40, 6) { Magic = 40 });
+                var bLom95 = new Wild3Battle(0, wLom95, [new Wild3Enemy("SkyDragon95", 99999, 20, 10, 10, 10)], randomSeed: 9502, actions: acts95);
+                var dArm = bLom95.AvailableLombardiaDragonArmActions();
+                var lForce = bLom95.AvailableLombardiaForceActions();
+                if (dArm.Count != 3 || dArm[0] != 112 || dArm[1] != 113 || dArm[2] != 115
+                    || lForce.Count != 2 || lForce[0] != 116 || lForce[1] != 117)
+                    throw new InvalidOperationException($"Wave 95: Lombardia submenus mismatch (0x25A880/0x25A940): dragonArm=[{string.Join(",", dArm)}] force=[{string.Join(",", lForce)}].");
+                // #112 (10/0), #113 (10/0), #115 (50/0) all succeed at 50 FP and leave shared FP at 50!
+                if (!bLom95.ExecuteVehicleAction(0, 112, 0).Succeeded || !bLom95.ExecuteVehicleAction(0, 113, 0).Succeeded
+                    || !bLom95.ExecuteVehicleAction(0, 115, 0).Succeeded || bLom95.VehicleFp != 50 || wLom95.Party[1].Fp != 50)
+                    throw new InvalidOperationException($"Wave 95: Lombardia #112/#113/#115 must spend 0 FP (0x25E670): veh={bLom95.VehicleFp} p1={wLom95.Party[1].Fp}.");
+                // #116 Self-regeneration deducts 25 FP from shared pool (50 -> 25 across all crew)
+                if (!bLom95.ExecuteVehicleAction(0, 116, 0).Succeeded || bLom95.VehicleFp != 25 || wLom95.Party[1].Fp != 25)
+                    throw new InvalidOperationException($"Wave 95: Lombardia #116 must deduct 25 FP from shared pool: veh={bLom95.VehicleFp} p1={wLom95.Party[1].Fp}.");
+                // #115 now fails below 50 FP
+                if (bLom95.ExecuteVehicleAction(0, 115, 0).Succeeded)
+                    throw new InvalidOperationException("Wave 95: Lombardia #115 must reject execution below 50 FP (0x25D730).");
+                // #117 Draconic Gunblaze drains ALL shared FP (25 -> 0 across all crew)
+                if (!bLom95.ExecuteVehicleAction(0, 117, 0).Succeeded || bLom95.VehicleFp != 0 || wLom95.Party[0].Fp != 0 || wLom95.Party[1].Fp != 0)
+                    throw new InvalidOperationException($"Wave 95: Lombardia #117 must drain shared FP to 0 (0x25E6CC): veh={bLom95.VehicleFp} p0={wLom95.Party[0].Fp} p1={wLom95.Party[1].Fp}.");
+
+                // 3) F#82 Balal Quo Naga #236 Current Spark exact-VehicleHp Sandcraft KO (0x00216AC8..0x00216B40)
+                var w82 = new Wild3World(Wild3World.RetailFlagCount);
+                w82.UnlockTransport(Wild3Transport.Sandcraft);
+                w82.SetTransport(Wild3Transport.Sandcraft);
+                w82.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 80, 999, 40, 6) { MagicDefense = 999 });
+                var b82 = new Wild3Battle(82, w82, [new Wild3Enemy("Balal Quo Naga", 50000, 1, 10, 10, 10, magic: 1, monsterId: 13)], randomSeed: 9503, actions: acts95);
+                int startVehHp82 = b82.VehicleHp;
+                int dealt82 = b82.ExecuteEnemyAction(0, 0, 236);
+                if (startVehHp82 <= 0 || dealt82 != startVehHp82 || b82.VehicleHp != 0 || b82.Outcome != Wild3BattleOutcome.Defeat)
+                    throw new InvalidOperationException($"Wave 95: F#82 #236 Current Spark must deal exact VehicleHp ({startVehHp82}, 0x00216AC8): dealt={dealt82} vehHp={b82.VehicleHp} outcome={b82.Outcome}.");
+
+                // 4) Story battle triggers: F#66 Round 2 (0x24489C), F#76 Leehalt KO c0==1 (0x244AA8), F#107 Nebiros per-round (0x244F18)
+                var wSt95 = new Wild3World(Wild3World.RetailFlagCount);
+                wSt95.Party.Add(new Wild3PartyMember("Virginia", 30, 3000, 80, 40, 40, 6));
+                var b66St = new Wild3Battle(Wild3Battle.AsgardMelodyFormationId, wSt95, [new Wild3Enemy("Asgard", 9999, 20, 10, 10, 10), new Wild3Enemy("Melody", 9999, 20, 10, 10, 10)], randomSeed: 9504);
+                b66St.ExecuteRoundStartBossMechanics(); // Round 1 -> no Flag[2045]
+                if (wSt95[2045] != 0) throw new InvalidOperationException("Wave 95: F#66 must not fire Flag[2045] on Round 1.");
+                b66St.ExecuteEndOfRoundMonsterMechanics();
+                b66St.ExecuteRoundStartBossMechanics(); // Round 2 -> fires Flag[2045] = 1
+                if (wSt95[2045] != 1 || b66St.LastStoryBattleEventPhase != 1)
+                    throw new InvalidOperationException($"Wave 95: F#66 Round 2 must set Flag[2045]=1 & phase=1 (0x0024489C): f2045={wSt95[2045]} phase={b66St.LastStoryBattleEventPhase}.");
+
+                wSt95[2045] = 0;
+                var leehalt76 = new Wild3Enemy("Leehalt", 10, 20, 0, 10, 10, monsterId: Wild3Battle.LeehaltProphetMonsterId);
+                var janus76 = new Wild3Enemy("Janus", 9999, 20, 10, 10, 10);
+                var b76St = new Wild3Battle(76, wSt95, [leehalt76, janus76], randomSeed: 9505);
+                b76St.PartyAttack(0, 0); // kills Leehalt -> c0 = 1 -> Flag[2045] = 1
+                if (wSt95[2045] != 1 || b76St.LastStoryBattleEventPhase != 1)
+                    throw new InvalidOperationException($"Wave 95: F#76 Leehalt defeat must trigger Flag[2045]=1 (0x00244AA8): f2045={wSt95[2045]} c0={b76St.GetBattleCounter(0)}.");
+
+                wSt95[2045] = 0;
+                var b107St = new Wild3Battle(Wild3Battle.NebirosFormationId, wSt95, [new Wild3Enemy("Nebiros", 9999, 20, 10, 10, 10, monsterId: 158)], randomSeed: 9506);
+                b107St.ExecuteEndOfRoundMonsterMechanics(); // Round 2 (round1Based - 1 == 1 != c1(0))
+                b107St.ExecuteRoundStartBossMechanics();
+                if (wSt95[2045] != 1 || b107St.GetBattleCounter(1) != 1)
+                    throw new InvalidOperationException($"Wave 95: F#107 Nebiros Round 2 must set c1=1 & Flag[2045]=1 (0x00244F18): f2045={wSt95[2045]} c1={b107St.GetBattleCounter(1)}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

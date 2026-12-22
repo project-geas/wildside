@@ -953,7 +953,18 @@ public sealed class Wild3Battle
     public int VehicleHp { get; private set; }
     /// <summary>Shared battle max hull HP for Slot 5 Sandcraft/Lombardia (<c>0x00664CB0</c>/<c>0x00664D60</c>); 0 on Foot/Horseback.</summary>
     public int VehicleMaxHp { get; private set; }
+    /// <summary>Shared battle FP pool for Slot 5 Sandcraft/Lombardia (<c>SCUS_972.03 0x0059E374</c>, <c>-7308(0x5A0000)</c>); 0 on Foot/Horseback.</summary>
+    public int VehicleFp { get; private set; }
     private readonly int _initialVehicleHp;
+
+    private void SyncVehicleFp(int newFp)
+    {
+        if (!IsVehicleBattle) return;
+        int clamped = Math.Clamp(newFp, 0, 100);
+        VehicleFp = clamped;
+        for (int i = 0; i < World.Party.Count; i++)
+            World.Party[i].Fp = clamped;
+    }
 
     private void SyncVehicleHpToWorld()
     {
@@ -2805,6 +2816,8 @@ public sealed class Wild3Battle
                 : member.Level;
             member.Fp = Math.Clamp(startFp, 1, 100);
         }
+        if (IsVehicleBattle)
+            SyncVehicleFp(Math.Clamp(world.EffectiveMigrantLevel * 5, 1, 100));
         if (world.UnlockedExExtras.HasFlag(Wild3ExUnlock.MonsterEncyclopedia))
         {
             foreach (Wild3Enemy enemy in Enemies)
@@ -3849,13 +3862,21 @@ public sealed class Wild3Battle
             || member.Status.HasFlag(Wild3Status.Glass)
             || (mIdx >= 0 ? IsPartyFullyBronzed(mIdx) : member.Status.HasFlag(Wild3Status.Bronze)))
             return;
+        if (IsVehicleBattle)
+        {
+            if (VehicleHp <= 0) return;
+            // SCUS_972.03 0x001FE1F0..0x001FE4A8 (Sandcraft) & 0x001FE4D0..0x001FE77C (Lombardia):
+            // Slot 5 shared FP pool (0x59E374); Lombardia #115 Overdrive (0x5BE70E) doubles FP gains (sll 1).
+            int vehGain = baseGain;
+            if (IsLombardiaBattle && LombardiaOverdriveTurns > 0) vehGain *= 2;
+            SyncVehicleFp(member.Fp + vehGain);
+            return;
+        }
         int memberIndex = mIdx;
         int oldFp = member.Fp;
         int fpPlus = Math.Max(0, SkillRank(member, Wild3PersonalSkill.FpAdvance));
         if (fpPlus > 0 && memberIndex >= 0) RecordPersonalSkillActivation(memberIndex, 38);
         int adjusted = baseGain + fpPlus;
-        // SCUS_972.03 0x001FE6A0..0x001FE6BC: Lombardia #115 Overdrive (0x5BE70E) doubles all Lombardia FP gains (sll 1).
-        if (IsLombardiaBattle && LombardiaOverdriveTurns > 0) adjusted *= 2;
         // SCUS_972.03 0x001FDBF0..0x001FDC00: Misery clamps every FP gain to +1.
         int gain = member.Status.HasFlag(Wild3Status.Misery) ? 1 : adjusted;
         member.Fp = Math.Min(100, member.Fp + gain);
@@ -6670,13 +6691,96 @@ public sealed class Wild3Battle
         };
     }
 
-    /// <summary>Retail Lombardia Dragon ARM support abilities (<c>Right</c> cross cell, icon 26: <c>112</c> Cerebral Matter, <c>113</c> Epidermal Shell, <c>115</c> Mighty Might, <c>116</c> Self-regeneration).</summary>
+    /// <summary>Retail Lombardia Dragon ARM abilities (<c>SCUS_972.03 0x0025A940..0x0025AA1C</c>, <c>Right</c> cross cell, icon 26: <c>112</c> Cerebral Matter, <c>113</c> Epidermal Shell, <c>115</c> Mighty Might).</summary>
     public IReadOnlyList<int> AvailableLombardiaDragonArmActions() =>
-        IsLombardiaBattle && LombardiaOverheatTurns <= 0 ? [112, 113, 115, 116] : [];
+        IsLombardiaBattle && LombardiaOverheatTurns <= 0 ? [112, 113, 115] : [];
 
-    /// <summary>Retail Lombardia Force abilities (<c>Left</c> cross cell, icon 20: <c>117</c> Draconic Gun Blaster [ALL FP], <c>116</c> Self-regeneration [25 FP]).</summary>
+    /// <summary>Retail Lombardia Force abilities (<c>SCUS_972.03 0x0025A880..0x0025A938</c>, <c>Left</c> cross cell, icon 20: <c>116</c> Self-regeneration [25 FP], <c>117</c> Draconic Gun Blaster [ALL FP]).</summary>
     public IReadOnlyList<int> AvailableLombardiaForceActions() =>
-        IsLombardiaBattle && LombardiaOverheatTurns <= 0 ? [117, 116] : [];
+        IsLombardiaBattle && LombardiaOverheatTurns <= 0 ? [116, 117] : [];
+
+    /// <summary>
+    /// Retail minimum FP required to select/execute a Sandcraft (<c>94..105</c>) or Lombardia (<c>110..119</c>) action
+    /// (<c>SCUS_972.03 0x00468950 +0x02</c>, checked at <c>0x002586F4</c>, <c>0x00258824</c>, <c>0x0025A8E4</c>, <c>0x0025A9BC</c>, and <c>0x0025D6A0..0x0025D788</c>).
+    /// </summary>
+    public static int RetailVehicleActionFpRequirement(int actionId, Wild3ActionRecord? record = null)
+    {
+        if (record is Wild3ActionRecord r)
+            return actionId == 117 ? Math.Max(1, (int)r.FpMin) : r.FpMin;
+        return actionId switch
+        {
+            94 or 97 or 98 => 8,
+            95 or 100 => 16,
+            96 or 99 or 102 or 105 or 116 => 25,
+            101 or 104 => 24,
+            103 => 4,
+            112 or 113 => 10,
+            115 => 50,
+            117 => 1,
+            _ => 0,
+        };
+    }
+
+    /// <summary>
+    /// Retail FP actually deducted from shared Slot 5 FP (<c>0x0059E374</c>) on execution:
+    /// <c>SCUS_972.03 0x001FA630..0x001FA690</c> deducts 25 FP ONLY for Sandcraft Force actions (<c>96/99/102/105</c>);
+    /// <c>SCUS_972.03 0x0025E670..0x0025E6D0</c> deducts 25 FP for Lombardia <c>#116</c> and drains all FP for <c>#117</c>;
+    /// all other Sandcraft/Lombardia actions (<c>94/95/97/98/100/101/103/104/110/111/112/113/114/115/118/119</c>) spend 0 FP.
+    /// </summary>
+    public static int RetailVehicleActionFpSpend(int actionId, int currentFp) => actionId switch
+    {
+        96 or 99 or 102 or 105 or 116 => 25,
+        117 => Math.Clamp(currentFp, 1, 100),
+        _ => 0,
+    };
+
+    /// <summary>
+    /// Retail Sandcraft (<c>SCUS_972.03 0x00258690..0x002589A8</c>) and Lombardia (<c>0x0025A850..0x0025AA20</c>, <c>0x0025D6A0..0x0025D788</c>)
+    /// vehicle command availability check covering shared Slot 5 FP requirements, position/harpoon state, ammo capacity, and elemental shells.
+    /// </summary>
+    public bool IsVehicleActionEnabled(int memberIndex, int actionId, out string? disabledReason)
+    {
+        disabledReason = null;
+        if (memberIndex < 0 || memberIndex >= World.Party.Count) { disabledReason = "Invalid crew member."; return false; }
+        bool isSandcraftAct = actionId is >= 94 and <= 105;
+        bool isLombardiaAct = actionId is >= 110 and <= 119;
+        if ((isSandcraftAct && !IsSandcraftBattle) || (isLombardiaAct && !IsLombardiaBattle) || (!isSandcraftAct && !isLombardiaAct))
+        {
+            disabledReason = "Vehicle action unavailable.";
+            return false;
+        }
+        Wild3PartyMember actor = World.Party[memberIndex];
+        string name = _catalog is { SkillNames: { } sn } && actionId < sn.Count && sn[actionId].Length > 0 ? sn[actionId] : $"Action #{actionId}";
+        if (IsLombardiaBattle && LombardiaOverheatTurns > 0) { disabledReason = "Lombardia is overheated and cannot act!"; return false; }
+        if (IsPartyIncapacitatedToAct(memberIndex, actor)) { disabledReason = $"{actor.Name} cannot act!"; return false; }
+        int fpReq = RetailVehicleActionFpRequirement(actionId, GetActionRecord(actionId));
+        if (actor.Fp < fpReq) { disabledReason = $"{actor.Name} needs {fpReq} FP for {name}!"; return false; }
+        switch (actionId)
+        {
+            case 94 when SandcraftPositionState >= 2:
+                disabledReason = "Already behind the target!";
+                return false;
+            case 97 or 99 when SandcraftHarpoonState != 0:
+                disabledReason = "Harpoon is already anchored!";
+                return false;
+            case 98 when SandcraftHarpoonState != 1:
+                disabledReason = "No harpoon anchor to retract!";
+                return false;
+            case 100 or 102 when SandcraftAmmo <= 0:
+                disabledReason = $"{actor.Name}: No bullets!";
+                return false;
+            case 101 when !World.HasAnySandcraftShell:
+                disabledReason = "No elements available.";
+                return false;
+            case 103 when SandcraftAmmo >= SandcraftMaxAmmo:
+                disabledReason = "Sandcraft ammo is already full!";
+                return false;
+            case 114 when LombardiaAmmo <= 0:
+                disabledReason = "Lombardia: No missiles!";
+                return false;
+        }
+        return true;
+    }
 
     /// <summary>
     /// Executes one of the 12 retail Sandcraft actions (<c>94..105</c>) or 8 Lombardia aerial actions (<c>110..117</c>)
@@ -6693,15 +6797,29 @@ public sealed class Wild3Battle
 
         Wild3PartyMember actor = World.Party[memberIndex];
         Wild3ActionRecord? rec = GetActionRecord(actionId);
-        int fpCost = rec?.FpMin ?? 0;
-        if (actionId == 117) fpCost = Math.Max(1, actor.Fp);
+        // SCUS_972.03 0x001FA630..0x001FA690 & 0x0025E670..0x0025E6D0:
+        // Only #96/#99/#102/#105/#116 deduct 25 FP and #117 drains all FP; all other actions require FpMin (+0x02) without spending FP.
+        int fpSpend = RetailVehicleActionFpSpend(actionId, actor.Fp);
+        int fpReq = rec is not null ? RetailVehicleActionFpRequirement(actionId, rec) : fpSpend;
         string name = _catalog is { SkillNames: { } sn } && actionId < sn.Count && sn[actionId].Length > 0
             ? sn[actionId]
             : $"Action #{actionId}";
         if (IsLombardiaBattle && LombardiaOverheatTurns > 0)
             return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "Lombardia is overheated and cannot act!");
-        if (!TryResolvePartyMember(memberIndex, out _, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor))
-            return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name} needs {fpCost} FP for {name}!");
+        if (!TryResolvePartyMember(memberIndex, out _, fpReq) || IsPartyIncapacitatedToAct(memberIndex, actor))
+            return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name} needs {fpReq} FP for {name}!");
+        // SCUS_972.03 0x0025874C..0x00258980: Sandcraft menu/execution state gates (#94 pos<2, #97/#99 unanchored, #98 anchored-only, #103 not full).
+        switch (actionId)
+        {
+            case 94 when SandcraftPositionState >= 2:
+                return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "Already behind the target!");
+            case 97 or 99 when SandcraftHarpoonState != 0:
+                return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "Harpoon is already anchored!");
+            case 98 when SandcraftHarpoonState != 1:
+                return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "No harpoon anchor to retract!");
+            case 103 when SandcraftAmmo >= SandcraftMaxAmmo:
+                return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, "Sandcraft ammo is already full!");
+        }
 
         int targetIdx = enemyIndex >= 0 && enemyIndex < _enemies.Count && _enemies[enemyIndex].Alive
             ? enemyIndex
@@ -6718,7 +6836,7 @@ public sealed class Wild3Battle
         {
             // Sandcraft Helm (94..96): SCUS_972.03 0x004DB630, 0x001FBFD4..0x001FBFF4 (0x5BE6A2), 0x0021583C..0x00215884
             case 94:
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 SandcraftPositionState = Math.Min(2, SandcraftPositionState + 1);
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
@@ -6729,7 +6847,7 @@ public sealed class Wild3Battle
             {
                 // SCUS_972.03 0x00215260..0x002152B0 & 0x0021583C..0x00215884: Flash Bomb rolls rand()%100 < EvaDownRate (+0x274A)
                 // only when enemy does not already have EvaHalved (+0x2704 == 0) and is not StatusLocked.
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 bool anyLowered = false;
                 foreach (Wild3Enemy e in _enemies)
                 {
@@ -6752,7 +6870,7 @@ public sealed class Wild3Battle
             {
                 // SCUS_972.03 0x001FA610 -> 0x00215260..0x002152B0 & 0x0021583C & 0x001FBFD4:
                 // Feint & Pursue moves behind target (0x5BE6A2=2, +100% dmg) and rolls EvaDownRate (+0x274A) if not already EvaHalved/StatusLocked.
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 SandcraftPositionState = 2;
                 bool lowered = false;
                 if (targetIdx >= 0 && _enemies[targetIdx].Alive)
@@ -6778,7 +6896,7 @@ public sealed class Wild3Battle
             // Sandcraft Harpoon (97..99): SCUS_972.03 0x00215004..0x002150A8, 0x0021588C, 0x001FCF64..0x001FD500 (0x5BE6A4 / 0x5BE6AA)
             case 97:
             {
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 int harpoonSht = World.HasRetailSandcraftParts ? World.SandcraftHarpoonSht + World.SandcraftCannonLevel * 12 : World.SandcraftCannonLevel * 12;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 1, harpoonSht, allEnemies: false, actionId);
                 if (!LastAttackEvaded) SandcraftHarpoonState = Math.Max(SandcraftHarpoonState, 1);
@@ -6787,7 +6905,7 @@ public sealed class Wild3Battle
             }
             case 98:
                 // SCUS_972.03 0x001FD20C..0x001FD24C & 0x00215D3C: Retract Harpoon deals 0 damage and drags anchored foe close (0x5BE6A4: 1 -> 2, +100% Sandcraft damage).
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 if (SandcraftHarpoonState == 1) SandcraftHarpoonState = 2;
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true,
@@ -6797,7 +6915,7 @@ public sealed class Wild3Battle
             case 99:
             {
                 // SCUS_972.03 0x001FD45C..0x001FD500: Fire & Retract executes #97 (harpoon hit + anchor) and #98 (retract -> 0x5BE6A4=2) in one turn.
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 int harpoonSht = World.HasRetailSandcraftParts ? World.SandcraftHarpoonSht + World.SandcraftCannonLevel * 12 : World.SandcraftCannonLevel * 12;
                 int dmg = DealVehicleDamage(memberIndex, targetIdx, 1, harpoonSht, allEnemies: false, 97);
                 if (!LastAttackEvaded) SandcraftHarpoonState = 2;
@@ -6809,7 +6927,7 @@ public sealed class Wild3Battle
             {
                 if (SandcraftAmmo <= 0)
                     return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name}: No bullets!");
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 SandcraftAmmo--;
                 // SCUS_972.03 0x0021594C & 0x00216438: Main Gun applies loaded elemental shell affinity via ApplyElementalHit
                 // rather than an invented flat 1.5x non-elemental multiplier.
@@ -6822,7 +6940,7 @@ public sealed class Wild3Battle
             }
             case 101:
             {
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 int shellIdx = World.GetSandcraftShellCount(World.SelectedSandcraftShellIndex) > 0
                     ? World.SelectedSandcraftShellIndex
                     : World.FirstOwnedSandcraftShellIndex();
@@ -6842,7 +6960,7 @@ public sealed class Wild3Battle
             {
                 if (SandcraftAmmo <= 0)
                     return new Wild3VehicleActionOutcome(false, actionId, name, 0, false, false, $"{actor.Name}: No bullets!");
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 int firedShells = SandcraftAmmo;
                 SandcraftAmmo = 0;
                 // SCUS_972.03 0x00215A9C..0x00215B68: Full Barrage scales linearly by remaining shells:
@@ -6858,14 +6976,14 @@ public sealed class Wild3Battle
             }
             // Sandcraft Engineer / Support (103..105): #103 reloads magazine, #104 buff=0x0020 (RFX Up)
             case 103:
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 SandcraftAmmo = SandcraftMaxAmmo;
                 foreach (Wild3PartyMember m in World.Party) if (m.Hp > 0) m.Bullets = m.MaxBullets;
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"{actor.Name} reloads all Sandcraft ammunition ({SandcraftAmmo}/{SandcraftMaxAmmo})!");
             case 104:
                 // SCUS_972.03 0x00215BAC..0x00215C5C: sets dedicated Sandcraft RFX 3/2 timer (0x5BE698[crewIdx] = 3..6) only when inactive (no refresh).
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 for (int i = 0; i < World.Party.Count; i++)
                 {
                     if (World.Party[i].Hp <= 0) continue;
@@ -6879,7 +6997,7 @@ public sealed class Wild3Battle
             {
                 // SCUS_972.03 0x00215C64..0x00215D34 & 0x0015CBEC..0x0015CC34: Sandcraft Repair heals shared Slot 5 VehicleHp by MAG * 100 * (80 + rand() % 40) / 100;
                 // Corpse Ring (#146) reverses heals from party casters (< 4), dropping Slot 5 VehicleHp to 1.
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 int totalHeal = 0;
                 int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
                 int rollPct = 80 + _random.Next(40);
@@ -6911,7 +7029,7 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, "Lombardia defends!");
             // SCUS_972.03 0x002170C8..0x002173D0: dedicated non-refreshing Lombardia timers (#112 0x5BE70A, #113 0x5BE70C, #115 0x5BE70E) & #116 MAG*(80..119) heal.
             case 112:
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 if (LombardiaSpeedTurns <= 0)
                     LombardiaSpeedTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 for (int i = 0; i < World.Party.Count; i++)
@@ -6923,7 +7041,7 @@ public sealed class Wild3Battle
                 Turn++;
                 return new Wild3VehicleActionOutcome(true, actionId, name, 0, false, true, $"Lombardia activates {name} (RFX + EVA UP)!");
             case 113:
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 if (LombardiaBarrierTurns <= 0)
                     LombardiaBarrierTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 for (int i = 0; i < World.Party.Count; i++)
@@ -6944,7 +7062,7 @@ public sealed class Wild3Battle
                 return new Wild3VehicleActionOutcome(true, actionId, name, dmg, false, false, $"Lombardia launches {name} for {dmg} ({LombardiaAmmo}/{LombardiaMaxAmmo} missiles)!");
             }
             case 115:
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 if (LombardiaOverdriveTurns <= 0)
                     LombardiaOverdriveTurns = RetailBuffDuration(LuckTierOf(memberIndex, actor), _buffDurationRandom);
                 for (int i = 0; i < World.Party.Count; i++)
@@ -6959,7 +7077,7 @@ public sealed class Wild3Battle
             {
                 // SCUS_972.03 0x002172E4..0x002173D0 & 0x0015CBEC..0x0015CC34: Lombardia Heal restores shared Slot 5 VehicleHp by MAG * 100 * (80 + rand() % 40) / 100;
                 // Corpse Ring (#146) reverses heals from party casters (< 4), dropping Slot 5 VehicleHp to 1.
-                actor.Fp -= fpCost;
+                SyncVehicleFp(actor.Fp - fpSpend);
                 int totalHeal = 0;
                 int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
                 int rollPct = 80 + _random.Next(40);
@@ -6981,9 +7099,9 @@ public sealed class Wild3Battle
             }
             case 117:
             {
-                int dmg = PartyDraconicGunblaze(memberIndex, fpCost);
+                int dmg = PartyDraconicGunblaze(memberIndex, fpSpend);
                 return new Wild3VehicleActionOutcome(dmg > 0, actionId, name, dmg, false, false,
-                    dmg > 0 ? $"Lombardia unleashes {name} ({fpCost} FP) for {dmg}!" : $"{actor.Name} needs FP for {name}!");
+                    dmg > 0 ? $"Lombardia unleashes {name} ({fpSpend} FP) for {dmg}!" : $"{actor.Name} needs FP for {name}!");
             }
             case 118:
             {
@@ -7016,10 +7134,11 @@ public sealed class Wild3Battle
         if (elementIndex is < 0 or >= 8 || World.GetSandcraftShellCount(elementIndex) <= 0)
             return new Wild3VehicleActionOutcome(false, 101, "Prepare elemental ammo.", 0, false, false, noElemNotice);
         Wild3ActionRecord? rec = GetActionRecord(101);
-        int fpCost = rec?.FpMin ?? 0;
-        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor))
-            return new Wild3VehicleActionOutcome(false, 101, "Prepare elemental ammo.", 0, false, false, $"{actor.Name} needs {fpCost} FP!");
-        actor.Fp -= fpCost;
+        int fpReq = rec is not null ? RetailVehicleActionFpRequirement(101, rec) : 0;
+        if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpReq) || IsPartyIncapacitatedToAct(memberIndex, actor))
+            return new Wild3VehicleActionOutcome(false, 101, "Prepare elemental ammo.", 0, false, false, $"{World.Party[memberIndex].Name} needs {fpReq} FP!");
+        // SCUS_972.03 0x001FA630..0x001FA690: #101 requires FpMin (24) without spending FP (FpSpend == 0).
+        SyncVehicleFp(actor.Fp);
         World.TryConsumeSandcraftShell(elementIndex);
         World.SelectSandcraftShell(elementIndex);
         SandcraftLoadedElement = Wild3World.SandcraftShellElement(elementIndex);
@@ -7238,7 +7357,7 @@ public sealed class Wild3Battle
         if (!IsLombardiaBattle || !TryResolvePartyMember(memberIndex, out Wild3PartyMember actor, fpCost) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         _invisible.Remove(memberIndex);
         int spentFp = Math.Clamp(fpCost, 1, 100);
-        actor.Fp -= fpCost;
+        SyncVehicleFp(actor.Fp - fpCost);
         // SCUS_972.03 0x002173D8..0x00217494, 0x00217C28, 0x00217E54: Draconic Gunblaze (#117, Kind==2) computes
         // ((pilot.MAG * 100 - target.MGR) * 2) * spentFp / 100 * (80 + rand()%40) / 100, bypassing Enemy Protect (ActionKind!=0),
         // IsMagicImmune (Kind!=1), & ResistanceField (Kind!=1/3), and gains +200% under Lombardia #115 Overdrive.
@@ -9686,6 +9805,9 @@ public sealed class Wild3Battle
     /// </summary>
     private int ApplyBossEnemyDamageModifiers(int enemyIndex, Wild3PartyMember target, int damage)
     {
+        // SCUS_972.03 0x00216AC8..0x00216B40: F#82 Balal Quo Naga #236 Current Spark overrides Sandcraft damage to exact Slot 5 VehicleHp.
+        if (IsSandcraftBattle && FormationId == 82 && LastEnemyActionId == 236 && VehicleHp > 0)
+            return VehicleHp;
         // F#74/76/90/100 Leehalt Slot 0 echo (0x00246254/0x00246680/0x00246A9C): overwrites damage even when base damage is 0.
         if (FormationId is 74 or 76 or 90 or 100 && enemyIndex == 0 && _lastEnemySlotIndex == 0 && GetBattleCounter(1) > 0)
             damage = GetBattleCounter(1);
@@ -14855,12 +14977,30 @@ public sealed class Wild3Battle
                     ConcludeScriptedBattle();
                 break;
 
+            case AsgardMelodyFormationId: // F#66 Asgard + Melody (SCUS_972.03 0x0024489C..0x00244954: Round 2 story event)
+                if (evaluateRoundTimers && !_storyEvent1Triggered && round1Based >= 2)
+                    TriggerStoryEvent(1);
+                break;
+
+            case 76: // F#76 Leehalt + Janus (SCUS_972.03 0x00244AA8..0x00244BE4: c0 == 1 story phase shift)
+                if (!_storyEvent1Triggered && GetBattleCounter(0) == 1)
+                    TriggerStoryEvent(1);
+                break;
+
             case MalikMelodyFormationId: // F#97 Malik & Melody (SCUS_972.03 0x00244E10..0x00244EB0)
                 if (GetBattleCounter(0) == 1 && Enemies.Count > 0 && Enemies[0].Alive && Enemies[0].SpeedHalved)
                 {
                     Enemies[0].TraitFlags &= ~Wild3MonsterTraits.PhysicalGuard;
                     SetBattleCounter(0, 2);
                     triggered = true;
+                }
+                break;
+
+            case NebirosFormationId: // F#107 Nebiros (SCUS_972.03 0x00244F18..0x00244F98: per-round story event)
+                if (evaluateRoundTimers && GetBattleCounter(1) != round1Based - 1)
+                {
+                    SetBattleCounter(1, round1Based - 1);
+                    TriggerStoryEvent(1);
                 }
                 break;
 
