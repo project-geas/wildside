@@ -1581,6 +1581,34 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("ComputeSandcraftBattleBonus mismatch against 0x0018DB30.");
                 if (wSc.BuySandcraftPart(executable, 32) != 1 || wSc.BuySandcraftPart(executable, 32) != 1 || wSc.GetSandcraftPartCount(32) != 2 || !wSc.TryConsumeSandcraftShell(0) || wSc.GetSandcraftPartCount(32) != 1)
                     throw new InvalidOperationException("Sandcraft Elemental Shell stack/consume failed.");
+                // Wave 83 (SCUS_972.03 0x00295410..0x002956BC): bulk Elemental Shell research (32..39) vs unique part cap (0..31)
+                var wSc83 = new Wild3World(Wild3World.RetailFlagCount);
+                wSc83.SetItemCount(Wild3ItemIds.DragonFossil, 20);
+                if (wSc83.MaxBuyableSandcraftPartQuantity(executable, 32) != 20
+                    || wSc83.BuySandcraftPart(executable, 32, 5) != 5
+                    || wSc83.GetSandcraftPartCount(32) != 5
+                    || wSc83.GetItemCount(Wild3ItemIds.DragonFossil) != 15
+                    || wSc83.BuySandcraftPart(executable, 32, 16) != 0
+                    || wSc83.BuySandcraftPart(executable, 1, 2) != 0)
+                    throw new InvalidOperationException("Wave 83: Sandcraft Dock bulk Elemental Shell research / unique quantity-1 cap failed (0x00295410..0x002956BC).");
+                // Wave 83 (SCUS_972.03 0x0025F01C / 0x001781E4): verify real disc Stage 0 Sonar actors & Town TransitionFlags (+0x18 & 0x02) garden actors
+                int discSonarCount = 0, discChestCount = 0;
+                foreach (Wild3StageActorDef ad in eventData.ImageAt(0).ActorDefinitions)
+                {
+                    if (ad.IsSonarDetectable) discSonarCount++;
+                    if (ad.IsSonarDetectable && ad.IsOverworldHiddenChest) discChestCount++;
+                }
+                int discGarden1 = 0, discGarden10 = 0;
+                foreach (Wild3EventImage img in eventData.Images)
+                {
+                    foreach (Wild3StageActorDef ad in img.ActorDefinitions)
+                    {
+                        if (ad.RetailGardenInteractionTicks == 1) discGarden1++;
+                        else if (ad.RetailGardenInteractionTicks == 10) discGarden10++;
+                    }
+                }
+                if (discSonarCount != 169 || discChestCount != 38 || discGarden1 < 250 || discGarden10 < 20)
+                    throw new InvalidOperationException($"Wave 83: Retail disc actor decode mismatch: sonar={discSonarCount}, chests={discChestCount}, garden1={discGarden1}, garden10={discGarden10}.");
                 // Train travel + item #154 50% discount + save v25 roundtrip
                 wSc[executable.TrainStations[0].UnlockFlag] = 1;
                 wSc[executable.TrainStations[1].UnlockFlag] = 1;

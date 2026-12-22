@@ -1823,21 +1823,21 @@ public sealed class Wild3World(int valueCount)
     /// <summary>Total 1-based rounds taken in the most recent battle (<c>SCUS_972.03 0x005BEC68</c>), accumulated into <c>V[22]</c> by Gunner's Heaven (<c>t10.bin</c> hook 4).</summary>
     public int LastBattleRoundCount { get; set; }
 
-    private (int Hp, int Fp, int Vit, int KoCount, Wild3Status Status)[]? _arenaPartyBackup;
+    private (int Hp, int Fp, int Vit, int KoCount, Wild3Status Status, int Mtc, int Bullets)[]? _arenaPartyBackup;
 
-    /// <summary>Snapshots live party HP/FP/VIT/KO/Status before a Gunner's Heaven arena match (<c>t10.bin</c> hooks 1..3, <c>0x00607B90</c> -&gt; <c>0x005BEDF0</c>).</summary>
+    /// <summary>Snapshots live party HP/FP/VIT/KO/Status/MTC/Bullets before a Gunner's Heaven arena match (<c>SCUS_972.03 0x00116E50..0x00116F10</c> / <c>t10.bin</c> hooks 1..3, full <c>0x370</c>-byte <c>0x00607B90</c> &lt;-&gt; <c>0x005BEDF0</c> copy).</summary>
     public void BackupPartyForArena()
     {
-        _arenaPartyBackup = new (int, int, int, int, Wild3Status)[Party.Count];
+        _arenaPartyBackup = new (int, int, int, int, Wild3Status, int, int)[Party.Count];
         for (int i = 0; i < Party.Count; i++)
         {
             Wild3PartyMember m = Party[i];
-            _arenaPartyBackup[i] = (m.Hp, m.Fp, m.Vit, m.KoCount, m.Status);
+            _arenaPartyBackup[i] = (m.Hp, m.Fp, m.Vit, m.KoCount, m.Status, m.Mtc, m.Bullets);
         }
     }
 
-    /// <summary>Restores the Gunner's Heaven arena party snapshot (<c>0x005BEDF0</c> -&gt; <c>0x00607B90</c>), returning true when a snapshot existed.</summary>
-    public bool RestorePartyFromArena()
+    /// <summary>Restores the Gunner's Heaven arena party snapshot (<c>0x005BEDF0</c> -&gt; <c>0x00607B90</c>), restoring KO count first, clamping HP to <see cref="EffectiveMaxHp"/> (preserving Medium <c>+HP%</c> when <paramref name="mediumStatTable"/> is supplied or omitted), and restoring MTC &amp; ARM bullets; returns true when a snapshot existed.</summary>
+    public bool RestorePartyFromArena(IReadOnlyList<Wild3MediumStatPercent>? mediumStatTable = null)
     {
         if (_arenaPartyBackup is null) return false;
         int count = Math.Min(_arenaPartyBackup.Length, Party.Count);
@@ -1845,11 +1845,16 @@ public sealed class Wild3World(int valueCount)
         {
             Wild3PartyMember m = Party[i];
             var snap = _arenaPartyBackup[i];
-            m.Hp = Math.Clamp(snap.Hp, 0, m.MaxHp);
+            m.KoCount = Math.Max(0, snap.KoCount);
+            int effMax = EffectiveMaxHp(m, mediumStatTable);
+            int hpCap = mediumStatTable is not null ? effMax : Math.Max(effMax, snap.Hp);
+            if (GetItemCount(Wild3ItemIds.CorpseRing) > 0) hpCap = Math.Min(hpCap, 1);
+            m.Hp = Math.Clamp(snap.Hp, 0, hpCap);
             m.Fp = Math.Clamp(snap.Fp, 0, 100);
             m.Vit = Math.Clamp(snap.Vit, 0, 100);
-            m.KoCount = Math.Max(0, snap.KoCount);
             m.Status = snap.Status;
+            m.Mtc = Math.Clamp(snap.Mtc, 0, Math.Max(0, m.MaxMtc));
+            m.Bullets = Math.Clamp(snap.Bullets, 0, Math.Max(0, m.MaxBullets));
         }
         _arenaPartyBackup = null;
         return true;
@@ -2273,13 +2278,17 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
-    /// Buys retail Sandcraft part <paramref name="partId"/> (0..39) at the Jolly Roger / Sandcraft Dock shop using
-    /// Dragon Fossils (item <c>#139</c>, <c>SCUS_972.03 0x002947B0..0x00294920</c>). Unique parts (0..31) cannot be
-    /// purchased if already owned or equipped; Elemental Shells (32..39) stack up to 99. Returns fossils spent, or 0.
+    /// Returns the maximum purchasable quantity of Sandcraft part <paramref name="partId"/> (<c>0..39</c>) at the
+    /// Sandcraft Dock (<c>SCUS_972.03 0x00295410..0x00295484</c>): <c>0..1</c> for unique parts (<c>0..31</c>) and
+    /// <c>0..min(99 - owned, fossils / cost)</c> for stackable Elemental Shells (<c>32..39</c>).
     /// </summary>
-    public int BuySandcraftPart(Wild3Executable executable, int partId)
+    public int MaxBuyableSandcraftPartQuantity(Wild3Executable executable, int partId)
     {
         if (executable is null || partId < 0 || partId >= executable.SandcraftParts.Count) return 0;
+        int cost = Math.Max(0, (int)executable.SandcraftParts[partId].DragonFossilCost);
+        int held = GetItemCount(Wild3ItemIds.DragonFossil);
+        int affordable = cost > 0 ? held / cost : 99;
+        if (affordable <= 0) return 0;
         if (partId < 32)
         {
             if (_sandcraftOwnedParts[partId] > 0
@@ -2288,17 +2297,30 @@ public sealed class Wild3World(int valueCount)
                 || EquippedSandcraftFrame == partId
                 || EquippedSandcraftEngine == partId)
                 return 0;
+            return 1;
         }
-        else if (_sandcraftOwnedParts[partId] >= 99)
-        {
-            return 0;
-        }
+        int room = Math.Max(0, 99 - _sandcraftOwnedParts[partId]);
+        return Math.Min(room, affordable);
+    }
+
+    /// <summary>
+    /// Buys <paramref name="quantity"/> copies of retail Sandcraft part <paramref name="partId"/> (0..39) at the Jolly Roger /
+    /// Sandcraft Dock shop using Dragon Fossils (item <c>#139</c>, <c>SCUS_972.03 0x002947B0..0x00294920</c>,
+    /// <c>0x00295410..0x002956BC</c>). Unique parts (0..31) cap at quantity 1 and cannot be purchased if already owned or
+    /// equipped; Elemental Shells (32..39) support bulk research up to stock 99. Returns fossils spent, or 0 if rejected.
+    /// </summary>
+    public int BuySandcraftPart(Wild3Executable executable, int partId, int quantity = 1)
+    {
+        if (executable is null || partId < 0 || partId >= executable.SandcraftParts.Count || quantity <= 0) return 0;
+        int maxQty = MaxBuyableSandcraftPartQuantity(executable, partId);
+        if (quantity > maxQty) return 0;
         int cost = Math.Max(0, (int)executable.SandcraftParts[partId].DragonFossilCost);
+        int totalCost = cost * quantity;
         int held = GetItemCount(Wild3ItemIds.DragonFossil);
-        if (held < cost) return 0;
-        if (cost > 0) SetItemCount(Wild3ItemIds.DragonFossil, held - cost);
-        _sandcraftOwnedParts[partId] = (byte)Math.Min(99, _sandcraftOwnedParts[partId] + 1);
-        return cost > 0 ? cost : 1;
+        if (held < totalCost) return 0;
+        if (totalCost > 0) SetItemCount(Wild3ItemIds.DragonFossil, held - totalCost);
+        _sandcraftOwnedParts[partId] = (byte)Math.Min(99, _sandcraftOwnedParts[partId] + quantity);
+        return totalCost > 0 ? totalCost : quantity;
     }
 
     /// <summary>
@@ -3403,6 +3425,55 @@ public sealed class Wild3World(int valueCount)
     public static bool IsWithinRetailSonarKitRange(float playerWorldX, float playerWorldZ, float pinWorldX, float pinWorldZ) =>
         MathF.Abs(pinWorldX - playerWorldX) <= RetailSonarKitRangePs2
         && MathF.Abs(pinWorldZ - playerWorldZ) <= RetailSonarKitRangePs2;
+
+    /// <summary>Retail Filgaia Overworld <c>Square</c> Radar Search discovery radius in PS2 world units (<c>SCUS_972.03 0x00231350</c>, <c>0x439D8000 = 315.0f</c>).</summary>
+    public const float RetailOverworldSearchRadiusPs2 = 315f;
+
+    /// <summary>Retail Overworld discovery step-back threshold (<c>SCUS_972.03 0x00231374</c>, <c>45.0f</c>) setting <c>Flag[1958]</c>.</summary>
+    public const float RetailOverworldStepBackRadiusPs2 = 45f;
+
+    /// <summary>Retail Overworld discovery vehicle-relocation radius (<c>SCUS_972.03 0x002313F8/0x00231480</c>, <c>100.0f</c>) setting <c>Flag[1937]</c> (Sandcraft) / <c>Flag[1938]</c> (Horse).</summary>
+    public const float RetailOverworldVehicleClearRadiusPs2 = 100f;
+
+    /// <summary>Returns true when an Overworld actor lies within retail <see cref="RetailOverworldSearchRadiusPs2"/> (<c>315.0f</c> PS2 Euclidean XZ units, <c>0x00231318..0x00231368</c>).</summary>
+    public static bool IsWithinRetailOverworldSearchRadius(float playerWorldX, float playerWorldZ, float actorWorldX, float actorWorldZ)
+    {
+        float dx = actorWorldX - playerWorldX;
+        float dz = actorWorldZ - playerWorldZ;
+        return dx * dx + dz * dz <= RetailOverworldSearchRadiusPs2 * RetailOverworldSearchRadiusPs2;
+    }
+
+    private bool ReadFlagSafe(int flagId) => flagId >= 0 && flagId < _values.Length && _values[flagId] != 0;
+
+    /// <summary>
+    /// Retail <c>#36 Sonar Kit</c> Overworld actor visibility gate (<c>SCUS_972.03 0x0025F000..0x0025F084</c>):
+    /// requires <see cref="HasSonarKit"/>, <c>Flags &amp; 0x0800</c>, undiscovered <c>Flag0</c>, and either
+    /// (<c>Flags &amp; 0x0080</c>: Gella chests with <c>ChestPayload &lt; 0</c> always visible, item chests require <c>Flag[1973]</c>)
+    /// or (<c>Flags &amp; 0x0080 == 0</c>: prerequisite <c>Flag[OverworldPrerequisiteFlag]</c> set).
+    /// </summary>
+    public bool IsOverworldActorSonarVisible(Wild3StageActorDef def)
+    {
+        if (!HasSonarKit || !def.IsSonarDetectable) return false;
+        if (ReadFlagSafe(def.Flag0)) return false;
+        if (def.IsOverworldHiddenChest)
+            return def.ChestPayload < 0 || ReadFlagSafe(1973);
+        return ReadFlagSafe(def.OverworldPrerequisiteFlag);
+    }
+
+    /// <summary>
+    /// Retail Overworld <c>Square</c> Radar Search eligibility gate (<c>SCUS_972.03 0x00231294..0x002312FC</c>):
+    /// requires <c>Flags &amp; 0x0800</c>, undiscovered <c>Flag0</c>, and either
+    /// (<c>Flags &amp; 0x0080</c>: Gella chests with <c>ChestPayload &lt; 0</c> always searchable, item chests require <c>Flag[608]</c>)
+    /// or (<c>Flags &amp; 0x0080 == 0</c>: prerequisite <c>Flag[OverworldPrerequisiteFlag]</c> set).
+    /// </summary>
+    public bool IsOverworldActorSearchable(Wild3StageActorDef def)
+    {
+        if (!def.IsSonarDetectable) return false;
+        if (ReadFlagSafe(def.Flag0)) return false;
+        if (def.IsOverworldHiddenChest)
+            return def.ChestPayload < 0 || ReadFlagSafe(608);
+        return ReadFlagSafe(def.OverworldPrerequisiteFlag);
+    }
 
     public int AdvanceMtcRecoverySteps(int stepDelta)
     {

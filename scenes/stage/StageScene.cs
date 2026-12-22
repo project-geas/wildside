@@ -308,6 +308,12 @@ public partial class StageScene : Node3D
             if (!point.IsFacedBy(field.X, -field.Z, MathF.Sin(yaw), -MathF.Cos(yaw)))
                 return false;
         }
+        // SCUS_972.03 0x001781E4..0x0017821C: actors with TransitionFlags (+0x18) & 0x02 advance Secret Garden by +1 (SubFlags==0) or +10 (SubFlags!=0).
+        if (hasDef)
+        {
+            int gardenTicks = image.ActorDefinitions[point.Entry].RetailGardenInteractionTicks;
+            if (gardenTicks > 0) _content.World.AdvanceRetailGarden(gardenTicks);
+        }
         RunEvent(point.Entry, Wild3EventVm.TriggerInteractionAction);
         return true;
     }
@@ -9346,6 +9352,7 @@ public partial class StageScene : Node3D
             {
                 float bestHiddenDist = float.MaxValue;
                 string hiddenBearing = "";
+                bool hiddenIsMajorBlip = false;
                 (float pWx, float pWz) = SceneToOverworldPs2Position(pPos);
                 for (int li = 0; li < FilgaiaLandmarks.Length; li++)
                 {
@@ -9358,14 +9365,39 @@ public partial class StageScene : Node3D
                         if (d < bestHiddenDist)
                         {
                             bestHiddenDist = d;
+                            hiddenIsMajorBlip = false;
                             Vector3 delta = hlm.Position - pPos;
                             float bearDeg = (MathF.Atan2(delta.X, -delta.Z) * (180f / MathF.PI) % 360f + 360f) % 360f;
                             hiddenBearing = CompassDirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
                         }
                     }
                 }
+                // SCUS_972.03 0x0025F01C..0x0025F1C0: also scan Stage 0 (outmap.bin) Sonar-eligible actors within 3200 PS2 units.
+                if (_eventImage is { } owImg && _eventPoints.Count > 0)
+                {
+                    foreach (Wild3EventPoint pt in _eventPoints)
+                    {
+                        if (pt.Entry <= 0 || pt.Entry >= owImg.ActorDefinitions.Count) continue;
+                        Wild3StageActorDef def = owImg.ActorDefinitions[pt.Entry];
+                        if (!_content.World.IsOverworldActorSonarVisible(def)) continue;
+                        if (!Wild3World.IsWithinRetailSonarKitRange(pWx, pWz, pt.X, pt.Z)) continue;
+                        float dx = pt.X - pWx;
+                        float dz = pt.Z - pWz;
+                        float dPs2 = MathF.Sqrt(dx * dx + dz * dz);
+                        float dMeters = dPs2 / 68f;
+                        if (dMeters < bestHiddenDist)
+                        {
+                            bestHiddenDist = dMeters;
+                            hiddenIsMajorBlip = def.IsSonarMajorBlip;
+                            float bearDeg = (MathF.Atan2(dx, dz) * (180f / MathF.PI) % 360f + 360f) % 360f;
+                            hiddenBearing = CompassDirs[(int)MathF.Floor((bearDeg + 22.5f) / 45f) % 8];
+                        }
+                    }
+                }
                 if (bestHiddenDist < float.MaxValue)
-                    sonarLine = $"  Sonar: Hidden [{hiddenBearing} {(int)bestHiddenDist}m]";
+                    sonarLine = hiddenIsMajorBlip
+                        ? $"  Sonar: Treasure [{hiddenBearing} {(int)bestHiddenDist}m]"
+                        : $"  Sonar: Hidden [{hiddenBearing} {(int)bestHiddenDist}m]";
             }
             string scopeTag = _content.World.HasMapScope ? $"  ({(int)pPos.X},{(int)pPos.Z})" : "";
             string trackerTag = _content.World.HasTracker ? $"  Route:{_content.World.ExploredWorldMapCellCount}" : "";

@@ -2784,9 +2784,11 @@ public partial class StageScene
         {
             if (hook is 1 or 2 or 3)
             {
-                // STG/STGEVTP.BIN t10.bin hooks 1..3 (0x8b0080/0x8b0290/0x8b04a0): Gunner's Heaven arena party restore/backup (0x5BEDF0 <-> 0x607B90) & clear cutscene lock.
-                if (!_content.World.RestorePartyFromArena())
+                // STG/STGEVTP.BIN t10.bin hooks 1..3 (0x8b0080/0x8b0290/0x8b04a0): Gunner's Heaven arena party restore/backup (0x5BEDF0 <-> 0x607B90), clear cutscene lock, and zero V[45..54] (0x8b01f4..0x8b0250).
+                if (!_content.World.RestorePartyFromArena(_content.Executable?.MediumStatBonuses))
                     _content.World.BackupPartyForArena();
+                for (int r = 45; r <= 54; r++)
+                    WriteScriptRegister(r, 0);
                 if (_eventVm is not null) _eventVm.CutsceneLockFlag = false;
             }
             else if (hook == 4)

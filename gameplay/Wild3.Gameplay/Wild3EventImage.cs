@@ -54,7 +54,8 @@ public readonly record struct Wild3StageActorDef(
     short Flag1 = -1,
     short ChestPayload = 0,
     short DynamicTexSlot = -1,
-    short BehaviorId = 0)
+    short BehaviorId = 0,
+    short TransitionFlags = 0)
 {
     /// <summary>The object's event starts as soon as the player touches it (+0x14 bit 0), as a door's does.</summary>
     public bool StartsOnContact => (EventFlags & 1) != 0;
@@ -122,6 +123,24 @@ public readonly record struct Wild3StageActorDef(
 
     /// <summary>Retail Gella amount inside this chest when <see cref="ChestPayload"/> is less than <c>-1</c>, else <c>0</c>.</summary>
     public int ChestGella => ChestPayload < -1 ? -ChestPayload : 0;
+
+    /// <summary>True when this Overworld actor carries <c>SCUS_972.03</c> <c>+0x16</c> bit <c>0x0800</c> (<c>#36 Sonar Kit</c> / <c>Square</c> Radar detectable, <c>0x0025F024</c>/<c>0x0023129C</c>).</summary>
+    public bool IsSonarDetectable => (Flags & 0x0800) != 0;
+
+    /// <summary>True when this Overworld Sonar actor draws the Yellow/Gold special/treasure blip (<c>+0x16 &amp; 0x0100</c>, <c>0x0025F16C..0x0025F1B8</c>) rather than Cyan.</summary>
+    public bool IsSonarMajorBlip => (Flags & 0x0100) != 0;
+
+    /// <summary>True when this Overworld actor is a hidden field/overworld chest (<c>+0x16 &amp; 0x0080</c>, <c>0x0025F048</c>/<c>0x002312C0</c>).</summary>
+    public bool IsOverworldHiddenChest => (Flags & 0x0080) != 0;
+
+    /// <summary>Retail Overworld prerequisite flag (<c>+0x10</c>) for non-chest Sonar/Radar actors (<c>0x0025F07C</c>/<c>0x002312F4</c>).</summary>
+    public int OverworldPrerequisiteFlag => ChestPayload;
+
+    /// <summary>
+    /// Retail Secret Garden growth ticks triggered upon interacting with this actor (<c>SCUS_972.03 0x001781E4..0x0017821C</c>):
+    /// <c>0</c> when <c>TransitionFlags (+0x18) &amp; 0x02 == 0</c>, <c>+1</c> when <c>SubFlags (+0x1A) == 0</c>, and <c>+10</c> when <c>SubFlags != 0</c>.
+    /// </summary>
+    public int RetailGardenInteractionTicks => (TransitionFlags & 0x0002) == 0 ? 0 : (SubFlags != 0 ? 10 : 1);
 }
 
 public sealed class Wild3EventImage
@@ -943,12 +962,13 @@ public sealed class Wild3EventImage
             short modelSlot = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 4, 2));
             short behaviorId = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 8, 2));
             short flags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 22, 2));
+            short transitionFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 24, 2));
             short subFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 26, 2));
             short chestPayload = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 16, 2));
             short contactFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 18, 2));
             short eventFlags = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 20, 2));
             short dynamicTexSlot = BinaryPrimitives.ReadInt16LittleEndian(file.Slice(at + 28, 2));
-            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags, flag0, flag1, chestPayload, dynamicTexSlot, behaviorId));
+            defs.Add(new Wild3StageActorDef(i, modelSlot, flags, subFlags, contactFlags, eventFlags, flag0, flag1, chestPayload, dynamicTexSlot, behaviorId, transitionFlags));
         }
         return defs;
     }

@@ -14634,6 +14634,84 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 82: IsWithinRetailSonarKitRange mismatch against 3200 PS2-unit Chebyshev bound (0x0025F0DC).");
             }
 
+            // Wave 83 SCUS_972.03 parity:
+            // 1. Gunner's Heaven full-struct party backup/restore (0x116E50 / t10.bin hooks 1..3): EffectiveMaxHp clamp + Mtc & Bullets restore.
+            // 2. #36 Sonar Kit (0x25F01C..0x25F1C0) & Overworld Square Radar Search (0x231280..0x2314E4) actor gating + 315f Euclidean radius.
+            // 3. Stage actor TransitionFlags (+0x18) & 0x02 Secret Garden interaction ticks (+1 / +10, 0x1781E4..0x17821C).
+            {
+                var w83 = new Wild3World(Wild3World.RetailFlagCount);
+                var v83 = new Wild3PartyMember("Virginia", 20, 1000, 10, 50, 20) { Fp = 40, Vit = 85, Mtc = 7, MaxMtc = 10, Bullets = 8, MaxBullets = 8 };
+                w83.Party.Add(v83);
+                w83.EquipMedium(0, 5); // Zephyr (0x002E20D0 #10: +50% HP -> EffectiveMaxHp = 1500)
+                var statTable83 = new Wild3MediumStatPercent[13];
+                statTable83[10] = new Wild3MediumStatPercent(0, 50, 0, 0, 25, 0, 0, 50); // Zephyr (#10) +50% HP
+                int effMax83 = w83.EffectiveMaxHp(v83, statTable83);
+                if (effMax83 != 1500)
+                    throw new InvalidOperationException($"Wave 83: expected Zephyr EffectiveMaxHp=1500, got {effMax83}.");
+                v83.Hp = effMax83;
+                w83.BackupPartyForArena();
+                // Simulate Gunner's Heaven bout spending HP, FP, VIT, MTC, Bullets, KO, and status
+                v83.Hp = 1;
+                v83.Fp = 99;
+                v83.Vit = 20;
+                v83.Mtc = 1;
+                v83.Bullets = 0;
+                v83.KoCount = 3;
+                v83.Status = Wild3Status.Poison;
+                if (!w83.RestorePartyFromArena(statTable83)
+                    || v83.Hp != effMax83
+                    || v83.Fp != 40
+                    || v83.Vit != 85
+                    || v83.Mtc != 7
+                    || v83.Bullets != 8
+                    || v83.KoCount != 0
+                    || v83.Status != Wild3Status.None)
+                    throw new InvalidOperationException($"Wave 83: RestorePartyFromArena must preserve EffectiveMaxHp ({effMax83}), Mtc (7), and Bullets (8), got HP={v83.Hp} MTC={v83.Mtc} BLT={v83.Bullets}.");
+
+                // #36 Sonar Kit (0x25F01C..0x25F084) & Overworld Square Radar Search (0x231294..0x231368)
+                var landmarkDef = new Wild3StageActorDef(1, 0, unchecked((short)0x8C00), 0, Flag0: 3600, ChestPayload: 1850);
+                var gellaChestDef = new Wild3StageActorDef(138, 0, 0x0980, 0, Flag0: 3731, ChestPayload: -5000);
+                var itemChestDef = new Wild3StageActorDef(137, 0, 0x0980, 0, Flag0: 3730, ChestPayload: 26);
+                var nonSonarDef = new Wild3StageActorDef(2, 0, unchecked((short)0x8400), 0, Flag0: 3601, ChestPayload: -1);
+                if (w83.IsOverworldActorSonarVisible(landmarkDef) || w83.IsOverworldActorSonarVisible(gellaChestDef))
+                    throw new InvalidOperationException("Wave 83: Sonar visibility must require #36 Sonar Kit.");
+                w83.SetItemCount(Wild3ItemIds.SonarKit, 1);
+                if (w83.IsOverworldActorSonarVisible(nonSonarDef) || w83.IsOverworldActorSearchable(nonSonarDef))
+                    throw new InvalidOperationException("Wave 83: Actors without Flags & 0x0800 must not be Sonar-visible or Searchable.");
+                // Landmark requires prerequisite flag (1850) and undiscovered Flag0 (3600)
+                if (w83.IsOverworldActorSonarVisible(landmarkDef) || w83.IsOverworldActorSearchable(landmarkDef))
+                    throw new InvalidOperationException("Wave 83: Landmark without prerequisite Flag[1850] must be hidden from Sonar and Search.");
+                w83[1850] = 1;
+                if (!w83.IsOverworldActorSonarVisible(landmarkDef) || !w83.IsOverworldActorSearchable(landmarkDef) || landmarkDef.IsSonarMajorBlip)
+                    throw new InvalidOperationException("Wave 83: Landmark with Flag[1850]=1 must be Sonar-visible (Cyan) and Searchable.");
+                w83[3600] = 1;
+                if (w83.IsOverworldActorSonarVisible(landmarkDef) || w83.IsOverworldActorSearchable(landmarkDef))
+                    throw new InvalidOperationException("Wave 83: Discovered landmark (Flag[3600]=1) must disappear from Sonar and Search.");
+                // Gella chest (ChestPayload < 0) is always visible on Sonar & Searchable; Item chest requires Flag[1973] on Sonar and Flag[608] on Search!
+                if (!w83.IsOverworldActorSonarVisible(gellaChestDef) || !w83.IsOverworldActorSearchable(gellaChestDef) || !gellaChestDef.IsSonarMajorBlip)
+                    throw new InvalidOperationException("Wave 83: Gella chest (0x0980, payload < 0) must be Sonar-visible (Yellow) and Searchable without Flag[1973]/Flag[608].");
+                if (w83.IsOverworldActorSonarVisible(itemChestDef) || w83.IsOverworldActorSearchable(itemChestDef))
+                    throw new InvalidOperationException("Wave 83: Item chest (0x0980, payload >= 0) must require Flag[1973] for Sonar and Flag[608] for Search.");
+                w83[1973] = 1;
+                if (!w83.IsOverworldActorSonarVisible(itemChestDef) || w83.IsOverworldActorSearchable(itemChestDef))
+                    throw new InvalidOperationException("Wave 83: Flag[1973]=1 must unlock Sonar for item chests without unlocking Search (requires Flag[608]).");
+                w83[608] = 1;
+                if (!w83.IsOverworldActorSearchable(itemChestDef))
+                    throw new InvalidOperationException("Wave 83: Flag[608]=1 must unlock Search for item chests.");
+                // Overworld Square Radar 315.0f Euclidean radius (0x231350)
+                if (!Wild3World.IsWithinRetailOverworldSearchRadius(1000f, 1000f, 1315f, 1000f)
+                    || Wild3World.IsWithinRetailOverworldSearchRadius(1000f, 1000f, 1316f, 1000f)
+                    || Wild3World.IsWithinRetailOverworldSearchRadius(1000f, 1000f, 1223f, 1223f))
+                    throw new InvalidOperationException("Wave 83: IsWithinRetailOverworldSearchRadius mismatch against 315.0f Euclidean bound (0x00231350).");
+
+                // Stage actor TransitionFlags (+0x18) & 0x02 Secret Garden ticks (+1 / +10, 0x1781E4..0x17821C)
+                var npc0 = new Wild3StageActorDef(10, 0, 0, 0, TransitionFlags: 0x0000);
+                var npc1 = new Wild3StageActorDef(11, 0, 0, 0, TransitionFlags: 0x0002);
+                var npc10 = new Wild3StageActorDef(12, 0, 0, 1, TransitionFlags: 0x0002);
+                if (npc0.RetailGardenInteractionTicks != 0 || npc1.RetailGardenInteractionTicks != 1 || npc10.RetailGardenInteractionTicks != 10)
+                    throw new InvalidOperationException("Wave 83: RetailGardenInteractionTicks mismatch against 0x001781E4..0x0017821C.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
