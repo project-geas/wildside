@@ -7570,8 +7570,8 @@ public partial class BoundaryContracts : Node
                 if (balazs.IsPhysicalImmune || balazs.IsMagicImmune)
                     throw new InvalidOperationException("F#75 Balazs must lower PhysicalImmune|MagicImmune at end of round.");
 
-                // M#10 Thunderdrake (0x00247EBC): Thunder hit shatters PhysicalImmune (0x08).
-                var tdrake = new Wild3Enemy("Thunderdrake", 2000, 40, 20, 100, 100, monsterId: 10, affinities: new Wild3ElementAffinities(Thunder: Wild3Affinity.Null)) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                // M#10 Thunderdrake (0x00247EBC): retail Active100 Thunder (BTLMON 0x20) hit shatters PhysicalImmune (0x08).
+                var tdrake = new Wild3Enemy("Thunderdrake", 2000, 40, 20, 100, 100, monsterId: 10, affinities: new Wild3ElementAffinities(Thunder: Wild3Affinity.Active100)) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
                 var bTd = new Wild3Battle(18, tw, [tdrake], randomSeed: 13);
                 tw.Party[0].Bullets = 8; tw.Party[0].Fp = 100;
                 if (bTd.PartyAttack(0, 0) != 0 || !tdrake.IsPhysicalImmune)
@@ -7583,13 +7583,14 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("M#10 Thunderdrake must take physical damage after barrier shatter.");
 
                 // SCUS_972.03 0x00247B70..0x00247F8C: remaining 5 retail MonsterId on-hit combat gimmicks:
-                // (a) M#87 Trilobite (0x00247BF0): +10 DEF permanently on each damaging hit.
-                var trilo = new Wild3Enemy("Trilobite", 500, 20, 10, 0, 0, monsterId: 87);
+                // (a) M#87 Trilobite (0x00247BF0..0x00247C34): +10 RFX (+0x26E4 / BTLMON +0x24) permanently on each damaging hit (DEF unchanged).
+                var trilo = new Wild3Enemy("Trilobite", 500, 20, 10, 0, 0, reflex: 28, monsterId: 87);
                 var bTri = new Wild3Battle(18, tw, [trilo], randomSeed: 21);
                 tw.Party[0].Bullets = 8;
                 int defBefore = trilo.Defense;
-                if (bTri.PartyAttack(0, 0) <= 0 || trilo.Defense != defBefore + 10)
-                    throw new InvalidOperationException($"M#87 Trilobite must gain +10 DEF on hit: before={defBefore} after={trilo.Defense}.");
+                int rfxBefore = trilo.Reflex;
+                if (bTri.PartyAttack(0, 0) <= 0 || trilo.Reflex != rfxBefore + 10 || trilo.Defense != defBefore)
+                    throw new InvalidOperationException($"M#87 Trilobite must gain +10 RFX (not DEF) on hit (0x00247C24): rfx={rfxBefore}->{trilo.Reflex}, def={defBefore}->{trilo.Defense}.");
 
                 // (b) M#33 Basilisk (0x00247C38): physical hit inflicts contact Poison; magic hit does not.
                 tw.Party[0].Status = Wild3Status.None; tw.Party[0].PoisonWardRank = 0; tw.Party[0].Fp = 100;
@@ -15396,6 +15397,109 @@ public partial class BoundaryContracts : Node
                 int dualFullDmg = b91M2.ExecuteEnemyAction(0, 1, 460);
                 if (dualBlocked || dualFullDmg <= 0 || dualHalfDmg != dualFullDmg / 2)
                     throw new InvalidOperationException($"Wave 91: #460 (0x09 Fire+Wind) against FireWard=4/WindWard=0 must deal half damage without blocking (0x002029B0): half={dualHalfDmg}, full={dualFullDmg}, blocked={dualBlocked}.");
+            }
+
+            // Wave 92 SCUS_972.03 monster on-hit reactions, boss cover System Chronos bypass & F#51/F#78 slot parity:
+            // (1) M#87 Trilobite (0x00247BF0..0x00247C34): raises RFX by +10 per damaging party hit (DEF unchanged);
+            // (2) M#10 Thunderdrake (0x00247EBC..0x00247F08): clears PhysicalImmune ONLY on Active50/Active100 (NOT Null/Weak Thunder);
+            // (3) M#182 Walking Dead (0x00247CD0..0x00247DA8): Contact Paralysis skips Gatling (20(s3)==2) & Synchronized attackers (+0x279C);
+            // (4) TryResolveBossCoverIntercept (0x00249320..0x00249D6C): System Chronos (0x58E340 & 0x2000) bypasses F#66 Asgard & F#47 Romero/Dario cover;
+            // (5) F#51 Robed Woman (0x00248478) checks Party[2] (0x593D80) & F#78 Malik (0x002485B4) checks Party[3] (0x5967E0).
+            {
+                // (1) M#87 Trilobite +10 RFX per hit (DEF unchanged)
+                var w92 = new Wild3World(Wild3World.RetailFlagCount);
+                w92.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 80, attack: 80, defense: 20, maxBullets: 8) { Aim = 500, Fp = 100 });
+                w92.Party.Add(new Wild3PartyMember("Jet", 30, 2000, 80, attack: 80, defense: 20, maxBullets: 8) { Aim = 500, Fp = 100 });
+                w92.Party.Add(new Wild3PartyMember("Clive", 30, 2000, 80, attack: 80, defense: 20, maxBullets: 8) { Aim = 500, Fp = 100 });
+                w92.Party.Add(new Wild3PartyMember("Gallows", 30, 2000, 80, attack: 80, defense: 20, maxBullets: 8) { Aim = 500, Fp = 100 });
+                var tri92 = new Wild3Enemy("Trilobite", 5000, 20, 10, 0, 0, reflex: 28, eva: 0, monsterId: 87);
+                var bTri92 = new Wild3Battle(0, w92, [tri92], randomSeed: 9201);
+                bTri92.PartyAttack(0, 0);
+                bTri92.PartyAttack(0, 0);
+                if (tri92.Reflex != 48 || tri92.Defense != 10)
+                    throw new InvalidOperationException($"Wave 92: M#87 Trilobite must gain +10 RFX per hit (DEF unchanged): rfx={tri92.Reflex}, def={tri92.Defense}.");
+
+                // (2) M#10 Thunderdrake: Null/Weak Thunder must NOT clear PhysicalImmune; Active50/Active100 MUST clear it
+                var tdNull = new Wild3Enemy("Thunderdrake", 5000, 20, 10, 0, 0, monsterId: 10, affinities: new Wild3ElementAffinities(Thunder: Wild3Affinity.Null)) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var tdWeak = new Wild3Enemy("Thunderdrake", 5000, 20, 10, 0, 0, monsterId: 10, affinities: new Wild3ElementAffinities(Thunder: Wild3Affinity.Weak)) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var tdAct50 = new Wild3Enemy("Thunderdrake", 5000, 20, 10, 0, 0, monsterId: 10, affinities: new Wild3ElementAffinities(Fire: Wild3Affinity.Active50)) { TraitFlags = Wild3MonsterTraits.PhysicalImmune };
+                var bTd92 = new Wild3Battle(0, w92, [tdNull, tdWeak, tdAct50], randomSeed: 9202);
+                w92.Party[0].Fp = 100;
+                bTd92.PartyArcana(0, 0, 10, Wild3Element.Thunder);
+                bTd92.PartyArcana(0, 1, 10, Wild3Element.Thunder);
+                bTd92.PartyArcana(0, 2, 10, Wild3Element.Fire);
+                if (!tdNull.IsPhysicalImmune || !tdWeak.IsPhysicalImmune || tdAct50.IsPhysicalImmune)
+                    throw new InvalidOperationException($"Wave 92: M#10 Thunderdrake PhysicalImmune must clear strictly on Active50/Active100 (0x00247EBC): null={tdNull.IsPhysicalImmune}, weak={tdWeak.IsPhysicalImmune}, act50={tdAct50.IsPhysicalImmune}.");
+
+                // (3) M#182 Walking Dead: Gatling skips Contact Paralysis (0x00247CD0); normal Shoot still inflicts it
+                w92.Party[0].Status = Wild3Status.None; w92.Party[0].Bullets = 4; w92.Party[0].Fp = 100; w92.Party[0].ParalysisWardRank = 0;
+                var wd92 = new Wild3Enemy("Walking Dead", 10_000, 20, 10, 0, 0, eva: 0, monsterId: 182);
+                var bWd92 = new Wild3Battle(0, w92, [wd92], randomSeed: 9203);
+                w92.Party[0].Fp = 100;
+                int gatDmg = bWd92.PartyGatling(0, 0, 25);
+                if (gatDmg <= 0 || w92.Party[0].Status.HasFlag(Wild3Status.Paralysis))
+                    throw new InvalidOperationException($"Wave 92: M#182 Walking Dead must skip contact Paralysis on Gatling (0x00247CD0): gatDmg={gatDmg}, status={w92.Party[0].Status}.");
+                w92.Party[0].Bullets = 4;
+                int shootDmg = bWd92.PartyAttack(0, 0);
+                if (shootDmg <= 0 || !w92.Party[0].Status.HasFlag(Wild3Status.Paralysis))
+                    throw new InvalidOperationException($"Wave 92: M#182 Walking Dead must still inflict contact Paralysis on basic Shoot: shootDmg={shootDmg}, status={w92.Party[0].Status}.");
+                w92.Party[0].Status = Wild3Status.None;
+
+                // (4) TryResolveBossCoverIntercept: System Chronos (0x58E340 & 0x2000) bypasses F#66 Asgard cover
+                var asg92 = new Wild3Enemy("Asgard", 5000, 40, 10, 0, 0, eva: 0, monsterId: 344);
+                var mel92 = new Wild3Enemy("Melody", 5000, 40, 10, 0, 0, eva: 0, monsterId: 326);
+                var b66Ch = new Wild3Battle(66, w92, [asg92, mel92], randomSeed: 9204, isBossBattle: true);
+                w92.Party[0].Bullets = 8; w92.Party[0].Fp = 100;
+                b66Ch.PartyAttack(0, 1); // Normal: Asgard intercepts
+                if (b66Ch.LastBossInterceptRedirectedEnemyIndex != 0 || mel92.Hp != 5000)
+                    throw new InvalidOperationException($"Wave 92: F#66 Asgard must intercept Melody outside System Chronos: redir={b66Ch.LastBossInterceptRedirectedEnemyIndex}, melHp={mel92.Hp}.");
+                w92.Party[0].SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                w92.Party[0].Fp = 100;
+                b66Ch.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Summon, 0, 0)]);
+                if (!b66Ch.SystemChronosActive)
+                    throw new InvalidOperationException("Wave 92: Dan Dairam summon did not activate SystemChronosActive.");
+                int asgBeforeCh = asg92.Hp;
+                int chHit = b66Ch.PartyAttack(0, 1); // During System Chronos: bypasses Asgard cover and hits Melody directly!
+                if (chHit <= 0 || b66Ch.LastBossInterceptRedirectedEnemyIndex != -1 || mel92.Hp != 5000 - chHit || asg92.Hp != asgBeforeCh)
+                    throw new InvalidOperationException($"Wave 92: System Chronos must bypass F#66 Asgard cover (0x002496CC): hit={chHit}, redir={b66Ch.LastBossInterceptRedirectedEnemyIndex}, melHp={mel92.Hp}, asgHp={asg92.Hp}.");
+
+                // (5) F#51 checks Party[2] (Clive, 0x593D80) & F#78 checks Party[3] (Gallows, 0x5967E0)
+                var aiActs92 = new Wild3ActionRecord[10];
+                aiActs92[1] = new Wild3ActionRecord(0, 0, 0, 2, Flags0: 0, Flags1: 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                aiActs92[2] = new Wild3ActionRecord(0, 0, 0, 2, Flags0: 0, Flags1: 0, Kind: 0, NameId: 0, SpecialFormula: 0, ActionSubKind: 0, TargetScope: 1);
+                // F#51: with Party[0] alive & Party[2] KO'd, must NOT force slot 0 (rule 0 has weight 0, rule 1 has weight 100)
+                var rwRules51 = new Wild3MonsterAiRule[]
+                {
+                    new(0, 1, 0, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    new(1, 2, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                };
+                w92.Party[0].Hp = 2000; w92.Party[1].Hp = 2000; w92.Party[2].Hp = 0; w92.Party[3].Hp = 2000;
+                var b51Ko2 = new Wild3Battle(51, w92, [new Wild3Enemy("Robed Woman", 5000, 30, 10, 0, 0, monsterId: 325) { AiRules = rwRules51 }], randomSeed: 9205, actions: aiActs92);
+                b51Ko2.EnemyTakeTurn(0, 0);
+                int act51Ko2 = b51Ko2.LastEnemyActionId;
+                w92.Party[2].Hp = 2000;
+                var b51Alive2 = new Wild3Battle(51, w92, [new Wild3Enemy("Robed Woman", 5000, 30, 10, 0, 0, monsterId: 325) { AiRules = rwRules51 }], randomSeed: 9205, actions: aiActs92);
+                b51Alive2.EnemyTakeTurn(0, 0);
+                int act51Alive2 = b51Alive2.LastEnemyActionId;
+                if (act51Ko2 != 2 || act51Alive2 != 1)
+                    throw new InvalidOperationException($"Wave 92: F#51 Robed Woman must check Party[2] (0x593D80), not Party[0]: ko2={act51Ko2}, alive2={act51Alive2}.");
+
+                // F#78: with Party[1] alive & Party[3] KO'd, must NOT force slot 1; with Party[3] alive & c0==0, MUST force slot 1
+                var malRules78 = new Wild3MonsterAiRule[]
+                {
+                    new(0, 1, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    new(1, 2, 0, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                };
+                w92.Party[0].Hp = 2000; w92.Party[1].Hp = 2000; w92.Party[2].Hp = 2000; w92.Party[3].Hp = 0;
+                var b78Ko3 = new Wild3Battle(78, w92, [new Wild3Enemy("Malik", 5000, 30, 10, 0, 0, monsterId: 329) { AiRules = malRules78 }], randomSeed: 9206, actions: aiActs92);
+                b78Ko3.EnemyTakeTurn(0, 0);
+                int act78Ko3 = b78Ko3.LastEnemyActionId;
+                w92.Party[3].Hp = 2000;
+                var b78Alive3 = new Wild3Battle(78, w92, [new Wild3Enemy("Malik", 5000, 30, 10, 0, 0, monsterId: 329) { AiRules = malRules78 }], randomSeed: 9206, actions: aiActs92);
+                b78Alive3.EnemyTakeTurn(0, 0);
+                int act78Alive3 = b78Alive3.LastEnemyActionId;
+                if (act78Ko3 != 1 || act78Alive3 != 2)
+                    throw new InvalidOperationException($"Wave 92: F#78 Malik must check Party[3] (0x5967E0), not Party[1]: ko3={act78Ko3}, alive3={act78Alive3}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

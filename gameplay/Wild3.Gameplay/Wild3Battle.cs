@@ -4700,7 +4700,7 @@ public sealed class Wild3Battle
                 _log.Add($"{target.Name} shattered from Glass!");
             }
             if (shatterDmg > 0) target.HitsTakenCount++;
-            ApplyRetailBossPerHitOnEnemy(enemyIdx, target, shatterDmg, isMagic: false, element);
+            ApplyRetailBossPerHitOnEnemy(enemyIdx, target, shatterDmg, isMagic: false, element, isGatling: isGatling);
             return shatterDmg;
         }
         // SCUS_972.03 0x00245700 (F#34 non-Gatling), 0x002457E8 (F#35 non-magic), 0x00245DF0 (F#66 Round 1), 0x002463D0 (F#80):
@@ -4725,7 +4725,7 @@ public sealed class Wild3Battle
                 SetBattleCounter(slot, GetBattleCounter(slot) + 4);
             }
         }
-        ApplyRetailBossPerHitOnEnemy(enemyIdx, target, damage, isMagic, element);
+        ApplyRetailBossPerHitOnEnemy(enemyIdx, target, damage, isMagic, element, isGatling: isGatling);
         if (wakeSleep && damage > 0) target.Asleep = false;
         return damage;
     }
@@ -4738,7 +4738,7 @@ public sealed class Wild3Battle
     /// <c>F#165 Bamulvris</c> Fire/Ice scaling, <c>F#170 Death Mask</c> &lt;10% Form 1 shift,
     /// <c>F#313 Gespenst</c> Light flag clear, <c>F#122</c> 4-body opposite-element adaptation, and <c>F#124/125</c> escalation.
     /// </summary>
-    private void ApplyRetailBossPerHitOnEnemy(int enemyIdx, Wild3Enemy target, int damage, bool isMagic, Wild3Element element)
+    private void ApplyRetailBossPerHitOnEnemy(int enemyIdx, Wild3Enemy target, int damage, bool isMagic, Wild3Element element, bool isGatling = false)
     {
         if (enemyIdx < 0) return;
         switch (FormationId)
@@ -4904,21 +4904,23 @@ public sealed class Wild3Battle
                 }
                 break;
 
-            // 0x00247BDC -> 0x00247BF0..0x00247C34: M#87 Trilobite hardens (+10 DEF permanently) each time it takes damage from a party member.
-            case 87 when damage > 0:
-                target.SetBaseStats(defense: target.Defense + 10);
-                RecordBossGimmick(enemyIdx, $"{target.Name}'s shell hardened (+10 DEF)!");
+            // 0x00247BDC -> 0x00247BF0..0x00247C34: M#87 Trilobite gains +10 RFX (+0x26E4 / BTLMON +0x24) permanently on each damaging party hit.
+            case 87 when damage > 0 && target.LastAttackerMemberIndex is >= 0 and < 4:
+                target.SetBaseStats(reflex: target.Reflex + 10);
+                RecordBossGimmick(enemyIdx, $"{target.Name} sped up (+10 RFX)!");
                 break;
 
-            // 0x00247BD0 -> 0x00247C38..0x00247CCC: M#33 Basilisk inflicts contact Poison on physical hits (gated by Status Guard & Poison Ward).
-            case 33 when !isMagic && damage > 0 && target.LastAttackerMemberIndex >= 0:
+            // 0x00247BD0 -> 0x00247C38..0x00247CCC: M#33 Basilisk inflicts contact Poison on physical ARM hits (gated by Status Guard & Poison Ward).
+            case 33 when !isMagic && !IsVehicleBattle && damage > 0 && target.LastAttackerMemberIndex is >= 0 and < 4:
                 if (TryApplyContactStatusToParty(target.LastAttackerMemberIndex, Wild3Status.Poison))
                     RecordBossGimmick(enemyIdx, $"{World.Party[target.LastAttackerMemberIndex].Name} was poisoned on contact with {target.Name}!");
                 break;
 
-            // 0x00247BC4 -> 0x00247CD0..0x00247DA8: M#182 Walking Dead inflicts contact Paralysis (Luck-scaled duration) on non-counter physical hits.
-            case 182 when !isMagic && damage > 0 && target.LastAttackerMemberIndex >= 0:
-                if (TryApplyContactStatusToParty(target.LastAttackerMemberIndex, Wild3Status.Paralysis))
+            // 0x00247BC4 -> 0x00247CD0..0x00247DA8: M#182 Walking Dead inflicts contact Paralysis (Luck-scaled duration) on non-Gatling physical hits,
+            // skipping attackers Synchronized (+0x279C) with Walking Dead.
+            case 182 when !isMagic && !isGatling && !IsVehicleBattle && damage > 0 && target.LastAttackerMemberIndex is >= 0 and < 4:
+                if (!(_synchronizedEnemyToAlly.TryGetValue(enemyIdx, out int syncMember) && syncMember == target.LastAttackerMemberIndex)
+                    && TryApplyContactStatusToParty(target.LastAttackerMemberIndex, Wild3Status.Paralysis))
                     RecordBossGimmick(enemyIdx, $"{World.Party[target.LastAttackerMemberIndex].Name} was paralyzed on contact with {target.Name}!");
                 break;
 
@@ -4940,8 +4942,9 @@ public sealed class Wild3Battle
                 }
                 break;
 
-            // 0x00247BB8 -> 0x00247EBC..0x00247F08: M#10 Thunderdrake's Active Thunder trigger clears PhysicalImmune (0x08).
-            case 10 when target.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune) && element == Wild3Element.Thunder:
+            // 0x00247BB8 -> 0x00247EBC..0x00247F08: M#10 Thunderdrake clears PhysicalImmune (0x08) strictly on Active50 (5) or Active100 (6) elemental trigger.
+            case 10 when target.TraitFlags.HasFlag(Wild3MonsterTraits.PhysicalImmune)
+                && LastElementalAffinity is Wild3Affinity.Active50 or Wild3Affinity.Active100:
                 target.TraitFlags &= ~Wild3MonsterTraits.PhysicalImmune;
                 RecordBossGimmick(enemyIdx, $"{target.Name}'s physical barrier shattered!");
                 break;
@@ -8992,7 +8995,8 @@ public sealed class Wild3Battle
     /// </summary>
     private bool TryResolveBossCoverIntercept(ref int enemyIndex, bool isPhysical)
     {
-        if (enemyIndex < 0 || enemyIndex >= Enemies.Count || !Enemies[enemyIndex].Alive) return false;
+        // SCUS_972.03 0x00249320 / 0x002496CC / 0x002498C0 / 0x00249ABC / 0x00249D60: System Chronos (0x58E340 & 0x2000) bypasses all boss cover intercepts.
+        if (SystemChronosActive || enemyIndex < 0 || enemyIndex >= Enemies.Count || !Enemies[enemyIndex].Alive) return false;
         int orig = enemyIndex;
         int redirected = -1;
         int actionId = -1;
@@ -9670,9 +9674,9 @@ public sealed class Wild3Battle
                     return OverrideSlot(2);
                 break;
 
-            // F#51 Robed Woman (0x00248478): locks onto Eliminate Scanner (slot 0) while Virginia (Party[0]) is conscious.
+            // F#51 Robed Woman (0x00248478): checks Slot 2 (0x593D80, Party[2] Clive) — locks onto slot 0 while Party[2] is conscious.
             case 51:
-                if (IsPartyMemberConscious(0))
+                if (IsPartyMemberConscious(2))
                     return OverrideSlot(0);
                 break;
 
@@ -9696,8 +9700,8 @@ public sealed class Wild3Battle
             case 71 when GetBattleCounter(0) != 0:
                 return OverrideSlot(0);
 
-            // F#78 Malik (0x002485B4): while Party[1] is conscious and BattleCounter[0] == 0 -> Tri-Injury (slot 1).
-            case 78 when IsPartyMemberConscious(1) && GetBattleCounter(0) == 0:
+            // F#78 Malik (0x002485B4): checks Slot 3 (0x5967E0, Party[3] Gallows) — while Party[3] is conscious and BattleCounter[0] == 0 -> slot 1.
+            case 78 when IsPartyMemberConscious(3) && GetBattleCounter(0) == 0:
                 return OverrideSlot(1);
 
             // F#92 Luranaire Zein (0x00248604): BattleCounter[0] == 2 -> Phantom Hazard (slot 1).
