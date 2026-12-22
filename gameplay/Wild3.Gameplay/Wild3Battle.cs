@@ -1167,6 +1167,17 @@ public sealed class Wild3Battle
     private int SkillRank(Wild3PartyMember member, Wild3PersonalSkill skill) =>
         GetEffectiveBattleSkillRank(member, skill);
 
+    // SCUS_972.03 0x00207520..0x00207818: Lombardia enemy stat recalc omits all debuffs (0x2700..0x2707) and
+    // computes (stat * 3) / 2 for ATT+/MAG+/MGR+/AIM+/EVA+/RFX+ (0x26F0..0x26F6) without storing back to memory;
+    // only Shield (0x26F1, *75/100 on Kind==0 at 0x00217C38) affects Lombardia enemies.
+    private int EffectiveEnemyAttack(Wild3Enemy e) => IsLombardiaBattle ? e.Attack : e.EffectiveAttack;
+    private int EffectiveEnemyDefense(Wild3Enemy e) => IsLombardiaBattle ? e.Defense : e.EffectiveDefense;
+    private int EffectiveEnemyMagic(Wild3Enemy e) => IsLombardiaBattle ? e.Magic : e.EffectiveMagic;
+    private int EffectiveEnemyMagicDefense(Wild3Enemy e) => IsLombardiaBattle ? e.MagicDefense : e.EffectiveMagicDefense;
+    private int EffectiveEnemyAim(Wild3Enemy e) => IsLombardiaBattle ? e.Aim : e.EffectiveAim;
+    private int EffectiveEnemyEva(Wild3Enemy e) => IsLombardiaBattle ? (e.Airborne ? 999 : e.Eva) : e.EffectiveEva;
+    private int EffectiveEnemyReflex(Wild3Enemy e) => IsLombardiaBattle ? e.Reflex : e.EffectiveReflex;
+
     private int EffectiveElementWardRank(Wild3PartyMember target, Wild3Element element) => element switch
     {
         Wild3Element.Fire => Math.Max(0, SkillRank(target, Wild3PersonalSkill.FireWard)),
@@ -1252,6 +1263,9 @@ public sealed class Wild3Battle
 
     /// <summary>Retail Battle Core SFX ID played when an enemy physical attack (<c>Kind == 0</c>) knocks out a Drifter in a Horseback Battle (<c>SCUS_972.03 0x001FEA68..0x001FEAF8</c>: <c>0x4025</c>).</summary>
     public const int RetailHorsebackDrifterKoSfxId = 0x4025;
+
+    /// <summary>Retail Battle Core SFX ID played when a post-battle treasure chest drops/spawns (<c>SCUS_972.03 0x0023290C -> 0x0026ECE0 -> 0x0026ED64</c>: <c>0x4002</c>).</summary>
+    public const int RetailBattleChestSpawnSfxId = 0x4002;
 
     /// <summary>Retail Battle Core SFX ID played on Battle Chest traps <c>0..10</c> (<c>SCUS_972.03 0x0026F0C4</c>: <c>0x401B</c>).</summary>
     public const int RetailBattleChestTrapSfxId = 0x401B;
@@ -3720,7 +3734,7 @@ public sealed class Wild3Battle
             Wild3Enemy e = Enemies[i];
             if (!e.Alive) continue;
             // SCUS_972.03 0x001F9894..0x001F98C4: Sandcraft Harpoon state 1 or 2 (0x5BE6A4) halves enemy effective RFX.
-            int eRfx = hasteField ? _random.Next(100) : (IsSandcraftBattle && SandcraftHarpoonState >= 1 ? e.EffectiveReflex / 2 : e.EffectiveReflex);
+            int eRfx = hasteField ? _random.Next(100) : (IsSandcraftBattle && SandcraftHarpoonState >= 1 ? EffectiveEnemyReflex(e) / 2 : EffectiveEnemyReflex(e));
             order.Add(new Wild3TurnActor(false, i, e.Name, eRfx));
         }
         order.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
@@ -7569,7 +7583,7 @@ public sealed class Wild3Battle
             bool isKindZeroVehicle = actionId is 97 or 100 or 102 or 110 or 118;
             // SCUS_972.03 0x002158A8..0x00215B58 (Sandcraft: #97 x1, #100 x50, #102 x50*ammo) & 0x0021700C..0x0021760C (Lombardia: #110 x10, #114 x16, #118 x10*3/2*(2+0.25*PS#22)):
             // exact integer (ATT * 2 - enemyDEF) * retailScale * (80..119) / 100, clamped at >= 0 (NOT forced to 1).
-            int effDef = enemy.EffectiveDefense;
+            int effDef = EffectiveEnemyDefense(enemy);
             long raw = Math.Max(0L, ((long)baseAtk * AttackPower - effDef) * retailScale);
             int dmg = (int)Math.Min(999_999L, raw * (80 + _random.Next(40)) / 100L);
             // SCUS_972.03 0x00217564..0x002175F0: Lombardia #118 Critical Dive applies * 3 / 2 then * (2.0f + 0.25f * PS#22).
@@ -7731,7 +7745,7 @@ public sealed class Wild3Battle
         foreach (Wild3Enemy enemy in _enemies)
         {
             if (!enemy.Alive) continue;
-            int effMgr = enemy.EffectiveMagicDefense;
+            int effMgr = EffectiveEnemyMagicDefense(enemy);
             long scaled = Math.Max(0L, ((long)effMag * 100L - effMgr) * 2L) * spentFp / 100L;
             int dmg = (int)Math.Min(999_999L, Math.Max(0L, scaled * (80 + _random.Next(40)) / 100L));
             if (LombardiaOverdriveTurns > 0 || _inspired.ContainsKey(memberIndex)) dmg += dmg * 2;
@@ -7889,7 +7903,7 @@ public sealed class Wild3Battle
             if (IsSandcraftBattle || IsLombardiaBattle)
             {
                 // SCUS_972.03 0x00214DF8..0x00214EC0: Sandcraft/Lombardia hit test rand() % 1000 < 900 + AIM - EVA (no BTLMON +0x38 aimBonusPercent).
-                evaded = isPhysicalKind && _random.Next(1000) >= 900 + actor.EffectiveAim - totalEva;
+                evaded = isPhysicalKind && _random.Next(1000) >= 900 + EffectiveEnemyAim(actor) - totalEva;
             }
             else if (totalEva >= 999)
             {
@@ -7946,7 +7960,7 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x00207B44..0x00207B94: Horseback battle multiplies DEF by 1.25f
         if (IsHorsebackBattle) effDef = RetailHorsebackStat(effDef);
         if (_partyFragile.ContainsKey(memberIndex)) effDef /= 2;
-        int atk = actor.EffectiveAttack;
+        int atk = EffectiveEnemyAttack(actor);
         bool wasCharged = actor.Charged;
         // SCUS_972.03 0x00213B88 & 0x0020572C: retail timed ATT+ (+0x26F0, ChargedTurns > 0) lasts 3..6 rounds; only legacy synthetic telegraphs (ChargedTurns == 0) consume on hit.
         if (wasCharged && actor.ChargedTurns <= 0) actor.Charged = false;
@@ -7961,8 +7975,11 @@ public sealed class Wild3Battle
         long physCore = Math.Max(0L, (long)atk * atkPower * mPhys / 16 - effDef);
         if (IsSandcraftBattle) physCore *= 50L;
         int damage = (int)Math.Min(999_999L, physCore * (80 + _random.Next(40)) / 100L);
-        // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324 / 0x00217B14..0x00217B6C: incoming damage reduced by 100 / (100 + target.FP)
+        // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324 / 0x00217B14..0x00217B6C: incoming damage reduced by 100 / (100 + FP) (Slot 5 VehicleFp in Sandcraft/Lombardia)
         damage = RetailFpDamageReduction(damage, target.Fp);
+        // SCUS_972.03 0x00216328..0x00216394 (Sandcraft Guard) & 0x00217B6C..0x00217C04 (Lombardia Guard -> #113 Barrier) run BEFORE Elemental Ward (0x2166C0/0x217CE8).
+        if (isVehicle)
+            damage = ApplyVehicleGuardAndBarrier(memberIndex, damage);
         // SCUS_972.03 0x00213704..0x002138E4 & 0x002029B0..0x00202FD8: Elemental Field Zones (2.0x/0.25x) and Elemental Ward (#13..#20 + #21)
         // average across all active ElementBits; 100% immunity sets 0x28E4 = 1 (Blocked), awarding +1 FP (0x214A5C) and skipping Counterattack.
         ushort effElemBits = (ushort)(elementBits & 0xFF);
@@ -7984,9 +8001,9 @@ public sealed class Wild3Battle
                 return 0;
             }
         }
-        // SCUS_972.03 0x00216328..0x00216394 (Sandcraft crew Guard -25%/crew) & 0x00217B6C..0x00217EAC (Lombardia Guard -20% -> #113 /2 -> 10x -> Overheat 3x).
-        if (isVehicle)
-            damage = ApplyStandardVehicleIncomingDamage(memberIndex, damage);
+        // SCUS_972.03 0x00217D64..0x00217EAC: Lombardia 10x hull scale & Overheat (3x) run AFTER Guard/Barrier & Elemental Ward.
+        if (IsLombardiaBattle && damage > 0)
+            damage = ApplyLombardiaOverheatDamage(RetailLombardiaIncomingScale(damage, _random.Next(100)));
         // SCUS_972.03 0x00213B78..0x00213C30 (Foot) & 0x00216834..0x00216898 (Sandcraft: Kind==0 Active50/100 only; no Hyper 0x26F0 or Mighty Might 0x26F2):
         if (!IsLombardiaBattle)
         {
@@ -8091,8 +8108,8 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x00210024..0x002100C0: fully Bronzed (stage 5) and Glass targets nullify magic/non-physical attacks BEFORE damage/ward calc (NO EFFECT!).
         if (IsPartyFullyBronzed(memberIndex) || target.Status.HasFlag(Wild3Status.Glass)) { Turn++; return 0; }
         // SCUS_972.03 0x00212A54 / 0x00212B48: magic damage uses caster MAG (0x26DC); fall back to ATT only for synthetic enemies with Magic == 0.
-        int rawMag = actor.EffectiveMagic;
-        int rawAtk = actor.AttackHalved ? actor.Attack / 2 : actor.Attack;
+        int rawMag = EffectiveEnemyMagic(actor);
+        int rawAtk = EffectiveEnemyAttack(actor);
         int power = actor.Magic > 0 ? rawMag : rawAtk;
         int effMgr = EffectivePartyMagicDefense(memberIndex, target);
         if (_partyFeebleMind.ContainsKey(memberIndex)) effMgr /= 2;
@@ -8109,8 +8126,11 @@ public sealed class Wild3Battle
         if (IsSandcraftBattle) magCore *= 50L;
         if (useThreeQuarterScale ?? isArcanaKind) magCore = magCore * 3 / 4;
         int damage = (int)Math.Min(999_999L, magCore * (80 + _random.Next(40)) / 100L);
-        // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324 / 0x00217B14..0x00217B6C: incoming damage reduced by 100 / (100 + target.FP)
+        // SCUS_972.03 0x0021327C..0x002132B8 / 0x002162D8..0x00216324 / 0x00217B14..0x00217B6C: incoming damage reduced by 100 / (100 + FP) (Slot 5 VehicleFp in Sandcraft/Lombardia)
         damage = RetailFpDamageReduction(damage, target.Fp);
+        // SCUS_972.03 0x00216328..0x00216394 (Sandcraft Guard) & 0x00217B6C..0x00217C04 (Lombardia Guard -> #113 Barrier) run BEFORE Elemental Ward (0x2166C0/0x217CE8).
+        if (isVehicle)
+            damage = ApplyVehicleGuardAndBarrier(memberIndex, damage);
         // SCUS_972.03 0x00213518..0x002138E4 & 0x002029B0..0x00202FD8: Weak (*3) runs FIRST, Elemental Field Zone (2.0x / 0.25x) SECOND,
         // Multi-elemental Elemental Ward THIRD; 100% immunity sets 0x28E4 = 1 (Blocked), skipping damage-taken FP (0x214B4C) & Barrier.
         ushort effElemBits = (ushort)(elementBits & 0xFF);
@@ -8130,9 +8150,9 @@ public sealed class Wild3Battle
                 return 0;
             }
         }
-        // SCUS_972.03 0x00216328..0x00216394 (Sandcraft Guard) & 0x00217B6C..0x00217EAC (Lombardia Guard -> #113 /2 -> 10x -> Overheat 3x).
-        if (isVehicle)
-            damage = ApplyStandardVehicleIncomingDamage(memberIndex, damage);
+        // SCUS_972.03 0x00217D64..0x00217EAC: Lombardia 10x hull scale & Overheat (3x) run AFTER Guard/Barrier & Elemental Ward.
+        if (IsLombardiaBattle && damage > 0)
+            damage = ApplyLombardiaOverheatDamage(RetailLombardiaIncomingScale(damage, _random.Next(100)));
         // SCUS_972.03 0x00213B9C..0x00213BD4: Mighty Might (0x26F2) adds +100% post-MGR on foot magic; 0x26F0/0x26FC/0x26FD are physical-only.
         if (!isVehicle && actor.MagicBoosted) damage += damage;
         if (SkillRank(target, Wild3PersonalSkill.Resister) > 0) damage = Math.Max(0, damage * Math.Max(20, 100 - SkillRank(target, Wild3PersonalSkill.Resister) * 15) / 100);
@@ -8542,8 +8562,19 @@ public sealed class Wild3Battle
         bool isMagic = rec.IsMagicAttack || elem != Wild3Element.None;
 
         // Exact SCUS_972.03 0x004DB580 / 0x0020F0B0 SpecialFormula party-targeting handlers.
+        // SCUS_972.03 0x00215F44..0x00215FF0 (Sandcraft) & 0x00217860..0x00217904 (Lombardia):
+        // in vehicle battles, enemy Flags0 & 0x01 actions ONLY implement SF==17 (self full-heal);
+        // any other Flags0 & 0x01 / party-targeting SpecialFormula branches past damage math with 0 damage.
         bool handledSpecialFormula = true;
-        if (rec.SpecialFormula is 3 or 7 or 19 || (rec.Power == 0 && rec.IsGravityOrFractional && rec.SpecialFormula == 0))
+        if (IsVehicleBattle && ((rec.Flags0 & 0x01) != 0 || rec.SpecialFormula is 3 or 7 or 19 or 20 or 21 or 22 or 23 or 24 or 25 or 26 or 31 or 32 or 33 or 34) && rec.SpecialFormula != 17)
+        {
+            LastAttackEvaded = false;
+            LastAttackBlocked = false;
+            LastAttackBlockedByArcana = false;
+            LastCounterDamage = 0;
+            LastReflectedDamage = 0;
+        }
+        else if (rec.SpecialFormula is 3 or 7 or 19 || (rec.Power == 0 && rec.IsGravityOrFractional && rec.SpecialFormula == 0))
         {
             // SCUS_972.03 SF = 3 (0x210780: min(HP/2, caster.MAG*20), #773 Grav/#451 Graviton/#417 Divide Shot/#401 Barrier Flood),
             // SF = 7 (0x210980 / 0x159D7C: enemy spentFp=25 -> min(MaxHP*25/100, caster.MAG*50), #569 Merciless Queen / #576 Final Disaster),

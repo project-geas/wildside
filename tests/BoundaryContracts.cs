@@ -18235,6 +18235,74 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 132: Camp Antidote (#4) must still cure Poison on living Drifter (0x00225D68).");
             }
 
+            // Wave 133: Lombardia enemy stat recalc (SCUS_972.03 0x00207520..0x00207818), Guard/Barrier-before-Ward ordering
+            // (0x00216328/0x00217B6C), vehicle Flags0&0x01 non-SF17 isolation (0x00215F44/0x00217860),
+            // and Battle Chest spawn SFX 0x4002 (0x0026ED64):
+            {
+                if (Wild3Battle.RetailBattleChestSpawnSfxId != 0x4002)
+                    throw new InvalidOperationException("Wave 133: RetailBattleChestSpawnSfxId must be 0x4002 (SCUS_972.03 0x0026ED64).");
+
+                // 1) Lombardia enemy stat recalc: debuffs & ATT+/MAG+/MGR+/AIM+/EVA+/RFX+ do not alter enemy stats; Shield (0x26F1) still scales #110 by 75/100.
+                static (Wild3World, Wild3Battle) MakeLom133(Wild3Enemy foe)
+                {
+                    var w = new Wild3World(16);
+                    w.UnlockTransport(Wild3Transport.Lombardia);
+                    w.SetTransport(Wild3Transport.Lombardia);
+                    w.Party.Add(new Wild3PartyMember("Virginia", 40, 2000, 120, 40, 30) { Magic = 120, Eva = 0 });
+                    var b = new Wild3Battle(0, w, [foe], randomSeed: 13301, formationCombatMode: Wild3FormationCombatMode.Lombardia);
+                    w.Party[0].Fp = 0;
+                    return (w, b);
+                }
+                var eL133a = new Wild3Enemy("SkyDrakeBase", 100000, 600, 40, 0, 0, magic: 600, magicDefense: 100, reflex: 80, aim: 999, eva: 10);
+                var (_, bL133a) = MakeLom133(eL133a);
+                int rfxBase = bL133a.GetTurnOrder().First(a => !a.IsParty).Reflex;
+                int hit110Base = bL133a.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                int enemyAtkBase = bL133a.EnemyAttack(0, 0, actionPower: 2, isPhysicalKind: true);
+
+                var eL133b = new Wild3Enemy("SkyDrakeBuffed", 100000, 600, 40, 0, 0, magic: 600, magicDefense: 100, reflex: 80, aim: 999, eva: 10)
+                {
+                    AttackHalved = true, DefenseHalved = true, MagicHalved = true, MagicDefenseHalved = true,
+                    SpeedBoosted = true, EvaBoosted = true, AimBoosted = true,
+                };
+                var (_, bL133b) = MakeLom133(eL133b);
+                int rfxMut = bL133b.GetTurnOrder().First(a => !a.IsParty).Reflex;
+                int hit110Mut = bL133b.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                int enemyAtkMut = bL133b.EnemyAttack(0, 0, actionPower: 2, isPhysicalKind: true);
+                if (rfxBase != 80 || rfxMut != 80 || hit110Base <= 0 || hit110Base != hit110Mut || enemyAtkBase <= 0 || enemyAtkBase != enemyAtkMut)
+                    throw new InvalidOperationException($"Wave 133: Lombardia enemy recalc must ignore debuffs and non-stored stat buffs (0x00207520): rfx={rfxBase}/{rfxMut}, 110={hit110Base}/{hit110Mut}, eatk={enemyAtkBase}/{enemyAtkMut}.");
+
+                // Shield (DefenseBoosted 0x26F1) must still reduce Lombardia #110 Kind==0 damage by 75/100 (0x00217C38)
+                var eL133s = new Wild3Enemy("SkyDrakeShield", 100000, 600, 40, 0, 0, magic: 600, magicDefense: 100, reflex: 80, aim: 999, eva: 10) { DefenseBoosted = true };
+                var (_, bL133s) = MakeLom133(eL133s);
+                int hit110Shield = bL133s.ExecuteVehicleAction(0, 110, 0).Magnitude;
+                if (hit110Shield >= hit110Base || hit110Shield <= 0)
+                    throw new InvalidOperationException($"Wave 133: Lombardia enemy Shield (0x26F1) must still scale #110 by 75/100 (0x00217C38): base={hit110Base}, shield={hit110Shield}.");
+
+                // 2) Vehicle enemy Flags0 & 0x01 non-SF17 isolation (0x00215F44 Sandcraft / 0x00217860 Lombardia) + SF==17 self full-heal:
+                var acts133 = new Wild3ActionRecord[800];
+                acts133[773] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x01, Flags1: 0x01, Kind: 1, NameId: 773, SpecialFormula: 3, ActionSubKind: 0,
+                    BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 1);
+                acts133[544] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x03, Flags1: 0, Kind: 2, NameId: 544, SpecialFormula: 17, ActionSubKind: 5,
+                    BuffBits: 0, DebuffBits: 0, StatusBits: 0, SpecialStatusBits: 0, TargetScope: 0);
+                foreach (var mode in new[] { Wild3FormationCombatMode.Sandcraft, Wild3FormationCombatMode.Lombardia })
+                {
+                    var wV133 = new Wild3World(16);
+                    var transport = mode == Wild3FormationCombatMode.Sandcraft ? Wild3Transport.Sandcraft : Wild3Transport.Lombardia;
+                    wV133.UnlockTransport(transport);
+                    wV133.SetTransport(transport);
+                    wV133.Party.Add(new Wild3PartyMember("Virginia", 40, 2000, 120, 40, 30));
+                    var eV133 = new Wild3Enemy("VehSfFoe", 10000, 400, 50, 0, 0, magic: 400) { Hp = 3000 };
+                    var bV133 = new Wild3Battle(0, wV133, [eV133], actions: acts133, randomSeed: 13302, formationCombatMode: mode);
+                    int hpBefore = bV133.VehicleHp;
+                    int sfDmg = bV133.ExecuteEnemyAction(0, 0, 773);
+                    if (sfDmg != 0 || bV133.VehicleHp != hpBefore)
+                        throw new InvalidOperationException($"Wave 133: {mode} enemy non-SF17 Flags0&0x01 action must deal 0 damage (0x00215F44/0x00217860): dmg={sfDmg}, hp={bV133.VehicleHp}/{hpBefore}.");
+                    bV133.ExecuteEnemyAction(0, 0, 544);
+                    if (eV133.Hp != eV133.MaxHp)
+                        throw new InvalidOperationException($"Wave 133: {mode} enemy SF==17 must still full-heal (0x00215F9C/0x002178B8): hp={eV133.Hp}/{eV133.MaxHp}.");
+                }
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
