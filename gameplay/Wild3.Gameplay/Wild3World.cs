@@ -2526,8 +2526,59 @@ public sealed class Wild3World(int valueCount)
     public const int GunnerArenaBossBgmFlag = 1947;
     /// <summary>Retail Game Over / post-defeat continue counter register (<c>V[41]</c>, <c>0x66B314</c>, capped at 999 at <c>SCUS_972.03 0x0028C190..0x0028C1B0</c>).</summary>
     public const int GameOverCountRegister = 41;
-    /// <summary>Retail Baskar Colony discovery flag set on save load (<c>Flag[3601]</c>, <c>SCUS_972.03 0x0028C144</c>).</summary>
+    /// <summary>Retail Baskar Colony discovery flag set on New Game (<c>0x0015FA04</c>) and save load (<c>0x0028C144</c>).</summary>
     public const int BaskarDiscoveredFlag = 3601;
+    /// <summary>Retail New Game initialization flag (<c>Flag[3975]</c>, set alongside <c>Flag[3601]</c> at <c>SCUS_972.03 0x0015F9F8..0x0015FA04</c>).</summary>
+    public const int NewGameInitFlag = 3975;
+
+    /// <summary>
+    /// Applies retail New Game flag initialization (<c>SCUS_972.03 0x0015F9F8..0x0015FA04</c>): sets
+    /// <c>Flag[3975] = 1</c> and <c>Flag[3601] = 1</c> (Baskar Colony discovered).
+    /// </summary>
+    public void ApplyRetailNewGameInit()
+    {
+        SetFlagSafe(NewGameInitFlag, 1);
+        SetFlagSafe(BaskarDiscoveredFlag, 1);
+    }
+
+    /// <summary>
+    /// Selects the retail chapter-aware Opening anime movie register <c>V[0]</c> (<c>82..93</c>: <c>OPEN01/02/03/05/07/09/10/12.PSS</c>)
+    /// matching <c>SCUS_972.03 0x0028D510..0x0028D608</c> (checks <c>Flag[124]</c>, <c>Flag[118]</c>, <c>Flag[91]</c>,
+    /// <c>Flag[108]</c>, <c>Flag[105]</c> with 1/16 <c>rand() % 16 == 7</c> rare variant in Chapters 3 &amp; 4).
+    /// </summary>
+    public static int SelectRetailOpeningMovieId(Func<int, int> getFlag, Random? rng = null)
+    {
+        int roll = rng is not null ? rng.Next(16) : 0;
+        if (getFlag(124) != 0) return roll == 7 ? 93 : 91; // OPEN12 (1/16) : OPEN10
+        if (getFlag(118) != 0) return roll == 7 ? 90 : 88; // OPEN09 (1/16) : OPEN07
+        if (getFlag(91) != 0) return 86;                   // OPEN05
+        if (getFlag(108) != 0) return 84;                  // OPEN03
+        if (getFlag(105) != 0) return 83;                  // OPEN02
+        return 82;                                         // OPEN01
+    }
+
+    /// <summary>Instance overload of <see cref="SelectRetailOpeningMovieId(Func{int, int}, Random?)"/> reading this world's story flags.</summary>
+    public int SelectRetailOpeningMovieId(Random? rng = null) =>
+        SelectRetailOpeningMovieId(id => id >= 0 && id < _values.Length ? _values[id] : 0, rng);
+
+    /// <summary>
+    /// Selects the retail chapter-aware "To Be Continued" ending movie register <c>V[0]</c> (<c>94..97</c>: <c>STOP01..STOP04.PSS</c>)
+    /// matching <c>SCUS_972.03 0x0028D610..0x0028D700</c> (called by Global Hook <c>2114</c> at <c>0x001B420C</c>).
+    /// </summary>
+    public static int SelectRetailEndingMovieId(Func<int, int> getFlag, Random? rng = null)
+    {
+        int roll = rng is not null ? rng.Next(16) : 0;
+        if (getFlag(124) != 0) return roll == 7 ? 97 : 96; // STOP04 (1/16) : STOP03
+        if (getFlag(118) != 0) return roll == 7 ? 97 : 95; // STOP04 (1/16) : STOP02
+        if (getFlag(91) != 0) return 94;                   // STOP01
+        if (getFlag(108) != 0) return 94;                  // STOP01
+        if (getFlag(105) != 0) return 94;                  // STOP01
+        return 95;                                         // STOP02
+    }
+
+    /// <summary>Instance overload of <see cref="SelectRetailEndingMovieId(Func{int, int}, Random?)"/> reading this world's story flags.</summary>
+    public int SelectRetailEndingMovieId(Random? rng = null) =>
+        SelectRetailEndingMovieId(id => id >= 0 && id < _values.Length ? _values[id] : 0, rng);
     /// <summary>Retail quest flag that removes <c>#146 Corpse Ring</c> on save load (<c>Flag[637]</c>, <c>SCUS_972.03 0x0028C14C..0x0028C160</c>).</summary>
     public const int CorpseRingClearedFlag = 637;
 

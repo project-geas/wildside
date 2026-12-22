@@ -1649,6 +1649,7 @@ public partial class TitleSequence : Control
     public void StartNewGame(bool changeScene = true)
     {
         _content.World.Clear();
+        _content.World.ApplyRetailNewGameInit();
         if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);
         _content.World.ActiveLeaderIndex = 0;
         _content.World.StageModule = _content.Interpreter is { } ngInterp ? ngInterp.Stage("d50.bin").Index : -1;
