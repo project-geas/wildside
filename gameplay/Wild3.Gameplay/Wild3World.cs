@@ -6757,8 +6757,13 @@ public sealed class Wild3World(int valueCount)
             }
             case Wild3ItemIds.Nectar:
             {
-                // SCUS_972.03 0x00225F20..0x00225F84: Camp Nectar exclusively clears KoCount (0x664A3E) and restores Max HP.
+                // SCUS_972.03 0x00225F20..0x00225F84: Camp Nectar requires HP > 0 (blez $18 at 0x225F28) and exclusively clears KoCount (0x664A3E).
                 if (!hasMember) { outcome = "No Drifter available."; return false; }
+                if (m.Hp <= 0)
+                {
+                    outcome = $"{who} is KO'd.";
+                    return false;
+                }
                 if (m.KoCount <= 0)
                 {
                     outcome = $"{who}'s Max HP is not reduced.";
@@ -6770,21 +6775,19 @@ public sealed class Wild3World(int valueCount)
                 return true;
             }
             case Wild3ItemIds.ReviveFruit:
-            {
-                if (!hasMember) { outcome = "No Drifter available."; return false; }
-                if (ReviveMember(memberIndex, Wild3ItemIds.ReviveFruit))
-                {
-                    outcome = $"{who} revived with {m.Hp}/{EffectiveMaxHp(m)} HP!";
-                    return true;
-                }
-                outcome = $"{who} is not KO'd.";
+                // SCUS_972.03 0x0018C960..0x0018C984 & 0x00225CCC -> 0x00225D68: #3 Revive Fruit is battle-only (Flags1 & 0x01 == 0).
+                outcome = "Revive Fruit can only be used in battle.";
                 return false;
-            }
             case Wild3ItemIds.Ambrosia:
             {
-                // SCUS_972.03 0x0022605C..0x00226170: Camp Ambrosia is single-target on selected Drifter — restores full
-                // EffectiveMaxHp and cures all lingering statuses (does NOT refill VIT, clear KoCount, or heal other allies).
+                // SCUS_972.03 0x0022605C..0x00226170: Camp Ambrosia requires HP > 0 (blez $18 at 0x226064; cannot revive KO'd Drifters),
+                // restores full EffectiveMaxHp, and cures all lingering statuses (does NOT refill VIT, clear KoCount, or heal other allies).
                 if (!hasMember) { outcome = "No Drifter available."; return false; }
+                if (m.Hp <= 0)
+                {
+                    outcome = $"{who} is KO'd.";
+                    return false;
+                }
                 int effMax = EffectiveMaxHp(m);
                 if (m.Hp >= effMax && m.Status == Wild3Status.None)
                 {
@@ -6854,7 +6857,8 @@ public sealed class Wild3World(int valueCount)
             }
             default:
             {
-                if (ResolveStatusCureMask(itemId) != Wild3Status.None)
+                // SCUS_972.03 0x00225D64..0x00226058 & 0x0018C960: only lingering-status remedies (#4/#5/#8/#9/#14) are Camp-usable.
+                if (IsRetailCampUsableItem(itemId) && ResolveStatusCureMask(itemId) != Wild3Status.None)
                 {
                     if (hasMember && CureMemberStatus(memberIndex, itemId))
                     {
