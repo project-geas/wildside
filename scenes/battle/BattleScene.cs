@@ -840,6 +840,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         }
         if (_acceleratorPending && cell is 3 or 4)
             return false; // SCUS_972.03 0x002EF660: Accelerator follow-up disables Force (slot 1 / cell 4) and Guard (slot 4 / cell 3)
+        if (Battle.IsLombardiaBattle)
+        {
+            // SCUS_972.03 0x0025B200..0x0025B228: Lombardia Overheat (0x5BE710 > 0) locks out Level-1 command entry.
+            if (Battle.LombardiaOverheatTurns > 0) return false;
+            // SCUS_972.03 0x0025A850..0x0025A874 & 0x0025B7A0..0x0025B848: Top cell (cell 1 = Missile Might #114) requires LombardiaAmmo > 0.
+            if (cell == 1 && Battle.LombardiaAmmo <= 0) return false;
+            return true;
+        }
         if (cell == 0)
         {
             if (!isVehicle && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
@@ -1075,6 +1083,17 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 _logLabel.Text = RetailMenuHelp(23, "Perform the command selected at the start of the turn.");
                 PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
             }
+            else if (_crossLevel == 1 && Battle is { IsLombardiaBattle: true, LombardiaOverheatTurns: > 0 })
+            {
+                _logLabel.Text = "Lombardia is overheated and cannot act!";
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            }
+            else if (_crossLevel == 1 && next == 1 && Battle is { IsLombardiaBattle: true, LombardiaAmmo: <= 0 })
+            {
+                // SCUS_972.03 0x0025B7A0..0x0025B7C0: Missile Might (#114) at 0 ammo displays *0x2E3240 ("You need to reload!").
+                _logLabel.Text = RetailBattleNotice(9, "You need to reload!");
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            }
             else if (_crossLevel == 1 && next == 0 && Battle is { IsArmJammed: true })
             {
                 _logLabel.Text = RetailBattleNotice(5, "The ARM is jammed!");
@@ -1127,12 +1146,45 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             switch (_crossCell)
             {
                 case 0:
+                {
+                    if (Battle is { } readyBtl)
+                    {
+                        int firstActable = -1;
+                        if (readyBtl.SystemChronosActive)
+                        {
+                            if (readyBtl.CanPartyMemberAct(readyBtl.SystemChronosCasterIndex))
+                                firstActable = readyBtl.SystemChronosCasterIndex;
+                        }
+                        else
+                        {
+                            for (int pi = 0; pi < _content.World.Party.Count; pi++)
+                            {
+                                if (readyBtl.CanPartyMemberAct(pi)) { firstActable = pi; break; }
+                            }
+                        }
+                        // SCUS_972.03 0x0025B200..0x0025B25C: When Lombardia is overheated (0x5BE710 > 0) or 0 crew can act
+                        // (Ambush Round 1 / all incapacitated), Get Ready skips Level-1 and executes the round directly.
+                        if (firstActable < 0)
+                        {
+                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                            _queuedCommands.Clear();
+                            if (readyBtl.IsLombardiaBattle && readyBtl.LombardiaOverheatTurns > 0)
+                                _logLabel.Text = "Lombardia is overheated and cannot act!";
+                            StartAnimatedRoundExecution();
+                            break;
+                        }
+                        if (_activeMember < 0 || _activeMember >= _content.World.Party.Count
+                            || !readyBtl.CanPartyMemberAct(_activeMember)
+                            || (readyBtl.SystemChronosActive && _activeMember != readyBtl.SystemChronosCasterIndex))
+                            _activeMember = firstActable;
+                    }
                     _crossLevel = 1;
                     _crossCell = ResolveFightCrossStartCell(_activeMember);
                     _crossDir = _crossCell switch { 1 => 3, 2 => 4, 4 => 1, 3 => 2, _ => 0 };
                     PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
                     RefreshInteractiveUi();
                     break;
+                }
                 case 1: PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId); OpenMediumSubMenu(); break;
                 case 2: PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId); ToggleSystemWindow(); break;
                 case 3: PlayBattleUiSfx(Wild3Executable.UiWindowOpenSfxId); OpenFormationSubMenu(); break;
@@ -4233,7 +4285,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             int param = 0;
             Wild3BattleCommandKind kind = _selectedCommand switch
             {
-                0 => actor.Bullets == 0 && actor.Fp >= 100 ? Wild3BattleCommandKind.FinestArts : Wild3BattleCommandKind.Attack,
+                0 => actor.Bullets == 0
+                    ? (actor.Fp >= 100 && battle.HasFinestArtsSkill(actor) ? Wild3BattleCommandKind.FinestArts : Wild3BattleCommandKind.UnarmedAttack)
+                    : Wild3BattleCommandKind.Attack,
                 1 => Wild3BattleCommandKind.Gatling,
                 2 => Wild3BattleCommandKind.MediumArcana,
                 3 => Wild3BattleCommandKind.Summon,
@@ -4494,7 +4548,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             {
                 if (actor.Bullets <= 0)
                 {
-                    if (actor.Fp >= 100)
+                    if (actor.Fp >= 100 && battle.HasFinestArtsSkill(actor))
                     {
                         int faDmg = battle.PartyFinestArts(_activeMember, _selectedEnemy);
                         ShowDamagePopup($"-{faDmg} FINEST ARTS!", new Color(1f, 0.96f, 0.55f));
@@ -5552,7 +5606,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         else if (@event.IsActionPressed("ps_left")) { _crossDir = 3; _selectedCommand = 9; RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
         else if (@event.IsActionPressed("ps_l1")) { CycleTarget(-1); RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
         else if (@event.IsActionPressed("ps_r1")) { CycleTarget(1); RefreshInteractiveUi(); GetViewport().SetInputAsHandled(); }
-        else if (@event.IsActionPressed("ps_l2")) { QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0); GetViewport().SetInputAsHandled(); }
+        else if (@event.IsActionPressed("ps_l2") && _crossLevel == 1)
+        {
+            if (Battle.IsLombardiaBattle && Battle.LombardiaOverheatTurns > 0)
+            {
+                _logLabel.Text = "Lombardia is overheated and cannot act!";
+                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+            }
+            else
+            {
+                QueueInteractiveCommand(Wild3BattleCommandKind.Escape, 0, 0);
+            }
+            GetViewport().SetInputAsHandled();
+        }
         else if (@event.IsActionPressed("ps_cross") && _queuedCommands.Count > 0)
         {
             UndoQueuedCommand();
@@ -5588,36 +5654,59 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             else if (Battle.IsLombardiaBattle)
             {
                 // SCUS_972.03 0x002F07C0 (Lombardia Level 1): Center Attack Arm #110 (28), Left Force (20), Bottom Defend #111 (21), Top Missile Might #114 (19), Right Dragon ARM (26)
-                switch (_crossDir)
+                if (Battle.LombardiaOverheatTurns > 0)
                 {
-                    case 0:
-                    case 3:
+                    _logLabel.Text = "Lombardia is overheated and cannot act!";
+                    PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                }
+                else
+                {
+                    switch (_crossDir)
                     {
-                        int lombAction = _crossDir == 3 ? 114 : 110;
-                        if (Battle.LivingEnemyCount > 1)
+                        case 0:
+                        case 3:
                         {
-                            _pendingKind = Wild3BattleCommandKind.VehicleAction;
-                            _pendingParam = lombAction;
-                            _targetReturnMode = BattleUiMode.CrossWheel;
-                            _uiMode = BattleUiMode.TargetSelect;
-                            PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
-                            RefreshInteractiveUi();
+                            int lombAction = _crossDir == 3 ? 114 : 110;
+                            if (!Battle.IsVehicleActionEnabled(_activeMember, lombAction, out string? lombDisabled))
+                            {
+                                _logLabel.Text = lombAction == 114 && Battle.LombardiaAmmo <= 0
+                                    ? RetailBattleNotice(9, "You need to reload!")
+                                    : (lombDisabled ?? "Action unavailable.");
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                            }
+                            else if (Battle.LivingEnemyCount > 1)
+                            {
+                                _pendingKind = Wild3BattleCommandKind.VehicleAction;
+                                _pendingParam = lombAction;
+                                _targetReturnMode = BattleUiMode.CrossWheel;
+                                _uiMode = BattleUiMode.TargetSelect;
+                                PlayBattleUiSfx(Wild3Executable.UiConfirmSfxId);
+                                RefreshInteractiveUi();
+                            }
+                            else
+                            {
+                                QueueInteractiveCommand(Wild3BattleCommandKind.VehicleAction, _selectedEnemy, lombAction);
+                            }
+                            break;
                         }
-                        else
-                        {
-                            QueueInteractiveCommand(Wild3BattleCommandKind.VehicleAction, _selectedEnemy, lombAction);
-                        }
-                        break;
+                        case 1:
+                            OpenForceSubMenu(actor);
+                            break;
+                        case 2:
+                            if (!Battle.IsVehicleActionEnabled(_activeMember, 111, out string? defDisabled))
+                            {
+                                _logLabel.Text = defDisabled ?? "Action unavailable.";
+                                PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
+                            }
+                            else
+                            {
+                                QueueInteractiveCommand(Wild3BattleCommandKind.VehicleAction, 0, 111);
+                            }
+                            break;
+                        case 4:
+                            OpenArcanaSubMenu(actor);
+                            break;
                     }
-                    case 1:
-                        OpenForceSubMenu(actor);
-                        break;
-                    case 2:
-                        QueueInteractiveCommand(Wild3BattleCommandKind.VehicleAction, 0, 111);
-                        break;
-                    case 4:
-                        OpenArcanaSubMenu(actor);
-                        break;
                 }
             }
             else if (_crossDir == 0)
@@ -5632,8 +5721,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     _logLabel.Text = RetailBattleNotice(6, "Melee attacks are not possible from horseback!");
                     PlayBattleUiSfx(Wild3Executable.UiErrorSfxId);
                 }
-                else if (actor.Bullets <= 0 && actor.Fp >= 100)
+                else if (actor.Bullets <= 0 && actor.Fp >= 100 && Battle.HasFinestArtsSkill(actor))
                 {
+                    // SCUS_972.03 0x0015AA38 & 0x002127D8: #26 Finest Arts requires PS #26 (0x1A) equipped; otherwise fall through to unarmed melee Attack (#2).
                     if (Battle.LivingEnemyCount > 1)
                     {
                         _pendingKind = Wild3BattleCommandKind.FinestArts;
@@ -5791,7 +5881,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                             actor.Mtc > 0 ? summonHint : RetailBattleCombatMessage(23, "Insufficient MTC!")));
                     }
                 }
-                if (actor.Bullets == 0 && actor.Fp >= 100)
+                if (actor.Bullets == 0 && actor.Fp >= 100 && battle.HasFinestArtsSkill(actor))
                 {
                     string faDesc = _content.Catalog?.ResolvePersonalSkillDescription(26) ?? "";
                     _subMenuItems.Add(new SubMenuEntry("Finest Arts [100 FP]", Wild3BattleCommandKind.FinestArts, 0, true, faDesc.Length > 0 ? faDesc : "Unleash empty-clip 100 FP finisher"));
@@ -6819,6 +6909,20 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                         if (battle.CanPartyMemberAct(pi)) { actionable = pi; break; }
                 if (actionable < 0)
                 {
+                    if (battle.IsLombardiaBattle && battle.LombardiaOverheatTurns > 0)
+                    {
+                        // SCUS_972.03 0x0025B068..0x0025B224: Overheated Lombardia returns to Level-0 Encounter Cross each round;
+                        // confirming Get Ready then skips Level-1 and executes that single overheated round.
+                        _activeMember = 0;
+                        _uiMode = BattleUiMode.CrossWheel;
+                        _crossDir = 0; _crossLevel = 0; _crossCell = 0;
+                        if (_crossWheelPanel is not null) _crossWheelPanel.Visible = true;
+                        if (_cmdPanel is not null) _cmdPanel.Visible = true;
+                        _logLabel.Text = eorNotice.Length > 0 ? eorNotice : "Lombardia is overheated and cannot act!";
+                        RefreshView();
+                        RefreshInteractiveUi();
+                        return;
+                    }
                     // All living party members are currently Sleeping/Paralyzed/Glassed: auto-advance enemy/recovery round.
                     RefreshView();
                     StartAnimatedRoundExecution();
@@ -9827,7 +9931,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         {
             bool canUse = active is null || i switch
             {
-                0 => active.Bullets > 0 || active.Fp >= 100 || (_content?.World.AutoReload ?? false),
+                0 => active.Bullets > 0 || (active.Fp >= 100 && (Battle?.HasFinestArtsSkill(active) ?? false)) || (_content?.World.AutoReload ?? false) || Battle is not { IsHorsebackBattle: true },
                 1 => active.Bullets > 0 && active.Fp >= 25,
                 2 => hasMedium && active.Fp >= selectedArcanaCost,
                 3 => hasMedium && active.Fp >= 1,
@@ -9844,7 +9948,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         if (_commandHintLabel is not null && _selectedCommand >= 0 && _selectedCommand < CommandHints.Length)
         {
             if (_selectedCommand == 8 && !canEscape) _commandHintLabel.Text = "Escape blocked in Boss Battle!";
-            else if (_selectedCommand == 0 && active is { Bullets: 0, Fp: >= 100 }) _commandHintLabel.Text = "0 Bullets + 100 FP - FINEST ARTS (5-Hit Ultimate)!";
+            else if (_selectedCommand == 0 && active is { Bullets: 0, Fp: >= 100 } && (Battle?.HasFinestArtsSkill(active) ?? false)) _commandHintLabel.Text = "0 Bullets + 100 FP - FINEST ARTS (5-Hit Ultimate)!";
             else if (_selectedCommand == 0 && active is { Bullets: 0 } && (_content?.World.AutoReload ?? false)) _commandHintLabel.Text = "0 Bullets - Auto-Reload ARM";
             else if (_selectedCommand == 0 && Battle is { IsLombardiaBattle: true }) _commandHintLabel.Text = "1 ARM - Precision shot  |  [G] Draconic Gunblaze (50 FP)";
             else if (_selectedCommand == 1) _commandHintLabel.Text = $"25 FP - Gatling  |  [F] {ForceArtNames[_selectedForceArtIndex]}  [,/.] Switch";

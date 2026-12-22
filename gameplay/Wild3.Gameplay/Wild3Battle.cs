@@ -1171,6 +1171,9 @@ public sealed class Wild3Battle
     public int GetEffectiveBattleSkillRank(Wild3PartyMember member, Wild3PersonalSkill skill) =>
         IsSandcraftBattle || IsLombardiaBattle ? 0 : World.GetEffectivePersonalSkillRank(member, skill);
 
+    /// <summary>True when <paramref name="member"/> has retail PS #26 (<c>0x1A</c>) Finest Arts equipped (<c>SCUS_972.03 0x0015AA38 / 0x002127D8</c>).</summary>
+    public bool HasFinestArtsSkill(Wild3PartyMember member) => SkillRank(member, Wild3PersonalSkill.FinestArts) > 0;
+
     private int SkillRank(Wild3PartyMember member, Wild3PersonalSkill skill) =>
         GetEffectiveBattleSkillRank(member, skill);
 
@@ -16189,7 +16192,8 @@ public sealed class Wild3Battle
             }
             if (IsArmJammed || (IsHorsebackBattle && m.Bullets <= 0))
                 return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Guard, 0, 0);
-            if (m.Bullets <= 0 && m.Fp >= 100)
+            // SCUS_972.03 0x0015AA38 & 0x002127D8: #26 Finest Arts requires PS #26 (0x1A) equipped.
+            if (m.Bullets <= 0 && m.Fp >= 100 && SkillRank(m, Wild3PersonalSkill.FinestArts) > 0)
                 return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.FinestArts, defaultTarget, 0);
             if (m.Bullets <= 0)
                 return new Wild3QueuedCommand(idx, Wild3BattleCommandKind.Reload, 0, 0);
@@ -16308,7 +16312,7 @@ public sealed class Wild3Battle
                     {
                         planned.Add(BasicShoot(i, actor));
                     }
-                    else if (actor.Bullets <= 0 && actor.Fp >= 100)
+                    else if (actor.Bullets <= 0 && actor.Fp >= 100 && SkillRank(actor, Wild3PersonalSkill.FinestArts) > 0)
                     {
                         planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.FinestArts, defaultTarget, 0));
                     }

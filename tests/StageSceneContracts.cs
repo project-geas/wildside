@@ -3017,10 +3017,13 @@ public partial class StageSceneContracts : Node
             if (battleScene.Battle.Enemies[0].Hp >= 28000)
                 throw new InvalidOperationException("Gatling did not damage Beatrice.");
             int hpBeforeFa = battleScene.Battle.Enemies[0].Hp;
+            int savedBeatriceFaRank = content.World.Party[1].FinestArtsRank;
+            content.World.Party[1].FinestArtsRank = 1;
             content.World.Party[1].Fp = 100;
             content.World.Party[1].Bullets = 0;
-            battleScene.SelectCommand(0); // Shoot with 0 bullets + 100 FP -> Finest Arts!
+            battleScene.SelectCommand(0); // Shoot with 0 bullets + 100 FP + PS #26 -> Finest Arts!
             battleScene.ConfirmCommand();
+            content.World.Party[1].FinestArtsRank = savedBeatriceFaRank;
             if (battleScene.Battle.Enemies[0].Hp >= hpBeforeFa)
                 throw new InvalidOperationException("Finest Arts (100 FP + 0 Bullets) did not damage Beatrice.");
             content.World.RestAtInn();
@@ -7513,6 +7516,107 @@ public partial class StageSceneContracts : Node
                             if (b138Ext.LastPartyArcanaReflectedDamage <= 0 || !sawExtReflectSfx)
                                 throw new InvalidOperationException($"Wave 138: live Extension Arcana reflection must play 0x4022 (0x0024B670), got refDmg={b138Ext.LastPartyArcanaReflectedDamage}, sawSfx={sawExtReflectSfx}.");
                         }
+                    }
+
+                    // Wave 141: Live BattleScene #26 Finest Arts PS gating (0x0015AA38/0x002228C0) + Lombardia Missile Might 0-ammo & Overheat Get-Ready skip (0x0025A850/0x0025B200/0x0025B7A0)
+                    {
+                        // 1) On Foot at 0 Bullets + 100 FP WITHOUT PS #26 Finest Arts: Force menu omits Finest Arts, and Cell 0 executes unarmed Attack (#2) instead of Finest Arts.
+                        int savedFaRank141 = rcVeh.World.Party[0].FinestArtsRank;
+                        int savedFaBul141 = rcVeh.World.Party[0].Bullets;
+                        int savedFaFp141 = rcVeh.World.Party[0].Fp;
+                        bool savedFixed141 = rcVeh.World.BattleCommandFixed;
+                        rcVeh.World.BattleCommandFixed = true;
+                        rcVeh.World.SetTransport(Wild3Transport.Foot);
+                        b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, 0, [1]);
+                        if (b128Scene.Battle is { } b141Foot)
+                        {
+                            // Keep only party[0] alive so 1 command triggers the round immediately
+                            int[] savedHps141 = new int[rcVeh.World.Party.Count];
+                            for (int pi = 0; pi < rcVeh.World.Party.Count; pi++)
+                            {
+                                savedHps141[pi] = rcVeh.World.Party[pi].Hp;
+                                rcVeh.World.Party[pi].Hp = pi == 0 ? Math.Max(rcVeh.World.Party[pi].MaxHp, 400) : 0;
+                            }
+                            rcVeh.World.Party[0].FinestArtsRank = 0;
+                            rcVeh.World.Party[0].Bullets = 0;
+                            rcVeh.World.Party[0].Fp = 100;
+                            b141Foot.Enemies[0].Hp = Math.Max(b141Foot.Enemies[0].Hp, 5000);
+                            // Enter Level-1 Fight Cross and open Force SubMenu (without PS #26) -> count must exclude Finest Arts
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_left", Pressed = true }); // Cell 4 = Force Ability
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open Force SubMenu (no PS #26)
+                            int forceCountNoFa = b128Scene.SubMenuItemCount;
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true }); // Close Force SubMenu
+                            rcVeh.World.Party[0].FinestArtsRank = 1;
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Open Force SubMenu (with PS #26)
+                            int forceCountWithFa = b128Scene.SubMenuItemCount;
+                            if (forceCountWithFa != forceCountNoFa + 1)
+                                throw new InvalidOperationException($"Wave 141: OpenForceSubMenu must gate Finest Arts entry on PS #26 (0x0015AA38): without={forceCountNoFa}, with={forceCountWithFa}.");
+                            // Close Force SubMenu, return to Cell 0 (via Level 0 -> Level 1), clear FinestArtsRank back to 0, confirm Cell 0 -> must execute unarmed Attack (#2), NOT Finest Arts!
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true });
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true }); // Level 1 -> Level 0
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1 (Cell 0)
+                            rcVeh.World.Party[0].FinestArtsRank = 0;
+                            rcVeh.World.Party[0].Bullets = 0;
+                            rcVeh.World.Party[0].Fp = 100;
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                            for (int f = 0; f < 300 && b128Scene.IsExecutingRound; f++) b128Scene._Process(0.05);
+                            if (b141Foot.LastFinestArtsTriggered || rcVeh.World.Party[0].Fp == 0)
+                                throw new InvalidOperationException($"Wave 141: 0-bullet 100-FP Cell 0 without PS #26 must execute unarmed melee Attack (#2), NOT Finest Arts (trig={b141Foot.LastFinestArtsTriggered}, fp={rcVeh.World.Party[0].Fp}).");
+                            // Now equip PS #26 Finest Arts and confirm Cell 0 -> must execute Finest Arts!
+                            rcVeh.World.Party[0].FinestArtsRank = 1;
+                            rcVeh.World.Party[0].Bullets = 0;
+                            rcVeh.World.Party[0].Fp = 100;
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Cell 0 -> Finest Arts
+                            for (int f = 0; f < 300 && b128Scene.IsExecutingRound; f++) b128Scene._Process(0.05);
+                            if (!b141Foot.LastFinestArtsTriggered || rcVeh.World.Party[0].Fp >= 50)
+                                throw new InvalidOperationException($"Wave 141: 0-bullet 100-FP Cell 0 WITH PS #26 must execute Finest Arts (trig={b141Foot.LastFinestArtsTriggered}, fp={rcVeh.World.Party[0].Fp}).");
+                            for (int pi = 0; pi < rcVeh.World.Party.Count; pi++) rcVeh.World.Party[pi].Hp = savedHps141[pi];
+                        }
+                        rcVeh.World.Party[0].FinestArtsRank = savedFaRank141;
+                        rcVeh.World.Party[0].Bullets = savedFaBul141;
+                        rcVeh.World.Party[0].Fp = savedFaFp141;
+
+                        // 2) Lombardia Level-1 Missile Might (#114) 0-ammo gate (0x0025A850 / 0x0025B7A0) & Overheat Level-0 Get Ready skip (0x0025B200..0x0025B228)
+                        rcVeh.World.UnlockTransport(Wild3Transport.Lombardia);
+                        rcVeh.World.SetTransport(Wild3Transport.Lombardia);
+                        b128Scene.StartEncounter(Wild3EncounterInitiative.Normal, 99, [357]);
+                        if (b128Scene.Battle is { IsLombardiaBattle: true } b141Lomb)
+                        {
+                            b141Lomb.Enemies[0].Hp = Math.Max(b141Lomb.Enemies[0].Hp, 5000);
+                            // Drain Lombardia missiles to 0 via #114 Missile Might (keeping enemy alive)
+                            while (b141Lomb.LombardiaAmmo > 0)
+                            {
+                                b141Lomb.Enemies[0].Hp = Math.Max(b141Lomb.Enemies[0].Hp, 50000);
+                                b141Lomb.ExecuteVehicleAction(0, 114, 0);
+                            }
+                            if (b128Scene.IsCommandCellOffered(1, 1))
+                                throw new InvalidOperationException("Wave 141: Lombardia Level-1 Cell 1 (Missile Might #114) must be disabled at 0 ammo (0x0025A850).");
+                            // Enter Level-1 and press ps_up (Cell 1 = Missile Might) -> must refuse & show "You need to reload!" (*0x2E3240) + UiErrorSfxId
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true }); // Level 0 -> Level 1
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_up", Pressed = true });
+                            if (b128Scene.CommandCrossCell == 1
+                                || !b128Scene.BattleLogText.Contains("reload", StringComparison.OrdinalIgnoreCase)
+                                || b128Scene.LastBattleUiSfxId != Wild3Executable.UiErrorSfxId)
+                                throw new InvalidOperationException($"Wave 141: Lombardia 0-ammo Missile Might highlight must refuse with reload notice + error SFX: cell={b128Scene.CommandCrossCell}, log={b128Scene.BattleLogText}, sfx=0x{b128Scene.LastBattleUiSfxId:X4}.");
+                            // Back to Level 0, arm Overdrive (#115) and expire it so LombardiaOverheatTurns == 3
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_cross", Pressed = true }); // Level 1 -> Level 0
+                            rcVeh.World.Party[0].Fp = 100;
+                            b141Lomb.ExecuteVehicleAction(0, 115, 0);
+                            while (b141Lomb.LombardiaOverheatTurns == 0) b141Lomb.TickEndOfRoundStatusDurations();
+                            int ohBefore = b141Lomb.LombardiaOverheatTurns;
+                            if (ohBefore != 3 || b128Scene.IsCommandCellOffered(1, 0))
+                                throw new InvalidOperationException($"Wave 141: Lombardia Overheat must be 3 and lock out Level-1 cells: oh={ohBefore}, cell0={b128Scene.IsCommandCellOffered(1, 0)}.");
+                            // Press Circle on Level-0 Center ("Get Ready") while Overheated -> must skip Level-1 and immediately execute round (0x0025B200..0x0025B228)!
+                            b128Scene._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                            bool startedDirect = b128Scene.IsExecutingRound;
+                            for (int f = 0; f < 300 && b128Scene.IsExecutingRound; f++) b128Scene._Process(0.05);
+                            if (!startedDirect || b128Scene.CommandCrossLevel != 0 || b141Lomb.LombardiaOverheatTurns != ohBefore - 1)
+                                throw new InvalidOperationException($"Wave 141: Overheated Lombardia Level-0 Get Ready must skip Level-1 and tick Overheat {ohBefore}->{ohBefore - 1}: started={startedDirect}, lvl={b128Scene.CommandCrossLevel}, oh={b141Lomb.LombardiaOverheatTurns}.");
+                        }
+                        rcVeh.World.SetTransport(Wild3Transport.Foot);
+                        rcVeh.World.BattleCommandFixed = savedFixed141;
                     }
 
                     RemoveChild(b128Scene);
