@@ -1219,6 +1219,37 @@ public sealed class Wild3Battle
         return Math.Max(0, chance);
     }
 
+    /// <summary>Retail Battle Core SFX base ID for physical melee hit impacts (<c>SCUS_972.03 0x00148F98..0x00149018</c>: <c>0x4000..0x4002</c> via <c>rand() % 3</c>).</summary>
+    public const int RetailMeleeHitBaseSfxId = 0x4000;
+
+    /// <summary>Resolves the retail physical melee hit impact SFX ID (<c>SCUS_972.03 0x00148F98..0x00149018</c>: <c>0x4000</c>, <c>0x4001</c>, or <c>0x4002</c>).</summary>
+    public static int ResolveMeleeHitSfxId(int variant) => RetailMeleeHitBaseSfxId + (Math.Abs(variant) % 3);
+
+    /// <summary>Retail Battle Core SFX ID played on Force Ability activation (<c>SCUS_972.03 0x00194438..0x00194668</c>, <c>Task 5 0x0023CEF4</c>: <c>0x4007</c>).</summary>
+    public const int RetailForceActivateSfxId = 0x4007;
+
+    /// <summary>Retail Battle Core SFX ID played on Defend/Guard (<c>ActionId == 3</c>, skipped in Sandcraft, <c>SCUS_972.03 0x00250E24..0x00250E54</c>: <c>0x400C</c>).</summary>
+    public const int RetailDefendGuardSfxId = 0x400C;
+
+    /// <summary>Retail Battle Core SFX ID played on Arcana / Guardian Summon cast aura (<c>Kind 1/3</c>, <c>SCUS_972.03 0x00194688..0x001946A8</c>, <c>Task 1 0x001A132C</c>: <c>0x400D</c>).</summary>
+    public const int RetailArcanaCastSfxId = 0x400D;
+
+    /// <summary>Retail Battle Core SFX ID played on Battle Item use (<c>Kind == 4</c>, skipped in Sandcraft, <c>SCUS_972.03 0x001946C8..0x001946D8</c>, <c>0x00250E48..0x00250E60</c>: <c>0x400E</c>).</summary>
+    public const int RetailBattleItemUseSfxId = 0x400E;
+
+    /// <summary>Retail Battle Core SFX ID played on non-boss enemy dissolve in Vehicle battles (<c>SCUS_972.03 0x0015BDB8..0x0015BDCC</c>: <c>0x4018</c>).</summary>
+    public const int RetailEnemyDeathVehicleSfxId = 0x4018;
+
+    /// <summary>Retail Battle Core SFX ID played on non-boss enemy dissolve in Foot battles (<c>SCUS_972.03 0x0015BDC0..0x0015BDDC</c>: <c>0x4027</c>).</summary>
+    public const int RetailEnemyDeathFootSfxId = 0x4027;
+
+    /// <summary>Resolves the retail non-boss enemy death dissolve SFX ID (<c>SCUS_972.03 0x0015BDAC..0x0015BDEC</c>, called at <c>0x001FF338</c>): <c>0x4018</c> (Vehicle) or <c>0x4027</c> (Foot).</summary>
+    public static int ResolveEnemyDeathSfxId(bool isVehicleBattle) =>
+        isVehicleBattle ? RetailEnemyDeathVehicleSfxId : RetailEnemyDeathFootSfxId;
+
+    /// <summary>Retail Battle Core SFX ID played when an enemy physical attack (<c>Kind == 0</c>) knocks out a Drifter in a Horseback Battle (<c>SCUS_972.03 0x001FEA68..0x001FEAF8</c>: <c>0x4025</c>).</summary>
+    public const int RetailHorsebackDrifterKoSfxId = 0x4025;
+
     /// <summary>Retail Battle Core SFX ID played on Battle Chest traps <c>0..10</c> (<c>SCUS_972.03 0x0026F0C4</c>: <c>0x401B</c>).</summary>
     public const int RetailBattleChestTrapSfxId = 0x401B;
 
