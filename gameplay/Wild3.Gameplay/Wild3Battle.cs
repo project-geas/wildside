@@ -1037,6 +1037,7 @@ public sealed class Wild3Battle
     /// <summary>Most recent mid-battle story event phase written to <c>V[108]</c> (<c>0x66B420</c>) alongside <c>Flag[2045]</c> by <c>SCUS_972.03 0x00244020..0x00245070</c>.</summary>
     public int LastStoryBattleEventPhase { get; private set; }
     private bool _storyEvent1Triggered;
+    private bool _storyEvent2Triggered;
 
     /// <summary>True for boss battles where Escape is forbidden (auto-detected or explicitly set).</summary>
     public bool IsBossBattle { get; }
@@ -5305,8 +5306,8 @@ public sealed class Wild3Battle
                 if (FormationId == 77) SetBattleCounter(0, 1);
                 damage = Math.Max(0, damage - 350);
             }
-            // F#88 Lombardia (0x002465DC): connecting hits during round % 9 in {7, 8, 0} deal 3x damage.
-            if (FormationId == LombardiaFormationId && enemyIdx == 0 && BattleRoundCount > 0 && (BattleRoundCount % 9) is 7 or 8 or 0)
+            // F#88 Lombardia (0x002465DC..0x0024664C): 0x5BECE8 (1-based current round = BattleRoundCount + 1) % 9 in {7, 8, 0} deals 3x damage.
+            if (FormationId == LombardiaFormationId && enemyIdx == 0 && ((BattleRoundCount + 1) % 9) is 7 or 8 or 0)
                 damage *= 3;
             // F#313 Gespenst (0x00246D90 at 0x0015CA8C before 0x0015CCD4): Light dissipates shroud so the Light hit itself lands.
             if (FormationId == 313 && enemyIdx == 0 && element == Wild3Element.Light && BattleFlagBit0Set)
@@ -5331,7 +5332,13 @@ public sealed class Wild3Battle
             bool clampShatterNonLethal = target.Hp > 0 && (
                 (FormationId == 46 && World.ScriptRegisters[46] == 0 && enemyIdx is 0 or 2)
                 || (FormationId == AsgardMelodyFormationId && BattleRoundCount == 0)
-                || (FormationId == 80 && GetBattleCounter(1) != 0 && enemyIdx + 4 != GetBattleCounter(0)));
+                || (FormationId == 80 && GetBattleCounter(1) != 0 && enemyIdx + 4 != GetBattleCounter(0))
+                || (FormationId == MalikMelodyFormationId && GetBattleCounter(2) != 0 && enemyIdx + 4 != GetBattleCounter(1)));
+            if (!clampShatterNonLethal && SystemChronosActive && target.Hp > 0 && enemyIdx >= 0)
+            {
+                if (FormationId == 80 && GetBattleCounter(1) == 0) { SetBattleCounter(0, enemyIdx + 4); SetBattleCounter(1, 1); }
+                else if (FormationId == MalikMelodyFormationId && GetBattleCounter(2) == 0) { SetBattleCounter(1, enemyIdx + 4); SetBattleCounter(2, 1); }
+            }
             int shatterDmg = clampShatterNonLethal ? Math.Max(0, target.Hp - 1) : target.Hp;
             target.Status &= ~Wild3Status.Glass;
             target.GlassTurns = 0;
@@ -5349,13 +5356,21 @@ public sealed class Wild3Battle
             ApplyRetailBossPerHitOnEnemy(enemyIdx, target, shatterDmg, isMagic: false, element, isGatling: isGatling, isGatlingContinuation: isGatlingContinuation);
             return shatterDmg;
         }
-        // SCUS_972.03 0x00245700 (F#34 non-Gatling), 0x002457E8 (F#35 non-magic), 0x00245DF0 (F#66 Round 1), 0x002463D0 (F#80):
-        // target survives lethal damage at 1 HP.
+        // SCUS_972.03 0x00245700 (F#34 non-Gatling), 0x002457E8 (F#35 non-magic), 0x00245DF0 (F#66 Round 1),
+        // 0x002463D0..0x002464A0 (F#80), and 0x002469A4..0x00246A68 (F#97): target survives lethal damage at 1 HP.
         bool clampEnemyNonLethal = !scriptedBossInstantKill && target.Hp > 0 && (
             (FormationId == TatzelwurmFormationId && !isGatling)
             || (FormationId == 35 && !isMagic)
             || (FormationId == AsgardMelodyFormationId && BattleRoundCount == 0)
-            || (FormationId == 80 && GetBattleCounter(1) != 0 && enemyIdx + 4 != GetBattleCounter(0)));
+            || (FormationId == 80 && GetBattleCounter(1) != 0 && enemyIdx + 4 != GetBattleCounter(0))
+            || (FormationId == MalikMelodyFormationId && GetBattleCounter(2) != 0 && enemyIdx + 4 != GetBattleCounter(1)));
+        // SCUS_972.03 0x0024643C..0x002464A0 (F#80) & 0x00246A0C..0x00246A68 (F#97): under System Chronos, record the first lethal hit
+        // immediately so a second enemy cannot also be killed during the same time-stop window.
+        if (!clampEnemyNonLethal && SystemChronosActive && target.Hp > 0 && enemyIdx >= 0 && (scriptedBossInstantKill || damage >= target.Hp))
+        {
+            if (FormationId == 80 && GetBattleCounter(1) == 0) { SetBattleCounter(0, enemyIdx + 4); SetBattleCounter(1, 1); }
+            else if (FormationId == MalikMelodyFormationId && GetBattleCounter(2) == 0) { SetBattleCounter(1, enemyIdx + 4); SetBattleCounter(2, 1); }
+        }
         target.Hp = scriptedBossInstantKill
             ? 0
             : (clampEnemyNonLethal ? Math.Max(1, target.Hp - damage) : Math.Max(0, target.Hp - damage));
@@ -6412,14 +6427,34 @@ public sealed class Wild3Battle
         int shotPower = AttackPower + attPlusRank;
         Wild3Element attached = GetAttachedElement(memberIndex);
 
+        // SCUS_972.03 0x00249334..0x0024964C / 0x002496E0..0x00249844 / 0x002498D4..0x00249A3C / 0x00249AD0..0x00249CE4 / 0x00249D74..0x00249F7C:
+        // Gatling (CommandType == 2, 68(s4) != 0) evaluates boss cover ONCE at the start of the burst, picks a single coverer,
+        // and redirects every shot in the burst targeting that protected boss onto that same coverer.
+        int gatlingCoveredOrig = -1;
+        int gatlingCoveredRedirect = -1;
+        for (int s = 0; s < shots; s++)
+        {
+            int probeIdx = ResolveLivingEnemyTarget(targetEnemyIndices[s]);
+            if (probeIdx < 0) break;
+            int candidate = probeIdx;
+            if (TryResolveBossCoverIntercept(ref candidate, isPhysical: true))
+            {
+                gatlingCoveredOrig = probeIdx;
+                gatlingCoveredRedirect = candidate;
+                break;
+            }
+        }
+
         int totalDamage = 0;
         int anyBulletLanded = 0;
         int lastTargetIdx = firstLiving;
         for (int s = 0; s < shots; s++)
         {
-            int tIdx = ResolveLivingEnemyTarget(targetEnemyIndices[s]);
+            int rawIdx = targetEnemyIndices[s];
+            int tIdx = (gatlingCoveredOrig >= 0 && rawIdx == gatlingCoveredOrig)
+                ? ResolveLivingEnemyTarget(gatlingCoveredRedirect)
+                : ResolveLivingEnemyTarget(rawIdx);
             if (tIdx < 0) break;
-            TryResolveBossCoverIntercept(ref tIdx, isPhysical: true);
             lastTargetIdx = tIdx;
             Wild3Enemy target = Enemies[tIdx];
             bool isMelee = s >= loadedToFire;
@@ -10006,10 +10041,17 @@ public sealed class Wild3Battle
     /// <c>F#47 Janus</c> (<c>#681 Oops, sorry!</c>), <c>F#66 Asgard</c> (<c>#682 Auto Defender</c>),
     /// <c>F#89 Sadas</c> (<c>#683 You ain't layin' a finger on him!</c>), and <c>F#126/127 Nega Filgaia</c> (<c>#684 Sacrifice</c>).
     /// </summary>
-    private bool TryResolveBossCoverIntercept(ref int enemyIndex, bool isPhysical)
+    private bool TryResolveBossCoverIntercept(ref int enemyIndex, bool isPhysical, int incomingActionId = -1)
     {
-        // SCUS_972.03 0x00249320 / 0x002496CC / 0x002498C0 / 0x00249ABC / 0x00249D60: System Chronos (0x58E340 & 0x2000) bypasses all boss cover intercepts.
-        if (SystemChronosActive || enemyIndex < 0 || enemyIndex >= Enemies.Count || !Enemies[enemyIndex].Alive) return false;
+        // SCUS_972.03 0x002491D8 -> 0x00152650(targetSlot): the protected target itself must be alive and conscious
+        // (not Sleep/Paralysis/Glass/Bronze-5), and System Chronos (0x58E340 & 0x2000) bypasses all boss cover intercepts.
+        if (SystemChronosActive || enemyIndex < 0 || enemyIndex >= Enemies.Count || !IsEnemyConscious(Enemies[enemyIndex])) return false;
+        if (incomingActionId >= 0 && GetActionRecord(incomingActionId) is { } rec)
+        {
+            // SCUS_972.03 0x002491C4..0x002491E0 & 0x0024930C..0x0024931C: Kind == 3 (Summon) and (ActionSubKind & 0x02) != 0
+            // (utility/debuff/status/Analyze/Eraser/Pickpocket/Copy Ability) bypass all boss cover intercepts.
+            if (rec.Kind == 3 || (rec.ActionSubKind & 0x02) != 0) return false;
+        }
         int orig = enemyIndex;
         int redirected = -1;
         int actionId = -1;
@@ -10017,38 +10059,38 @@ public sealed class Wild3Battle
 
         switch (FormationId)
         {
-            // F#47 Janus + Romero + Dario (0x002492CC): single-target attacks on Janus (1) redirect onto conscious Romero (0) or Dario (2).
+            // F#47 Janus + Romero + Dario (0x002492CC..0x00249584): single-target attacks on conscious Janus (1) redirect onto living Romero (0) or Dario (2).
             case 47 when orig == 1 && Enemies.Count >= 3:
             {
-                bool rAlive = IsEnemyConscious(Enemies[0]);
-                bool dAlive = IsEnemyConscious(Enemies[2]);
+                bool rAlive = Enemies[0].Alive;
+                bool dAlive = Enemies[2].Alive;
                 if (rAlive && dAlive) redirected = _random.Next(2) == 0 ? 0 : 2;
                 else if (rAlive) redirected = 0;
                 else if (dAlive) redirected = 2;
                 if (redirected >= 0) { actionId = 681; fallbackName = "Oops, sorry!"; }
                 break;
             }
-            // F#66 Asgard + Melody (0x00249678): single-target attacks on Melody (1) redirect onto conscious Asgard (0).
-            case 66 when orig == 1 && Enemies.Count >= 2 && IsEnemyConscious(Enemies[0]):
+            // F#66 Asgard + Melody (0x00249678..0x00249864): single-target attacks on conscious Melody (1) redirect onto living Asgard (0).
+            case 66 when orig == 1 && Enemies.Count >= 2 && Enemies[0].Alive:
                 redirected = 0;
                 actionId = 682;
                 fallbackName = "Auto Defender";
                 break;
 
-            // F#89 Sadas Jr. + Sadas (0x00249868): single-target attacks on Sadas Jr. (0) redirect onto conscious Sadas (1).
-            case SadasFormationId when orig == 0 && Enemies.Count >= 2 && IsEnemyConscious(Enemies[1]):
+            // F#89 Sadas Jr. + Sadas (0x00249868..0x00249A60): single-target attacks on conscious Sadas Jr. (0) redirect onto living Sadas (1).
+            case SadasFormationId when orig == 0 && Enemies.Count >= 2 && Enemies[1].Alive:
                 redirected = 1;
                 actionId = 683;
                 fallbackName = "You ain't layin' a finger on him!";
                 break;
 
-            // F#126 Nega Filgaia + 2 Spirit Servants (0x00249BC4..0x00249C0C): Servant 0 (physical) skips cover on round % 3 == 0; Servant 2 (magic) skips cover on round % 4 == 0.
+            // F#126 Nega Filgaia + 2 Spirit Servants (0x00249BC4..0x00249C7C): Servant 0 (Kind==0 physical) skips cover on round % 3 == 0; Servant 2 (Kind!=0) skips cover on round % 4 == 0.
             case NegaFilgaiaServantsFormationId when orig == 1 && Enemies.Count >= 3:
             {
                 int currentRound = BattleRoundCount + 1;
                 int guardIdx = isPhysical ? 0 : 2;
                 bool active = isPhysical ? (currentRound % 3) != 0 : (currentRound % 4) != 0;
-                if (active && IsEnemyConscious(Enemies[guardIdx]))
+                if (active && Enemies[guardIdx].Alive)
                 {
                     redirected = guardIdx;
                     actionId = 684;
@@ -10056,11 +10098,11 @@ public sealed class Wild3Battle
                 }
                 break;
             }
-            // F#127 Nega Filgaia + 2 Messengers (0x00249D08): physical attacks redirect to conscious Messenger 0, else Messenger 2.
+            // F#127 Nega Filgaia + 2 Messengers (0x00249D08..0x00249F9C): Kind==0 physical attacks redirect to living Messenger 0, else Messenger 2.
             case NegaFilgaiaMessengersFormationId when orig == 1 && isPhysical && Enemies.Count >= 3:
             {
-                if (IsEnemyConscious(Enemies[0])) redirected = 0;
-                else if (IsEnemyConscious(Enemies[2])) redirected = 2;
+                if (Enemies[0].Alive) redirected = 0;
+                else if (Enemies[2].Alive) redirected = 2;
                 if (redirected >= 0) { actionId = 684; fallbackName = "Sacrifice"; }
                 break;
             }
@@ -11122,7 +11164,7 @@ public sealed class Wild3Battle
     {
         ClearLastBossIntercept();
         int effCost = ResolveArcanaCost(memberIndex, fpCost);
-        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
+        if (allowBossIntercept) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false, incomingActionId: incomingActionId > 0 ? incomingActionId : -1);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target, effCost) || !CanCastPartyArcana(actor)) return 0;
         _invisible.Remove(memberIndex);
         target.LastAttackerMemberIndex = memberIndex;
@@ -11948,8 +11990,11 @@ public sealed class Wild3Battle
 
     public int PartyUseElementalGem(int memberIndex, int itemId, int enemyIndex)
     {
+        ClearLastBossIntercept();
         Wild3Element elem = ResolveElementalGemElement(itemId);
         if (elem == Wild3Element.None) return 0;
+        // SCUS_972.03 0x00468950[#168..#175] (Kind=4, ActionSubKind=0, TargetScope=1): Elemental Gems trigger boss cover on F#47/66/89 and F#126 Servant 2.
+        TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: false);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target) || IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         if (!World.TryConsumeItem(itemId)) return 0;
         _invisible.Remove(memberIndex);
@@ -13489,7 +13534,7 @@ public sealed class Wild3Battle
         }
 
         ClearLastBossIntercept();
-        if (!(rec?.TargetsAll ?? false)) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: rec is { IsMagicAttack: false });
+        if (!(rec?.TargetsAll ?? false)) TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: rec is { Kind: 0 }, incomingActionId: actionId);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out actor, out Wild3Enemy target, effCost)) return 0;
         _invisible.Remove(memberIndex);
         target.LastAttackerMemberIndex = memberIndex;
@@ -15358,8 +15403,10 @@ public sealed class Wild3Battle
         // F#66 Asgard + Melody #402 Wide Barrier (0x00245D90..0x00245DEC): sets BattleFlags |= 0x40 (scripted battle conclusion).
         if (FormationId == AsgardMelodyFormationId && enemyIndex == 0 && actionId == 402)
             ConcludeScriptedBattleCore();
-        // F#32 Opening Train #227 Multiblast (0x00245620) & F#62 Schrodinger #391 Unbreakable spell? (0x00245E50): set c1=1.
-        if ((FormationId == 32 && actionId == 227) || (FormationId == 62 && actionId == 391))
+        // F#32 Opening Train #227 Multiblast (0x00245620), F#46 Janus Slot 1 (0x0024591C..0x0024595C), & F#62 Schrodinger #391 (0x00245E50): set c1=1.
+        if ((FormationId == 32 && actionId == 227)
+            || (FormationId == 46 && enemyIndex == 1 && _lastEnemySlotIndex == 1 && GetBattleCounter(1) == 0)
+            || (FormationId == 62 && actionId == 391))
             SetBattleCounter(1, 1);
         // F#91/92/93 Zeins (0x00246744..0x00246830): ANY Kind == 2 Enemy Power (incl. #501 Intercepts cancelled.)
         // disarms the Zein's Slot 1 intercept counter for the remainder of the round (F#91 checks slot 0; F#92/93 any enemy).
@@ -15795,6 +15842,24 @@ public sealed class Wild3Battle
                 {
                     SetBattleCounter(0, 1);
                     TriggerStoryEvent(1);
+                }
+                break;
+
+            case 46: // F#46 Janus + Romero + Dario (SCUS_972.03 0x002444E0..0x002445A0)
+                if (!_storyEvent1Triggered && World.ScriptRegisters[45] == 0 && GetBattleCounter(1) == 1)
+                {
+                    World.ScriptRegisters[45] = 1;
+                    if (World.ScriptRegisters.Count > 108) World.ScriptRegisters[108] = 1;
+                    TriggerStoryEvent(1);
+                }
+                if (!_storyEvent2Triggered && World.ScriptRegisters[46] == 0 && GetBattleCounter(0) == 1)
+                {
+                    _storyEvent2Triggered = true;
+                    World.ScriptRegisters[46] = 1;
+                    if (World.ScriptRegisters.Count > 108) World.ScriptRegisters[108] = 2;
+                    LastStoryBattleEventPhase = 2;
+                    if (World.ValueCount > 2045) World[2045] = 1;
+                    triggered = true;
                 }
                 break;
 

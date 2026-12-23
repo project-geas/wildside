@@ -19306,6 +19306,149 @@ public partial class BoundaryContracts : Node
                 }
             }
 
+            // Wave 158 (SCUS_972.03 0x00249170..0x00249FC4 & 0x00245370..0x00247B70):
+            // 1) Boss cover target-consciousness gate (0x002491D8 -> 0x00152650), Alive-only coverer (0x00249798), ActionSubKind & 0x02 bypass (0x002491CC), & Elemental Gem cover (#168..#175).
+            // 2) Gatling multi-shot single-coverer lock in F#47 (0x00249334..0x0024964C).
+            // 3) F#88 Lombardia 1-based round 3x damage window (0x002465DC..0x0024664C: (BattleRoundCount+1)%9 in {7,8,0}).
+            // 4) F#80 & F#97 Malik+Melody simultaneous-kill & System Chronos survival guard (0x002463D0..0x002464A0 & 0x002469A4..0x00246A68).
+            // 5) F#46 Janus Slot-1 Story Event 1 (0x0024591C -> V[45]=1) & Janus-death Story Event 2 (0x00244550 -> V[46]=1 unlocking Romero/Dario).
+            {
+                var acts158 = new Wild3ActionRecord[800];
+                acts158[0] = new Wild3ActionRecord(0, 0, 0, 1, 0, 0, 0, 0, 0, ActionSubKind: 0, TargetScope: 1);
+                acts158[43] = new Wild3ActionRecord(0, 24, 24, 0, 0, 0, 1, 0, 0, ActionSubKind: 7, TargetScope: 1); // #43 Eraser (SubKind & 0x02 != 0)
+                acts158[200] = new Wild3ActionRecord(0, 0, 0, 2, 0, 0, 0, 0, 0, ActionSubKind: 0, TargetScope: 1); // Damaging physical enemy power (Kind=0, SubKind=0)
+                acts158[201] = new Wild3ActionRecord(0, 0, 0, 1, 0, 0, 0, 0, 0, ActionSubKind: 0, TargetScope: 1);
+
+                static Wild3World MakeW158(int flagCount = 256)
+                {
+                    var w = new Wild3World(flagCount);
+                    var p = new Wild3PartyMember("Virginia", 30, 1000, 100, 20, 40) { Magic = 100, Fp = 100, Bullets = 6, MaxBullets = 6 };
+                    w.Party.Add(p);
+                    return w;
+                }
+
+                // (1a) Target consciousness gate + Alive-only coverer in F#66
+                var wCov = MakeW158();
+                wCov.Party[0].SetCopiedEnemyPowers([43, 200]);
+                wCov.SetItemCount(100, 5);
+                var asg158 = new Wild3Enemy("Asgard", 4500, 30, 10, 0, 0, monsterId: 344);
+                var mel158 = new Wild3Enemy("Melody", 4800, 25, 10, 0, 0, monsterId: 326) { Asleep = true, DefenseBoosted = true };
+                var bCov158 = new Wild3Battle(66, wCov, [asg158, mel158], randomSeed: 1581, actions: acts158);
+                int hitSleepMel = bCov158.PartyAttack(0, 1);
+                if (hitSleepMel <= 0 || bCov158.LastBossInterceptActionId != -1 || mel158.Hp >= 4800 || asg158.Hp != 4500)
+                    throw new InvalidOperationException($"Wave 158: Sleeping protected target must bypass cover (0x002491D8): hit={hitSleepMel} act={bCov158.LastBossInterceptActionId} melHp={mel158.Hp} asgHp={asg158.Hp}.");
+                mel158.Asleep = false;
+                asg158.Asleep = true;
+                int melBeforeSleepAsg = mel158.Hp;
+                bCov158.PartyAttack(0, 1);
+                if (bCov158.LastBossInterceptActionId != 682 || bCov158.LastBossInterceptRedirectedEnemyIndex != 0 || mel158.Hp != melBeforeSleepAsg || asg158.Hp >= 4500)
+                    throw new InvalidOperationException($"Wave 158: Living sleeping coverer must still intercept (0x00249798): act={bCov158.LastBossInterceptActionId} redir={bCov158.LastBossInterceptRedirectedEnemyIndex} melHp={mel158.Hp} asgHp={asg158.Hp}.");
+
+                // (1b) ActionSubKind & 0x02 utility copied power (#43 Eraser) bypasses cover and dispels Melody's Shield
+                asg158.Asleep = false;
+                mel158.DefenseBoosted = true;
+                wCov.Party[0].Fp = 100;
+                bCov158.PartyUseCopiedEnemyPower(0, 43, 1);
+                if (bCov158.LastBossInterceptActionId != -1 || mel158.DefenseBoosted)
+                    throw new InvalidOperationException($"Wave 158: ActionSubKind & 0x02 copied power (#43 Eraser) must bypass cover (0x002491CC): act={bCov158.LastBossInterceptActionId} defBoost={mel158.DefenseBoosted}.");
+                int asgBeforeCopy = asg158.Hp;
+                wCov.Party[0].Fp = 100;
+                bCov158.PartyUseCopiedEnemyPower(0, 200, 1);
+                if (bCov158.LastBossInterceptActionId != 682 || bCov158.LastBossInterceptRedirectedEnemyIndex != 0 || asg158.Hp >= asgBeforeCopy)
+                    throw new InvalidOperationException($"Wave 158: Damaging copied power must still trigger cover: act={bCov158.LastBossInterceptActionId} asgHp={asg158.Hp}/{asgBeforeCopy}.");
+
+                // (1c) Elemental Gems (#168..#175: Kind=4, SubKind=0) trigger cover on F#66 & F#126 Servant 2, bypass F#127 Messengers
+                int asgBeforeGem = asg158.Hp;
+                int melBeforeGem = mel158.Hp;
+                bCov158.PartyUseElementalGem(0, 100, 1);
+                if (bCov158.LastBossInterceptActionId != 682 || bCov158.LastBossInterceptRedirectedEnemyIndex != 0 || mel158.Hp != melBeforeGem || asg158.Hp >= asgBeforeGem)
+                    throw new InvalidOperationException($"Wave 158: Elemental Gem must trigger F#66 cover (0x00468950[#168..#175]): act={bCov158.LastBossInterceptActionId} melHp={mel158.Hp} asgHp={asg158.Hp}/{asgBeforeGem}.");
+                var b126Gem = new Wild3Battle(126, wCov, [new Wild3Enemy("Servant 0", 3000, 10, 0, 0, 0, monsterId: 387), new Wild3Enemy("Nega Filgaia", 9000, 10, 0, 0, 0, monsterId: 385), new Wild3Enemy("Servant 2", 3000, 10, 0, 0, 0, monsterId: 387)], randomSeed: 1582, actions: acts158);
+                b126Gem.PartyUseElementalGem(0, 100, 1);
+                if (b126Gem.LastBossInterceptActionId != 684 || b126Gem.LastBossInterceptRedirectedEnemyIndex != 2)
+                    throw new InvalidOperationException($"Wave 158: Elemental Gem (Kind=4 != 0) must redirect to F#126 Servant 2: act={b126Gem.LastBossInterceptActionId} redir={b126Gem.LastBossInterceptRedirectedEnemyIndex}.");
+                var nf127Gem = new Wild3Enemy("Nega Filgaia", 9000, 10, 0, 0, 0, monsterId: 386);
+                var b127Gem = new Wild3Battle(127, wCov, [new Wild3Enemy("Messenger 0", 3000, 10, 0, 0, 0, monsterId: 388), nf127Gem, new Wild3Enemy("Messenger 2", 3000, 10, 0, 0, 0, monsterId: 388)], randomSeed: 1583, actions: acts158);
+                b127Gem.PartyUseElementalGem(0, 100, 1);
+                if (b127Gem.LastBossInterceptActionId != -1 || nf127Gem.Hp >= 9000)
+                    throw new InvalidOperationException($"Wave 158: Elemental Gem (Kind=4 != 0) must bypass F#127 physical-only Messenger cover: act={b127Gem.LastBossInterceptActionId} nfHp={nf127Gem.Hp}.");
+
+                // (2) Gatling multi-shot single-coverer lock in F#47 (0x00249334..0x0024964C)
+                var wGat = MakeW158();
+                var romGat = new Wild3Enemy("Romero", 5000, 10, 0, 0, 0, monsterId: 353);
+                var janGat = new Wild3Enemy("Janus", 5000, 10, 0, 0, 0, monsterId: 333);
+                var darGat = new Wild3Enemy("Dario", 5000, 10, 0, 0, 0, monsterId: 350);
+                var bGat47 = new Wild3Battle(47, wGat, [romGat, janGat, darGat], randomSeed: 1584, actions: acts158);
+                bGat47.PartyRetailGatlingTargets(0, [1, 1, 1, 1]);
+                bool onlyRomHit = romGat.Hp < 5000 && darGat.Hp == 5000;
+                bool onlyDarHit = darGat.Hp < 5000 && romGat.Hp == 5000;
+                int oopsCount = 0;
+                foreach (string entry in bGat47.Log)
+                    if (entry.Contains("Oops, sorry!", StringComparison.Ordinal)) oopsCount++;
+                if (janGat.Hp != 5000 || (!onlyRomHit && !onlyDarHit) || oopsCount != 1)
+                    throw new InvalidOperationException($"Wave 158: F#47 Gatling must lock all shots onto one brother with 1 intercept log (0x00249334): jan={janGat.Hp} rom={romGat.Hp} dar={darGat.Hp} logs={oopsCount}.");
+
+                // (3) F#88 Lombardia 1-based round 3x damage window (0x002465DC..0x0024664C: Rounds 7, 8, 9 -> 3x; Rounds 6, 10 -> 1x)
+                static int SampleLombardia88ArcanaAtRound(int targetRound1Based)
+                {
+                    var w = MakeW158();
+                    var lomb = new Wild3Enemy("Lombardia", 50000, 10, 0, 0, 0, monsterId: 356);
+                    var b = new Wild3Battle(Wild3Battle.LombardiaFormationId, w, [lomb], randomSeed: 1585);
+                    for (int r = 1; r < targetRound1Based; r++) b.ExecuteEndOfRoundMonsterMechanics();
+                    lomb.Airborne = false;
+                    return b.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 2, skipFpScaling: true);
+                }
+                int dmgR6 = SampleLombardia88ArcanaAtRound(6);
+                int dmgR7 = SampleLombardia88ArcanaAtRound(7);
+                int dmgR8 = SampleLombardia88ArcanaAtRound(8);
+                int dmgR9 = SampleLombardia88ArcanaAtRound(9);
+                int dmgR10 = SampleLombardia88ArcanaAtRound(10);
+                if (dmgR6 <= 0 || dmgR7 != dmgR6 * 3 || dmgR8 != dmgR6 * 3 || dmgR9 != dmgR6 * 3 || dmgR10 != dmgR6)
+                    throw new InvalidOperationException($"Wave 158: F#88 Lombardia 3x damage window must cover 1-based Rounds 7/8/9 (0x00246608): R6={dmgR6} R7={dmgR7} R8={dmgR8} R9={dmgR9} R10={dmgR10}.");
+
+                // (4) F#97 & F#80 simultaneous-kill & System Chronos survival guard (0x002463D0..0x002464A0 & 0x002469A4..0x00246A68)
+                var w97c = MakeW158();
+                w97c.Party[0].SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                var mal97c = new Wild3Enemy("Malik", 10, 10, 0, 0, 0, monsterId: 345);
+                var mel97c = new Wild3Enemy("Melody", 10, 10, 0, 0, 0, monsterId: 326);
+                var b97c = new Wild3Battle(Wild3Battle.MalikMelodyFormationId, w97c, [mal97c, mel97c], randomSeed: 1586, isBossBattle: true);
+                b97c.PartySummonGuardian(0, mediumSlot: 0);
+                w97c.Party[0].Fp = 100;
+                b97c.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 10);
+                b97c.PartyArcana(0, 1, 10, Wild3Element.Fire, power: 20);
+                if (mal97c.Alive || b97c.GetBattleCounter(1) != 4 || b97c.GetBattleCounter(2) != 1 || mel97c.Hp != 1)
+                    throw new InvalidOperationException($"Wave 158: F#97 System Chronos survival guard failed (0x002469A4..0x00246A68): malAlive={mal97c.Alive} c1={b97c.GetBattleCounter(1)} c2={b97c.GetBattleCounter(2)} melHp={mel97c.Hp}.");
+
+                // (5) F#46 Janus Slot-1 Story Event 1 (0x0024591C -> V[45]=1) & Janus-death Story Event 2 (0x00244550 -> V[46]=1 unlocking Romero/Dario)
+                var w46 = MakeW158(4096);
+                w46.ScriptRegisters[45] = 0;
+                w46.ScriptRegisters[46] = 0;
+                var rom46 = new Wild3Enemy("Romero", 10, 10, 0, 0, 0, monsterId: 353);
+                var jan46 = new Wild3Enemy("Janus", 10, 10, 0, 0, 0, monsterId: 333)
+                {
+                    ActionIds = [201, 200],
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 201, 100, Wild3MonsterAiCondition.BattleCounterEquals, 1, 99, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 200, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var dar46 = new Wild3Enemy("Dario", 10, 10, 0, 0, 0, monsterId: 350);
+                var b46 = new Wild3Battle(46, w46, [rom46, jan46, dar46], randomSeed: 1587, actions: acts158);
+                b46.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 10);
+                if (!rom46.Alive || rom46.Hp != 1)
+                    throw new InvalidOperationException($"Wave 158: F#46 Romero must survive at 1 HP while V[46]==0: hp={rom46.Hp}.");
+                b46.EnemyTakeTurn(1, 0);
+                if (b46.GetBattleCounter(1) != 1 || w46.ScriptRegisters[45] != 1 || w46.ScriptRegisters[108] != 1 || w46[2045] != 1 || b46.LastStoryBattleEventPhase != 1)
+                    throw new InvalidOperationException($"Wave 158: F#46 Janus Slot 1 must trigger Story Event 1 (0x0024591C/0x002444E0): c1={b46.GetBattleCounter(1)} v45={w46.ScriptRegisters[45]} v108={w46.ScriptRegisters[108]} phase={b46.LastStoryBattleEventPhase}.");
+                b46.PartyArcana(0, 1, 10, Wild3Element.Fire, power: 10);
+                if (jan46.Alive || w46.ScriptRegisters[46] != 1 || w46.ScriptRegisters[108] != 2 || b46.LastStoryBattleEventPhase != 2)
+                    throw new InvalidOperationException($"Wave 158: F#46 Janus defeat must trigger Story Event 2 (0x00244550): janAlive={jan46.Alive} v46={w46.ScriptRegisters[46]} v108={w46.ScriptRegisters[108]} phase={b46.LastStoryBattleEventPhase}.");
+                b46.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 10);
+                if (rom46.Alive)
+                    throw new InvalidOperationException($"Wave 158: F#46 Romero must be killable once V[46]==1: romHp={rom46.Hp}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
