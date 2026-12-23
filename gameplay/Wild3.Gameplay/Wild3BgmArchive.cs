@@ -78,11 +78,11 @@ public sealed class Wild3BgmArchive
     /// <summary>Retail boss &amp; Gunner's Heaven battle BGM (<c>SCUS_972.03 0x001657C8</c>/<c>0x00165814</c>, <c>BATTLE_03</c>).</summary>
     public const int BossBattleTrack = 83;
 
-    /// <summary>Retail Sandcraft battle BGM (<c>SCUS_972.03 0x001657B4</c>, <c>BATTLE_07</c>).</summary>
-    public const int SandcraftBattleTrack = 75;
+    /// <summary>Retail Lombardia aerial battle BGM (<c>SCUS_972.03 0x001657A0..0x001657B4</c>, <c>BattleFlags &amp; 0x10</c>, <c>BATTLE_07</c>).</summary>
+    public const int LombardiaBattleTrack = 75;
 
-    /// <summary>Retail Lombardia aerial battle BGM (<c>0x002F10D0[30]</c>, <c>BATTLE_08</c>).</summary>
-    public const int LombardiaBattleTrack = 76;
+    /// <summary>Retail special/scripted battle BGM (<c>0x002F10D0[30]</c>, <c>BATTLE_08</c>; played via <c>V[111]</c>).</summary>
+    public const int SandcraftBattleTrack = 76;
 
     /// <summary>Retail battle victory fanfare BGM (<c>SCUS_972.03 0x0023465C</c>/<c>0x00234E24</c>, <c>BATTLE_10</c>).</summary>
     public const int VictoryTrack = 28;

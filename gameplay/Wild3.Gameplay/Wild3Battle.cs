@@ -1464,11 +1464,20 @@ public sealed class Wild3Battle
     /// </summary>
     /// <summary>
     /// Party index of the lone Drifter isolated on-field during a retail <see cref="Wild3EncounterInitiative.Surrounded"/>
-    /// battle (<c>SCUS_972.03 0x001F7030</c> + <c>0x0016DB40..0x0016DBC0</c>), or <c>-1</c> when the full party fights.
+    /// battle (<c>SCUS_972.03 0x001F7030</c> + <c>0x0016DB40..0x0016DBC0</c>), or <c>-1</c> when the full party fights
+    /// (including after Turn-4 reinforcements arrive at <c>0x001561F8..0x00156274</c> or after Gimel Coin Retry at <c>0x00232E08</c>).
     /// </summary>
-    public int SurroundedVictimIndex { get; }
+    public int SurroundedVictimIndex { get; private set; }
+    private readonly int _initialSurroundedVictimIndex;
+    private readonly Wild3EncounterInitiative _initialInitiative;
 
-    /// <summary>True when this battle isolated a single Drifter under retail <see cref="Wild3EncounterInitiative.Surrounded"/> rules (<c>0x0016DB40</c>).</summary>
+    /// <summary>True once comrades have arrived as Turn-4 reinforcements in a Surrounded battle (<c>SCUS_972.03 0x001561F8..0x00156260</c>, <c>0x00195A34</c>).</summary>
+    public bool SurroundedReinforcementsArrived { get; private set; }
+
+    /// <summary>True when Turn-4 Surrounded comrades arrived on the most recent <see cref="ExecuteEndOfRoundMonsterMechanics"/> call.</summary>
+    public bool LastSurroundedReinforcementsArrived { get; private set; }
+
+    /// <summary>True when this battle is currently isolating a single Drifter under retail <see cref="Wild3EncounterInitiative.Surrounded"/> rules (<c>0x0016DB40</c>).</summary>
     public bool IsSurroundedSoloBattle => SurroundedVictimIndex >= 0;
 
     /// <summary>
@@ -2073,7 +2082,7 @@ public sealed class Wild3Battle
     public char BattleGrade { get; private set; } = 'C';
 
     /// <summary>Opening battle initiative (Normal, Preemptive, Ambush).</summary>
-    public Wild3EncounterInitiative Initiative { get; }
+    public Wild3EncounterInitiative Initiative { get; private set; }
 
     // SCUS_972.03 0x0020EE50..0x0020EF58, 0x0020008C, 0x002341B4:
     // Lucky Card (combatant flag 0x0800) is per-Drifter (+1.0x EXP); Gella Card (combatant flag 0x0400) is per-enemy (2x enemy Gella).
@@ -2992,8 +3001,10 @@ public sealed class Wild3Battle
         if (IsBossBattle || IsSandcraftBattle || IsLombardiaBattle || IsHorsebackBattle || FormationId is 1100 or 1101 or 1102)
             initiative = Wild3EncounterInitiative.Normal;
         Initiative = initiative;
+        _initialInitiative = initiative;
         // SCUS_972.03 0x001F7030..0x001F70F4 & 0x0016DB2C..0x0016DBC0: Surrounded (code 3) isolates ONE Drifter
-        // lacking PS #53 Eagle Eye onto the battlefield ([victim, -1, -1, -1]) and restores the 4-Drifter roster at battle end (0x00234F10).
+        // lacking PS #53 Eagle Eye onto the battlefield ([victim, -1, -1, -1]), brings the other 3 as reinforcements
+        // entering Turn 4 (0x001561F8..0x00156260 -> 0x00195A34), or restores the 4-Drifter roster at battle end (0x00234F10).
         int surroundedVictim = -1;
         if (initiative == Wild3EncounterInitiative.Surrounded && world.Party.Count >= 2)
         {
@@ -3010,6 +3021,7 @@ public sealed class Wild3Battle
             }
         }
         SurroundedVictimIndex = surroundedVictim;
+        _initialSurroundedVictimIndex = surroundedVictim;
         foreach (Wild3PartyMember member in world.Party)
         {
             int startEffMax = EffectiveBattleMaxHp(member);
@@ -3636,6 +3648,8 @@ public sealed class Wild3Battle
                 else if (ev.ActionName.Length > 0)
                     roundLog.Add($"{eName}: {ev.ActionName}");
             }
+            if (LastSurroundedReinforcementsArrived)
+                roundLog.Add("Your comrades come to the rescue!");
         }
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
@@ -10114,6 +10128,7 @@ public sealed class Wild3Battle
     /// </summary>
     public IReadOnlyList<Wild3EndOfRoundMonsterEvent> ExecuteEndOfRoundMonsterMechanics()
     {
+        LastSurroundedReinforcementsArrived = false;
         if (Outcome != Wild3BattleOutcome.Ongoing) return [];
         var events = new List<Wild3EndOfRoundMonsterEvent>();
         int savedTurn = Turn;
@@ -10186,9 +10201,32 @@ public sealed class Wild3Battle
         }
         // SCUS_972.03 0x00155E34..0x00155E3C: clear round-scoped combo-mark target (0x576EA4 = -1) at end of round.
         _comboMarkTargetMemberIndex = -1;
-        // 3. Retail end-of-round boss & monster state transitions (SCUS_972.03 0x0024A05C & 0x0024A360..0x0024A930).
+        // SCUS_972.03 0x001560DC..0x00156100 & 0x00156334..0x00156384: System Chronos (0x58E340 & 0x2000) freezes
+        // BattleTurn (0x5BECE8), Surrounded Turn-4 reinforcements (0x1561F8), and 0x24A360 end-of-round boss timers.
+        if (SystemChronosActive)
+            return events;
+        // 3. Advance BattleTurn (0x5BECE8) and check retail Surrounded Turn-4 comrades rescue (0x001561F8..0x00156274 -> 0x0014E5F0 -> 0x00195A34).
         BattleRoundCount++;
         World.LastBattleRoundCount = BattleRoundCount;
+        if (Outcome == Wild3BattleOutcome.Ongoing && IsSurroundedSoloBattle && BattleRoundCount >= 3)
+        {
+            int soloVictim = SurroundedVictimIndex;
+            SurroundedVictimIndex = -1;
+            SurroundedReinforcementsArrived = true;
+            LastSurroundedReinforcementsArrived = true;
+            // SCUS_972.03 0x00195B8C -> 0x0016F690: initialize arriving comrades onto the battlefield (FP = Level, clamped HP).
+            for (int pi = 0; pi < World.Party.Count; pi++)
+            {
+                if (pi == soloVictim || !World.IsPartyMemberInActiveSlots(pi)) continue;
+                Wild3PartyMember comrade = World.Party[pi];
+                int effMax = EffectiveBattleMaxHp(comrade);
+                if (comrade.Hp > effMax) comrade.Hp = effMax;
+                comrade.Fp = Math.Clamp(comrade.Level, 1, 100);
+            }
+            RefreshPartySosGuardStates();
+            _log.Add("Your comrades come to the rescue!");
+        }
+        // 4. Retail end-of-round boss & monster state transitions (SCUS_972.03 0x0024A05C & 0x0024A360..0x0024A930).
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
             switch (FormationId)
@@ -11605,6 +11643,20 @@ public sealed class Wild3Battle
         LastReflectedDamage = 0;
         LastPartyArcanaReflectedDamage = 0;
         LastDistortionBarrierAbsorbed = 0;
+        // SCUS_972.03 0x00232E04..0x00232E08 & 0x00232EBC..0x00232F50: Gimel Coin Retry clears Initiative (0x576E50=0)
+        // and clears Surrounded solo isolation (0x00100000), restarting with the full party; #56 Reset (0x00232990) preserves initial Initiative.
+        if (isGimelCoinRetry)
+        {
+            Initiative = Wild3EncounterInitiative.Normal;
+            SurroundedVictimIndex = -1;
+        }
+        else
+        {
+            Initiative = _initialInitiative;
+            SurroundedVictimIndex = _initialSurroundedVictimIndex;
+        }
+        SurroundedReinforcementsArrived = false;
+        LastSurroundedReinforcementsArrived = false;
         ApplyRetailFormationCombatantInit();
         RefreshPartySosGuardStates();
         Turn = 0;

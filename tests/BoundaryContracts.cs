@@ -18975,6 +18975,88 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 152: UseMigrantSealItem caused vehicle HP dip: sc={w152.SandcraftHp}/{w152.SandcraftMaxHp} (was {scHpBefore}/{scMaxBefore}) lm={w152.LombardiaHp} (was {lmHpBefore}).");
             }
 
+            // Wave 153 SCUS_972.03 parity:
+            // 1) Surrounded Turn-4 comrades rescue (0x001561F8..0x00156274 -> 0x0014E5F0 -> 0x00195A34..0x00195B90);
+            // 2) System Chronos freezes BattleRoundCount & Turn-4 reinforcements (0x001560DC..0x00156100);
+            // 3) Gimel Coin Retry clears Initiative & Surrounded isolation (0x00232E08), whereas #56 Reset preserves initial Initiative (0x00232990);
+            // 4) Battle BGM Lombardia (0x10 -> Track 75 BATTLE_07) vs Sandcraft (0x08 -> falls through to 85/83 unless V[111] overrides) (0x001657A0..0x00165858).
+            {
+                var w153 = new Wild3World(Wild3World.RetailFlagCount);
+                w153.Party.Add(new Wild3PartyMember("Virginia", 12, 400, 40, 20, 20) { EagleEyeRank = 1 });
+                w153.Party.Add(new Wild3PartyMember("Jet", 14, 420, 45, 22, 22) { EagleEyeRank = 1 });
+                w153.Party.Add(new Wild3PartyMember("Clive", 16, 480, 50, 24, 24) { EagleEyeRank = 0 }); // lone vulnerable victim (index 2)
+                w153.Party.Add(new Wild3PartyMember("Gallows", 15, 440, 42, 21, 21) { EagleEyeRank = 1 });
+                w153.Party[2].SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                w153.Party[2].Fp = 100;
+                var tank153 = new Wild3Enemy("Sand Golem", maxHp: 5000, attack: 10, defense: 50, gellaReward: 10, expReward: 10, level: 15);
+                var b153 = new Wild3Battle(0, w153, [tank153], randomSeed: 7, initiative: Wild3EncounterInitiative.Surrounded);
+                if (!b153.IsSurroundedSoloBattle || b153.SurroundedVictimIndex != 2 || b153.IsPartyMemberOnField(0))
+                    throw new InvalidOperationException($"Wave 153: Surrounded must isolate victim 2, got {b153.SurroundedVictimIndex}.");
+
+                // Round 1 & Round 2 complete -> still solo (BattleRoundCount = 1, 2; Turn = 2, 3 < 4)
+                b153.ExecuteEndOfRoundMonsterMechanics();
+                if (!b153.IsSurroundedSoloBattle || b153.BattleRoundCount != 1 || b153.SurroundedReinforcementsArrived)
+                    throw new InvalidOperationException($"Wave 153: After Round 1 victim must stay solo (rc={b153.BattleRoundCount}).");
+                b153.ExecuteEndOfRoundMonsterMechanics();
+                if (!b153.IsSurroundedSoloBattle || b153.BattleRoundCount != 2 || b153.SurroundedReinforcementsArrived)
+                    throw new InvalidOperationException($"Wave 153: After Round 2 victim must stay solo (rc={b153.BattleRoundCount}).");
+
+                // System Chronos freezes BattleRoundCount & Turn-4 reinforcement trigger (0x001560DC)
+                w153.Party[2].Fp = 100;
+                b153.PartySummonGuardian(2, mediumSlot: 0);
+                if (!b153.SystemChronosActive)
+                    throw new InvalidOperationException("Wave 153: System Chronos failed to activate on Surrounded victim.");
+                b153.ExecuteEndOfRoundMonsterMechanics();
+                if (b153.BattleRoundCount != 2 || !b153.IsSurroundedSoloBattle || b153.SurroundedReinforcementsArrived)
+                    throw new InvalidOperationException($"Wave 153: System Chronos must freeze BattleRoundCount & reinforcements (rc={b153.BattleRoundCount}).");
+                w153.Party[2].Fp = 0;
+                b153.ConsumeSystemChronosTurn();
+
+                // Round 3 completes -> Turn becomes 4 -> comrades arrive (0x001561F8 -> 0x00195A34), restoring all 4 Drifters with FP = Level
+                w153.Party[0].Fp = 99;
+                b153.ExecuteEndOfRoundMonsterMechanics();
+                if (b153.BattleRoundCount != 3 || b153.IsSurroundedSoloBattle || !b153.SurroundedReinforcementsArrived || !b153.LastSurroundedReinforcementsArrived
+                    || !b153.IsPartyMemberOnField(0) || !b153.IsPartyMemberOnField(1) || !b153.IsPartyMemberOnField(3)
+                    || w153.Party[0].Fp != 12 || w153.Party[1].Fp != 14 || w153.Party[3].Fp != 15)
+                    throw new InvalidOperationException($"Wave 153: Turn-4 comrades rescue failed: solo={b153.IsSurroundedSoloBattle} arrived={b153.SurroundedReinforcementsArrived} fp=[{w153.Party[0].Fp},{w153.Party[1].Fp},{w153.Party[3].Fp}].");
+
+                // #56 Reset (0x00232990) preserves initial Surrounded Initiative & solo victim; Gimel Coin Retry (0x00232E08) clears both to Normal full party.
+                w153.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                var b153Reset = new Wild3Battle(0, w153, [new Wild3Enemy("Brute", maxHp: 5000, attack: 9999, defense: 10, gellaReward: 10, expReward: 10, level: 15, aim: 999)], randomSeed: 7, initiative: Wild3EncounterInitiative.Surrounded);
+                b153Reset.ExecuteEndOfRoundMonsterMechanics();
+                b153Reset.ExecuteEndOfRoundMonsterMechanics();
+                b153Reset.ExecuteEndOfRoundMonsterMechanics(); // comrades arrive
+                if (b153Reset.IsSurroundedSoloBattle)
+                    throw new InvalidOperationException("Wave 153: expected comrades arrived before #56 Reset check.");
+                w153.Party[2].Fp = 100;
+                if (!b153Reset.PartyResetArcana(2, fpCost: 0)
+                    || b153Reset.Initiative != Wild3EncounterInitiative.Surrounded
+                    || b153Reset.SurroundedVictimIndex != 2
+                    || b153Reset.SurroundedReinforcementsArrived)
+                    throw new InvalidOperationException($"Wave 153: #56 Reset must preserve initial Surrounded state (init={b153Reset.Initiative} vic={b153Reset.SurroundedVictimIndex}).");
+                b153Reset.EnemyAttack(0, 2, aimBonusPercent: 999); // KO lone victim -> Defeat
+                if (b153Reset.Outcome != Wild3BattleOutcome.Defeat || !b153Reset.RetryWithGimelCoin())
+                    throw new InvalidOperationException("Wave 153: expected Defeat and Gimel Coin Retry.");
+                if (b153Reset.Initiative != Wild3EncounterInitiative.Normal || b153Reset.IsSurroundedSoloBattle || !b153Reset.IsPartyMemberOnField(0))
+                    throw new InvalidOperationException($"Wave 153: Gimel Coin Retry must clear Initiative to Normal and restore full party (init={b153Reset.Initiative} vic={b153Reset.SurroundedVictimIndex}).");
+
+                // Battle BGM: Lombardia (0x10) -> Track 75; Sandcraft (0x08) -> Track 85 (Normal) / 83 (Boss) unless V[111] overrides.
+                var w153Bgm = new Wild3World(Wild3World.RetailFlagCount);
+                w153Bgm.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 20));
+                var mob153 = new Wild3Enemy("Sand Worm", maxHp: 500, attack: 20, defense: 20, gellaReward: 10, expReward: 10, level: 20);
+                w153Bgm.UnlockTransport(Wild3Transport.Lombardia);
+                w153Bgm.SetTransport(Wild3Transport.Lombardia);
+                var bLomb153 = new Wild3Battle(0, w153Bgm, [mob153], isBossBattle: false);
+                w153Bgm.UnlockTransport(Wild3Transport.Sandcraft);
+                w153Bgm.SetTransport(Wild3Transport.Sandcraft);
+                var bScNorm153 = new Wild3Battle(0, w153Bgm, [mob153], isBossBattle: false);
+                var bScBoss153 = new Wild3Battle(0, w153Bgm, [mob153], isBossBattle: true);
+                if (w153Bgm.ResolveBattleBgm(bLomb153) != 75
+                    || w153Bgm.ResolveBattleBgm(bScNorm153) != 85
+                    || w153Bgm.ResolveBattleBgm(bScBoss153) != 83)
+                    throw new InvalidOperationException($"Wave 153: Battle BGM mismatch (lomb={w153Bgm.ResolveBattleBgm(bLomb153)} scNorm={w153Bgm.ResolveBattleBgm(bScNorm153)} scBoss={w153Bgm.ResolveBattleBgm(bScBoss153)}).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

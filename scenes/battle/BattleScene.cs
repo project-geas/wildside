@@ -2389,8 +2389,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         float spread = 640f / Math.Max(1, party.Count);
         for (int i = 0; i < party.Count; i++)
         {
-            if (_statusLayer.GetNodeOrNull<Control>($"Column{i}")?.GetNodeOrNull<ColorRect>("Shade") is { } shade)
-                shade.Visible = choosing && i != _activeMember;
+            if (_statusLayer.GetNodeOrNull<Control>($"Column{i}") is { } col)
+            {
+                col.Visible = Battle is null || Battle.IsPartyMemberOnField(i);
+                if (col.GetNodeOrNull<ColorRect>("Shade") is { } shade)
+                    shade.Visible = choosing && i != _activeMember;
+            }
             Wild3PartyMember m = party[i];
             var (name, hp, fp, fill) = _statusColumns[i];
             name.Text = m.Name;
@@ -4096,10 +4100,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _currentBgmTrack = battleTrack;
         if (battleTrack >= 0) PlayBgmTrack(battleTrack, updateCombatTrack: true);
         if (Battle.IsHorsebackBattle) PlayBattleCoreSfx(Wild3Battle.RetailHorsebackBattleStartSfxId);
+        string surroundedBanner = Battle.Initiative == Wild3EncounterInitiative.Surrounded
+            && Battle.SurroundedVictimIndex >= 0
+            && Battle.SurroundedVictimIndex < _content.World.Party.Count
+            ? $"{_content.World.Party[Battle.SurroundedVictimIndex].Name}{RetailBattleCombatMessage(2, " is in danger!")}"
+            : RetailBattleCombatMessage(1, "Ambushed!");
         string initTag = Battle.Initiative switch
         {
             Wild3EncounterInitiative.Preemptive => RetailBattleCombatMessage(0, "Preemptive strike!") + " ",
             Wild3EncounterInitiative.Ambush => RetailBattleCombatMessage(1, "Ambushed!") + " ",
+            Wild3EncounterInitiative.Surrounded => surroundedBanner + " ",
             _ => "",
         };
         _logLabel.Text = Battle.IsBuerEntranceLightEncounter
@@ -4166,7 +4176,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             bool pre = Battle.Initiative == Wild3EncounterInitiative.Preemptive;
             _skillBannerLabel.Text = pre
                 ? $"* {RetailBattleCombatMessage(0, "Preemptive strike!")} *"
-                : $"* {RetailBattleCombatMessage(1, "Ambushed!")} *";
+                : Battle.Initiative == Wild3EncounterInitiative.Surrounded
+                    ? $"* {surroundedBanner} *"
+                    : $"* {RetailBattleCombatMessage(1, "Ambushed!")} *";
             _skillBannerLabel.Modulate = pre ? new Color(0.32f, 0.96f, 0.52f) : new Color(1.0f, 0.36f, 0.30f);
             _skillBannerPanel.Visible = true;
             _damagePopupTimer = 1.6f;
@@ -6824,6 +6836,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
             }
             if (!battle.SystemChronosActive)
+            {
             foreach (Wild3EndOfRoundMonsterEvent eor in battle.ExecuteEndOfRoundMonsterMechanics())
             {
                 string eName = eor.EnemyIndex >= 0 && eor.EnemyIndex < battle.Enemies.Count ? battle.Enemies[eor.EnemyIndex].Name : "Enemy";
@@ -6852,6 +6865,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (eor.ActionId > 0) TriggerRetailActionVfx(eor.ActionId, ePos);
                     eorNotice = $"{eName}: {eor.ActionName}";
                 }
+            }
+            if (battle.LastSurroundedReinforcementsArrived)
+            {
+                string rescueMsg = RetailBattleCombatMessage(35, "Your comrades come to the rescue!");
+                ShowActionName(rescueMsg);
+                eorNotice = rescueMsg;
+            }
             }
             battle.ResetEndOfRoundSfxFlags();
             for (int pi = 0; pi < _content.World.Party.Count; pi++)
@@ -8181,7 +8201,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 else if (battle.LastSosSupportTriggered)
                 {
                     TriggerGuardShieldFx(vPos);
-                    hitSummary += $" {RetailBattleCombatMessage(35, "Your comrades come to the rescue!")}";
+                    hitSummary += " SOS Support activated!";
                 }
                 else if (prevVictimHp * 4 > victim.MaxHp && victim.Hp > 0 && victim.Hp * 4 <= victim.MaxHp)
                 {
@@ -9549,6 +9569,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Wild3PartyMember pm = battle.World.Party[i];
             int meshIdx = DrifterMeshIndex(pm);
             if (meshIdx < 0 || meshIdx >= _partyDrifters3D.Count) continue;
+            if (!battle.IsPartyMemberOnField(i)) continue;
             bool ko = pm.Hp <= 0;
             Node3D d = _partyDrifters3D[meshIdx];
             d.Visible = true;

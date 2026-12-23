@@ -248,8 +248,8 @@ public partial class TitleContracts : Node
                 || bgm.MusicBoxLabel(Wild3BgmArchive.NormalBattleTrack) != "BATTLE_01"
                 || bgm.MusicBoxLabel(Wild3BgmArchive.AmbushBattleTrack) != "BATTLE_02"
                 || bgm.MusicBoxLabel(Wild3BgmArchive.BossBattleTrack) != "BATTLE_03"
-                || bgm.MusicBoxLabel(Wild3BgmArchive.SandcraftBattleTrack) != "BATTLE_07"
-                || bgm.MusicBoxLabel(Wild3BgmArchive.LombardiaBattleTrack) != "BATTLE_08"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.LombardiaBattleTrack) != "BATTLE_07"
+                || bgm.MusicBoxLabel(Wild3BgmArchive.SandcraftBattleTrack) != "BATTLE_08"
                 || bgm.MusicBoxLabel(Wild3BgmArchive.VictoryTrack) != "BATTLE_10"
                 || bgm.MusicBoxLabel(Wild3BgmArchive.DefeatTrack) != "BATTLE_11")
                 throw new InvalidOperationException("MusicBoxLabel did not match SCUS_972.03 0x002F10D0/0x002E6894 retail BGM mapping.");
