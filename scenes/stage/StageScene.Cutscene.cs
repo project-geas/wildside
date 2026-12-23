@@ -1890,8 +1890,7 @@ public partial class StageScene
                 {
                     int delayedId = _eventVm.PendingDelayedEventId;
                     _eventVm.ClearPendingDelayedEvent();
-                    if (_eventMachine is null || _eventMachine.Status == ScriptStatus.Finished)
-                        RunEvent(delayedId);
+                    QueueOrRunEvent(delayedId);
                 }
                 ticks++;
             }
@@ -4433,10 +4432,11 @@ public partial class StageScene
             }
             else if (hook == 2)
             {
-                // STG/STGEVTP.BIN d40.bin hook 2 (0x8b0240..0x8b02A4, Abyss): increment step byte V[21] & queue deck[step - 1].
+                // STG/STGEVTP.BIN d40.bin hook 2 (0x8b0240..0x8b02A4 -> 0x1774a0, Abyss): increment step byte V[21] & queue deck[step - 1].
                 _content.World.ScriptRegisters[21] = ReadScriptRegister(21);
-                _content.World.AdvanceRetailAbyssFloor();
+                int evId = _content.World.AdvanceRetailAbyssFloor();
                 WriteScriptRegister(21, _content.World.AbyssFloorStep);
+                if (evId > 0) QueueOrRunEvent(evId);
             }
             else if (hook == 3)
             {
@@ -4455,7 +4455,8 @@ public partial class StageScene
                 // STG/STGEVTP.BIN d40.bin hook 9 (0x8b02b0..0x8b0338 -> 0x1774a0): queue Abyss event 96 (uninitialized),
                 // 101 (V[29] != 0 clear/exit), or deck[AbyssFloorStep] (next floor).
                 _content.World.ScriptRegisters[29] = ReadScriptRegister(29);
-                _content.World.ResolveRetailAbyssNextEvent();
+                int evId = _content.World.ResolveRetailAbyssNextEvent();
+                if (evId > 0) QueueOrRunEvent(evId);
             }
             else if (hook == 11)
             {
