@@ -8627,6 +8627,62 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 156: SCUS_972.03 0x001F7C50..0x001F7CCC — Flag[128] != 0 && Flag[2474] == 0 aborts the encounter tick
+            // BEFORE #47 MTC Recovery (0x18EF20) and BEFORE encounter gauge accumulation.
+            {
+                var rc156 = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int savedF128 = rc156.World[Wild3World.OverworldLateStateBgmFlag];
+                int savedF2474 = rc156.World[Wild3World.OverworldBgmOverrideFlag];
+                int savedF3002 = rc156.World[Wild3World.RetailMtcUnlockedFlag];
+                int savedMtcRank = rc156.World.Party.Count > 0 ? rc156.World.Party[0].MtcRecoveryRank : 0;
+                int savedMtcAcc = rc156.World.Party.Count > 0 ? rc156.World.Party[0].MtcStepAccumulator : 0;
+                var savedRoster156 = rc156.World.GetScriptPartyRoster();
+                StageScene s156 = GD.Load<PackedScene>(StageScene.Scene).Instantiate<StageScene>();
+                AddChild(s156);
+                await Frames(2);
+                try
+                {
+                    rc156.World.SetScriptPartyRoster(0, 1, 2, 3);
+                    s156.Load("d01.bin", 9);
+                    await Frames(2);
+                    rc156.World[Wild3World.RetailMtcUnlockedFlag] = 1;
+                    if (rc156.World.Party.Count > 0)
+                    {
+                        rc156.World.Party[0].MtcRecoveryRank = 1;
+                        rc156.World.Party[0].MtcStepAccumulator = 0;
+                    }
+                    rc156.World[Wild3World.OverworldLateStateBgmFlag] = 1;
+                    rc156.World[Wild3World.OverworldBgmOverrideFlag] = 0;
+                    for (int i = 0; i < 120; i++)
+                        s156.RecordFieldStep(20f, isRunning: true);
+                    if (s156.EncounterWarningActive)
+                        throw new InvalidOperationException("Wave 156: Flag[128]=1 & Flag[2474]=0 must suppress encounter trigger in RecordFieldStep (0x001F7C50).");
+                    if (rc156.World.Party.Count > 0 && rc156.World.Party[0].MtcStepAccumulator != 0)
+                        throw new InvalidOperationException($"Wave 156: Flag[128]=1 & Flag[2474]=0 must skip 0x18EF20 MTC recovery step tick (0x001F7CC8), got acc={rc156.World.Party[0].MtcStepAccumulator}.");
+
+                    // Clearing suppression via Flag[2474]=1 restores MTC recovery step accumulation.
+                    rc156.World[Wild3World.OverworldBgmOverrideFlag] = 1;
+                    s156.RecordFieldStep(20f, isRunning: true);
+                    if (rc156.World.Party.Count > 0 && rc156.World.Party[0].MtcStepAccumulator <= 0)
+                        throw new InvalidOperationException("Wave 156: Setting Flag[2474]=1 must re-enable 0x18EF20 MTC recovery step tick in RecordFieldStep.");
+                }
+                finally
+                {
+                    rc156.World[Wild3World.OverworldLateStateBgmFlag] = savedF128;
+                    rc156.World[Wild3World.OverworldBgmOverrideFlag] = savedF2474;
+                    rc156.World[Wild3World.RetailMtcUnlockedFlag] = savedF3002;
+                    rc156.World.SetScriptPartyRoster(savedRoster156.Slot0, savedRoster156.Slot1, savedRoster156.Slot2, savedRoster156.Slot3);
+                    if (rc156.World.Party.Count > 0)
+                    {
+                        rc156.World.Party[0].MtcRecoveryRank = savedMtcRank;
+                        rc156.World.Party[0].MtcStepAccumulator = savedMtcAcc;
+                    }
+                    RemoveChild(s156);
+                    s156.QueueFree();
+                    await Frames(2);
+                }
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

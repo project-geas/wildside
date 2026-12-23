@@ -2453,6 +2453,8 @@ public sealed class Wild3Battle
     public int LastEqualizedTargetHealedHp { get; private set; }
     private int _vitalizerCount;
     private int _tatzelwurmDamageTaken;
+    // SCUS_972.03 0x002481DC..0x0024826C: tracks whether a party member Guarded or used normal Attack/Shoot on F#34 Tatzelwurm (slot 4).
+    private bool _tatzelwurmPartyGuardOrBasicAttack;
 
     /// <summary>
     /// Retail elemental field zone check (<c>SCUS_972.03 0x00201DC0..0x002020FC</c>): returns <c>+1</c> when
@@ -3010,14 +3012,14 @@ public sealed class Wild3Battle
         {
             var vulnerable = new List<int>(world.Party.Count);
             for (int i = 0; i < world.Party.Count; i++)
-                if (world.Party[i].Hp > 0 && world.GetEffectivePersonalSkillRank(world.Party[i], Wild3PersonalSkill.EagleEye) <= 0)
+                if (world.IsPartyMemberInActiveSlots(i) && world.Party[i].Hp > 0 && world.GetEffectivePersonalSkillRank(world.Party[i], Wild3PersonalSkill.EagleEye) <= 0)
                     vulnerable.Add(i);
             if (vulnerable.Count > 0)
                 surroundedVictim = vulnerable[_random.Next(vulnerable.Count)];
             else
             {
                 for (int i = 0; i < world.Party.Count; i++)
-                    if (world.Party[i].Hp > 0) { surroundedVictim = i; break; }
+                    if (world.IsPartyMemberInActiveSlots(i) && world.Party[i].Hp > 0) { surroundedVictim = i; break; }
             }
         }
         SurroundedVictimIndex = surroundedVictim;
@@ -5241,14 +5243,20 @@ public sealed class Wild3Battle
         bool scriptedBossInstantKill = false;
         if (damage > 0)
         {
-            // SCUS_972.03 0x0024563C..0x00245730: F#34 Tatzelwurm (Jet prologue) accumulates damage (>=128 & V[45]==0 -> c1=5 at -5404(0x5c));
-            // Gatling finishes immediately (HP=0), while non-Gatling hits cannot reduce HP below 1.
+            // SCUS_972.03 0x0024563C..0x00245730: F#34 Tatzelwurm (Jet prologue) stores last hit damage in c2 (-5400(0x5c)),
+            // accumulates total damage (>=128 & V[45]==0 -> c1=5 at -5404(0x5c)); Gatling finishes immediately (HP=0),
+            // while non-Gatling hits cannot reduce HP below 1.
             if (FormationId == TatzelwurmFormationId)
             {
+                SetBattleCounter(2, damage);
                 int cum = GetBattleCounter(6) + damage;
                 SetBattleCounter(6, cum);
                 if (cum >= 128 && !_storyEvent1Triggered && GetBattleCounter(1) < 5) SetBattleCounter(1, 5);
-                if (isGatling) scriptedBossInstantKill = true;
+                if (isGatling)
+                {
+                    _tatzelwurmPartyGuardOrBasicAttack = false;
+                    scriptedBossInstantKill = true;
+                }
             }
             // SCUS_972.03 0x00245734..0x00245818: F#35 Hobgob Boss (Gallows prologue) accumulates damage (>=108 & !magic & V[45]==0 -> c1=5 at -5404(0x5c));
             // 0x0024440C..0x0024446C then fires c0=1 & Party[0].Fp=100; Arcana/magic on slot 0 deals 2x damage & finishes immediately (HP=0).
@@ -5898,6 +5906,7 @@ public sealed class Wild3Battle
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
         if (IsPartyIncapacitatedToAct(memberIndex, actor)) return 0;
         target.LastAttackerMemberIndex = memberIndex;
+        if (FormationId == TatzelwurmFormationId && enemyIndex == 0) _tatzelwurmPartyGuardOrBasicAttack = true;
         _invisible.Remove(memberIndex);
         if (actor.Status.HasFlag(Wild3Status.Confusion) && _random.Next(100) < 50) { Turn++; return 0; }
         bool isAccelerated = _accelerated.Remove(memberIndex);
@@ -5993,6 +6002,7 @@ public sealed class Wild3Battle
         TryResolveBossCoverIntercept(ref enemyIndex, isPhysical: true);
         if (!TryResolvePartyAndEnemy(memberIndex, enemyIndex, out Wild3PartyMember actor, out Wild3Enemy target)) return 0;
         target.LastAttackerMemberIndex = memberIndex;
+        if (FormationId == TatzelwurmFormationId && enemyIndex == 0) _tatzelwurmPartyGuardOrBasicAttack = true;
         _invisible.Remove(memberIndex);
         if (actor.Bullets <= 0)
         {
@@ -10118,7 +10128,10 @@ public sealed class Wild3Battle
     private void AdvanceRetailBattleCountersAfterEnemyTurn(Wild3Enemy actor)
     {
         if (actor.MonsterId == TatzelwurmMonsterId || FormationId == TatzelwurmFormationId)
+        {
             SetBattleCounter(1, LastEnemyActionId == 202 ? 0 : GetBattleCounter(1) + 1);
+            _tatzelwurmPartyGuardOrBasicAttack = false;
+        }
         else if (FormationId == ChameleonManFormationId)
         {
             if (LastEnemyActionId == 440)
@@ -10131,8 +10144,6 @@ public sealed class Wild3Battle
         }
         else if (actor.MonsterId is ChameleonManMonsterId or SlicksterMonsterId)
             SetBattleCounter(0, GetBattleCounter(0) == 0 ? 1 : 0);
-        else if (FormationId == NebirosFormationId)
-            SetBattleCounter(0, (GetBattleCounter(0) + 1) & 3);
         else if (FormationId is 61 or 66 && LastEnemyActionId == 400 && GetBattleCounter(0) == 0)
         {
             // F#61/66 Asgard High-power barrier erected.: save base DEF/MGR in BattleCounter[2..3] and start 3-turn decay counter.
@@ -10694,6 +10705,11 @@ public sealed class Wild3Battle
         // 1. Formation-specific retail boss AI overrides (SCUS_972.03 0x002480E4..0x00248B14).
         switch (FormationId)
         {
+            // F#34 Tatzelwurm (0x002481DC..0x0024826C): post-tutorial (c0 == 1) after taking damage (c2 != 0),
+            // if a party member Guarded or used normal Attack/Shoot on slot 4, force Slot 0 (#202 Recovery).
+            case TatzelwurmFormationId when GetBattleCounter(0) == 1 && GetBattleCounter(2) != 0 && _tatzelwurmPartyGuardOrBasicAttack:
+                return OverrideSlot(0);
+
             // F#46 / F#47 Janus, Romero, Dario (0x00248274 / 0x00248314): Trinity (slot 2) requires both Romero & Dario conscious.
             case 46 when enemyIndex == 1 && currentSlot == 2:
                 if (Enemies.Count < 3 || !IsEnemyConscious(Enemies[0]) || !IsEnemyConscious(Enemies[2]))
@@ -10750,13 +10766,17 @@ public sealed class Wild3Battle
             case 92 when GetBattleCounter(0) == 2:
                 return OverrideSlot(1);
 
-            // F#93 Zaverga Zein (0x0024861C..0x00248648): 1-based battle round (0x005BECE8 == BattleRoundCount + 1) == 4 with >= 2 living allies -> Paradigm Pollution (slot 1).
-            case 93 when BattleRoundCount + 1 == 4 && CountLivingEnemies() >= 2:
+            // F#93 Zaverga Zein (0x0024861C..0x00248648): 1-based battle round (0x005BECE8 == BattleRoundCount + 1) == 4
+            // with 0x21ACF0(side=1, self, min=0, max=1) => CountLivingEnemies() <= 1 -> Slot 1 (#245).
+            case 93 when BattleRoundCount + 1 == 4 && CountLivingEnemies() <= 1:
                 return OverrideSlot(1);
 
-            // F#107 Nebiros (0x00248650): selects elemental spell slot 0..3 from BattleCounter[0].
+            // F#107 Nebiros (0x00248650..0x00248654): lh v0, -19856(0x67) reads script register V[0] (0x0066B270) directly.
             case NebirosFormationId:
-                return OverrideSlot(GetBattleCounter(0) & 3);
+            {
+                int v0Slot = World.ScriptRegisters.Count > 0 ? World.ScriptRegisters[0] : 0;
+                return OverrideSlot(v0Slot);
+            }
 
             // F#311 Humpty & Dumpty (0x00248A8C): when Dumpty (index 1) is conscious and < 50% HP, Humpty casts Critical Heal (slot 0) on Dumpty.
             case HumptyDumptyFormationId when enemyIndex == 0 && Enemies.Count >= 2:
@@ -11222,6 +11242,7 @@ public sealed class Wild3Battle
         {
             _guarding.Add(memberIndex);
             _sosGuarding.Remove(memberIndex);
+            if (FormationId == TatzelwurmFormationId) _tatzelwurmPartyGuardOrBasicAttack = true;
             // SCUS_972.03 0x002157A8..0x002157F8 & 0x00217B84: Sandcraft (0x5BE696, 0..4) & Lombardia (0x5BE6FE, 0..5) crew Guard counters.
             if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
             else if (IsLombardiaBattle) LombardiaGuardCount = Math.Min(5, LombardiaGuardCount + 1);
