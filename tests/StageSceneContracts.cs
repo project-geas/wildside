@@ -8522,6 +8522,47 @@ public partial class StageSceneContracts : Node
                 exScene.Free();
             }
 
+            // Wave 153: Live BattleScene Surrounded start banner ("<Name> is in danger!"), off-field avatar/column hiding,
+            // and Turn-4 comrades rescue ("Your comrades come to the rescue!") parity (SCUS_972.03 0x001F609C, 0x001561F8, 0x00195A34).
+            {
+                var rc153 = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                var savedParty153 = new System.Collections.Generic.List<Wild3PartyMember>(rc153.World.Party);
+                int savedBgm153 = rc153.World.ScriptRegisters[Wild3World.BattleBgmRegister];
+                try
+                {
+                    rc153.World.ScriptRegisters[Wild3World.BattleBgmRegister] = 0;
+                    rc153.World.Party.Clear();
+                    rc153.World.Party.Add(new Wild3PartyMember("Virginia", 12, 400, 40, 20, 20) { EagleEyeRank = 1 });
+                    rc153.World.Party.Add(new Wild3PartyMember("Jet", 14, 420, 45, 22, 22) { EagleEyeRank = 1 });
+                    rc153.World.Party.Add(new Wild3PartyMember("Clive", 16, 480, 50, 24, 24) { EagleEyeRank = 0 });
+                    rc153.World.Party.Add(new Wild3PartyMember("Gallows", 15, 440, 42, 21, 21) { EagleEyeRank = 1 });
+                    var bScene153 = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                    AddChild(bScene153);
+                    await Frames(2);
+                    bScene153.StartEncounter(Wild3EncounterInitiative.Surrounded, 98);
+                    await Frames(2);
+                    if (bScene153.Battle is null || !bScene153.Battle.IsSurroundedSoloBattle || bScene153.Battle.SurroundedVictimIndex != 2)
+                        throw new InvalidOperationException($"Wave 153: live Surrounded battle did not isolate Clive (2), got {bScene153.Battle?.SurroundedVictimIndex}.");
+                    if (!bScene153.BattleLogText.Contains("Clive is in danger!", StringComparison.Ordinal))
+                        throw new InvalidOperationException($"Wave 153: Surrounded start log must display 'Clive is in danger!' (0x001F609C), got '{bScene153.BattleLogText}'.");
+                    // Advance 3 rounds via ExecuteEndOfRoundMonsterMechanics -> Turn 4 comrades arrive!
+                    bScene153.Battle.ExecuteEndOfRoundMonsterMechanics();
+                    bScene153.Battle.ExecuteEndOfRoundMonsterMechanics();
+                    bScene153.Battle.ExecuteEndOfRoundMonsterMechanics();
+                    if (bScene153.Battle.IsSurroundedSoloBattle || !bScene153.Battle.LastSurroundedReinforcementsArrived || !bScene153.Battle.IsPartyMemberOnField(0))
+                        throw new InvalidOperationException("Wave 153: live BattleScene Surrounded Turn-4 comrades did not arrive.");
+                    RemoveChild(bScene153);
+                    bScene153.QueueFree();
+                    await Frames(2);
+                }
+                finally
+                {
+                    rc153.World.Party.Clear();
+                    foreach (Wild3PartyMember m in savedParty153) rc153.World.Party.Add(m);
+                    rc153.World.ScriptRegisters[Wild3World.BattleBgmRegister] = savedBgm153;
+                }
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

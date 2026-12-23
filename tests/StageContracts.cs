@@ -2450,8 +2450,11 @@ public partial class StageContracts : Node
                 bgmWorld.SetTransport(Wild3Transport.Lombardia);
                 var lombBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: false);
                 bgmWorld.SetTransport(Wild3Transport.Foot);
-                if (bgmWorld.ResolveBattleBgm(scBattle) != 75 || bgmWorld.ResolveBattleBgm(lombBattle) != 76)
-                    throw new InvalidOperationException("ResolveBattleBgm vehicle tracks did not match retail 75/76.");
+                var scBossBattle = new Wild3Battle(0, bgmWorld, [dummyEnemy], isBossBattle: true);
+                if (bgmWorld.ResolveBattleBgm(lombBattle) != 75
+                    || bgmWorld.ResolveBattleBgm(scBattle) != 85
+                    || bgmWorld.ResolveBattleBgm(scBossBattle) != 83)
+                    throw new InvalidOperationException($"ResolveBattleBgm vehicle tracks did not match SCUS_972.03 0x001657A0..0x00165858 (lomb={bgmWorld.ResolveBattleBgm(lombBattle)} sc={bgmWorld.ResolveBattleBgm(scBattle)} scBoss={bgmWorld.ResolveBattleBgm(scBossBattle)}).");
                 bgmWorld.ScriptRegisters[Wild3World.BattleBgmRegister] = 82;
                 if (bgmWorld.ResolveBattleBgm(normalBattle) != 82)
                     throw new InvalidOperationException("V[111] battle BGM override failed.");

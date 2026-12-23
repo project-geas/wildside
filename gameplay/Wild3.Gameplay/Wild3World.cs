@@ -2968,9 +2968,10 @@ public sealed class Wild3World(int valueCount)
     }
 
     /// <summary>
-    /// Resolves the retail battle BGM track (<c>SCUS_972.03 0x00165740..0x00165864</c>): honors <c>V[111]</c> overrides
-    /// (<c>255</c> preserves the currently playing stage BGM and returns <c>-1</c>), then Sandcraft (<c>75</c>),
-    /// Lombardia (<c>76</c>), Boss / Gunner's Heaven (<c>83</c>), Ambush (<c>84</c>), and Normal (<c>85</c>).
+    /// Resolves the retail battle BGM track (<c>SCUS_972.03 0x00165740..0x00165868</c>): honors <c>V[111]</c> overrides
+    /// (<c>255</c> preserves the currently playing stage BGM and returns <c>-1</c>), then Lombardia (<c>0x10</c> -&gt; Track <c>75</c>
+    /// <c>BATTLE_07</c>), Boss / Gunner's Heaven (<c>83</c>), Ambush / Surrounded (<c>84</c>), and Normal (<c>85</c>).
+    /// Sandcraft (<c>0x08</c>) has no hardcoded override at <c>0x001657A0</c> and falls through to Boss (<c>83</c>) / Normal (<c>85</c>) unless <c>V[111]</c> overrides.
     /// </summary>
     public int ResolveBattleBgm(Wild3Battle battle, int currentPlayingTrack = -1)
     {
@@ -2985,7 +2986,6 @@ public sealed class Wild3World(int valueCount)
             }
             if (low > 0 && low < Wild3BgmArchive.TrackCount) return low;
         }
-        if (battle.IsSandcraftBattle) return Wild3BgmArchive.SandcraftBattleTrack;
         if (battle.IsLombardiaBattle) return Wild3BgmArchive.LombardiaBattleTrack;
         if (battle.IsBossBattle) return Wild3BgmArchive.BossBattleTrack;
         // SCUS_972.03 0x001657CC..0x00165868: in Gunner's Heaven (Flag[645]), keep current arena BGM (-1) unless Flag[1947] requests Track 83 (and clears Flag[1947]).
