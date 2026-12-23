@@ -6547,6 +6547,7 @@ public sealed class Wild3Battle
             World.SetItemCount(itemId, qty - 1);
             int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
             int totalDamage = 0;
+            int[] gemDealt = new int[Enemies.Count];
             for (int i = 0; i < Enemies.Count; i++)
             {
                 Wild3Enemy enemy = Enemies[i];
@@ -6561,6 +6562,7 @@ public sealed class Wild3Battle
                     ushort killBits = ElementBitsOf(gemElem);
                     if (killBits != 0) _elementalKillBits[i] = killBits;
                 }
+                gemDealt[i] = dmg;
                 totalDamage += dmg;
             }
             TotalDamageDealt += totalDamage;
@@ -6568,8 +6570,8 @@ public sealed class Wild3Battle
             for (int i = 0; i < Enemies.Count; i++)
             {
                 if (!Enemies[i].Alive) continue;
-                // SCUS_972.03 0x0021C190: Elemental Gems have Kind==4 (trigger OnElementBit/Weakness/Any/NonWeakness, NOT OnPhysical/OnMagic).
-                if (TryTriggerEnemyCounter(i, memberIndex, incomingCategory: 4, gemElem, incomingActionId: 0, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+                // SCUS_972.03 0x0021C190 & 0x0021C220: Elemental Gems have Kind==4 and check per-target damage > 0.
+                if (TryTriggerEnemyCounter(i, memberIndex, incomingCategory: 4, gemElem, incomingActionId: 0, hitLanded: gemDealt[i] > 0) > 0 || LastEnemyCounterActionId >= 0)
                     break;
             }
             Turn++;
@@ -6713,6 +6715,7 @@ public sealed class Wild3Battle
             actor.Fp -= fpCost;
             int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
             int totalDamage = 0;
+            int[] keyDealt = new int[Enemies.Count];
             for (int i = 0; i < Enemies.Count; i++)
             {
                 Wild3Enemy enemy = Enemies[i];
@@ -6725,6 +6728,7 @@ public sealed class Wild3Battle
                     ushort killBits = ElementBitsOf(keyElem);
                     if (killBits != 0) _elementalKillBits[i] = killBits;
                 }
+                keyDealt[i] = dmg;
                 totalDamage += dmg;
             }
             TotalDamageDealt += totalDamage;
@@ -6732,7 +6736,7 @@ public sealed class Wild3Battle
             for (int i = 0; i < Enemies.Count; i++)
             {
                 if (!Enemies[i].Alive) continue;
-                if (TryTriggerEnemyCounter(i, memberIndex, incomingCategory: 4, keyElem, incomingActionId: 0, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+                if (TryTriggerEnemyCounter(i, memberIndex, incomingCategory: 4, keyElem, incomingActionId: 0, hitLanded: keyDealt[i] > 0) > 0 || LastEnemyCounterActionId >= 0)
                     break;
             }
             Turn++;
@@ -7041,6 +7045,7 @@ public sealed class Wild3Battle
             return totalHealed;
         }
         int totalDamage = 0;
+        int[] summonDealt = new int[Enemies.Count];
         for (int ei = 0; ei < Enemies.Count; ei++)
         {
             Wild3Enemy enemy = Enemies[ei];
@@ -7053,7 +7058,9 @@ public sealed class Wild3Battle
                 if (mqRate > 0 && (mqRate >= 100 || _random.Next(100) < mqRate))
                 {
                     int mqDmg = RetailMercilessQueenDamage(enemy.MaxHp, spent, effMag);
-                    totalDamage += ApplyEnemyDamage(enemy, mqDmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true);
+                    int dealtMq = ApplyEnemyDamage(enemy, mqDmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true);
+                    summonDealt[ei] = dealtMq;
+                    totalDamage += dealtMq;
                     if (!enemy.Alive) World.AwardMtcExp(actor, enemy.Level);
                 }
                 continue;
@@ -7064,7 +7071,9 @@ public sealed class Wild3Battle
             int baseDmg = Math.Max(0, (effMag * summonPower * EnemyProtectMult(enemy) / 16 - effMdf) * spent / 100) * (80 + _random.Next(40)) / 100;
             if (SkillRank(actor, Wild3PersonalSkill.Sorcery) > 0) baseDmg = baseDmg * (100 + SkillRank(actor, Wild3PersonalSkill.Sorcery) * 15) / 100;
             Wild3Element hitElem = summonActionId is 10 or 11 or 12 or 13 or 15 or 21 ? elem : Wild3Element.None;
-            totalDamage += ApplyElementalHit(baseDmg, hitElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), isMagic: true, casterMemberIndex: memberIndex, bypassMagicImmune: true);
+            int dealtSum = ApplyElementalHit(baseDmg, hitElem, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), isMagic: true, casterMemberIndex: memberIndex, bypassMagicImmune: true);
+            summonDealt[ei] = dealtSum;
+            totalDamage += dealtSum;
             // the executable's victory (0x1FF74C): killing blow with action #16 (Lucky Shot) guarantees the item drop
             if (!enemy.Alive && summonActionId == 16) _luckyShotKills.Add(ei);
             // SCUS_972.03 0x00200500..0x002005B0 -> 0x0018E220: Guardian Summon (#10..#21) kill awards MTC EXP,
@@ -7086,8 +7095,8 @@ public sealed class Wild3Battle
             if (!Enemies[ei].Alive) continue;
             Enemies[ei].LastAttackerMemberIndex = memberIndex;
             Wild3Element counterElem = summonActionId is 10 or 11 or 12 or 13 or 15 or 21 ? elem : Wild3Element.None;
-            // SCUS_972.03 0x0021C548: Guardian Summons have Kind==3, so CounterKind 65 (OnMagic, Kind==1) does not fire.
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 3, counterElem, incomingActionId: summonActionId, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+            // SCUS_972.03 0x0021C548 & 0x0021C220: Guardian Summons have Kind==3 and check per-target damage > 0.
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 3, counterElem, incomingActionId: summonActionId, hitLanded: summonDealt[ei] > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
@@ -7648,6 +7657,7 @@ public sealed class Wild3Battle
         LastAttackEvaded = false;
         LastAttackCritical = false;
         int total = 0;
+        int[] vehDealt = new int[_enemies.Count];
         bool anyHitLanded = false;
         for (int ei = 0; ei < _enemies.Count; ei++)
         {
@@ -7812,6 +7822,7 @@ public sealed class Wild3Battle
                     ? ApplyElementalHit(dmg, element, enemy, SkillRank(actor, Wild3PersonalSkill.Weakness), wakeSleep: true, isMagic: false, casterMemberIndex: memberIndex, skipElementalZone: true, bypassFieldZonePenalty: true)
                     : ApplyEnemyDamage(enemy, dmg, wakeSleep: true, bypassFieldZonePenalty: true, bypassPhysicalImmune: !isKindZeroVehicle);
             }
+            vehDealt[ei] = dealt;
             total += dealt;
             if (!enemy.Alive && element != Wild3Element.None)
             {
@@ -7835,7 +7846,7 @@ public sealed class Wild3Battle
         {
             if (!_enemies[ei].Alive) continue;
             if (!allEnemies && ei != targetIdx) continue;
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: vehicleCounterKind, element, incomingActionId: actionId, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: vehicleCounterKind, element, incomingActionId: actionId, hitLanded: vehDealt[ei] > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
@@ -7854,15 +7865,19 @@ public sealed class Wild3Battle
         // IsMagicImmune (Kind!=1), & ResistanceField (Kind!=1/3), and gains +200% under Lombardia #115 Overdrive.
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int total = 0;
-        foreach (Wild3Enemy enemy in _enemies)
+        int[] gbDealt = new int[_enemies.Count];
+        for (int ei = 0; ei < _enemies.Count; ei++)
         {
+            Wild3Enemy enemy = _enemies[ei];
             if (!enemy.Alive) continue;
             int effMgr = EffectiveEnemyMagicDefense(enemy);
             long scaled = Math.Max(0L, ((long)effMag * 100L - effMgr) * 2L) * spentFp / 100L;
             int dmg = (int)Math.Min(999_999L, Math.Max(0L, scaled * (80 + _random.Next(40)) / 100L));
             if (LombardiaOverdriveTurns > 0 || _inspired.ContainsKey(memberIndex)) dmg += dmg * 2;
             enemy.LastAttackerMemberIndex = memberIndex;
-            total += ApplyEnemyDamage(enemy, dmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true, bypassFieldZonePenalty: true);
+            int dealtGb = ApplyEnemyDamage(enemy, dmg, wakeSleep: true, isMagic: true, bypassMagicImmune: true, bypassFieldZonePenalty: true);
+            gbDealt[ei] = dealtGb;
+            total += dealtGb;
         }
         TotalDamageDealt += total;
         _log.Add($"Lombardia unleashes Draconic Gunblaze across all foes for {total}");
@@ -7871,8 +7886,8 @@ public sealed class Wild3Battle
         {
             if (!_enemies[ei].Alive) continue;
             _enemies[ei].LastAttackerMemberIndex = memberIndex;
-            // SCUS_972.03 0x0021C548: #117 Draconic Gunblaze has Kind==2, so CounterKind 65 (OnMagic, Kind==1) does not fire.
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 2, Wild3Element.None, incomingActionId: 117, hitLanded: total > 0) > 0 || LastEnemyCounterActionId >= 0)
+            // SCUS_972.03 0x0021C548 & 0x0021C220: #117 Draconic Gunblaze has Kind==2 and checks per-target damage > 0.
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 2, Wild3Element.None, incomingActionId: 117, hitLanded: gbDealt[ei] > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;
@@ -8411,6 +8426,21 @@ public sealed class Wild3Battle
             {
                 // SCUS_972.03 0x0021BE3C..0x0021BE6C: M#294 Sadas Jr. slot 1 (#442 Life is beautiful., SF=29) explicitly targets slot 5 (Enemies[1] Sadas) to revive & full-heal him.
                 allyTargets.Add(Enemies[1]);
+            }
+            else if (actor.MonsterId == NegaFilgaiaCloneMonsterId && (_lastEnemySlotIndex == 9 || LastEnemyActionId == 521))
+            {
+                // SCUS_972.03 0x0021BE6C..0x0021C01C: M#381 Nega Filgaia clones slot 9 (#521) explicitly targets all KO'd clones in slots 4..7 (Enemies[0..3]).
+                int maxClone = Math.Min(4, Enemies.Count);
+                for (int ai = 0; ai < maxClone; ai++)
+                    if (!Enemies[ai].Alive && !Enemies[ai].AbsorbedByCombine && !_fledEnemies.Contains(ai)) allyTargets.Add(Enemies[ai]);
+                if (allyTargets.Count == 0) allyTargets.Add(actor);
+            }
+            else if (actor.MonsterId is 385 or 386 && (_lastEnemySlotIndex == 2 || LastEnemyActionId == 521))
+            {
+                // SCUS_972.03 0x0021C020..0x0021C06C: M#385/M#386 slot 2 (#521) explicitly targets slots 4 & 6 (Enemies[0] & Enemies[2]), never self (Enemies[1]).
+                if (Enemies.Count > 0 && !Enemies[0].AbsorbedByCombine && !_fledEnemies.Contains(0)) allyTargets.Add(Enemies[0]);
+                if (Enemies.Count > 2 && !Enemies[2].AbsorbedByCombine && !_fledEnemies.Contains(2)) allyTargets.Add(Enemies[2]);
+                if (allyTargets.Count == 0) allyTargets.Add(actor);
             }
             else if (rec.SpecialFormula == 29 && (FormationId is NegaFilgaiaMessengersFormationId or NegaFilgaiaFinalFormationId))
             {
@@ -10448,7 +10478,7 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0021CC60..0x0021CE74: M#389 Nega Filgaia counters elemental Weakness hits (0x21CC84) starting Round 5+ (0x21CE60: slti $1, $3, 5).
         if (enemy.MonsterId == NegaFilgaiaFinalMonsterId
             && element != Wild3Element.None
-            && LastElementalAffinity == Wild3Affinity.Weak
+            && enemy.AffinityOf(element) == Wild3Affinity.Weak
             && BattleRoundCount + 1 >= 5)
         {
             (forcedActionId, forcedSlotIndex) = element switch
@@ -10508,17 +10538,21 @@ public sealed class Wild3Battle
             counterActionId = rule.ActionId;
             counterSlotIndex = rule.SlotIndex;
 
-            // SCUS_972.03 0x0021CA08: F#46 Romero (0) / Dario (2) slot-2 counter redirects to conscious Janus (1) slot 1.
-            if (FormationId == 46 && enemyIndex is 0 or 2 && counterSlotIndex == 2 && Enemies.Count >= 3 && IsEnemyConscious(Enemies[1]))
+            // SCUS_972.03 0x0021CA08..0x0021CB24: F#46 Romero (0) / Dario (2) slot-2 counter redirects to conscious Janus (1) slot 1,
+            // or cancels the counter entirely (0x21CB20: sh zero, 24758) when Janus is KO'd/incapacitated.
+            if (FormationId == 46 && enemyIndex is 0 or 2 && counterSlotIndex == 2)
             {
+                if (Enemies.Count < 3 || !IsEnemyConscious(Enemies[1])) return 0;
                 counterActorIndex = 1;
                 Wild3Enemy janus = Enemies[1];
                 int jIdx = FindRuleIndexByRetailSlot(janus, 1);
                 if (jIdx >= 0 && jIdx < janus.AiRules.Count) { counterActionId = janus.AiRules[jIdx].ActionId; counterSlotIndex = 1; }
             }
-            // SCUS_972.03 0x0021CB28: F#48 / F#62 Schrodinger's Family slots 0/1 slot-2 counter redirects to conscious slot 2.
-            else if (FormationId is 48 or 62 && enemyIndex is 0 or 1 && counterSlotIndex == 2 && Enemies.Count >= 3 && IsEnemyConscious(Enemies[2]))
+            // SCUS_972.03 0x0021CB28..0x0021CC5C: F#48 / F#62 Schrodinger's Family slots 0/1 slot-2 counter redirects to conscious slot 2,
+            // or cancels the counter entirely (0x21CC58: sh zero, 24758) when slot 2 is KO'd/incapacitated.
+            else if (FormationId is 48 or 62 && enemyIndex is 0 or 1 && counterSlotIndex == 2)
             {
+                if (Enemies.Count < 3 || !IsEnemyConscious(Enemies[2])) return 0;
                 counterActorIndex = 2;
                 Wild3Enemy leader = Enemies[2];
                 int lIdx = FindRuleIndexByRetailSlot(leader, 2);
@@ -11430,6 +11464,7 @@ public sealed class Wild3Battle
         int extNecroRank = Math.Max(0, SkillRank(actor, Wild3PersonalSkill.Necronomicon));
         if (extNecroRank > 0) RecordPersonalSkillActivation(memberIndex, 45);
         int extPower = ArcanaPower + extNecroRank;
+        int[] extDealt = new int[Enemies.Count];
         for (int ei = 0; ei < Enemies.Count; ei++)
         {
             Wild3Enemy enemy = Enemies[ei];
@@ -11460,6 +11495,7 @@ public sealed class Wild3Battle
                 ushort killBits = ElementBitsOf(elem);
                 if (killBits != 0) _elementalKillBits[ei] = killBits;
             }
+            extDealt[ei] = hit;
             totalDamage += hit;
         }
         TotalDamageDealt += totalDamage;
@@ -11468,7 +11504,7 @@ public sealed class Wild3Battle
         {
             if (!Enemies[ei].Alive) continue;
             Enemies[ei].LastAttackerMemberIndex = memberIndex;
-            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, elem, incomingActionId: 0, hitLanded: totalDamage > 0) > 0 || LastEnemyCounterActionId >= 0)
+            if (TryTriggerEnemyCounter(ei, memberIndex, incomingCategory: 1, elem, incomingActionId: 0, hitLanded: extDealt[ei] > 0) > 0 || LastEnemyCounterActionId >= 0)
                 break;
         }
         Turn++;

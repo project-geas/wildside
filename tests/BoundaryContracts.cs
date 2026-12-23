@@ -19057,6 +19057,96 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 153: Battle BGM mismatch (lomb={w153Bgm.ResolveBattleBgm(bLomb153)} scNorm={w153Bgm.ResolveBattleBgm(bScNorm153)} scBoss={w153Bgm.ResolveBattleBgm(bScBoss153)}).");
             }
 
+            // Wave 154 SCUS_972.03 parity:
+            // 1) F#46 & F#48/F#62 cancel slot-2 counter when leader is KO'd/incapacitated (0x0021CB20 / 0x0021CC58);
+            // 2) M#381 slot 9 (#521) revives KO'd clones in Enemies[0..3] (0x0021BE6C..0x0021C01C);
+            // 3) M#385/M#386 slot 2 (#521) targets ONLY Enemies[0] & Enemies[2], never self Enemies[1] (0x0021C020..0x0021C06C);
+            // 4) Per-enemy AoE hitLanded check (0x0021C220) prevents 0-dmg Reflected/Nullified enemy from countering, and M#389 checks per-target Weakness on AoE (0x0021CC84).
+            {
+                var acts154 = new Wild3ActionRecord[600];
+                acts154[250] = new Wild3ActionRecord(0, 0, 0, 2, Flags0: 0x01, Flags1: 0x00, Kind: 0, NameId: 250, SpecialFormula: 0, TargetScope: 1);
+                acts154[521] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x02, Flags1: 0x00, Kind: 2, NameId: 521, SpecialFormula: 29, TargetScope: 7);
+                acts154[552] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0x02, Flags1: 0x00, Kind: 2, NameId: 552, SpecialFormula: 14, TargetScope: 0);
+
+                // 1) F#46 Romero slot-2 counter cancels when Janus (1) is KO'd; F#48 slot-0 counter cancels when slot-2 leader is KO'd.
+                var w154a = new Wild3World(Wild3World.RetailFlagCount);
+                w154a.Party.Add(new Wild3PartyMember("Virginia", 20, 600, 80, 30, 30) { Aim = 100 });
+                var rom154 = new Wild3Enemy("Romero", 1000, 20, 10, 0, 0, monsterId: 352)
+                {
+                    AiRules = [new Wild3MonsterAiRule(2, 250, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0)],
+                };
+                var jan154 = new Wild3Enemy("Janus", 1000, 20, 10, 0, 0, monsterId: 332) { Hp = 0 };
+                var dar154 = new Wild3Enemy("Dario", 1000, 20, 10, 0, 0, monsterId: 349);
+                var b154F46 = new Wild3Battle(46, w154a, [rom154, jan154, dar154], randomSeed: 3, actions: acts154);
+                b154F46.PartyAttack(0, 0);
+                if (b154F46.LastEnemyCounterActionId >= 0)
+                    throw new InvalidOperationException($"Wave 154: F#46 Romero slot-2 counter must cancel when Janus is KO'd (0x0021CB20), got act={b154F46.LastEnemyCounterActionId}.");
+
+                var s0_154 = new Wild3Enemy("Maya", 1000, 20, 10, 0, 0, monsterId: 336)
+                {
+                    AiRules = [new Wild3MonsterAiRule(2, 250, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnPhysical, 100, 0)],
+                };
+                var s1_154 = new Wild3Enemy("Todd", 1000, 20, 10, 0, 0, monsterId: 340);
+                var s2_154 = new Wild3Enemy("Alfred", 1000, 20, 10, 0, 0, monsterId: 341) { Hp = 0 };
+                var b154F48 = new Wild3Battle(48, w154a, [s0_154, s1_154, s2_154], randomSeed: 3, actions: acts154);
+                b154F48.PartyAttack(0, 0);
+                if (b154F48.LastEnemyCounterActionId >= 0)
+                    throw new InvalidOperationException($"Wave 154: F#48 slot-0 counter must cancel when slot-2 is KO'd (0x0021CC58), got act={b154F48.LastEnemyCounterActionId}.");
+
+                // 2) M#381 Nega Filgaia clones slot 9 (#521) revives KO'd clones (0x0021BE6C..0x0021C01C)
+                var c0 = new Wild3Enemy("Clone A", 500, 20, 10, 0, 0, monsterId: 381) { Hp = 0 };
+                var c1 = new Wild3Enemy("Clone B", 500, 20, 10, 0, 0, monsterId: 381)
+                {
+                    AiRules = [new Wild3MonsterAiRule(9, 521, 100, Wild3MonsterAiCondition.AliveAlliesMax, 3, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var c2 = new Wild3Enemy("Clone C", 500, 20, 10, 0, 0, monsterId: 381) { Hp = 0 };
+                var c3 = new Wild3Enemy("Clone D", 500, 20, 10, 0, 0, monsterId: 381);
+                var b154Clone = new Wild3Battle(122, w154a, [c0, c1, c2, c3], randomSeed: 5, actions: acts154);
+                b154Clone.EnemyTakeTurn(1, 0);
+                if (!c0.Alive || c0.Hp != 500 || !c2.Alive || c2.Hp != 500)
+                    throw new InvalidOperationException($"Wave 154: M#381 slot-9 #521 must revive KO'd clones (0x0021BE6C): c0={c0.Hp} c2={c2.Hp}.");
+
+                // 3) M#385/M#386 slot 2 (#521) targets ONLY Enemies[0] & Enemies[2], never self Enemies[1] (0x0021C020..0x0021C06C)
+                var wingL = new Wild3Enemy("Left Wing", 400, 20, 10, 0, 0, monsterId: 387) { Hp = 0 };
+                var coreM = new Wild3Enemy("Messenger Core", 2000, 20, 10, 0, 0, monsterId: 386)
+                {
+                    Hp = 900,
+                    AiRules = [new Wild3MonsterAiRule(2, 521, 100, Wild3MonsterAiCondition.AliveAlliesMax, 2, 0, Wild3MonsterCounterKind.None, 0, 0)],
+                };
+                var wingR = new Wild3Enemy("Right Wing", 400, 20, 10, 0, 0, monsterId: 388) { Hp = 0 };
+                var b154Msg = new Wild3Battle(Wild3Battle.NegaFilgaiaMessengersFormationId, w154a, [wingL, coreM, wingR], randomSeed: 5, actions: acts154);
+                b154Msg.EnemyTakeTurn(1, 0);
+                if (!wingL.Alive || wingL.Hp != 400 || !wingR.Alive || wingR.Hp != 400 || coreM.Hp != 900)
+                    throw new InvalidOperationException($"Wave 154: M#386 slot-2 #521 must revive wings 0&2 without healing self (0x0021C020): L={wingL.Hp} C={coreM.Hp} R={wingR.Hp}.");
+
+                // 4) Per-enemy AoE hitLanded (0x0021C220) + M#389 per-target Weakness check on AoE Extension (0x0021CC84)
+                var w154b = new Wild3World(Wild3World.RetailFlagCount);
+                var g154 = new Wild3PartyMember("Gallows", 30, 800, 40, 30, 30) { Magic = 90, Fp = 100 };
+                g154.SetMediumSlot(0, 1); // Moor Gault (Fire)
+                w154b.Party.Add(g154);
+                var immCounter = new Wild3Enemy("Null Mage", 1000, 20, 10, 0, 0, monsterId: 50)
+                {
+                    TraitFlags = Wild3MonsterTraits.MagicImmune,
+                    AiRules = [new Wild3MonsterAiRule(0, 250, 100, Wild3MonsterAiCondition.CounterOnly, 0, 0, Wild3MonsterCounterKind.OnMagic, 100, 0)],
+                };
+                var normMob = new Wild3Enemy("Target", 1000, 20, 10, 0, 0, monsterId: 51);
+                var b154Aoe = new Wild3Battle(0, w154b, [immCounter, normMob], randomSeed: 5, actions: acts154);
+                b154Aoe.PartyExtension(0, fpCost: 50);
+                if (b154Aoe.LastEnemyCounterActionId >= 0)
+                    throw new InvalidOperationException($"Wave 154: 0-dmg MagicImmune enemy must not counter AoE Extension (0x0021C220), got act={b154Aoe.LastEnemyCounterActionId}.");
+
+                var nf389Aoe = new Wild3Enemy("Nega Filgaia", 5000, 30, 10, 0, 0, monsterId: Wild3Battle.NegaFilgaiaFinalMonsterId);
+                nf389Aoe.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Weak);
+                var orbNonWeak = new Wild3Enemy("Vanda", 5000, 10, 10, 0, 0, monsterId: 390);
+                orbNonWeak.SetElementAffinity(Wild3Element.Fire, Wild3Affinity.Absorb);
+                var b154Nf = new Wild3Battle(Wild3Battle.NegaFilgaiaFinalFormationId, w154b, [nf389Aoe, orbNonWeak], randomSeed: 5, actions: acts154);
+                for (int r = 0; r < 4; r++) b154Nf.ExecuteEndOfRoundMonsterMechanics(); // enter Round 5
+                w154b.Party[0].Fp = 100;
+                b154Nf.PartyExtension(0, fpCost: 50);
+                if (b154Nf.LastEnemyCounterActionId != 552)
+                    throw new InvalidOperationException($"Wave 154: M#389 must orb-counter (#552) on Fire Weakness AoE even when Orb absorbs Fire (0x0021CC84), got act={b154Nf.LastEnemyCounterActionId}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
