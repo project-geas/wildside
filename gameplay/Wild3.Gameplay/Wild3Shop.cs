@@ -261,8 +261,8 @@ public sealed class Wild3Shop(IReadOnlyList<Wild3ShopEntry> stock)
         world.SetItemCount(entry.ItemId, current + quantity);
         if (entry.ItemId == Wild3ItemIds.ExFileKey)
         {
-            world.AwardExFileKey(quantity);
-            // SCUS_972.03 0x00299308..0x00299334: purchasing Black Market EX File Key sets both Flag 1969 (0x7B1) & Flag 1946 (0x79A).
+            // SCUS_972.03 0x002992B4..0x00299334: buying Black Market EX File Key adds Item #97 (0x18D3C0, counted in TotalExFileKeys)
+            // and sets both Flag 1969 (0x7B1) & Flag 1946 (0x79A) without double-counting into legacy ExFileKeys.
             if (ExFileKeyAcquiredFlag < world.ValueCount)
                 world[ExFileKeyAcquiredFlag] = 1;
             if (ExFileKeyPurchasedFlag < world.ValueCount)

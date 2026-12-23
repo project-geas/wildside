@@ -460,7 +460,7 @@ public partial class TitleSequence : Control
         string mute = _content.AudioMuted ? "MUTED" : "ON";
         var lines = new List<string>
         {
-            $"=== EX FILE SOUND TEST & ANIME THEATER ===   EX Keys: {_content.World.ExFileKeys}",
+            $"=== EX FILE SOUND TEST & ANIME THEATER ===   EX Keys: {_content.World.TotalExFileKeys}",
             $"Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.FormatUnlockedExExtras(_content.Executable)}",
             "----------------------------------------",
             $">> BGM #{_soundTestCursor:D3}/{Wild3BgmArchive.TrackCount - 1:D3}: {DescribeBgmTrack(_soundTestCursor)} ({TimeSpan.FromSeconds(dur).ToString(@"mm\:ss")})",
@@ -1650,6 +1650,7 @@ public partial class TitleSequence : Control
     /// </summary>
     public void StartNewGame(bool changeScene = true)
     {
+        _content.PendingContinueAfterGameOver = false;
         _content.World.Clear();
         _content.World.ApplyRetailNewGameInit();
         if (_content.Catalog is { } catalog) _content.World.ConvergeFullParty(catalog);

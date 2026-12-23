@@ -8453,6 +8453,39 @@ public partial class StageSceneContracts : Node
                     w150.GameOverCount = savedGoCnt150;
                 }
 
+                // Wave 151: Retail SaveCampaign V[39] sync (0x0028AE90) & PendingContinueAfterGameOver -> LoadCampaign V[41] GameOverCount persistence (0x0028C190).
+                {
+                    Wild3World w151 = rcVeh.World;
+                    int savedSaveCnt151 = w151.SaveCount;
+                    int savedV39_151 = w151.ScriptRegisters[Wild3World.SaveCountRegister];
+                    int savedGoCnt151 = w151.GameOverCount;
+                    int savedV41_151 = w151.ScriptRegisters[Wild3World.GameOverCountRegister];
+                    bool savedPendingGo = rcVeh.PendingContinueAfterGameOver;
+
+                    w151.SaveCount = 12;
+                    w151.GameOverCount = 3;
+                    w151.ScriptRegisters[Wild3World.GameOverCountRegister] = 3;
+                    rcVeh.SaveCampaign(slot: 2);
+                    if (w151.SaveCount != 13 || w151.ScriptRegisters[Wild3World.SaveCountRegister] != 13)
+                        throw new InvalidOperationException($"Wave 151: SaveCampaign must sync V[39] SaveCountRegister: save={w151.SaveCount} v39={w151.ScriptRegisters[Wild3World.SaveCountRegister]}.");
+
+                    // Simulate Game Over -> ReturnToTitle -> LoadCampaign from disk (without losing +1 GameOverCount)
+                    rcVeh.PendingContinueAfterGameOver = true;
+                    if (!rcVeh.LoadCampaign(slot: 2) || rcVeh.PendingContinueAfterGameOver
+                        || w151.GameOverCount != 4 || w151.ScriptRegisters[Wild3World.GameOverCountRegister] != 4)
+                        throw new InvalidOperationException($"Wave 151: PendingContinueAfterGameOver load must increment GameOverCount & V[41] once: pending={rcVeh.PendingContinueAfterGameOver} go={w151.GameOverCount} v41={w151.ScriptRegisters[Wild3World.GameOverCountRegister]}.");
+
+                    // Subsequent normal load must NOT re-increment GameOverCount
+                    if (!rcVeh.LoadCampaign(slot: 2) || w151.GameOverCount != 3)
+                        throw new InvalidOperationException($"Wave 151: Subsequent normal load must not re-increment GameOverCount, got {w151.GameOverCount}.");
+
+                    w151.SaveCount = savedSaveCnt151;
+                    w151.ScriptRegisters[Wild3World.SaveCountRegister] = savedV39_151;
+                    w151.GameOverCount = savedGoCnt151;
+                    w151.ScriptRegisters[Wild3World.GameOverCountRegister] = savedV41_151;
+                    rcVeh.PendingContinueAfterGameOver = savedPendingGo;
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

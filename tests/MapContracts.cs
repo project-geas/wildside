@@ -333,8 +333,8 @@ public partial class MapContracts : Node
                 Wild3Shop bmLive0 = Wild3Shop.CreateRetailBlackMarket(executable, fullFlagWorld);
                 if (bmLive0.Stock.Count != 3 || bmLive0.Stock[0].ItemId != Wild3ItemIds.ExFileKey || !bmLive0.Buy(fullFlagWorld, 0, 1))
                     throw new InvalidOperationException("Retail Black Market EX File Key purchase failed.");
-                if (fullFlagWorld.ExFileKeys != 1 || fullFlagWorld[Wild3Shop.ExFileKeyPurchasedFlag] != 1 || fullFlagWorld[Wild3Shop.ExFileKeyAcquiredFlag] != 1)
-                    throw new InvalidOperationException("Buying Black Market EX File Key must award +1 ExFileKeys and set flags 0x79A & 0x7B1 (0x00299308..0x00299334).");
+                if (fullFlagWorld.GetItemCount(Wild3ItemIds.ExFileKey) != 1 || fullFlagWorld.TotalExFileKeys != 1 || fullFlagWorld[Wild3Shop.ExFileKeyPurchasedFlag] != 1 || fullFlagWorld[Wild3Shop.ExFileKeyAcquiredFlag] != 1)
+                    throw new InvalidOperationException($"Buying Black Market EX File Key must grant exactly 1 Item #97 (no double-count: item97={fullFlagWorld.GetItemCount(Wild3ItemIds.ExFileKey)}, total={fullFlagWorld.TotalExFileKeys}) and set flags 0x79A & 0x7B1 (0x00299308..0x00299334).");
                 Wild3Shop bmLive1 = Wild3Shop.CreateRetailBlackMarket(executable, fullFlagWorld);
                 if (bmLive1.Stock.Count != 2)
                     throw new InvalidOperationException($"EX File Key must be hidden from Black Market once flag 0x79A is set, got {bmLive1.Stock.Count} entries.");

@@ -11463,8 +11463,8 @@ public sealed class Wild3Battle
         int coinsNow = World.GetItemCount(Wild3ItemIds.GimelCoin);
         if (coinsNow <= 0) return false;
         RestoreRetailBattleEntrySnapshot(isGimelCoinRetry: true, preRestoreGimelCoins: coinsNow);
-        // SCUS_972.03 0x00232E84..0x00232EA4: Gimel Coin continue counter caps at 999.
-        if (World.ContinueCount < 999) World.ContinueCount++;
+        // SCUS_972.03 0x00232E84..0x00232EA0: increment ContinueCount & V[40] up to 999.
+        World.RecordRetailContinue();
         // SCUS_972.03 0x0018A05C..0x0018A068: consuming Gimel Coin sets Flag[1947] = 1.
         if (Wild3World.GunnerArenaBossBgmFlag < World.ValueCount)
             World[Wild3World.GunnerArenaBossBgmFlag] = 1;
@@ -11475,7 +11475,9 @@ public sealed class Wild3Battle
     /// Shared retail battle-restart routine (<c>SCUS_972.03 0x00232990</c>, invoked by both <c>#56 Reset</c> Arcana at
     /// <c>0x0020EBCC</c> and Gimel Coin Retry at <c>0x00232E7C</c>): zeroes <c>V[45..59]</c> (<c>0x00232998..0x00232A18</c>),
     /// restores the battle-entry save snapshot (<c>0x66C4B0 -> 0x664890</c>: inventory, Gella, party HP/Bullets/Status,
-    /// vehicle HP), restores enemies to their battle-entry stats/affinities/HP, and resets all per-battle runtime state.
+    /// vehicle HP — skipped on <c>#56 Reset</c> when <c>Flag[645] != 0</c> per <c>0x00232A1C..0x00232A54</c>, always
+    /// restored on Gimel Coin Retry per <c>0x00232E2C..0x00232E68</c>), restores enemies to their battle-entry
+    /// stats/affinities/HP, and resets all per-battle runtime state.
     /// </summary>
     private void RestoreRetailBattleEntrySnapshot(bool isGimelCoinRetry, int preRestoreGimelCoins = 0)
     {
@@ -11483,15 +11485,23 @@ public sealed class Wild3Battle
         for (int reg = 45; reg < 60 && reg < World.ScriptRegisters.Count; reg++)
             World.ScriptRegisters[reg] = 0;
 
-        // SCUS_972.03 0x00232A28..0x00232A54 / 0x00232E3C..0x00232E68: restore 0x66C4B0 -> 0x664890 (inventory + Gella).
-        World.RestoreItemCounts(_initialInventory);
-        World.Gella = _initialGella;
+        // SCUS_972.03 0x00232A1C..0x00232A54 vs 0x00232E2C..0x00232E68:
+        // Gimel Coin Retry always restores 0x66C4B0 -> 0x664890; #56 Reset skips it while Flag[645] (Gunner's Heaven Arena) is active.
+        bool restoreSaveBlock = isGimelCoinRetry || !World.IsGunnerArenaActive;
+        if (restoreSaveBlock)
+        {
+            World.RestoreItemCounts(_initialInventory);
+            World.Gella = _initialGella;
+        }
         if (isGimelCoinRetry)
         {
-            // SCUS_972.03 0x00232EA4..0x00232EA8: RemoveItem(0x18) AFTER snapshot restore so 1 Gimel Coin is consumed
-            // while all other battle-consumed/stolen items are refunded.
+            // SCUS_972.03 0x00232EA4..0x00232EA8 -> 0x0016CF90: RemoveItem(0x18) AFTER snapshot restore, then battle re-init
+            // re-captures 0x66C4B0 with the decremented Gimel Coin count so repeated retries or #56 Reset cannot refund it.
             int effectiveCoins = Math.Max(World.GetItemCount(Wild3ItemIds.GimelCoin), preRestoreGimelCoins);
-            World.SetItemCount(Wild3ItemIds.GimelCoin, Math.Max(0, effectiveCoins - 1));
+            int coinsAfter = Math.Max(0, effectiveCoins - 1);
+            World.SetItemCount(Wild3ItemIds.GimelCoin, coinsAfter);
+            if (Wild3ItemIds.GimelCoin < _initialInventory.Length)
+                _initialInventory[Wild3ItemIds.GimelCoin] = coinsAfter;
         }
 
         ApplyResetFieldAndStatus();
@@ -11543,19 +11553,22 @@ public sealed class Wild3Battle
         for (int i = 0; i < World.Party.Count; i++)
         {
             Wild3PartyMember pm = World.Party[i];
-            if (i < _initialPartyState.Length)
+            if (restoreSaveBlock)
             {
-                pm.Hp = _initialPartyState[i].Hp;
-                pm.Mp = isGimelCoinRetry ? pm.MaxMp : _initialPartyState[i].Mp;
-                pm.Bullets = _initialPartyState[i].Bullets;
-                pm.Status = _initialPartyState[i].Status;
-            }
-            else
-            {
-                pm.Hp = EffectiveBattleMaxHp(pm);
-                pm.Mp = pm.MaxMp;
-                pm.Bullets = pm.MaxBullets;
-                pm.Status = Wild3Status.None;
+                if (i < _initialPartyState.Length)
+                {
+                    pm.Hp = _initialPartyState[i].Hp;
+                    pm.Mp = isGimelCoinRetry ? pm.MaxMp : _initialPartyState[i].Mp;
+                    pm.Bullets = _initialPartyState[i].Bullets;
+                    pm.Status = _initialPartyState[i].Status;
+                }
+                else
+                {
+                    pm.Hp = EffectiveBattleMaxHp(pm);
+                    pm.Mp = pm.MaxMp;
+                    pm.Bullets = pm.MaxBullets;
+                    pm.Status = Wild3Status.None;
+                }
             }
             int initFp = IsVehicleBattle ? World.EffectiveMigrantLevel * 5 : pm.Level;
             pm.Fp = Math.Clamp(initFp, 1, 100);
