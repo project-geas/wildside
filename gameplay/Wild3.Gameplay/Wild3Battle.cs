@@ -3656,40 +3656,45 @@ public sealed class Wild3Battle
         if (Outcome == Wild3BattleOutcome.Ongoing)
         {
             ResetEndOfRoundSfxFlags();
-            for (int i = 0; i < World.Party.Count; i++)
-            {
-                if (!IsPartyMemberOnField(i)) continue;
-                bool hasPoison = i < World.Party.Count
-                    && World.Party[i].Status.HasFlag(Wild3Status.Poison)
-                    && !Wild3World.ResolveGear(World.Party[i].EquippedGearId).Immunity.HasFlag(Wild3Status.Poison);
-                int tick = ApplyEndOfTurnStatus(i);
-                if (tick > 0)
-                    roundLog.Add(hasPoison
-                        ? $"{World.Party[i].Name} took {tick} poison damage."
-                        : $"{World.Party[i].Name} took {tick} damage from Contaminated Crust.");
-            }
-            // SCUS_972.03 0x002053B0..0x00205B1C: EOR Poison (MaxHP/5+1) & Burning Afro (MaxHP/20+1) tick across enemy slots 4..15 after all round turns.
-            if (Outcome == Wild3BattleOutcome.Ongoing)
-            {
-                for (int ei = 0; ei < Enemies.Count; ei++)
-                {
-                    if (!Enemies[ei].Alive) continue;
-                    bool enemyPoison = Enemies[ei].Status.HasFlag(Wild3Status.Poison);
-                    int eTick = ApplyEnemyEndOfTurnStatus(ei);
-                    if (eTick > 0)
-                        roundLog.Add(enemyPoison
-                            ? $"{Enemies[ei].Name} took {eTick} poison damage."
-                            : $"{Enemies[ei].Name} took {eTick} burn damage.");
-                }
-            }
-            if (Outcome == Wild3BattleOutcome.Ongoing) EvaluateOutcome();
-            if (!SystemChronosActive && Outcome == Wild3BattleOutcome.Ongoing)
+            // SCUS_972.03 0x00156334..0x00156384: System Chronos (0x2000) skips 0x00205370 (Poison/Contaminated Crust/Burning Afro
+            // damage ticks, buff/debuff/status timers) AND 0x00205220 (field zone countdown) completely.
+            if (!SystemChronosActive)
             {
                 for (int i = 0; i < World.Party.Count; i++)
-                    if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0)
-                        TickBuffDurations(i);
-                foreach (string stEvent in TickEndOfRoundStatusDurations())
-                    roundLog.Add(stEvent);
+                {
+                    if (!IsPartyMemberOnField(i)) continue;
+                    bool hasPoison = i < World.Party.Count
+                        && World.Party[i].Status.HasFlag(Wild3Status.Poison)
+                        && !Wild3World.ResolveGear(World.Party[i].EquippedGearId).Immunity.HasFlag(Wild3Status.Poison);
+                    int tick = ApplyEndOfTurnStatus(i);
+                    if (tick > 0)
+                        roundLog.Add(hasPoison
+                            ? $"{World.Party[i].Name} took {tick} poison damage."
+                            : $"{World.Party[i].Name} took {tick} damage from Contaminated Crust.");
+                }
+                // SCUS_972.03 0x002053B0..0x00205B1C: EOR Poison (MaxHP/5+1) & Burning Afro (MaxHP/20+1) tick across enemy slots 4..15 after all round turns.
+                if (Outcome == Wild3BattleOutcome.Ongoing)
+                {
+                    for (int ei = 0; ei < Enemies.Count; ei++)
+                    {
+                        if (!Enemies[ei].Alive) continue;
+                        bool enemyPoison = Enemies[ei].Status.HasFlag(Wild3Status.Poison);
+                        int eTick = ApplyEnemyEndOfTurnStatus(ei);
+                        if (eTick > 0)
+                            roundLog.Add(enemyPoison
+                                ? $"{Enemies[ei].Name} took {eTick} poison damage."
+                                : $"{Enemies[ei].Name} took {eTick} burn damage.");
+                    }
+                }
+                if (Outcome == Wild3BattleOutcome.Ongoing) EvaluateOutcome();
+                if (Outcome == Wild3BattleOutcome.Ongoing)
+                {
+                    for (int i = 0; i < World.Party.Count; i++)
+                        if (IsPartyMemberOnField(i) && World.Party[i].Hp > 0)
+                            TickBuffDurations(i);
+                    foreach (string stEvent in TickEndOfRoundStatusDurations())
+                        roundLog.Add(stEvent);
+                }
             }
         }
         _activeRoundTurnOrder = null;
@@ -3793,7 +3798,15 @@ public sealed class Wild3Battle
             int eRfx = hasteField ? _random.Next(100) : (IsSandcraftBattle && SandcraftHarpoonState >= 1 ? EffectiveEnemyReflex(e) / 2 : EffectiveEnemyReflex(e));
             order.Add(new Wild3TurnActor(false, i, e.Name, eRfx));
         }
-        order.Sort((a, b) => b.Reflex.CompareTo(a.Reflex));
+        // SCUS_972.03 0x00150CA4..0x00150CFC: selection sort with strict '>' keeps lower retail slot index (0..15) first on RFX ties.
+        order.Sort((a, b) =>
+        {
+            int cmp = b.Reflex.CompareTo(a.Reflex);
+            if (cmp != 0) return cmp;
+            int slotA = a.IsParty ? a.Index : 4 + a.Index;
+            int slotB = b.IsParty ? b.Index : 4 + b.Index;
+            return slotA.CompareTo(slotB);
+        });
         return order;
     }
 
@@ -10144,14 +10157,6 @@ public sealed class Wild3Battle
         }
         else if (actor.MonsterId is ChameleonManMonsterId or SlicksterMonsterId)
             SetBattleCounter(0, GetBattleCounter(0) == 0 ? 1 : 0);
-        else if (FormationId is 61 or 66 && LastEnemyActionId == 400 && GetBattleCounter(0) == 0)
-        {
-            // F#61/66 Asgard High-power barrier erected.: save base DEF/MGR in BattleCounter[2..3] and start 3-turn decay counter.
-            SetBattleCounter(0, 1);
-            SetBattleCounter(1, 0);
-            SetBattleCounter(2, actor.Defense);
-            SetBattleCounter(3, actor.MagicDefense);
-        }
         else if (FormationId == 71 && LastFortressRestricted)
             SetBattleCounter(0, 1);
         else if (FormationId == 78 && LastEnemyActionId == 361)
@@ -10278,14 +10283,14 @@ public sealed class Wild3Battle
                     events.Add(new Wild3EndOfRoundMonsterEvent(0, -1, -1, "ATT & MAG increased!", 0, 0));
                     break;
 
-                // F#61 / F#66 Asgard (0x0024A494): 3-round High-Power Barrier decay restores saved DEF/MGR and reverts Form 0.
-                case AsgardSoloFormationId or AsgardMelodyFormationId when Enemies.Count >= 1 && Enemies[0].Alive && GetBattleCounter(0) != 0:
+                // F#61 / F#66 Asgard (0x0024A494..0x0024A524): High-Power Barrier checks BattleCounter[1] != 0,
+                // increments c1 (1 -> 2 -> 3), and when c1 == 3 resets c1 = 0 and restores saved DEF/MGR from c2..c3.
+                case AsgardSoloFormationId or AsgardMelodyFormationId when Enemies.Count >= 1 && Enemies[0].Alive && GetBattleCounter(1) != 0:
                 {
                     int c1 = GetBattleCounter(1) + 1;
                     SetBattleCounter(1, c1);
                     if (c1 >= 3)
                     {
-                        SetBattleCounter(0, 0);
                         SetBattleCounter(1, 0);
                         int savedDef = GetBattleCounter(2);
                         int savedMgr = GetBattleCounter(3);
@@ -15340,15 +15345,19 @@ public sealed class Wild3Battle
         Wild3Enemy actor = Enemies[enemyIndex];
         if (!actor.Alive) return;
 
-        // F#61 / F#66 Asgard #400 High-Power Barrier (0x00245CCC..0x00245D8C): saves base DEF/MGR into c2/c3, sets DEF=999, MGR=999, c0=1.
-        if (FormationId is 61 or 66 && enemyIndex == 0 && actionId == 400 && GetBattleCounter(0) == 0)
+        // F#61 / F#66 Asgard #400 High-Power Barrier (0x00245CCC..0x00245D8C): checks c1==0 (-5404(0x5c)), sets c1=1,
+        // saves base DEF/MGR into c2/c3 (-5400/-5396), and sets DEF=999, MGR=999.
+        if (FormationId is 61 or 66 && enemyIndex == 0 && actionId == 400 && GetBattleCounter(1) == 0)
         {
-            SetBattleCounter(0, 1);
-            if (GetBattleCounter(2) == 0) SetBattleCounter(2, actor.Defense);
-            if (GetBattleCounter(3) == 0) SetBattleCounter(3, actor.MagicDefense);
+            SetBattleCounter(1, 1);
+            SetBattleCounter(2, actor.Defense);
+            SetBattleCounter(3, actor.MagicDefense);
             actor.SetBaseStats(defense: 999, magicDefense: 999);
             RecordBossGimmick(enemyIndex, $"{actor.Name} erected a High-Power Barrier!");
         }
+        // F#66 Asgard + Melody #402 Wide Barrier (0x00245D90..0x00245DEC): sets BattleFlags |= 0x40 (scripted battle conclusion).
+        if (FormationId == AsgardMelodyFormationId && enemyIndex == 0 && actionId == 402)
+            ConcludeScriptedBattleCore();
         // F#32 Opening Train #227 Multiblast (0x00245620) & F#62 Schrodinger #391 Unbreakable spell? (0x00245E50): set c1=1.
         if ((FormationId == 32 && actionId == 227) || (FormationId == 62 && actionId == 391))
             SetBattleCounter(1, 1);
@@ -15708,6 +15717,15 @@ public sealed class Wild3Battle
     ///   <item>Scripted battle conclusions (<c>0x58E340 |= 0x40</c>): <c>F#48/62</c> (<c>c0 == 1</c>), <c>F#1100</c> (Round 3), <c>F#58/72</c> (Round 4), <c>F#1101/1102</c> (Round 5).</item>
     /// </list>
     /// </summary>
+    private void ConcludeScriptedBattleCore()
+    {
+        ScriptedBattleEnded = true;
+        Outcome = Wild3BattleOutcome.Victory;
+        World.LastBattleRoundCount = Math.Max(1, BattleRoundCount + 1);
+        SyncVehicleHpToWorld();
+        ClearBattleOnlyStatuses();
+    }
+
     public bool EvaluateRetailStoryBattleTriggers(bool evaluateRoundTimers = false)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return false;
@@ -15742,11 +15760,7 @@ public sealed class Wild3Battle
 
         void ConcludeScriptedBattle()
         {
-            ScriptedBattleEnded = true;
-            Outcome = Wild3BattleOutcome.Victory;
-            World.LastBattleRoundCount = Math.Max(1, BattleRoundCount + 1);
-            SyncVehicleHpToWorld();
-            ClearBattleOnlyStatuses();
+            ConcludeScriptedBattleCore();
             triggered = true;
         }
 

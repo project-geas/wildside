@@ -112,10 +112,24 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// Where each enemy starts, from <c>SCUS_972.03 0x001707E0</c>: on a circle of radius <c>350</c> (<c>35f</c> battle units),
     /// stepping <c>0.02</c> rad from <c>3*PI/2</c> until chord separation covers adjacent body radii, then centered facing +Z.
     /// </summary>
-    private static Vector3 EnemyStartPlace(int index, int count, IReadOnlyList<Wild3Enemy>? enemies = null)
+    private static Vector3 EnemyStartPlace(int index, int count, IReadOnlyList<Wild3Enemy>? enemies = null, int? formationId = null)
     {
         const float radiusPs2 = 350f, defaultSize = 50f, step = 0.02f;
         float radius = MathF.Abs(EnemyLine);
+        // SCUS_972.03 0x00248658..0x00248A08: F#128 Nega Filgaia Final places its 5 parts in an exact retail pentagon:
+        // body (0, +100), Vanda (-177, -32), Krukmer (-177, +232), Matricaria (+177, -32), Oricoflagamus (+177, +232).
+        if (formationId == Wild3Battle.NegaFilgaiaFinalFormationId && count >= 5 && index is >= 0 and < 5)
+        {
+            float s = radius / radiusPs2;
+            return index switch
+            {
+                0 => new Vector3(0f, 0f, -100f * s),
+                1 => new Vector3(-177f * s, 0f, 32f * s),
+                2 => new Vector3(-177f * s, 0f, -232f * s),
+                3 => new Vector3(177f * s, 0f, 32f * s),
+                _ => new Vector3(177f * s, 0f, -232f * s),
+            };
+        }
         var angles = new float[Math.Max(1, count)];
         angles[0] = 3f * MathF.PI / 2f;
         for (int i = 1; i < angles.Length; i++)
@@ -3992,11 +4006,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             _enemyAnimIdOverride.Add(-1);
             _enemyAnimTimer.Add(0f);
             ArrayMesh? mesh3D = monFrames.Length > 0 ? monFrames[0] : _content.LoadMonsterMesh(monsterIds[i]);
-            Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length, enemies);
+            Vector3 baseEPos = EnemyStartPlace(i, monsterIds.Length, enemies, formationId);
             bool behindParty = initiative == Wild3EncounterInitiative.Surrounded && (i & 1) == 1;
             if (behindParty) baseEPos = new Vector3(baseEPos.X, 0f, PartyRing + 27f);
             baseEPos = ClampToRoomFloor(baseEPos);
-            float enemyYaw = behindParty ? 0f : MathF.PI;
+            float enemyYaw = formationId == Wild3Battle.NegaFilgaiaFinalFormationId && monsterIds.Length >= 5 && i is >= 0 and < 5
+                ? i switch { 0 => MathF.PI, 1 => 2.3561945f, 2 => -2.3561945f, 3 => 0.7853982f, _ => -0.7853982f }
+                : (behindParty ? 0f : MathF.PI);
             if (mesh3D is not null)
             {
                 mi.Mesh = mesh3D;
@@ -4009,7 +4025,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 float floorOffset = -bounds.Position.Y * scale;
                 mi.Rotation = new Vector3(0f, enemyYaw + ModelFront, 0f);
                 _cfEnemyPos.Add(baseEPos);
-                _cfEnemyGoal.Add(ClampToRoomFloor(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, baseEPos.Z - 4f + _cfRng.NextSingle() * 8f)));
+                // SCUS_972.03 0x00248680..0x00248728: F#128 Nega Filgaia locks all 5 parts stationary (flag 0x200) in their pentagon.
+                Vector3 initGoal = formationId == Wild3Battle.NegaFilgaiaFinalFormationId
+                    ? baseEPos
+                    : ClampToRoomFloor(new Vector3(Math.Clamp(baseEPos.X + (_cfRng.NextSingle() - 0.5f) * 12f, -15f, 15f), 0f, baseEPos.Z - 4f + _cfRng.NextSingle() * 8f));
+                _cfEnemyGoal.Add(initGoal);
                 _cfEnemyWait.Add(0.4f + i * 0.45f);
                 _cfEnemyYaw.Add(enemyYaw);
                 _cfEnemyFloorOffset.Add(floorOffset);
@@ -10451,12 +10471,15 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 if (!eBusy)
                 {
                     Wild3Enemy cfEnemy = Battle.Enemies[ei];
-                    // SCUS_972.03 0x001F5A18 (+0xDC 0x0004 CanRoam) & 0x00192E8C (+0xE4 MoveSpeed): stationary monsters hold ground.
-                    bool canRoam = (cfEnemy.BehaviorFlags == Wild3MonsterBehaviorFlags.None || cfEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.CanRoam))
+                    // SCUS_972.03 0x001F5A18 (+0xDC 0x0004 CanRoam), 0x00192E8C (+0xE4 MoveSpeed), & 0x00248680 (F#128 flag 0x200 stationary lock).
+                    bool stationaryFormation = Battle?.FormationId == Wild3Battle.NegaFilgaiaFinalFormationId;
+                    bool canRoam = !stationaryFormation
+                        && (cfEnemy.BehaviorFlags == Wild3MonsterBehaviorFlags.None || cfEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.CanRoam))
                         && cfEnemy.MoveSpeed > 0f;
-                    // SCUS_972.03 0x0014B1DC (+0xDC 0x0010 TracksTargetFacing): fixed-facing monsters keep their arena orientation.
-                    bool tracksFacing = cfEnemy.BehaviorFlags == Wild3MonsterBehaviorFlags.None
-                        || cfEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.TracksTargetFacing);
+                    // SCUS_972.03 0x0014B1DC (+0xDC 0x0010 TracksTargetFacing) & 0x002488D0 (F#128 fixed pentagon yaws).
+                    bool tracksFacing = !stationaryFormation
+                        && (cfEnemy.BehaviorFlags == Wild3MonsterBehaviorFlags.None
+                            || cfEnemy.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.TracksTargetFacing));
                     Vector3 toEGoal = _cfEnemyGoal[ei] - _cfEnemyPos[ei];
                     toEGoal.Y = 0f;
                     float eDist = toEGoal.Length();
