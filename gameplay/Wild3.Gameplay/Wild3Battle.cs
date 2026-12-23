@@ -1038,11 +1038,15 @@ public sealed class Wild3Battle
             GainForcePoints(target, fpGain);
     }
 
-    /// <summary>Retail <c>#56 Status Guard</c> (<c>SCUS_972.03 0x0020B09C..0x0020B118</c>): blocks statuses while Guarding unless target is the active System Chronos caster.</summary>
-    private bool CanStatusGuardBlock(int memberIndex, Wild3PartyMember member) =>
+    /// <summary>
+    /// Retail <c>#56 Status Guard</c> (<c>SCUS_972.03 0x0020B09C..0x0020B118</c> for ailments, <c>0x0020B7A4..0x0020B7D4</c> for Fallen):
+    /// blocks statuses while Guarding (<c>+0x2798 != 0</c>: Manual Guard, SOS Guard, #25 Defender, or Full Guard).
+    /// Non-Fallen ailments exempt the active System Chronos caster (<c>0x0020B0E4..0x0020B110</c>), while Fallen does not (<c>0x0020B7A4..0x0020B7D4</c>).
+    /// </summary>
+    private bool CanStatusGuardBlock(int memberIndex, Wild3PartyMember member, bool isFallen = false) =>
         SkillRank(member, Wild3PersonalSkill.StatusLock) > 0
-        && _guarding.Contains(memberIndex)
-        && !(SystemChronosActive && SystemChronosCasterIndex == memberIndex);
+        && (_guarding.Contains(memberIndex) || _fullGuarding.Contains(memberIndex))
+        && (isFallen || !(SystemChronosActive && SystemChronosCasterIndex == memberIndex));
 
     // SCUS_972.03 0x0018DC50..0x0018DD78 & 0x00207530..0x002075E0: Lombardia replaces DEF/MGR/RFX from the 20-row
     // Migrant Level table at 0x002E8DA8 while keeping the acting Drifter's own ATT/MAG/AIM/EVA unchanged.
@@ -2280,6 +2284,8 @@ public sealed class Wild3Battle
     /// <summary>True while party member <paramref name="memberIndex"/> is hidden by <c>#36 SOS Invisible</c> (<c>0x219134..0x219160</c>).</summary>
     public bool IsInvisible(int memberIndex) => _invisible.Contains(memberIndex);
     public int LastCounterDamage { get; private set; }
+    /// <summary>True when <c>#23 Counterattack</c> triggered at 0 bullets on foot and converted to retail Reload (<c>SCUS_972.03 0x0021415C + 0x00157374..0x00157458</c>).</summary>
+    public bool LastCounterReloaded { get; private set; }
 
     /// <summary>Damage bounced back to the caster by Reflect Arcana on the most recent <see cref="EnemyMagicAttack"/> (0 if none).</summary>
     public int LastReflectedDamage { get; private set; }
@@ -8055,7 +8061,7 @@ public sealed class Wild3Battle
     }
 
     /// <summary>Executes one enemy's physical attack against <paramref name="memberIndex"/>, with optional retail element (<c>SCUS_972.03 0x00213704..0x002138E4</c>).</summary>
-    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None, bool allowInvisibleRedirect = true, bool isPhysicalKind = true, bool allowPhysicalReflex = true, ushort elementBits = 0)
+    public int EnemyAttack(int enemyIndex, int memberIndex, int? actionPower = null, int aimBonusPercent = 0, Wild3Element element = Wild3Element.None, bool allowInvisibleRedirect = true, bool isPhysicalKind = true, bool allowPhysicalReflex = true, ushort elementBits = 0, bool allowCounterattack = true)
     {
         if (Outcome != Wild3BattleOutcome.Ongoing) return 0;
         if (enemyIndex < 0 || enemyIndex >= Enemies.Count) return 0;
@@ -8068,6 +8074,7 @@ public sealed class Wild3Battle
         LastSosSupportTriggered = false;
         LastDefenderCoverIndex = -1;
         LastCounterDamage = 0;
+        LastCounterReloaded = false;
         LastReflectedDamage = 0;
         LastDistortionBarrierAbsorbed = 0;
         // SCUS_972.03 0x0014F110..0x0014F180 & 0x00219134..0x00219160: #36 SOS Invisible redirects single-target hits (NOT AoE) to a visible living ally when one exists
@@ -8270,14 +8277,31 @@ public sealed class Wild3Battle
                 bool counterAllowed = Actions.Count == 0 || _random.Next(32) < RetailCounterattackThreshold(SkillRank(target, Wild3PersonalSkill.Counter), targetLuckTier);
                 // SCUS_972.03 0x00214178..0x0021419C & 0x00214540..0x00214594: #23 Counterattack requires Kind==0 && NameId==0 (allowPhysicalReflex)
                 // and queues a standard ARM Shoot (actionId=0, category=0x0A, targetCount=1); rank scales proc chance only, not damage.
-                // SCUS_972.03 0x00214514..0x00214524: living Gremlin (#122, 0x198AE0) blocks #23 Counterattack before queueing/logging.
-                if (allowPhysicalReflex && !SystemChronosActive && !IsArmJammed && SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && target.Bullets > 0 && actor.Alive && !counterIncapacitated)
+                // SCUS_972.03 0x00214514..0x00214594: living Gremlin (#122, 0x198AE0) blocks #23 Counterattack before queueing/logging,
+                // priority counter slot 0x5860B6 accepts at most one Counterattack per enemy action (allowCounterattack),
+                // and 0x0021415C does NOT gate on Bullets > 0 — on foot, 0-bullet Counterattack converts Shoot (slot 0) to Reload (slot 1, 0x00157374..0x00157458).
+                bool canCounterAct = target.Bullets > 0 || !IsHorsebackBattle;
+                if (allowPhysicalReflex && allowCounterattack && !SystemChronosActive && !IsArmJammed && SkillRank(target, Wild3PersonalSkill.Counter) > 0 && counterAllowed && canCounterAct && actor.Alive && !counterIncapacitated)
                 {
                     RecordPersonalSkillActivation(memberIndex, 23);
-                    int counterDmg = PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: true, isCounterattack: true);
-                    LastCounterDamage = counterDmg;
-                    if (counterDmg > 0)
-                        _log.Add($"{target.Name} counter-fires at {actor.Name} for {counterDmg}!");
+                    if (_partyExploderArmed.Contains(memberIndex))
+                    {
+                        DetonateExploderOnParty(memberIndex);
+                        _log.Add($"{target.Name}'s fighting fury explodes! ({LastExploderBlastDamage} damage to allies)");
+                    }
+                    else if (target.Bullets <= 0)
+                    {
+                        target.Bullets = target.MaxBullets;
+                        LastCounterReloaded = true;
+                        _log.Add($"{target.Name} counter-reloaded {target.ArmName}!");
+                    }
+                    else
+                    {
+                        int counterDmg = PartyAttackCore(memberIndex, enemyIndex, ignoreConfusionSkip: true, isCounterattack: true);
+                        LastCounterDamage = counterDmg;
+                        if (counterDmg > 0)
+                            _log.Add($"{target.Name} counter-fires at {actor.Name} for {counterDmg}!");
+                    }
                 }
             }
         }
@@ -9304,6 +9328,7 @@ public sealed class Wild3Battle
                 bool drainBlocked = rec.DrainsHp && (actor.Status.HasFlag(Wild3Status.Disease) || World.GetItemCount(Wild3ItemIds.CorpseRing) > 0);
                 int totalDrainCap = 0;
                 int actionBarrierAbsorbed = 0;
+                bool counterQueuedThisAction = false;
                 foreach (int t in targets)
                 {
                     if (!actor.Alive || Outcome != Wild3BattleOutcome.Ongoing) break;
@@ -9312,7 +9337,9 @@ public sealed class Wild3Battle
                     int preHp = World.Party[t].Hp;
                     int dealt = isMagic
                         ? EnemyMagicAttack(enemyIndex, t, effectivePower, elem, reflectable: rec.IsReflectable, isArcanaKind: rec.Kind == 1, useThreeQuarterScale: rec.Kind == 1 || rec.SpecialFormula == 9, allowInvisibleRedirect: !effectiveTargetsAll, elementBits: rec.ElementBits)
-                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !effectiveTargetsAll, isPhysicalKind: rec.Kind == 0, allowPhysicalReflex: rec.Kind == 0 && rec.NameId == 0, elementBits: rec.ElementBits);
+                        : EnemyAttack(enemyIndex, t, effectivePower, resolvedRule?.AimBonusPercent ?? 0, elem, allowInvisibleRedirect: !effectiveTargetsAll, isPhysicalKind: rec.Kind == 0, allowPhysicalReflex: rec.Kind == 0 && rec.NameId == 0, elementBits: rec.ElementBits, allowCounterattack: !counterQueuedThisAction);
+                    if (!isMagic && (LastCounterDamage > 0 || LastCounterReloaded))
+                        counterQueuedThisAction = true;
                     actionBarrierAbsorbed += LastDistortionBarrierAbsorbed;
                     totalDamage += dealt;
                     if (rec.DrainsHp) totalDrainCap += Math.Min(dealt, preHp);
@@ -9595,7 +9622,7 @@ public sealed class Wild3Battle
                     // normal enemy Fallen rolls rand()%100 < target.FallenRate (0x20B98C..0x20B9C4) and falls through to remaining statuses if target survives.
                     bool fallenBlocked = IsPartyFullyBronzed(t) || pm.Status.HasFlag(Wild3Status.Glass) || _fullGuarding.Contains(t)
                         || _statusLockBuff.ContainsKey(t) || Wild3World.ResolveGear(pm.EquippedGearId).Immunity.HasFlag(Wild3Status.Fallen);
-                    if (!fallenBlocked && CanStatusGuardBlock(t, pm))
+                    if (!fallenBlocked && CanStatusGuardBlock(t, pm, isFallen: true))
                     {
                         RecordPersonalSkillActivation(t, 56);
                         fallenBlocked = true;
@@ -12314,7 +12341,7 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x0020A880..0x0020A8B8: Action #59 Status Lock Arcana nullifies all non-KO status ailments
         if (_statusLockBuff.ContainsKey(memberIndex)) return false;
         // SCUS_972.03 0x0020B09C..0x0020B238 & 0x0020B7A4..0x0020BA38: #56 Status Guard grants 100% status immunity while Guarding (+0x2798) unless target is the System Chronos caster.
-        if (CanStatusGuardBlock(memberIndex, target))
+        if (CanStatusGuardBlock(memberIndex, target, isFallen: status == Wild3Status.Fallen))
         {
             RecordPersonalSkillActivation(memberIndex, 56);
             return false;
@@ -16578,6 +16605,62 @@ public sealed class Wild3Battle
             return count;
         }
 
+        // SCUS_972.03 0x002F01B0 (10-entry support buff fallback priority in 0x0024E014..0x0024E0A8):
+        // [26 Shield, 27 Protect, 39 Turbulence, 40 Quicken, 49 Lucky, 59 Status Lock, 64 Hyper, 67 Permanence, 48 Valiant, 63 Distortion].
+        Wild3ArcanaKind[] retailAutoBuffPriority =
+        [
+            Wild3ArcanaKind.Shield,
+            Wild3ArcanaKind.Protect,
+            Wild3ArcanaKind.Turbulence,
+            Wild3ArcanaKind.Quicken,
+            Wild3ArcanaKind.Lucky,
+            Wild3ArcanaKind.StatusLock,
+            Wild3ArcanaKind.Hyper,
+            Wild3ArcanaKind.Permanence,
+            Wild3ArcanaKind.Valiant,
+            Wild3ArcanaKind.Distortion,
+        ];
+
+        bool AllyHasSupportBuff(int allyIdx, Wild3ArcanaKind kind) => kind switch
+        {
+            Wild3ArcanaKind.Shield => _shielded.ContainsKey(allyIdx),
+            Wild3ArcanaKind.Protect => _protected.ContainsKey(allyIdx),
+            Wild3ArcanaKind.Turbulence => _turbulence.ContainsKey(allyIdx),
+            Wild3ArcanaKind.Quicken => _hasted.ContainsKey(allyIdx),
+            Wild3ArcanaKind.Lucky => _partyLuckUpTurns.ContainsKey(allyIdx),
+            Wild3ArcanaKind.StatusLock => _statusLockBuff.ContainsKey(allyIdx),
+            Wild3ArcanaKind.Hyper => _hyper.ContainsKey(allyIdx),
+            Wild3ArcanaKind.Permanence => _permanence.Contains(allyIdx),
+            Wild3ArcanaKind.Valiant => _valiantBuff.ContainsKey(allyIdx),
+            Wild3ArcanaKind.Distortion => _barrierHp.GetValueOrDefault(allyIdx) > 0,
+            _ => true,
+        };
+
+        Wild3QueuedCommand? TryPickRetailSupportBuff(int mIdx, Wild3PartyMember m, IReadOnlyList<Wild3ArcanaSpell> memberSpells)
+        {
+            if (memberSpells.Count == 0) return null;
+            foreach (Wild3ArcanaKind buffKind in retailAutoBuffPriority)
+            {
+                int foundSpellIdx = -1;
+                for (int si = 0; si < memberSpells.Count; si++)
+                {
+                    if (memberSpells[si].Kind == buffKind && m.Fp >= ResolveArcanaCost(mIdx, memberSpells[si].FpCost))
+                    {
+                        foundSpellIdx = si;
+                        break;
+                    }
+                }
+                if (foundSpellIdx < 0) continue;
+                for (int p = 0; p < World.Party.Count; p++)
+                {
+                    if (!IsPartyMemberOnField(p) || World.Party[p].Hp <= 0 || IsPartyBlockedByGlassOrFullBronze(p)) continue;
+                    if (!AllyHasSupportBuff(p, buffKind))
+                        return new Wild3QueuedCommand(mIdx, Wild3BattleCommandKind.MediumArcana, p, foundSpellIdx);
+                }
+            }
+            return null;
+        }
+
         for (int i = 0; i < World.Party.Count; i++)
         {
             Wild3PartyMember actor = World.Party[i];
@@ -16595,6 +16678,26 @@ public sealed class Wild3Battle
                     : BasicShoot(i, actor));
                 continue;
             }
+
+            // SCUS_972.03 0x0024D098..0x0024D0FC + 0x0020CCA0: when only 1 living enemy remains (0x21ACF0(2, self, 0, 1))
+            // and a basic Shoot's conservative estimated damage (0x0020CCA0) exceeds that enemy's remaining HP,
+            // Smart Auto-Battle finishes the battle immediately with Shoot before Revive/Clearance/Heal/Arcana/Force.
+            if (tactic is not (Wild3AutoBattleTactic.Guard or Wild3AutoBattleTactic.Shoot)
+                && LivingEnemyCount == 1
+                && !IsArmJammed
+                && actor.Bullets > 0
+                && RetailEstimateAutoShootDamage(i, defaultTarget) > Enemies[defaultTarget].Hp)
+            {
+                planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.Attack, defaultTarget, 0));
+                continue;
+            }
+
+            bool cliveAutoLockOnReady = (i % 4 == 2)
+                && actor.Fp >= 100
+                && actor.Bullets >= 1
+                && !IsArmJammed
+                && !IsHeartbroken(actor)
+                && RetailEstimateAutoShootDamage(i, defaultTarget) > 0;
 
             switch (tactic)
             {
@@ -16614,6 +16717,11 @@ public sealed class Wild3Battle
                         planned.Add(chosenEp > 0
                             ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.EnemyPower, defaultTarget, chosenEp)
                             : BasicShoot(i, actor));
+                    }
+                    // SCUS_972.03 0x0024DE58..0x0024DEA8: Clive at 100 FP fires Lock-On when Shoot estimate > 0.
+                    else if (cliveAutoLockOnReady)
+                    {
+                        planned.Add(new Wild3QueuedCommand(i, Wild3BattleCommandKind.LockOn, defaultTarget, 25));
                     }
                     else if (TryPickOffensiveArcana(i, actor, out int arcIdx, out int arcTarget))
                     {
@@ -16748,6 +16856,11 @@ public sealed class Wild3Battle
                                 ? new Wild3QueuedCommand(i, Wild3BattleCommandKind.Mystic, 0, Wild3ItemIds.HealBerry)
                                 : new Wild3QueuedCommand(i, Wild3BattleCommandKind.Item, healAlly, Wild3ItemIds.HealBerry);
                     }
+                    // SCUS_972.03 0x0024DE58..0x0024DEA8: Clive at 100 FP fires Lock-On when no emergency support is needed.
+                    if (chosen is null && cliveAutoLockOnReady)
+                        chosen = new Wild3QueuedCommand(i, Wild3BattleCommandKind.LockOn, defaultTarget, 25);
+                    // SCUS_972.03 0x0024E014..0x0024E0A8 (0x002F01B0): fallback to 10-Arcana support buff priority list before basic Shoot.
+                    chosen ??= TryPickRetailSupportBuff(i, actor, spells);
                     planned.Add(chosen ?? BasicShoot(i, actor));
                     break;
                 }
@@ -16758,5 +16871,41 @@ public sealed class Wild3Battle
             }
         }
         return planned;
+    }
+
+    /// <summary>
+    /// Retail Smart Auto-Battle physical Shoot damage estimator (<c>SCUS_972.03 0x0020CCA0..0x0020D38C</c>, <c>actionId = 1</c>):
+    /// computes conservative 90%-floored Shoot damage including <c>#46 ATT Plus</c>, target <c>DEF</c>/<c>FP</c>/<c>Shield</c>,
+    /// attached elemental affinity (<c>Weak 3x</c>; <c>Resist/Null/Absorb/Active -> -1</c>), caster <c>FP</c> bonus, and <c>Hyper</c>.
+    /// Returns <c>-1</c> when the target is physically immune, Glass/Full-Bronzed, or resists/nullifies/absorbs the attached element.
+    /// </summary>
+    public int RetailEstimateAutoShootDamage(int memberIndex, int enemyIndex)
+    {
+        if (memberIndex < 0 || memberIndex >= World.Party.Count || enemyIndex < 0 || enemyIndex >= Enemies.Count)
+            return -1;
+        Wild3PartyMember actor = World.Party[memberIndex];
+        Wild3Enemy target = Enemies[enemyIndex];
+        if (!target.Alive || target.IsFullyBronzed || target.Status.HasFlag(Wild3Status.Glass) || IsEnemyPhysicallyImmune(target))
+            return -1;
+
+        int power = AttackPower + SkillRank(actor, Wild3PersonalSkill.Attacker);
+        int att = EffectivePartyAttackWithMedium(memberIndex, actor);
+        if (actor.Bullets <= 0)
+        {
+            int maxHp = Math.Max(1, EffectiveBattleMaxHp(actor));
+            att = att * Math.Max(0, actor.Hp) / maxHp;
+        }
+        int s2 = att * power - target.EffectiveDefense;
+        if (target.DefenseBoosted) s2 = s2 * 75 / 100;
+        s2 = (int)(s2 * 0.9f);
+        if (_attachedElement.TryGetValue(memberIndex, out Wild3Element attElem) && attElem != Wild3Element.None)
+        {
+            Wild3Affinity aff = target.AffinityOf(attElem);
+            if (aff == Wild3Affinity.Weak) s2 *= 3;
+            else if (aff != Wild3Affinity.Normal) return -1;
+        }
+        int bonus = s2 * Math.Max(0, actor.Fp) / 100;
+        if (_hyper.ContainsKey(memberIndex)) bonus += s2;
+        return Math.Max(0, s2 + bonus);
     }
 }
