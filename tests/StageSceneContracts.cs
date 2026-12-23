@@ -8799,6 +8799,98 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 161 (SCUS_972.03 0x00116488..0x00116578, 0x00145A64..0x00145ACC, 0x002548E0..0x00254940, 0x00146680..0x001467E0):
+            // 1) Camp Formation Sandcraft crew configuration requires both Flag[1997] (Sandcraft unlocked) AND ActivePartySlotCount == 4.
+            // 2) Flag[2022] / V[101] countdown keeps ticking during BattleOverlayOpen, pauses under Battle SystemWindow (0x1000) & non-Ongoing Victory,
+            //    and immediately aborts the battle overlay with PendingContinueAfterGameOver=true upon hitting 0 mid-battle (0x00145A64..0x00145ACC).
+            // 3) F#128 Nega Filgaia orients all 4 Drifters directly inward toward (0, 0) (0x00146680..0x001467E0).
+            {
+                var rc161 = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                var w161 = rc161.World;
+                int prevFlag2022 = w161[Wild3World.NoSaveEventFlag];
+                int prevV101 = w161.ScriptRegisters[Wild3World.BattleTurnsRegister];
+                bool prevPendingGo161 = rc161.PendingContinueAfterGameOver;
+                var prevRoster161 = w161.GetScriptPartyRoster();
+                var s161 = GD.Load<PackedScene>("res://scenes/stage/stage.tscn").Instantiate<StageScene>();
+                AddChild(s161);
+                await Frames(2);
+                try
+                {
+                    s161.Load("d01.bin", 9);
+                    await Frames(2);
+
+                    // (1) Sandcraft crew configuration in Camp Formation requires 4 active party slots (0x002548F4)
+                    w161.UnlockTransport(Wild3Transport.Sandcraft);
+                    w161.SetScriptPartyRoster(0, 1, -1, -1);
+                    s161.OpenCampFormationManager();
+                    string blockedSc = s161.CycleCampFormationSandcraftStation();
+                    if (!string.IsNullOrEmpty(blockedSc))
+                        throw new InvalidOperationException($"Wave 161: Camp Formation Sandcraft crew must be blocked when ActivePartySlotCount < 4 (0x002548F4): got '{blockedSc}'.");
+                    w161.SetScriptPartyRoster(0, 1, 2, 3);
+                    string allowedSc = s161.CycleCampFormationSandcraftStation();
+                    if (string.IsNullOrEmpty(allowedSc))
+                        throw new InvalidOperationException("Wave 161: Camp Formation Sandcraft crew must succeed when Sandcraft unlocked & ActivePartySlotCount == 4.");
+                    s161.CloseCampFormationManager();
+                    if (s161.CampMenuOpen) s161.ToggleCampMenu();
+
+                    // (2) In-battle Flag[2022] / V[101] countdown ticking, SystemWindow pause (0x001164EC), & mid-battle timeout abort (0x00145A64)
+                    w161[Wild3World.NoSaveEventFlag] = 1;
+                    w161.ScriptRegisters[Wild3World.BattleTurnsRegister] = 120;
+                    rc161.PendingContinueAfterGameOver = false;
+                    s161.StartBattleOverlay(10);
+                    if (!s161.BattleOverlayOpen || s161.ActiveBattleOverlay is null)
+                        throw new InvalidOperationException("Wave 161: StartBattleOverlay did not open battle.");
+                    // Tick 30 frames at 60Hz -> V[101] must drop from 120 to 90 during active battle
+                    for (int f = 0; f < 30; f++) s161._Process(1.0 / 60.0);
+                    if (w161.ScriptRegisters[Wild3World.BattleTurnsRegister] != 90)
+                        throw new InvalidOperationException($"Wave 161: V[101] must tick down during active battle (0x00116530): expected 90, got {w161.ScriptRegisters[Wild3World.BattleTurnsRegister]}.");
+                    // Open battle System Window (0x1000) -> V[101] must pause at 90 (0x001164EC)
+                    s161.ActiveBattleOverlay.ToggleSystemWindow();
+                    for (int f = 0; f < 20; f++) s161._Process(1.0 / 60.0);
+                    if (w161.ScriptRegisters[Wild3World.BattleTurnsRegister] != 90)
+                        throw new InvalidOperationException($"Wave 161: V[101] must pause while Battle SystemWindowOpen (0x001164EC): got {w161.ScriptRegisters[Wild3World.BattleTurnsRegister]}.");
+                    s161.ActiveBattleOverlay.ToggleSystemWindow();
+                    // Tick remaining 90 frames -> battle must abort immediately with Flag[2022]=0, V[101]=0, PendingContinueAfterGameOver=true (0x00145A64..0x00145ACC)
+                    for (int f = 0; f < 90; f++) s161._Process(1.0 / 60.0);
+                    if (s161.BattleOverlayOpen || !s161.LastBattleAbortedByCountdownTimeout
+                        || w161[Wild3World.NoSaveEventFlag] != 0 || w161.ScriptRegisters[Wild3World.BattleTurnsRegister] != 0
+                        || !rc161.PendingContinueAfterGameOver)
+                        throw new InvalidOperationException($"Wave 161: Mid-battle V[101]==0 must abort battle -> Game Over (0x00145A64): open={s161.BattleOverlayOpen} aborted={s161.LastBattleAbortedByCountdownTimeout} f2022={w161[Wild3World.NoSaveEventFlag]} v101={w161.ScriptRegisters[Wild3World.BattleTurnsRegister]} pendingGo={rc161.PendingContinueAfterGameOver}.");
+
+                    // (3) F#128 Nega Filgaia party inward facing toward (0, 0) (0x00146680..0x001467E0)
+                    var b161 = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                    AddChild(b161);
+                    await Frames(2);
+                    try
+                    {
+                        b161.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.NegaFilgaiaFinalFormationId, [389, 409, 410, 436, 437]);
+                        for (int f = 0; f < 10; f++) b161._Process(1.0 / 60.0);
+                        Vector3 p0Pos = b161.GetPartyBattlePosition(0);
+                        float expectedYaw0 = MathF.Atan2(p0Pos.X, p0Pos.Z);
+                        float actualYaw0 = b161.GetPartyBattleYaw(0);
+                        float yawErr0 = MathF.Abs(Mathf.AngleDifference(actualYaw0, expectedYaw0));
+                        if (yawErr0 > 0.05f)
+                            throw new InvalidOperationException($"Wave 161: F#128 Drifter[0] must face inward toward (0, 0) (0x00146680): pos={p0Pos} actual={actualYaw0:F3} expected={expectedYaw0:F3}.");
+                    }
+                    finally
+                    {
+                        RemoveChild(b161);
+                        b161.QueueFree();
+                        await Frames(2);
+                    }
+                }
+                finally
+                {
+                    w161[Wild3World.NoSaveEventFlag] = prevFlag2022;
+                    w161.ScriptRegisters[Wild3World.BattleTurnsRegister] = prevV101;
+                    rc161.PendingContinueAfterGameOver = prevPendingGo161;
+                    w161.SetScriptPartyRoster(prevRoster161.Slot0, prevRoster161.Slot1, prevRoster161.Slot2, prevRoster161.Slot3);
+                    RemoveChild(s161);
+                    s161.QueueFree();
+                    await Frames(2);
+                }
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

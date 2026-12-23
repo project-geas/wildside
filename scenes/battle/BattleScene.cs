@@ -273,6 +273,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
     /// <summary>Current battle-local position of enemy combatant <paramref name="index"/>.</summary>
     public Vector3 GetEnemyBattlePosition(int index) => index >= 0 && index < _cfEnemyPos.Count ? _cfEnemyPos[index] : Vector3.Zero;
+    /// <summary>Current Cross-Fire facing yaw in radians of party Drifter slot <paramref name="drifterIndex"/> (<c>0..3</c>).</summary>
+    public float GetPartyBattleYaw(int drifterIndex) => drifterIndex >= 0 && drifterIndex < _cfPartyYaw.Length ? _cfPartyYaw[drifterIndex] : 0f;
 
     /// <summary>
     /// The disc's draw of a battle map's texture: the texture times the corner's colour, which 128 leaves as it is, and
@@ -3992,8 +3994,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             int meshIndex = DrifterMeshIndex(_content.World.Party[pi]);
             Vector3 start = ClampToRoomFloor(PartyStartPlace(pi, initPCount));
             _cfPartyPos[meshIndex] = start;
-            _cfPartyGoal[meshIndex] = ClampToRoomFloor(start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f));
-            _cfPartyWait[meshIndex] = 0.25f + pi * 0.35f;
+            if (Battle.FormationId == Wild3Battle.NegaFilgaiaFinalFormationId)
+            {
+                // SCUS_972.03 0x00146680..0x001467E0: F#128 party starts facing directly inward toward Nega Filgaia core (0, 0).
+                _cfPartyGoal[meshIndex] = start;
+                _cfPartyYaw[meshIndex] = start.LengthSquared() > 0.01f ? MathF.Atan2(start.X, start.Z) : 0f;
+                _cfPartyWait[meshIndex] = 1.5f + pi * 0.35f;
+            }
+            else
+            {
+                _cfPartyGoal[meshIndex] = ClampToRoomFloor(start + new Vector3((_cfRng.NextSingle() - 0.5f) * 10f, 0f, (_cfRng.NextSingle() - 0.5f) * 9f));
+                _cfPartyWait[meshIndex] = 0.25f + pi * 0.35f;
+            }
             _cfPartyYaw[meshIndex] = initiative == Wild3EncounterInitiative.Ambush ? MathF.PI : 0f;
         }
         foreach (Label3D oldL in _enemyLabels3D) oldL.QueueFree();
@@ -10407,12 +10419,23 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     }
                     else
                     {
-                        int faceEnemy = Math.Clamp(_selectedEnemy, 0, Math.Max(0, _cfEnemyPos.Count - 1));
-                        if (faceEnemy < _cfEnemyPos.Count)
+                        if (Battle?.FormationId == Wild3Battle.NegaFilgaiaFinalFormationId)
                         {
-                            Vector3 toEn = _cfEnemyPos[faceEnemy] - _cfPartyPos[meshIdx];
-                            if (toEn.LengthSquared() > 0.01f)
-                                _cfPartyYaw[meshIdx] = Mathf.LerpAngle(_cfPartyYaw[meshIdx], MathF.Atan2(-toEn.X, -toEn.Z), Math.Clamp(dt * 7f, 0f, 1f));
+                            // SCUS_972.03 0x00146680..0x001467E0: during F#128 Nega Filgaia, all 4 Drifters orient directly inward toward (0, 0).
+                            Vector3 toCore = -_cfPartyPos[meshIdx];
+                            toCore.Y = 0f;
+                            if (toCore.LengthSquared() > 0.01f)
+                                _cfPartyYaw[meshIdx] = MathF.Atan2(-toCore.X, -toCore.Z);
+                        }
+                        else
+                        {
+                            int faceEnemy = Math.Clamp(_selectedEnemy, 0, Math.Max(0, _cfEnemyPos.Count - 1));
+                            if (faceEnemy < _cfEnemyPos.Count)
+                            {
+                                Vector3 toEn = _cfEnemyPos[faceEnemy] - _cfPartyPos[meshIdx];
+                                if (toEn.LengthSquared() > 0.01f)
+                                    _cfPartyYaw[meshIdx] = Mathf.LerpAngle(_cfPartyYaw[meshIdx], MathF.Atan2(-toEn.X, -toEn.Z), Math.Clamp(dt * 7f, 0f, 1f));
+                            }
                         }
                         _cfPartyWait[meshIdx] -= dt;
                         if (_cfPartyWait[meshIdx] <= 0f)

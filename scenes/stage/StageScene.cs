@@ -916,6 +916,9 @@ public partial class StageScene : Node3D
     private Scenes.Battle.BattleScene? _activeBattleOverlay;
     public bool BattleOverlayOpen => _activeBattleOverlay is not null && GodotObject.IsInstanceValid(_activeBattleOverlay);
     public Scenes.Battle.BattleScene? ActiveBattleOverlay => BattleOverlayOpen ? _activeBattleOverlay : null;
+    /// <summary>True when the most recent battle overlay was immediately aborted by <c>Flag[2022]</c> / <c>V[101]</c> countdown expiry (<c>SCUS_972.03 0x00145A64..0x00145ACC</c>).</summary>
+    public bool LastBattleAbortedByCountdownTimeout { get; private set; }
+    private Action? _abortActiveBattleOverlay;
     public MoviePlayer? EndingMovie { get; private set; }
     public bool EndingMoviePlaying => EndingMovie is not null && GodotObject.IsInstanceValid(EndingMovie);
     private const int EncounterGaugePerFrame = 10, EncounterGaugeRestart = 90;
@@ -6475,6 +6478,14 @@ public partial class StageScene : Node3D
             RefreshCampMenu();
             return "";
         }
+        // SCUS_972.03 0x002548E0..0x00254940: Sandcraft Crew configuration in Formation menu requires all 4 active Drifters (0x18D1C0() == 4).
+        if (_content.World.ActivePartySlotCount < 4)
+        {
+            _campStatus = "Sandcraft crew configuration requires all 4 Drifters.";
+            PlayRetailUiSfx(Wild3Executable.UiErrorSfxId);
+            RefreshCampMenu();
+            return "";
+        }
         int idx = _campFormationCursor > 0 ? Math.Clamp(_campFormationCursor - 1, 0, Math.Max(0, _content.World.Party.Count - 1))
             : Math.Clamp(_content.World.ActiveLeaderIndex, 0, Math.Max(0, _content.World.Party.Count - 1));
         if (idx < 0 || idx >= _content.World.Party.Count) return "";
@@ -7562,7 +7573,7 @@ public partial class StageScene : Node3D
     public void ReturnToTitle()
     {
         _audio?.StopMusic();
-        if (GetNodeOrNull<SceneManager>("/root/SceneManager") is { } scenes)
+        if (GetTree()?.CurrentScene == this && GetNodeOrNull<SceneManager>("/root/SceneManager") is { } scenes)
             _ = scenes.ChangeScene(Scenes.Startup.Startup.TitleScene);
     }
 
@@ -7860,7 +7871,7 @@ public partial class StageScene : Node3D
             string ScSt(int st) => scLbls is not null && 3 + st < scLbls.Count && scLbls[3 + st].Length > 0
                 ? scLbls[3 + st]
                 : Wild3World.SandcraftStationNames[Math.Clamp(st, 0, 3)];
-            bool scUnlocked = _content.World.IsTransportUnlocked(Wild3Transport.Sandcraft);
+            bool scUnlocked = _content.World.IsTransportUnlocked(Wild3Transport.Sandcraft) && _content.World.ActivePartySlotCount >= 4;
             string orderVal = _content.World.BattleManualActionOrder ? "Manual" : "RFX Order";
             lines.Add($"=== {Fm(0, "Formation").ToUpperInvariant()} ({Fm(1, "Switch")} / {Fm(2, "Action Turn")}) ===");
             lines.Add($"{(_campFormationCursor == 0 ? ">>" : "  ")} {Fm(2, "Action Turn"),-16}: [{orderVal}]");
@@ -8738,10 +8749,16 @@ public partial class StageScene : Node3D
         {
             // SCUS_972.03 0x00116418..0x00116484: 30-min (108,000f) Luck reroll (mode 1) + 60s (3,600f) Secret Garden tick.
             _content.World.AdvancePlayTime(delta);
-            // SCUS_972.03 0x00116528..0x00116574: when Flag[2022] countdown is active outside battle/menu, tick V[101] at 60Hz and fire Common Event 2021 on expiry.
-            if (!BattleOverlayOpen && !CampMenuOpen && !ShopOpen && !FieldEventRunning
-                && Wild3World.NoSaveEventFlag < _content.World.ValueCount
-                && _content.World[Wild3World.NoSaveEventFlag] != 0)
+            // SCUS_972.03 0x00116488..0x00116578 & 0x00145A64..0x00145ACC:
+            // Flag[2022] countdown (V[101]) ticks at 60Hz both on the field (pausing in Camp/Shop/FieldEvent)
+            // and in battle (pausing only when SystemWindowOpen 0x1000 or Battle Outcome != Ongoing).
+            // Expiry outside battle fires Common Event 2021; expiry inside battle immediately aborts battle -> Game Over (0x08000000).
+            bool countdownActive = Wild3World.NoSaveEventFlag < _content.World.ValueCount
+                && _content.World[Wild3World.NoSaveEventFlag] != 0;
+            bool countdownCanTick = countdownActive && (BattleOverlayOpen
+                ? (_activeBattleOverlay is { SystemWindowOpen: false, Battle.Outcome: Wild3BattleOutcome.Ongoing })
+                : (!CampMenuOpen && !ShopOpen && !FieldEventRunning));
+            if (countdownCanTick)
             {
                 _countdownFrameAccum += (float)delta * 60f;
                 int cdFrames = (int)_countdownFrameAccum;
@@ -8749,7 +8766,23 @@ public partial class StageScene : Node3D
                 {
                     _countdownFrameAccum -= cdFrames;
                     if (_content.World.TickRetailCountdownTimer(cdFrames))
-                        _content.World.TriggerRetailCommonEvent(Wild3World.RetailCountdownTimeoutEventId, StageSlice);
+                    {
+                        if (BattleOverlayOpen)
+                        {
+                            LastBattleAbortedByCountdownTimeout = true;
+                            _content.World.ClearRetailCountdownOnGameOver();
+                            WriteScriptRegister(Wild3World.BattleTurnsRegister, 0);
+                            _content.PendingContinueAfterGameOver = true;
+                            Action? abort = _abortActiveBattleOverlay;
+                            _abortActiveBattleOverlay = null;
+                            abort?.Invoke();
+                            ReturnToTitle();
+                        }
+                        else
+                        {
+                            _content.World.TriggerRetailCommonEvent(Wild3World.RetailCountdownTimeoutEventId, StageSlice);
+                        }
+                    }
                 }
             }
             else
@@ -10756,6 +10789,7 @@ public partial class StageScene : Node3D
             shatterFocus = focusCamera.UnprojectPosition(focusActor.GlobalPosition + new Vector3(0f, 40f, 0f));
         LastBattleTransitionSfxId = Wild3Executable.FieldBattleTransitionSfxId;
         PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldBattleTransitionSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
+        LastBattleAbortedByCountdownTimeout = false;
         var battle = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
         _activeBattleOverlay = battle;
         AddChild(battle);
@@ -10831,8 +10865,20 @@ public partial class StageScene : Node3D
         // the battle is a screen of its own: a script that fades the field to black before it (Gob's Hideout's ambush)
         // leaves the field's fade for its own fade back in once the battle is over
         if (_fadeRect is not null) _fadeRect.Visible = false;
+        _abortActiveBattleOverlay = () =>
+        {
+            if (_activeBattleOverlay == battle) _activeBattleOverlay = null;
+            if (_fadeRect is not null) _fadeRect.Visible = true;
+            foreach (Node3D actor in hiddenActors) if (GodotObject.IsInstanceValid(actor)) actor.Visible = true;
+            _launchedBattleFormation = -1;
+            _eventHost?.ClearActiveBattle();
+            if (GodotObject.IsInstanceValid(battle)) battle.QueueFree();
+            if (_ecnLabel is not null) _ecnLabel.Visible = false;
+            UpdateCompassHud();
+        };
         battle.BattleFinished += outcome =>
         {
+            _abortActiveBattleOverlay = null;
             if (_activeBattleOverlay == battle) _activeBattleOverlay = null;
             if (_fadeRect is not null) _fadeRect.Visible = true;
             foreach (Node3D actor in hiddenActors) if (GodotObject.IsInstanceValid(actor)) actor.Visible = true;
