@@ -439,10 +439,13 @@ public partial class RetailContent : Node
         File.Move(tmp, path, overwrite: true);
     }
 
+    /// <summary>True after returning to Title from a Battle Game Over so the next Save Load increments <see cref="Wild3World.GameOverCount"/> / <c>V[41]</c> (<c>SCUS_972.03 0x0028C190..0x0028C1B0</c>).</summary>
+    public bool PendingContinueAfterGameOver { get; set; }
+
     public void SaveCampaign(int slot = 0)
     {
         Directory.CreateDirectory(GlobalRoot);
-        if (World.SaveCount < 999) World.SaveCount++;
+        World.RecordRetailSave();
         WriteAllBytesAtomic(SavePathForSlot(slot), World.SaveToBytes());
     }
 
@@ -453,8 +456,10 @@ public partial class RetailContent : Node
         if (!File.Exists(path)) return false;
         try
         {
+            bool effectiveContinue = isContinueAfterGameOver || PendingContinueAfterGameOver;
             World.LoadFromBytes(File.ReadAllBytes(path));
-            World.ApplyRetailLoadGameCleanup(isContinueAfterGameOver);
+            World.ApplyRetailLoadGameCleanup(effectiveContinue);
+            PendingContinueAfterGameOver = false;
             if (Executable is { } exe) { World.SyncRetailArmNames(exe); World.SyncSandcraftPartStats(exe); }
             return true;
         }

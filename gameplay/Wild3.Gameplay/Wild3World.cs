@@ -2701,7 +2701,12 @@ public sealed class Wild3World(int valueCount)
     public const int NoSaveZoneFlag = 1962;
     /// <summary>Retail Black Box dungeon encounter formation ID (<c>0x96 = 150</c>, <c>SCUS_972.03 0x001F73C0</c>).</summary>
     public const int BlackBoxFormationId = 150;
-    public const int BattleCountRegister = 40;
+    /// <summary>Retail EX File Save Count register (<c>V[39]</c>, <c>0x66B30C</c>, incremented up to 999 at <c>SCUS_972.03 0x0028AE90..0x0028AEAC</c>).</summary>
+    public const int SaveCountRegister = 39;
+    /// <summary>Retail EX File Continue Count register (<c>V[40]</c>, <c>0x66B310</c>, incremented up to 999 on Gimel Coin Retry at <c>SCUS_972.03 0x00232E84..0x00232EA0</c>).</summary>
+    public const int ContinueCountRegister = 40;
+    /// <summary>Compatibility alias for <see cref="ContinueCountRegister"/> (<c>V[40]</c>, <c>0x66B310</c>).</summary>
+    public const int BattleCountRegister = ContinueCountRegister;
     public const int BattleTurnsRegister = 101;
     public const int BattleResultRegister = 108;
     public const int BattleResetRegister = 109;
@@ -2840,9 +2845,30 @@ public sealed class Wild3World(int valueCount)
     public void RecordBlackBoxEncounterLevel() => RecordBlackBoxEncounterStage();
 
     /// <summary>
+    /// Increments retail Save Count (<c>SCUS_972.03 0x0028AE90..0x0028AEAC</c>) up to 999 and syncs <c>V[39]</c> (<see cref="SaveCountRegister"/>).
+    /// </summary>
+    public void RecordRetailSave()
+    {
+        if (SaveCount < 999) SaveCount++;
+        if (SaveCountRegister < ScriptRegisters.Count)
+            ScriptRegisters[SaveCountRegister] = Math.Min(999, SaveCount);
+    }
+
+    /// <summary>
+    /// Increments retail Gimel Coin Continue Count (<c>SCUS_972.03 0x00232E84..0x00232EA0</c>) up to 999 and syncs <c>V[40]</c> (<see cref="ContinueCountRegister"/>).
+    /// </summary>
+    public void RecordRetailContinue()
+    {
+        if (ContinueCount < 999) ContinueCount++;
+        if (ContinueCountRegister < ScriptRegisters.Count)
+            ScriptRegisters[ContinueCountRegister] = Math.Min(999, ContinueCount);
+    }
+
+    /// <summary>
     /// Writes the retail battle-end contract to game flags and script registers (<c>SCUS_972.03 0x233520..0x233558</c>,
-    /// <c>0x232E24</c>, <c>0x232E84</c>, <c>0x233CD4</c>, <c>0x244320</c>): <c>Flag[2045]=1</c>,
-    /// <c>V[108]=99</c> on Victory else <c>1</c>, <c>V[101]=turnsElapsed</c>, <c>V[40]++</c>, <c>V[109]=0</c>.
+    /// <c>0x232E24</c>, <c>0x233CD4</c>, <c>0x244320</c>, <c>0x28C070</c>): <c>Flag[2045]=1</c>,
+    /// <c>V[108]=99</c> on Victory else <c>1</c>, <c>V[101]=turnsElapsed</c>, <c>V[109]=0</c>, <c>V[111]=0</c>.
+    /// Note: <c>V[40]</c> (<see cref="ContinueCountRegister"/>) is exclusively incremented by Gimel Coin Continue (<c>0x00232E84</c>).
     /// </summary>
     public void ApplyRetailBattleOutcome(Wild3BattleOutcome outcome, int turnsElapsed, Random? rng = null)
     {
@@ -2861,9 +2887,6 @@ public sealed class Wild3World(int valueCount)
         // SCUS_972.03 0x00116FD8..0x00116FDC: clear V[111] battle BGM override on battle exit so it never leaks to the next encounter.
         if (BattleBgmRegister < ScriptRegisters.Count)
             ScriptRegisters[BattleBgmRegister] = 0;
-        // SCUS_972.03 0x00232E84..0x00232EA0: V[40] counter increments up to 999 (slti at, v0, 999).
-        if (BattleCountRegister < ScriptRegisters.Count && ScriptRegisters[BattleCountRegister] < 999)
-            ScriptRegisters[BattleCountRegister]++;
         RerollPartyLuck(mode: 0, rng: rng);
     }
 
@@ -2905,8 +2928,8 @@ public sealed class Wild3World(int valueCount)
         if (isContinueAfterGameOver)
         {
             if (GameOverCount < 999) GameOverCount++;
-            if (GameOverCountRegister < ScriptRegisters.Count && ScriptRegisters[GameOverCountRegister] < 999)
-                ScriptRegisters[GameOverCountRegister]++;
+            if (GameOverCountRegister < ScriptRegisters.Count)
+                ScriptRegisters[GameOverCountRegister] = Math.Min(999, GameOverCount);
         }
     }
 
@@ -3649,7 +3672,7 @@ public sealed class Wild3World(int valueCount)
             int level = leaderIdx >= 0 ? probe.Party[leaderIdx].Level : 1;
             return new Wild3SaveSummary(leader, level, probe.Gella, probe.StageModule, probe.MapSlice, probe.PlayTimeSeconds,
                 probe.CurrentChapter, probe.StoryBeat == Wild3StoryBeat.GameCleared, probe.CompletionPercent,
-                probe.ExFileKeys, probe.DefeatedMonsterCount);
+                probe.TotalExFileKeys, probe.DefeatedMonsterCount);
         }
         catch (Exception)
         {
@@ -8063,6 +8086,13 @@ public sealed class Wild3World(int valueCount)
             SaveCount = Math.Max(0, reader.ReadInt32());
             ContinueCount = Math.Max(0, reader.ReadInt32());
             GameOverCount = Math.Max(0, reader.ReadInt32());
+            // SCUS_972.03 0x0066B30C..0x0066B314: mirror persisted lifetime counters into V[39..41].
+            if (SaveCountRegister < ScriptRegisters.Count)
+                ScriptRegisters[SaveCountRegister] = Math.Min(999, SaveCount);
+            if (ContinueCountRegister < ScriptRegisters.Count)
+                ScriptRegisters[ContinueCountRegister] = Math.Min(999, ContinueCount);
+            if (GameOverCountRegister < ScriptRegisters.Count)
+                ScriptRegisters[GameOverCountRegister] = Math.Min(999, GameOverCount);
         }
         foreach (List<Wild3MediumGearEntry> list in _mediumAttachedGears) list.Clear();
         if (version >= 32)

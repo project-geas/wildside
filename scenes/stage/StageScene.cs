@@ -8275,7 +8275,7 @@ public partial class StageScene : Node3D
             int bounties = _content.World.ClaimedBountyCount;
             int tuneCost = _content.World.NextActiveTransportUpgradeCost();
             string tuneTag = _content.World.ActiveTransport == Wild3Transport.Foot ? "" : (tuneCost > 0 ? $" [Tune:{tuneCost}G]" : " [MAX]");
-            lines.Add($"Filgaia {Meter((int)_content.World.CompletionPercent, 100, 10)} {_content.World.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%   Ride: {_content.World.ActiveTransportUpgradeSummary()}{tuneTag} (x{_content.World.TransportSpeedMultiplier.ToString("0.0", CultureInfo.InvariantCulture)})   EX Keys:{_content.World.ExFileKeys}");
+            lines.Add($"Filgaia {Meter((int)_content.World.CompletionPercent, 100, 10)} {_content.World.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%   Ride: {_content.World.ActiveTransportUpgradeSummary()}{tuneTag} (x{_content.World.TransportSpeedMultiplier.ToString("0.0", CultureInfo.InvariantCulture)})   EX Keys:{_content.World.TotalExFileKeys}");
             lines.Add($"Bestiary {Meter(_content.World.DefeatedMonsterCount, 440)} {_content.World.DefeatedMonsterCount}/440   Chests {Meter(_content.World.OpenedChestCount, 318)} {_content.World.OpenedChestCount}/318  Radar:{_content.World.DiscoveredLandmarkCount}/8  Doors:{_content.World.OpenedDoorCount}");
             lines.Add($"Abyss    {Meter(_content.World.AbyssFloorsCleared, 100)} F{_content.World.AbyssFloorsCleared}/100  Towers {Meter(towers, 10)} {towers}/10  Bounties:{bounties}  Puzzles:{puzzles}/20");
             lines.Add("");
@@ -8406,7 +8406,7 @@ public partial class StageScene : Node3D
             string ctrlTag = _content.World.ControllerCustomize ? "Customize" : "Normal";
             string scrTag = _content.World.ScreenCustomize ? $"Customize ({_content.World.ScreenOffsetX:+0;-0;0},{_content.World.ScreenOffsetY:+0;-0;0})" : "Normal";
             lines.Add($"[9] Controller: {ctrlTag} ([C] Edit)   [0] Screen: {scrTag} ([S] Adjust)");
-            lines.Add($"EX File Keys: {_content.World.ExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.FormatUnlockedExExtras(_content.Executable)}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
+            lines.Add($"EX File Keys: {_content.World.TotalExFileKeys}   Unlocked ({_content.World.UnlockedExCount}/8): {_content.World.FormatUnlockedExExtras(_content.Executable)}{(_content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "   [NG+ READY]" : "")}");
             string svLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[3] : "Number of saves: ";
             string ctLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[4] : "Number of continues: ";
             string goLbl = _content.Executable is { ExFileLabels.Count: > 5 } ? _content.Executable.ExFileLabels[5] : "Number of game overs: ";
@@ -10738,6 +10738,7 @@ public partial class StageScene : Node3D
             {
                 _content.World.ClearRetailCountdownOnGameOver();
                 WriteScriptRegister(Wild3World.BattleTurnsRegister, 0);
+                _content.PendingContinueAfterGameOver = true;
                 ReturnToTitle();
                 return;
             }

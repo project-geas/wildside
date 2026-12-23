@@ -4537,13 +4537,13 @@ public partial class BoundaryContracts : Node
                 if (boWorld[Wild3World.BattleEndedFlag] != 1
                     || boWorld.ScriptRegisters[Wild3World.BattleResultRegister] != 99
                     || boWorld.ScriptRegisters[Wild3World.BattleTurnsRegister] != 7
-                    || boWorld.ScriptRegisters[Wild3World.BattleCountRegister] != 1
+                    || boWorld.ScriptRegisters[Wild3World.ContinueCountRegister] != 0
                     || boWorld.ScriptRegisters[Wild3World.BattleResetRegister] != 0)
-                    throw new InvalidOperationException("ApplyRetailBattleOutcome(Victory) did not match SCUS_972.03 0x233520.");
+                    throw new InvalidOperationException("ApplyRetailBattleOutcome(Victory) did not match SCUS_972.03 0x233520 (V[40] is ContinueCount, untouched by normal battle exit).");
                 boWorld.ApplyRetailBattleOutcome(Wild3BattleOutcome.Defeat, turnsElapsed: 25);
                 if (boWorld.ScriptRegisters[Wild3World.BattleResultRegister] != 1
-                    || boWorld.ScriptRegisters[Wild3World.BattleCountRegister] != 2)
-                    throw new InvalidOperationException("ApplyRetailBattleOutcome(Defeat) did not write V[108]=1.");
+                    || boWorld.ScriptRegisters[Wild3World.ContinueCountRegister] != 0)
+                    throw new InvalidOperationException("ApplyRetailBattleOutcome(Defeat) did not write V[108]=1 or wrongly modified V[40].");
                 boWorld[Wild3World.GunnerArenaActiveFlag] = 1;
                 boWorld.Party[0].Hp = 0;
                 boWorld.Party[0].Status = Wild3Status.Poison;
@@ -14243,18 +14243,15 @@ public partial class BoundaryContracts : Node
                     || w75[Wild3World.ExFileUnlockFlagBase + 0] != 1)
                     throw new InvalidOperationException("Wave 75: UnlockExExtra(SoundTest) must consume held Item #97 and set Flag[3932].");
 
-                // ContinueCount & V[40] cap at 999 (0x00232E84..0x00232EA4)
-                w75.ScriptRegisters[Wild3World.BattleCountRegister] = 999;
-                w75.ApplyRetailBattleOutcome(Wild3BattleOutcome.Victory, 3);
-                if (w75.ScriptRegisters[Wild3World.BattleCountRegister] != 999)
-                    throw new InvalidOperationException($"Wave 75: V[40] BattleCountRegister must cap at 999 (0x00232E8C), got {w75.ScriptRegisters[Wild3World.BattleCountRegister]}.");
+                // ContinueCount & V[40] cap at 999 on Gimel Coin Retry (0x00232E84..0x00232EA4)
                 w75.ContinueCount = 999;
+                w75.ScriptRegisters[Wild3World.ContinueCountRegister] = 999;
                 w75.SetItemCount(Wild3ItemIds.GimelCoin, 1);
                 var b75Cap = new Wild3Battle(0, w75, [new Wild3Enemy("Crusher", 500, 9999, 0, 10, 10, aim: 999)], randomSeed: 1);
                 w75.Party[0].Hp = 1;
                 b75Cap.EnemyAttack(0, 0);
-                if (b75Cap.Outcome != Wild3BattleOutcome.Defeat || !b75Cap.RetryWithGimelCoin() || w75.ContinueCount != 999)
-                    throw new InvalidOperationException($"Wave 75: ContinueCount must cap at 999 (0x00232E8C), got {w75.ContinueCount}.");
+                if (b75Cap.Outcome != Wild3BattleOutcome.Defeat || !b75Cap.RetryWithGimelCoin() || w75.ContinueCount != 999 || w75.ScriptRegisters[Wild3World.ContinueCountRegister] != 999)
+                    throw new InvalidOperationException($"Wave 75: ContinueCount & V[40] must cap at 999 (0x00232E8C), got cont={w75.ContinueCount} v40={w75.ScriptRegisters[Wild3World.ContinueCountRegister]}.");
             }
 
             // Wave 76 SCUS_972.03 parity:
@@ -18880,6 +18877,83 @@ public partial class BoundaryContracts : Node
                     || w150.TotalExFileKeys != 0
                     || w150[Wild3World.ExFileUnlockFlagBase + 1] != 1)
                     throw new InvalidOperationException($"Wave 150: EventTheater (8 EX Keys) unlock mismatch: total={w150.TotalExFileKeys} f3933={w150[Wild3World.ExFileUnlockFlagBase + 1]}.");
+            }
+
+            // Wave 151 SCUS_972.03 parity:
+            // 1. Multi-retry Gimel Coin consumption & #56 Reset non-refund (0x00232EA8 -> 0x0016CF90).
+            // 2. #56 Reset inside Gunner's Heaven Arena (Flag[645]!=0) skips 0x66C4B0->0x664890 save-block rollback (0x00232A1C..0x00232A54) while Gimel Coin Retry still restores it (0x00232E2C..0x00232E68).
+            // 3. Lifetime counter registers V[39] SaveCount (0x0028AE90) & V[40] ContinueCount (0x00232E84) sync & cap at 999 (and ApplyRetailBattleOutcome does NOT touch V[40]).
+            // 4. Black Market #97 EX File Key purchase awards exactly +1 TotalExFileKeys (no double-count, 0x002992B4..0x00299334).
+            {
+                // 1) Multi-retry Gimel Coin: 2 coins -> 1st retry leaves 1, #56 Reset keeps 1, 2nd retry leaves 0, 3rd retry fails
+                var w151 = new Wild3World(Wild3World.RetailFlagCount);
+                w151.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 15, maxBullets: 6));
+                w151.SetItemCount(Wild3ItemIds.GimelCoin, 2);
+                w151.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                var b151 = new Wild3Battle(0, w151, [new Wild3Enemy("Boss", 5000, 9999, 0, 10, 10, aim: 999)], randomSeed: 1);
+                w151.SetItemCount(Wild3ItemIds.HealBerry, 2); // spent mid-battle
+                w151.Party[0].Hp = 1;
+                b151.EnemyAttack(0, 0);
+                if (b151.Outcome != Wild3BattleOutcome.Defeat || !b151.RetryWithGimelCoin()
+                    || w151.GetItemCount(Wild3ItemIds.GimelCoin) != 1 || w151.GetItemCount(Wild3ItemIds.HealBerry) != 5
+                    || w151.ContinueCount != 1 || w151.ScriptRegisters[Wild3World.ContinueCountRegister] != 1)
+                    throw new InvalidOperationException($"Wave 151: 1st Gimel Coin retry failed: coins={w151.GetItemCount(Wild3ItemIds.GimelCoin)} berries={w151.GetItemCount(Wild3ItemIds.HealBerry)} cont={w151.ContinueCount} v40={w151.ScriptRegisters[Wild3World.ContinueCountRegister]}.");
+                // #56 Reset after 1st retry must NOT refund the spent Gimel Coin
+                w151.Party[0].Fp = 100;
+                if (!b151.PartyResetArcana(0, 100) || w151.GetItemCount(Wild3ItemIds.GimelCoin) != 1)
+                    throw new InvalidOperationException($"Wave 151: #56 Reset refunded spent Gimel Coin: coins={w151.GetItemCount(Wild3ItemIds.GimelCoin)}.");
+                // 2nd defeat in same battle must consume 2nd coin -> 0 left, ContinueCount/V[40] == 2
+                w151.Party[0].Hp = 1;
+                b151.EnemyAttack(0, 0);
+                if (b151.Outcome != Wild3BattleOutcome.Defeat || !b151.RetryWithGimelCoin()
+                    || w151.GetItemCount(Wild3ItemIds.GimelCoin) != 0
+                    || w151.ContinueCount != 2 || w151.ScriptRegisters[Wild3World.ContinueCountRegister] != 2)
+                    throw new InvalidOperationException($"Wave 151: 2nd Gimel Coin retry failed: coins={w151.GetItemCount(Wild3ItemIds.GimelCoin)} cont={w151.ContinueCount} v40={w151.ScriptRegisters[Wild3World.ContinueCountRegister]}.");
+                // 3rd defeat with 0 coins left must reject retry
+                w151.Party[0].Hp = 1;
+                b151.EnemyAttack(0, 0);
+                if (b151.Outcome != Wild3BattleOutcome.Defeat || b151.RetryWithGimelCoin())
+                    throw new InvalidOperationException("Wave 151: 3rd Gimel Coin retry succeeded with 0 coins remaining.");
+
+                // 2) Gunner's Heaven Arena (Flag[645]!=0): #56 Reset skips 0x66C4B0->0x664890 restore, Gimel Coin Retry still restores it
+                var w151Arena = new Wild3World(Wild3World.RetailFlagCount);
+                w151Arena.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 40, 20, 15, maxBullets: 6));
+                w151Arena[Wild3World.GunnerArenaActiveFlag] = 1;
+                w151Arena.Gella = 1000;
+                w151Arena.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                w151Arena.SetItemCount(Wild3ItemIds.GimelCoin, 1);
+                var b151Arena = new Wild3Battle(0, w151Arena, [new Wild3Enemy("ArenaBoss", 5000, 9999, 0, 10, 10, aim: 999)], randomSeed: 1);
+                w151Arena.SetItemCount(Wild3ItemIds.HealBerry, 3);
+                w151Arena.Gella = 800;
+                w151Arena.Party[0].Hp = 200;
+                w151Arena.Party[0].Fp = 100;
+                if (!b151Arena.PartyResetArcana(0, 100) || w151Arena.GetItemCount(Wild3ItemIds.HealBerry) != 3 || w151Arena.Gella != 800 || w151Arena.Party[0].Hp != 200)
+                    throw new InvalidOperationException($"Wave 151: #56 Reset in Gunner's Heaven Arena (Flag[645]=1) must skip save-block restore (0x00232A1C): berries={w151Arena.GetItemCount(Wild3ItemIds.HealBerry)} gella={w151Arena.Gella} hp={w151Arena.Party[0].Hp}.");
+                w151Arena.Party[0].Hp = 1;
+                b151Arena.EnemyAttack(0, 0);
+                if (b151Arena.Outcome != Wild3BattleOutcome.Defeat || !b151Arena.RetryWithGimelCoin()
+                    || w151Arena.GetItemCount(Wild3ItemIds.HealBerry) != 5 || w151Arena.Gella != 1000 || w151Arena.Party[0].Hp != 500)
+                    throw new InvalidOperationException($"Wave 151: Gimel Coin Retry in Arena must still restore save-block (0x00232E2C): berries={w151Arena.GetItemCount(Wild3ItemIds.HealBerry)} gella={w151Arena.Gella} hp={w151Arena.Party[0].Hp}.");
+
+                // 3) RecordRetailSave syncs V[39] and caps at 999
+                w151.SaveCount = 998;
+                w151.RecordRetailSave();
+                if (w151.SaveCount != 999 || w151.ScriptRegisters[Wild3World.SaveCountRegister] != 999)
+                    throw new InvalidOperationException($"Wave 151: RecordRetailSave V[39] sync failed: save={w151.SaveCount} v39={w151.ScriptRegisters[Wild3World.SaveCountRegister]}.");
+                w151.RecordRetailSave();
+                if (w151.SaveCount != 999 || w151.ScriptRegisters[Wild3World.SaveCountRegister] != 999)
+                    throw new InvalidOperationException("Wave 151: RecordRetailSave exceeded 999 cap.");
+
+                // 4) Black Market #97 EX File Key buy yields exactly 1 TotalExFileKeys (unlocks SoundTest cost 1, rejects NewGamePlus cost 2)
+                var w151Bm = new Wild3World(Wild3World.RetailFlagCount);
+                w151Bm.Gella = 500_000;
+                var bmShop151 = new Wild3Shop([new Wild3ShopEntry(Wild3ItemIds.ExFileKey, 1000, 0)]);
+                if (!bmShop151.Buy(w151Bm, 0, 1) || w151Bm.GetItemCount(Wild3ItemIds.ExFileKey) != 1 || w151Bm.TotalExFileKeys != 1)
+                    throw new InvalidOperationException($"Wave 151: Black Market EX File Key double-count regression: item97={w151Bm.GetItemCount(Wild3ItemIds.ExFileKey)} ex={w151Bm.ExFileKeys} total={w151Bm.TotalExFileKeys}.");
+                if (w151Bm.TryUnlockRetailExExtra(Wild3ExUnlock.NewGamePlus))
+                    throw new InvalidOperationException("Wave 151: 1 bought Black Market EX File Key must NOT afford NewGamePlus (cost 2).");
+                if (!w151Bm.TryUnlockRetailExExtra(Wild3ExUnlock.SoundTest) || w151Bm.TotalExFileKeys != 0)
+                    throw new InvalidOperationException($"Wave 151: 1 bought Black Market EX File Key must unlock SoundTest (cost 1) and leave 0 keys, got {w151Bm.TotalExFileKeys}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
