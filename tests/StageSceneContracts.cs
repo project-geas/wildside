@@ -8712,6 +8712,93 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 159 (SCUS_972.03 0x001E6A80..0x001E7984):
+            // 1) Sandcraft (0x08) & Lombardia (0x10) vehicle camera exclusion (0x001E7188..0x001E71A4).
+            // 2) System Chronos (0x2000) idle camera orbit freeze (0x001E7654..0x001E768C) & frozen enemy Cross-Fire movement.
+            // 3) Incapacitated (Asleep) enemy Cross-Fire roam freeze & VictoryOrbit camera mode (0x001E71AC..0x001E7364).
+            {
+                var rc159 = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int prevSpeed159 = rc159.World.BattleSpeed;
+                int prevMed0 = rc159.World.Party[0].GetMediumSlot(0);
+                int prevFp0 = rc159.World.Party[0].Fp;
+                int prevHp0 = rc159.World.Party[0].Hp;
+                var b159 = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                AddChild(b159);
+                await Frames(2);
+                try
+                {
+                    rc159.World.BattleSpeed = 2; // 1.0x normal 60 Hz ticks
+                    rc159.World.Party[0].Hp = rc159.World.Party[0].MaxHp;
+                    rc159.World.Party[0].Fp = 100;
+                    rc159.World.Party[0].SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+
+                    // (1) Lombardia sky battle (F#99, FormationCombatMode.Lombardia) skips foot CommandChooser & orbit (0x001E7188)
+                    b159.StartEncounter(Wild3EncounterInitiative.Normal, 99, [356]);
+                    b159._UnhandledInput(new InputEventAction { Action = "ps_circle", Pressed = true });
+                    for (int f = 0; f < 65; f++) b159._Process(1.0 / 60.0);
+                    if (b159.BattleCameraFocusMode != "Vehicle" || b159.BattleCameraShoulderShiftPs2 != 0f || b159.BattleCameraDefaultTurn != 0f)
+                        throw new InvalidOperationException($"Wave 159: Lombardia battle must stay in Vehicle camera with 0 shift/turn (0x001E7188): mode={b159.BattleCameraFocusMode} shift={b159.BattleCameraShoulderShiftPs2} turn={b159.BattleCameraDefaultTurn}.");
+
+                    // (2) Foot battle: default orbit advances, then System Chronos freezes orbit & enemy roaming (0x001E7654)
+                    b159.StartEncounter(10, 10);
+                    for (int f = 0; f < 10; f++) b159._Process(1.0 / 60.0);
+                    float turnBeforeChronos = b159.BattleCameraDefaultTurn;
+                    if (turnBeforeChronos <= 0.01f)
+                        throw new InvalidOperationException($"Wave 159: Foot default orbit did not advance before Chronos: turn={turnBeforeChronos}.");
+                    b159.Battle!.PartySummonGuardian(0, mediumSlot: 0);
+                    if (!b159.Battle.SystemChronosActive)
+                        throw new InvalidOperationException("Wave 159: Dan Dairam summon did not activate SystemChronosActive.");
+                    b159._Process(1.0 / 60.0);
+                    Vector3 enemyPosChronos0 = b159.GetEnemyBattlePosition(0);
+                    for (int f = 0; f < 180; f++) b159._Process(1.0 / 60.0);
+                    if (b159.BattleCameraFocusMode != "CommandChooser"
+                        || MathF.Abs(b159.BattleCameraDefaultTurn - turnBeforeChronos) > 0.0001f
+                        || b159.GetEnemyBattlePosition(0).DistanceTo(enemyPosChronos0) > 0.001f)
+                        throw new InvalidOperationException($"Wave 159: SystemChronos must keep caster CommandChooser while freezing default orbit & enemy movement (0x001E7654): mode={b159.BattleCameraFocusMode} turn={b159.BattleCameraDefaultTurn}/{turnBeforeChronos} enemyDelta={b159.GetEnemyBattlePosition(0).DistanceTo(enemyPosChronos0)}.");
+
+                    // (3) Incapacitated (Asleep) enemy must not roam over 180 frames (3s), and Victory enters VictoryOrbit (0x001E71AC)
+                    b159.StartEncounter(10, 10);
+                    b159.Battle!.Enemies[0].Asleep = true;
+                    b159._Process(1.0 / 60.0);
+                    Vector3 sleepStartPos = b159.GetEnemyBattlePosition(0);
+                    for (int f = 0; f < 180; f++) b159._Process(1.0 / 60.0);
+                    if (b159.GetEnemyBattlePosition(0).DistanceTo(sleepStartPos) > 0.001f)
+                        throw new InvalidOperationException($"Wave 159: Sleeping enemy must not roam Cross-Fire arena: delta={b159.GetEnemyBattlePosition(0).DistanceTo(sleepStartPos)}.");
+
+                    foreach (Wild3Enemy e159 in b159.Battle.Enemies) e159.Hp = 1;
+                    rc159.World.Party[0].Fp = 100;
+                    for (int ei = 0; ei < b159.Battle.Enemies.Count; ei++)
+                        if (b159.Battle.Enemies[ei].Alive) b159.Battle.PartyArcana(0, ei, 10, Wild3Element.Fire, power: 10);
+                    float turnBeforeVic = b159.BattleCameraDefaultTurn;
+                    for (int f = 0; f < 10; f++) b159._Process(1.0 / 60.0);
+                    if (b159.Battle.Outcome != Wild3BattleOutcome.Victory || b159.BattleCameraFocusMode != "VictoryOrbit" || b159.BattleCameraDefaultTurn <= turnBeforeVic)
+                        throw new InvalidOperationException($"Wave 159: Victory must enter VictoryOrbit and advance orbit (0x001E71AC): out={b159.Battle.Outcome} mode={b159.BattleCameraFocusMode} turn={b159.BattleCameraDefaultTurn}/{turnBeforeVic}.");
+
+                    // (4) Horseback Victory skips the -300 PS2 (+30 Godot) Horseback chase Z offset (0x001E7364 vs 0x001E78D8)
+                    b159.StartEncounter(Wild3EncounterInitiative.Normal, 63, [50]);
+                    if (!b159.Battle!.IsHorsebackBattle)
+                        throw new InvalidOperationException("Wave 159: F#63 must start as Horseback battle.");
+                    foreach (Wild3Enemy eHb in b159.Battle.Enemies) eHb.Hp = 1;
+                    rc159.World.Party[0].Fp = 100;
+                    b159.Battle.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 10);
+                    for (int f = 0; f < 240; f++) b159._Process(1.0 / 60.0);
+                    var hbCamRec = rc159.Executable!.BattleCameras[Math.Clamp(b159.BattleCamera, 0, rc159.Executable.BattleCameras.Count - 1)];
+                    float expectedVicLookZ = -hbCamRec.AtZ * 0.1f;
+                    if (b159.BattleCameraFocusMode != "VictoryOrbit" || MathF.Abs(b159.BattleCameraLook.Z - expectedVicLookZ) > 0.5f)
+                        throw new InvalidOperationException($"Wave 159: Horseback Victory must enter VictoryOrbit without +30 chase Z offset (0x001E7364): mode={b159.BattleCameraFocusMode} lookZ={b159.BattleCameraLook.Z:F2} expected={expectedVicLookZ:F2}.");
+                }
+                finally
+                {
+                    rc159.World.BattleSpeed = prevSpeed159;
+                    rc159.World.Party[0].SetMediumSlot(0, prevMed0);
+                    rc159.World.Party[0].Fp = prevFp0;
+                    rc159.World.Party[0].Hp = prevHp0;
+                    RemoveChild(b159);
+                    b159.QueueFree();
+                    await Frames(2);
+                }
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }
