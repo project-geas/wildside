@@ -2672,6 +2672,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     public string BattleCameraFocusMode { get; private set; } = "DefaultOrbit";
     /// <summary>Active retail <c>0x001E6EE4..0x001E6F28</c> lateral shoulder shift in PS2 units (50 for Virginia, 60 for Jet/Clive/Gallows, 0 for target select).</summary>
     public float BattleCameraShoulderShiftPs2 { get; private set; }
+    private bool _chronosFrozenCamera;
+    private Vector3 _chronosFrozenEye;
+    private Vector3 _chronosFrozenLook;
+    /// <summary>Current retail <c>0x001E7284</c> default formation camera orbit angle in radians.</summary>
+    public float BattleCameraDefaultTurn => _battleCameraTurn;
     /// <summary>Current retail <c>0x001E6A80</c> focus orbit offset in radians (<c>-0x70A0($gp)</c>).</summary>
     public float BattleCameraOrbitAngle => _focusCameraOrbit;
     /// <summary>Current 3D battle camera eye position in Godot units.</summary>
@@ -3879,6 +3884,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _dramaticOverlayTimer = 0f;
         _focusCamActorKey = -1;
         _focusCameraOrbit = 0f;
+        _chronosFrozenCamera = false;
         BattleCameraFocusMode = "DefaultOrbit";
         BattleCameraShoulderShiftPs2 = 0f;
         Array.Clear(_drifterGunshotCounter);
@@ -10365,11 +10371,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
                 continue;
             }
+            bool chronosPartyFrozen = Battle is { SystemChronosActive: true } cbP && i != cbP.SystemChronosCasterIndex;
+            bool partyIncapacitated = (_content.World.Party[i].Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+                || (Battle is not null && Battle.PartyBronzeCountdown(i) >= 5);
             bool isRunningCf = false;
             if (ActiveBattleMountName == "None" && Battle?.Outcome == Wild3BattleOutcome.Ongoing)
             {
                 bool busy = _drifterClipTimer[meshIdx] > 0f || (_execCurrent is { IsParty: true } ec && ec.ActorIndex == i);
-                if (!busy)
+                if (!busy && !chronosPartyFrozen && !partyIncapacitated)
                 {
                     Vector3 toGoal = _cfPartyGoal[meshIdx] - _cfPartyPos[meshIdx];
                     toGoal.Y = 0f;
@@ -10450,7 +10459,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             ArrayMesh[] dFrames = horseback
                 ? _content.LoadDrifterHorsebackBattleClipFrames(meshIdx, activeClip, stationary: Battle is { Outcome: not Wild3BattleOutcome.Ongoing })
                 : _content.LoadDrifterBattleClipFrames(meshIdx, activeClip);
-            if (dFrames.Length > 0 && dMi is not null)
+            if (dFrames.Length > 0 && dMi is not null && (oneShot || (!chronosPartyFrozen && !partyIncapacitated)))
             {
                 int dfi = oneShot
                     ? (int)(oneShotProg * dFrames.Length)
@@ -10464,13 +10473,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             if (!_enemyMeshes3D[ei].Visible) continue;
             ArrayMesh[] ef = ei < _enemyAnimFrames.Count ? _enemyAnimFrames[ei] : [];
             bool enemyWalking = false;
+            bool enemyTimeOrStatusFrozen = false;
             if (ei < _cfEnemyPos.Count && Battle?.Outcome == Wild3BattleOutcome.Ongoing && ei < Battle.Enemies.Count && Battle.Enemies[ei].Alive)
             {
+                Wild3Enemy cfEnemy = Battle.Enemies[ei];
+                enemyTimeOrStatusFrozen = Battle.SystemChronosActive
+                    || cfEnemy.Asleep
+                    || (cfEnemy.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+                    || cfEnemy.IsFullyBronzed;
                 bool eBusy = (ei < _enemyAnimTimer.Count && _enemyAnimTimer[ei] > 0f)
                     || (_execCurrent is { IsParty: false } ecE && ecE.ActorIndex == ei);
-                if (!eBusy)
+                if (!eBusy && !enemyTimeOrStatusFrozen)
                 {
-                    Wild3Enemy cfEnemy = Battle.Enemies[ei];
                     // SCUS_972.03 0x001F5A18 (+0xDC 0x0004 CanRoam), 0x00192E8C (+0xE4 MoveSpeed), & 0x00248680 (F#128 flag 0x200 stationary lock).
                     bool stationaryFormation = Battle?.FormationId == Wild3Battle.NegaFilgaiaFinalFormationId;
                     bool canRoam = !stationaryFormation
@@ -10569,7 +10583,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, activeWalk[wfi])) _enemyMeshes3D[ei].Mesh = activeWalk[wfi];
                 }
             }
-            else if (ef.Length > 1)
+            else if (ef.Length > 1 && !enemyTimeOrStatusFrozen)
             {
                 int efi = ((int)(_reticleBobTime * 9f) + ei * 3) % ef.Length;
                 if (!ReferenceEquals(_enemyMeshes3D[ei].Mesh, ef[efi])) _enemyMeshes3D[ei].Mesh = ef[efi];
@@ -10616,16 +10630,29 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
             }
         }
-        // Pairwise Cross-Fire separation: prevent enemies or drifters from overlapping/clipping into each other.
+        // Pairwise Cross-Fire separation: prevent enemies or drifters from overlapping/clipping into each other
+        // without displacing System Chronos / Sleep / Paralysis / Glass / Bronze-5 / stationary-formation combatants.
         if (Battle?.Outcome == Wild3BattleOutcome.Ongoing)
         {
+            static bool IsEnemyImmovable(Wild3Battle btl, Wild3Enemy e) =>
+                btl.SystemChronosActive
+                || btl.FormationId == Wild3Battle.NegaFilgaiaFinalFormationId
+                || e.Asleep
+                || (e.Status & (Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+                || e.IsFullyBronzed
+                || (e.BehaviorFlags != Wild3MonsterBehaviorFlags.None && !e.BehaviorFlags.HasFlag(Wild3MonsterBehaviorFlags.CanRoam))
+                || e.MoveSpeed <= 0f;
+
             const float minEnemySep = 11.5f;
             for (int a = 0; a < _cfEnemyPos.Count; a++)
             {
                 if (a >= Battle.Enemies.Count || !Battle.Enemies[a].Alive) continue;
+                bool immA = IsEnemyImmovable(Battle, Battle.Enemies[a]);
                 for (int b = a + 1; b < _cfEnemyPos.Count; b++)
                 {
                     if (b >= Battle.Enemies.Count || !Battle.Enemies[b].Alive) continue;
+                    bool immB = IsEnemyImmovable(Battle, Battle.Enemies[b]);
+                    if (immA && immB) continue;
                     Vector3 diff = _cfEnemyPos[a] - _cfEnemyPos[b];
                     diff.Y = 0f;
                     float d = diff.Length();
@@ -10639,29 +10666,43 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (d < pairSep)
                     {
                         Vector3 push = d > 0.01f ? diff / d : new Vector3(1f, 0f, 0f);
-                        float half = (pairSep - d) * 0.52f;
-                        _cfEnemyPos[a] += push * half;
-                        _cfEnemyPos[b] -= push * half;
-                        Vector3 ca = a < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[a] : Vector3.Zero;
-                        float fa = a < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[a] : 0f;
-                        float airA = EnemyElevationY(a);
-                        _enemyMeshes3D[a].Position = new Vector3(_cfEnemyPos[a].X + ca.X, fa + airA, _cfEnemyPos[a].Z + ca.Z);
-                        Vector3 cb = b < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[b] : Vector3.Zero;
-                        float fb = b < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[b] : 0f;
-                        float airB = EnemyElevationY(b);
-                        _enemyMeshes3D[b].Position = new Vector3(_cfEnemyPos[b].X + cb.X, fb + airB, _cfEnemyPos[b].Z + cb.Z);
+                        float overlap = (pairSep - d) * 1.04f;
+                        if (!immA)
+                        {
+                            _cfEnemyPos[a] += push * (immB ? overlap : overlap * 0.5f);
+                            Vector3 ca = a < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[a] : Vector3.Zero;
+                            float fa = a < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[a] : 0f;
+                            float airA = EnemyElevationY(a);
+                            _enemyMeshes3D[a].Position = new Vector3(_cfEnemyPos[a].X + ca.X, fa + airA, _cfEnemyPos[a].Z + ca.Z);
+                        }
+                        if (!immB)
+                        {
+                            _cfEnemyPos[b] -= push * (immA ? overlap : overlap * 0.5f);
+                            Vector3 cb = b < _cfEnemyCenterOffset.Count ? _cfEnemyCenterOffset[b] : Vector3.Zero;
+                            float fb = b < _cfEnemyFloorOffset.Count ? _cfEnemyFloorOffset[b] : 0f;
+                            float airB = EnemyElevationY(b);
+                            _enemyMeshes3D[b].Position = new Vector3(_cfEnemyPos[b].X + cb.X, fb + airB, _cfEnemyPos[b].Z + cb.Z);
+                        }
                     }
                 }
             }
+            bool IsPartyImmovable(int idx) =>
+                (Battle.SystemChronosActive && idx != Battle.SystemChronosCasterIndex)
+                || (_content.World.Party[idx].Status & (Wild3Status.Sleep | Wild3Status.Paralysis | Wild3Status.Glass)) != Wild3Status.None
+                || Battle.PartyBronzeCountdown(idx) >= 5;
+
             const float minPartySep = 5.5f;
             int pCountSep = Math.Min(_content.World.Party.Count, 4);
             for (int a = 0; a < pCountSep; a++)
             {
                 if (_content.World.Party[a].Hp <= 0) continue;
+                bool immA = IsPartyImmovable(a);
                 int ma = DrifterMeshIndex(_content.World.Party[a]);
                 for (int b = a + 1; b < pCountSep; b++)
                 {
                     if (_content.World.Party[b].Hp <= 0) continue;
+                    bool immB = IsPartyImmovable(b);
+                    if (immA && immB) continue;
                     int mb = DrifterMeshIndex(_content.World.Party[b]);
                     Vector3 diff = _cfPartyPos[ma] - _cfPartyPos[mb];
                     diff.Y = 0f;
@@ -10669,11 +10710,9 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     if (d < minPartySep)
                     {
                         Vector3 push = d > 0.01f ? diff / d : new Vector3(1f, 0f, 0f);
-                        float half = (minPartySep - d) * 0.52f;
-                        _cfPartyPos[ma] += push * half;
-                        _cfPartyPos[mb] -= push * half;
-                        _partyDrifters3D[ma].Position = _cfPartyPos[ma];
-                        _partyDrifters3D[mb].Position = _cfPartyPos[mb];
+                        float overlap = (minPartySep - d) * 1.04f;
+                        if (!immA) { _cfPartyPos[ma] += push * (immB ? overlap : overlap * 0.5f); _partyDrifters3D[ma].Position = _cfPartyPos[ma]; }
+                        if (!immB) { _cfPartyPos[mb] -= push * (immA ? overlap : overlap * 0.5f); _partyDrifters3D[mb].Position = _cfPartyPos[mb]; }
                     }
                 }
             }
@@ -10916,19 +10955,40 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             Vector3 defaultEye = new(MathF.Sin(orbitAng) * 14f, 13.8f + MathF.Cos(orbitAng * 0.7f) * 1.4f, 32f + MathF.Cos(orbitAng) * 4f);
             Vector3 defaultLook = new(0f, 3.2f, -1.5f);
             // Retail battle camera (SCUS_972.03 0x001E6A80..0x001E7984):
-            // Default orbit uses formation camera entry at 0x468350 orbiting at +0.005 rad/frame (0x1E7284/0x1E7784),
-            // shifting both eye.Z and target.Z by -300 PS2 units (+30 Godot Z) in Horseback battles (0x58E340 & 0x8000, 0x1E78D8).
+            // - 0x001E7188..0x001E71A4: Sandcraft (& 0x08) and Lombardia (& 0x10) skip foot/horse camera focus & formation orbit.
+            // - 0x001E7654..0x001E768C: System Chronos (& 0x2000) freezes idle orbit and locks camera to its frozen snapshot.
+            // - 0x001E71AC..0x001E7364: Victory (& 0x200000) orbits the formation camera at +0.005 rad/frame.
+            // - Default orbit uses formation camera entry at 0x468350 orbiting at +0.005 rad/frame (0x1E7284/0x1E7784),
+            //   shifting both eye.Z and target.Z by -300 PS2 units (+30 Godot Z) in Horseback battles (0x58E340 & 0x8000, 0x1E78D8).
             bool hbCam = Battle?.IsHorsebackBattle ?? false;
+            bool vehCam = Battle is { IsSandcraftBattle: true } or { IsLombardiaBattle: true };
+            bool chronosCam = Battle is { SystemChronosActive: true };
+            bool victoryCam = !vehCam && Battle?.Outcome == Wild3BattleOutcome.Victory;
+            bool chronosIdleFreeze = chronosCam && !vehCam && !victoryCam && _actionCamTimer <= 0f && !CommandChoiceShown;
+            if (chronosIdleFreeze && !_chronosFrozenCamera)
+            {
+                _chronosFrozenCamera = true;
+                _chronosFrozenEye = _camCurEye;
+                _chronosFrozenLook = _camCurLook;
+            }
+            else if (!chronosIdleFreeze)
+            {
+                _chronosFrozenCamera = false;
+            }
             if (_content.Executable is { BattleCameras.Count: > 0 } exe)
             {
                 var cam = exe.BattleCameras[Math.Clamp(BattleCamera, 0, exe.BattleCameras.Count - 1)];
-                _battleCameraTurn += 0.005f * 60f * dt;
-                if (_battleCameraTurn >= MathF.PI) _battleCameraTurn -= 2f * MathF.PI;
+                if (!vehCam && !chronosCam)
+                {
+                    _battleCameraTurn += 0.005f * 60f * dt;
+                    if (_battleCameraTurn >= MathF.PI) _battleCameraTurn -= 2f * MathF.PI;
+                }
                 float radius = MathF.Sqrt(cam.EyeX * cam.EyeX + cam.EyeZ * cam.EyeZ);
                 float turn = MathF.Atan2(cam.EyeZ, cam.EyeX) + _battleCameraTurn;
                 defaultEye = new Vector3(radius * MathF.Cos(turn), -cam.EyeY, -radius * MathF.Sin(turn)) * DiscModelScale;
                 defaultLook = new Vector3(cam.AtX, -cam.AtY, -cam.AtZ) * DiscModelScale;
-                if (hbCam)
+                // SCUS_972.03 0x001E7364 vs 0x001E78D8: Victory orbit (0x200000) returns before the Horseback -300 Z chase shift.
+                if (hbCam && !victoryCam)
                 {
                     float hbOffsetZ = 300f * DiscModelScale;
                     defaultEye.Z += hbOffsetZ;
@@ -10936,10 +10996,11 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 }
             }
             float targetFov = 42f;
-            Vector3 desiredEye = defaultEye;
-            Vector3 desiredLook = defaultLook;
-            BattleCameraFocusMode = "DefaultOrbit";
+            Vector3 desiredEye = chronosIdleFreeze && _chronosFrozenCamera ? _chronosFrozenEye : defaultEye;
+            Vector3 desiredLook = chronosIdleFreeze && _chronosFrozenCamera ? _chronosFrozenLook : defaultLook;
+            BattleCameraFocusMode = vehCam ? "Vehicle" : (victoryCam ? "VictoryOrbit" : (chronosIdleFreeze ? "ChronosFreeze" : "DefaultOrbit"));
             BattleCameraShoulderShiftPs2 = 0f;
+            bool snapFocusCamera = false;
 
             // SCUS_972.03 0x001E73AC..0x001E7640 -> 0x001E6A80:
             //  - 0x320 EnemyTargetSelect: focus selected enemy, 0 shoulder shift, +0.005 rad/frame orbit
@@ -10947,7 +11008,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             //  - Command Menu (slot 0..3): focus active Drifter with exact retail shoulder shift
             //      Virginia (slot 0) = 50.0 PS2 units (0x42480000), Jet/Clive/Gallows (slots 1..3) = 60.0 PS2 units (0x42700000),
             //      eyeY >= 75.0 PS2 units (0xC2960000), dist >= 200.0 PS2 units (0x43480000), arena clamp <= 800.0 PS2 units (0x44480000).
-            if (_actionCamTimer <= 0f && CommandChoiceShown && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
+            if (!vehCam && !victoryCam && _actionCamTimer <= 0f && CommandChoiceShown && _activeMember >= 0 && _activeMember < _content.World.Party.Count)
             {
                 bool focusingEnemyTarget = (_uiMode is BattleUiMode.TargetSelect or BattleUiMode.GatlingTargetSelect
                     || (_uiMode == BattleUiMode.AllyTargetSelect && _allyTargetSideEnemies))
@@ -10961,6 +11022,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     _focusCamActorKey = focusKey;
                     _focusCameraOrbit = 0f;
+                    snapFocusCamera = true;
                 }
                 else
                 {
@@ -10973,6 +11035,8 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
 
                 if (focusingEnemyTarget)
                 {
+                    // SCUS_972.03 0x001E7048: only single party-member focus (slot < 4) smooth-follows; enemy focus snaps every frame.
+                    snapFocusCamera = true;
                     BattleCameraFocusMode = "EnemyTarget";
                     Wild3Enemy tgt = Battle!.Enemies[_selectedEnemy];
                     Vector3 enemyPos = _cfEnemyPos[_selectedEnemy];
@@ -11059,9 +11123,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 desiredLook = _actionCamLook;
                 targetFov = _actionCamFov;
             }
-            float camLerp = Math.Clamp(dt * (_actionCamTimer > 0f ? 6.5f : 3.2f), 0f, 1f);
-            _camCurEye = _camCurEye.Lerp(desiredEye, camLerp);
-            _camCurLook = _camCurLook.Lerp(desiredLook, camLerp);
+            // SCUS_972.03 0x001E7024..0x001E7068: switching focused actor snaps eye/look immediately.
+            if (snapFocusCamera)
+            {
+                _camCurEye = desiredEye;
+                _camCurLook = desiredLook;
+            }
+            else
+            {
+                float camLerp = Math.Clamp(dt * (_actionCamTimer > 0f ? 6.5f : 3.2f), 0f, 1f);
+                _camCurEye = _camCurEye.Lerp(desiredEye, camLerp);
+                _camCurLook = _camCurLook.Lerp(desiredLook, camLerp);
+            }
             _arenaCamera3D.Fov = Mathf.Lerp(_arenaCamera3D.Fov, targetFov, Math.Clamp(dt * 4f, 0f, 1f));
             if (_camCurEye.DistanceSquaredTo(_camCurLook) > 0.01f)
                 AimArenaCamera(_camCurEye, _camCurLook);
