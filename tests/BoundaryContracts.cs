@@ -19147,6 +19147,34 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 154: M#389 must orb-counter (#552) on Fire Weakness AoE even when Orb absorbs Fire (0x0021CC84), got act={b154Nf.LastEnemyCounterActionId}.");
             }
 
+            // Wave 155 SCUS_972.03 parity:
+            //   1) Galecrest (#1, 0x00134260..0x00134470) & Mighty Gloves (#7, 0x001389E8..0x00138AAC) never match EventFlags & 0x0002 (ReactsToProjectileTool).
+            //   2) Projectile pass-through flags (0x0022FED8 Tindercrest, 0x002301EC Boomerang, 0x002304F4 Freeze Ray).
+            {
+                var projSwitch = new Wild3StageActorDef(10, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x0002);
+                var glovesPush = new Wild3StageActorDef(11, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x0100);
+                var glovesCrate = new Wild3StageActorDef(12, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x0080);
+                var glovesPot = new Wild3StageActorDef(13, 0, 0, 0, ContactFlags: 0x0010, EventFlags: 0x0000);
+                if (projSwitch.MatchesRetailTool(1) || projSwitch.MatchesRetailTool(7))
+                    throw new InvalidOperationException("Wave 155: Galecrest (#1) and Mighty Gloves (#7) must NOT match EventFlags & 0x0002 projectile targets (0x00134260 / 0x001389E8).");
+                if (!projSwitch.MatchesRetailTool(0) || !projSwitch.MatchesRetailTool(3) || !projSwitch.MatchesRetailTool(8) || !projSwitch.MatchesRetailTool(9))
+                    throw new InvalidOperationException("Wave 155: Projectile tools #0/#3/#8/#9 must still match EventFlags & 0x0002.");
+                if (!glovesPush.MatchesRetailTool(7) || !glovesCrate.MatchesRetailTool(7) || !glovesPot.MatchesRetailTool(7))
+                    throw new InvalidOperationException("Wave 155: Mighty Gloves (#7) must match EventFlags & 0x0180 or ContactFlags & 0x0010.");
+
+                var passContact1 = new Wild3StageActorDef(20, 0, 0, 0, ContactFlags: 0x0001, EventFlags: 0x0002);
+                var passEvent8000 = new Wild3StageActorDef(21, 0, 0, 0, ContactFlags: 0x0000, EventFlags: unchecked((short)0x8002));
+                var passEvent4000 = new Wild3StageActorDef(22, 0, 0, 0, ContactFlags: 0x0000, EventFlags: 0x4002);
+                if (projSwitch.PassesThroughProjectileTool(0) || projSwitch.PassesThroughProjectileTool(3) || projSwitch.PassesThroughProjectileTool(9))
+                    throw new InvalidOperationException("Wave 155: Solid switch must stop Tindercrest/Boomerang/Freeze Ray.");
+                if (!passContact1.PassesThroughProjectileTool(0) || !passContact1.PassesThroughProjectileTool(3) || !passContact1.PassesThroughProjectileTool(9))
+                    throw new InvalidOperationException("Wave 155: ContactFlags & 0x0001 must pass through #0/#3/#9 (0x0022FED8 / 0x002301EC / 0x002304F4).");
+                if (!passEvent8000.PassesThroughProjectileTool(0) || !passEvent8000.PassesThroughProjectileTool(9) || passEvent8000.PassesThroughProjectileTool(3))
+                    throw new InvalidOperationException("Wave 155: EventFlags & 0x8000 passes through Tindercrest/Freeze Ray (#0/#9), NOT Boomerang (#3).");
+                if (!passEvent4000.PassesThroughProjectileTool(3) || passEvent4000.PassesThroughProjectileTool(0) || passEvent4000.PassesThroughProjectileTool(9))
+                    throw new InvalidOperationException("Wave 155: EventFlags & 0x4000 passes through Boomerang (#3, 0x002301F8), NOT Tindercrest/Freeze Ray (#0/#9).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

@@ -91,18 +91,31 @@ public readonly record struct Wild3StageActorDef(
     /// <summary>Radical Sneakers dash-ram trigger (<c>+0x14</c> bit 12, <c>SCUS_972.03 0x138960</c>).</summary>
     public bool ReactsToRadicalSneakers => (EventFlags & 0x1000) != 0;
 
-    /// <summary>True when retail Field Tool ID <paramref name="retailToolId"/> (<c>0..11</c> or <c>100</c> thrown crate) matches this actor's <c>+0x12/+0x14</c> retail mask.</summary>
+    /// <summary>True when retail Field Tool ID <paramref name="retailToolId"/> (<c>0..11</c> or <c>100</c> thrown crate) matches this actor's <c>+0x12/+0x14</c> retail mask (<c>SCUS_972.03 0x00138828..0x00138BC0</c>, <c>0x0022FA70..0x00230D90</c>).</summary>
     public bool MatchesRetailTool(int retailToolId) => retailToolId switch
     {
-        0 or 1 or 3 or 8 or 9 => ReactsToProjectileTool,
+        0 or 3 or 8 or 9 => ReactsToProjectileTool,
+        1 => false, // Galecrest (#1, 0x00134260..0x00134470) is a wind-glide cloak; never fires V[125]=1 / EventFlags & 0x0002.
         2 => ReactsToChangeCrest,
         4 => IsRetailDetectorTarget,
         5 => ReactsToRadicalSneakers,
         6 => ReactsToBomb,
-        7 => ReactsToMightyGloves || ReactsToProjectileTool,
+        7 => ReactsToMightyGloves, // Mighty Gloves (#7, 0x001389E8..0x00138AAC) checks +0x14 & 0x0180 or +0x12 & 0x0010 ONLY.
         10 => ReactsToSteadyDoll,
         11 => ReactsToKramerDolls,
         100 => ReactsToThrownObject,
+        _ => false,
+    };
+
+    /// <summary>
+    /// True when a retail projectile Field Tool (<c>0</c>=Tindercrest <c>0x0022FED8..0x0022FEF0</c>,
+    /// <c>3</c>=Boomerang <c>0x002301EC..0x00230204</c>, <c>9</c>=Freeze Ray <c>0x002304F4..0x0023050C</c>)
+    /// passes through this actor without stopping, allowing it to strike additional targets along its path.
+    /// </summary>
+    public bool PassesThroughProjectileTool(int retailToolId) => retailToolId switch
+    {
+        0 or 9 => (ContactFlags & 0x0001) != 0 || (EventFlags & 0x8000) != 0,
+        3 => (ContactFlags & 0x0001) != 0 || (EventFlags & 0x4000) != 0,
         _ => false,
     };
 
