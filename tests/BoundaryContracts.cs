@@ -12117,17 +12117,18 @@ public partial class BoundaryContracts : Node
                         throw new InvalidOperationException("Wave 46: #51 Randomizer must exclude #57 Weaken (0x1500A0).");
                 }
 
-                // 2b) Act#179 Ark Scepter pools from ALL living allies' equipped Mediums (0x24C020) and runs with Extension (0x150258)
+                // 2b) Act#179 Ark Scepter (0x0024C020: v1=caster..a3=caster) pools from the CASTER's equipped Mediums and runs with Extension (0x00150258)
                 var w46Ark = new Wild3World(64);
-                w46Ark.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 100, 40, 20)); // No Mediums equipped on Virginia!
+                w46Ark.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 100, 40, 20));
                 w46Ark.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 100, 40, 20));
-                w46Ark.EquipMediumSlot(1, 0, 2); // Fiery Rage on Gallows (ally 1, NOT caster Virginia!)
+                w46Ark.EquipMediumSlot(0, 0, 2); // Fiery Rage on caster Virginia (0x0024C020 checks caster slots 0..2)
+                w46Ark.EquipMediumSlot(1, 0, 1); // Aquatic/Wind Medium on Gallows (NOT in caster Virginia's pool)
                 w46Ark.SetItemCount(Wild3ItemIds.ArkScepter, 1);
                 var bArk = new Wild3Battle(0, w46Ark, [new Wild3Enemy("ArkFoeA", 50000, 10, 10, 10, 10), new Wild3Enemy("ArkFoeB", 50000, 10, 10, 10, 10)], randomSeed: 4740);
                 w46Ark.Party[0].Fp = 25;
                 int arkOut = bArk.PartyMystic(0, Wild3ItemIds.ArkScepter);
                 if (arkOut <= 0 || !bArk.LastRandomizerArcanaKind.HasValue || bArk.LastRandomizerArcanaKind == Wild3ArcanaKind.Randomizer)
-                    throw new InvalidOperationException($"Wave 46: Ark Scepter must draw from living allies' Mediums (0x24C020): out={arkOut}, kind={bArk.LastRandomizerArcanaKind}.");
+                    throw new InvalidOperationException($"Wave 46: Ark Scepter must draw from caster's Mediums with Extension (0x24C020): out={arkOut}, kind={bArk.LastRandomizerArcanaKind}.");
             }
             // Wave 47: SCUS_972.03 parity for #44 Arcana Blocker 0 FP, #41 Regeneration Corpse Ring suppression,
             // Foot/Lombardia (1..9 incl. 0-dmg) vs Sandcraft (0..9) damage-taken FP, evaded Sandcraft 0 FP, & PartySteal/PartyReload 0 FP.
@@ -19447,6 +19448,97 @@ public partial class BoundaryContracts : Node
                 b46.PartyArcana(0, 0, 10, Wild3Element.Fire, power: 10);
                 if (rom46.Alive)
                     throw new InvalidOperationException($"Wave 158: F#46 Romero must be killable once V[46]==1: romHp={rom46.Hp}.");
+            }
+
+            // Wave 160 (SCUS_972.03 0x0014FF80, 0x001516C8..0x001518EC, 0x0014D6FC..0x0014D738, 0x00209D1C, 0x0024C020):
+            // 1) Queued manual Guard (+0x2798 = 1) activates at round start BEFORE faster enemies hit and BEFORE faster allies cast #65 Arc Impulse.
+            // 2) Round-start 0x001516C8..0x001518EC reloads ARM bullets and triggers #51 Force Charge (+25 FP) & #52 Life Charge for BOTH manual Guard (1) and #31 SOS Guard (2).
+            // 3) #25 Defender intercept sets auto-Guard (+0x2798 = 3) for Guard-reduced damage without counting toward #65 Arc Impulse (+0x2798 == 1 only).
+            // 4) #179 Ark Scepter (0x0024C020) draws exclusively from the caster's equipped Mediums (never an ally's Mediums).
+            {
+                // (1) Slow Guarding Clive receives round-start Guard (+0x2798 = 1) BEFORE a faster enemy strikes AND boosts fast Virginia's #65 Arc Impulse
+                var w160 = new Wild3World(64);
+                w160.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 90, 6) { Magic = 100, Fp = 60, Bullets = 6 });
+                w160.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 40, 20, 5, 2) { Fp = 0, Bullets = 0, ForceChargeRank = 1, LifeChargeRank = 2, Hp = 500 });
+                w160.EquipMediumSlot(0, 0, 10); // Stare Roe (#65 Arc Impulse)
+                var fastFoe = new Wild3Enemy("Speedster", 50000, 120, 0, 0, 0, reflex: 200, aim: 999, eva: 0, magicDefense: 0);
+                var b160 = new Wild3Battle(0, w160, [fastFoe], randomSeed: 16001);
+                var w160NoG = new Wild3World(64);
+                w160NoG.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 90, 6) { Magic = 100, Fp = 60, Bullets = 6 });
+                w160NoG.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 40, 20, 5, 2) { Fp = 0, Bullets = 0, Hp = 500 });
+                var fastFoe2 = new Wild3Enemy("Speedster", 50000, 120, 0, 0, 0, reflex: 200, aim: 999, eva: 0, magicDefense: 0);
+                var b160NoG = new Wild3Battle(0, w160NoG, [fastFoe2], randomSeed: 16001);
+
+                var rsGuardEvents = b160.ExecuteRoundStartGuardAndCharges([new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard, 0)]);
+                if (rsGuardEvents.Count != 1 || rsGuardEvents[0].ForceChargeFp != 25 || rsGuardEvents[0].LifeChargeHeal != 100
+                    || w160.Party[1].Bullets != 2 || w160.Party[1].Fp != 45 || w160.Party[1].Hp != 600 || !b160.IsMemberManualGuarding(1))
+                    throw new InvalidOperationException($"Wave 160: Round-start manual Guard must reload & apply #51/#52 once: ev={rsGuardEvents.Count} bul={w160.Party[1].Bullets} fp={w160.Party[1].Fp} hp={w160.Party[1].Hp} manG={b160.IsMemberManualGuarding(1)}.");
+                int guardedFastDmg = b160.EnemyAttack(0, 1, allowPhysicalReflex: false);
+                int unguardedFastDmg = b160NoG.EnemyAttack(0, 1, allowPhysicalReflex: false);
+                if (guardedFastDmg >= unguardedFastDmg || guardedFastDmg <= 0)
+                    throw new InvalidOperationException($"Wave 160: Slow Guarding Clive must take reduced damage from faster enemy (0x0014FF80): guarded={guardedFastDmg} unguarded={unguardedFastDmg}.");
+                int fpAfterRs = w160.Party[1].Fp;
+                int hpAfterHit = w160.Party[1].Hp;
+                b160.PartyGuard(1);
+                if (w160.Party[1].Fp != fpAfterRs || w160.Party[1].Hp != hpAfterHit)
+                    throw new InvalidOperationException($"Wave 160: PartyGuard after round-start Guard must not double-grant #51/#52: fp={w160.Party[1].Fp}/{fpAfterRs} hp={w160.Party[1].Hp}/{hpAfterHit}.");
+
+                // (2) #31 SOS Guard (+0x2798 = 2) triggers round-start ARM reload + #51 Force Charge + #52 Life Charge even when queueing Attack,
+                //     and does NOT count toward #65 Arc Impulse (+0x2798 == 1 only, 0x00209D1C).
+                var w160Sos = new Wild3World(64);
+                w160Sos.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 90, 6) { Magic = 100, Fp = 80, Bullets = 6 });
+                w160Sos.Party.Add(new Wild3PartyMember("Jet", 20, 1000, 40, 20, 10, 4) { Hp = 100, Fp = 0, Bullets = 0, SosGuardRank = 1, ForceChargeRank = 1, LifeChargeRank = 1 });
+                var b160Sos = new Wild3Battle(0, w160Sos, [new Wild3Enemy("Dummy", 50000, 10, 0, 0, 0, eva: 0, magicDefense: 0)], randomSeed: 16002);
+                if (!b160Sos.IsMemberSosGuarding(1) || b160Sos.IsMemberManualGuarding(1))
+                    throw new InvalidOperationException("Wave 160: Jet at 10% HP with #31 SOS Guard must be in SOS Guard (2), not manual Guard (1).");
+                var b160Solo = new Wild3Battle(0, new Wild3World(64) { Party = { new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 90, 6) { Magic = 100, Fp = 80 } } }, [new Wild3Enemy("Dummy", 50000, 10, 0, 0, 0, eva: 0, magicDefense: 0)], randomSeed: 16002);
+                int aiWithSos = b160Sos.PartyArcImpulse(0, 0, fpCost: 32);
+                int aiSolo = b160Solo.PartyArcImpulse(0, 0, fpCost: 32);
+                if (aiWithSos != aiSolo)
+                    throw new InvalidOperationException($"Wave 160: #65 Arc Impulse (0x00209D1C) must NOT count #31 SOS Guard (+0x2798==2): withSos={aiWithSos} solo={aiSolo}.");
+                var sosEvents = b160Sos.ExecuteRoundStartGuardAndCharges([new Wild3QueuedCommand(1, Wild3BattleCommandKind.Attack, 0)]);
+                if (sosEvents.Count != 1 || !sosEvents[0].IsSosGuard || sosEvents[0].ForceChargeFp != 25 || sosEvents[0].LifeChargeHeal != 50
+                    || w160Sos.Party[1].Bullets != 4 || w160Sos.Party[1].Fp != 45 || w160Sos.Party[1].Hp != 150)
+                    throw new InvalidOperationException($"Wave 160: #31 SOS Guard must trigger round-start ARM reload & #51/#52 (0x0015173C): ev={sosEvents.Count} bul={w160Sos.Party[1].Bullets} fp={w160Sos.Party[1].Fp} hp={w160Sos.Party[1].Hp}.");
+
+                // (3) #25 Defender intercept sets auto-Guard (+0x2798 = 3, 0x0014D710): reduced damage AND NOT counted by #65 Arc Impulse
+                var w160Def = new Wild3World(64);
+                w160Def.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 90, 6) { Magic = 100, Fp = 80, Eva = 0 });
+                w160Def.Party.Add(new Wild3PartyMember("Clive", 20, 1000, 40, 20, 10, 2) { Eva = 0, DefenderRank = 4, Luck = Wild3Luck.Best });
+                bool defenderTriggered = false;
+                for (int seed = 16010; seed < 16060; seed++)
+                {
+                    w160Def.Party[0].Hp = 1000; w160Def.Party[1].Hp = 1000; w160Def.Party[1].Fp = 0;
+                    var bDef = new Wild3Battle(0, w160Def, [new Wild3Enemy("Bruiser", 50000, 150, 0, 0, 0, aim: 999, eva: 0, magicDefense: 0)], randomSeed: seed);
+                    int dmg = bDef.EnemyAttack(0, 0, allowPhysicalReflex: true);
+                    if (bDef.LastDefenderCoverIndex == 1 && dmg > 0)
+                    {
+                        defenderTriggered = true;
+                        if (!bDef.IsMemberGuarding(1) || !bDef.IsMemberDefenderGuarding(1) || bDef.IsMemberManualGuarding(1) || bDef.IsMemberSosGuarding(1))
+                            throw new InvalidOperationException($"Wave 160: #25 Defender intercept must set +0x2798=3 (Defender Guard only, 0x0014D710): g={bDef.IsMemberGuarding(1)} defG={bDef.IsMemberDefenderGuarding(1)} manG={bDef.IsMemberManualGuarding(1)} sosG={bDef.IsMemberSosGuarding(1)}.");
+                        w160Def.Party[0].Fp = 80;
+                        int aiDef = bDef.PartyArcImpulse(0, 0, fpCost: 32);
+                        bDef.PartyGuard(1); // upgrade Clive to manual Guard (+0x2798 == 1)
+                        w160Def.Party[0].Fp = 80;
+                        int aiMan = bDef.PartyArcImpulse(0, 0, fpCost: 32);
+                        if (aiMan < aiDef * 14 / 10)
+                            throw new InvalidOperationException($"Wave 160: #65 Arc Impulse must count manual Guard (1) but not #25 Defender Guard (3): aiDef={aiDef} aiMan={aiMan}.");
+                        break;
+                    }
+                }
+                if (!defenderTriggered)
+                    throw new InvalidOperationException("Wave 160: Expected #25 Defender to trigger across deterministic seeds.");
+
+                // (4) #179 Ark Scepter (0x0024C020) checks ONLY caster's Mediums (never pulls from ally's Mediums)
+                var w160Ark = new Wild3World(64);
+                w160Ark.Party.Add(new Wild3PartyMember("Virginia", 20, 1000, 40, 20, 50) { Fp = 50 }); // 0 Mediums equipped!
+                w160Ark.Party.Add(new Wild3PartyMember("Gallows", 20, 1000, 40, 20, 50));
+                w160Ark.EquipMediumSlot(1, 0, 0); // Schturdark ONLY on ally Gallows
+                w160Ark.SetItemCount(Wild3ItemIds.ArkScepter, 1);
+                var b160Ark = new Wild3Battle(0, w160Ark, [new Wild3Enemy("Target", 50000, 10, 0, 0, 0)], randomSeed: 16077);
+                b160Ark.PartyMystic(0, Wild3ItemIds.ArkScepter);
+                if (b160Ark.LastRandomizerArcanaKind.HasValue)
+                    throw new InvalidOperationException($"Wave 160: #179 Ark Scepter (0x0024C020) must not pull Arcana from ally's Mediums: got {b160Ark.LastRandomizerArcanaKind}.");
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");

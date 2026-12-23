@@ -104,6 +104,14 @@ public readonly record struct Wild3RoundStartBossEvent(
     int ActionId,
     string ActionName);
 
+/// <summary>Retail round-start Guard / ARM reload / <c>#51 Force Charge</c> / <c>#52 Life Charge</c> event (<c>SCUS_972.03 0x0014FF80</c>, <c>0x001516C8..0x001518E8</c>).</summary>
+public readonly record struct Wild3RoundStartGuardEvent(
+    int MemberIndex,
+    bool IsSosGuard,
+    bool Reloaded,
+    int ForceChargeFp,
+    int LifeChargeHeal);
+
 /// <summary>Retail on-enemy-death boss seal-break event (<c>SCUS_972.03 0x0024AEE0..0x0024B114</c>: <c>F#128 Nega Filgaia</c> elemental orbs).</summary>
 public readonly record struct Wild3BossDeathEffect(
     int DeadEnemyIndex,
@@ -775,12 +783,20 @@ public sealed class Wild3Battle
     private readonly Dictionary<int, int> _reflecting = [];
     /// <summary>True when party member <paramref name="memberIndex"/> has Reflect (<c>+0x26F8</c>) active.</summary>
     public bool IsMemberReflecting(int memberIndex) => _reflecting.ContainsKey(memberIndex);
-    // SCUS_972.03 0x002192CC..0x0021932C: +0x2798 distinguishes manual Guard (1) from #31 SOS Guard (2).
+    // SCUS_972.03 +0x2798 distinguishes manual Guard (1, 0x0014FFB0), #31 SOS Guard (2, 0x002192D8), and #25 Defender auto-Guard (3, 0x0014D710).
     private readonly HashSet<int> _sosGuarding = [];
+    private readonly HashSet<int> _defenderGuarding = [];
+    private readonly HashSet<int> _roundStartGuardProcessed = [];
     /// <summary>True when party member <paramref name="memberIndex"/> is currently Guarding (<c>+0x2798</c> != 0).</summary>
     public bool IsMemberGuarding(int memberIndex) => _guarding.Contains(memberIndex);
     /// <summary>True when party member <paramref name="memberIndex"/> is Guarding via <c>#31 SOS Guard</c> (<c>+0x2798 == 2</c>).</summary>
     public bool IsMemberSosGuarding(int memberIndex) => _sosGuarding.Contains(memberIndex);
+    /// <summary>True when party member <paramref name="memberIndex"/> entered Guard via <c>#25 Defender</c> intercept (<c>+0x2798 == 3</c>, <c>0x0014D710</c>).</summary>
+    public bool IsMemberDefenderGuarding(int memberIndex) => _defenderGuarding.Contains(memberIndex);
+    /// <summary>True when party member <paramref name="memberIndex"/> is in manual Guard (<c>+0x2798 == 1</c> or Full Guard, counted by <c>#65 Arc Impulse</c> <c>0x00209D1C</c>).</summary>
+    public bool IsMemberManualGuarding(int memberIndex) =>
+        (_guarding.Contains(memberIndex) && !_sosGuarding.Contains(memberIndex) && !_defenderGuarding.Contains(memberIndex))
+        || _fullGuarding.Contains(memberIndex);
     public bool IsEnemyGuarding(int enemyIndex) => _enemyGuarding.Contains(enemyIndex);
     private readonly HashSet<int> _invisible = [];
     private readonly Dictionary<int, int> _turbulence = [];
@@ -1603,6 +1619,7 @@ public sealed class Wild3Battle
         _invisible.Remove(memberIndex);
         _guarding.Remove(memberIndex);
         _sosGuarding.Remove(memberIndex);
+        _defenderGuarding.Remove(memberIndex);
         _fullGuarding.Remove(memberIndex);
     }
 
@@ -1700,6 +1717,8 @@ public sealed class Wild3Battle
         // SCUS_972.03 0x002054C0 (sh $zero, 0x2798) & 0x001FA3C4 (sh $zero, 0x5BE696): Guard & Sandcraft crew guard expire at end of round.
         _guarding.Clear();
         _sosGuarding.Clear();
+        _defenderGuarding.Clear();
+        _roundStartGuardProcessed.Clear();
         _enemyGuarding.Clear();
         _fullGuarding.Clear();
         _canceledThisRound.Clear(); // SCUS_972.03 0x00208A58: sh $zero, +10828
@@ -3090,6 +3109,19 @@ public sealed class Wild3Battle
         {
             string eName = rs.EnemyIndex >= 0 && rs.EnemyIndex < Enemies.Count ? Enemies[rs.EnemyIndex].Name : "Enemy";
             roundLog.Add($"{eName} used {rs.ActionName}!");
+        }
+
+        // SCUS_972.03 0x0014FF80 & 0x001516C8..0x001518EC: apply queued manual Guard (+0x2798 = 1) and run
+        // round-start ARM reload + #51 Force Charge + #52 Life Charge for every Guarding Drifter (both manual 1 & #31 SOS Guard 2)
+        // BEFORE any turn-order actor executes.
+        foreach (Wild3RoundStartGuardEvent ge in ExecuteRoundStartGuardAndCharges(partyCommands))
+        {
+            if (ge.IsSosGuard && ge.MemberIndex >= 0 && ge.MemberIndex < World.Party.Count)
+            {
+                string mName = World.Party[ge.MemberIndex].Name;
+                if (ge.ForceChargeFp > 0) roundLog.Add($"{mName} charged +{ge.ForceChargeFp} FP via Force Charge!");
+                if (ge.LifeChargeHeal > 0) roundLog.Add($"{mName} recovered +{ge.LifeChargeHeal} HP via Life Charge!");
+            }
         }
 
         LastReplayEchoCount = 0;
@@ -6833,7 +6865,8 @@ public sealed class Wild3Battle
             Turn++;
             return hasCorpseRing ? 1 : healed;
         }
-        // SCUS_972.03 Action #179 Ark Scepter (NameId=0x04 matching #51 Randomizer, reusable): invokes random equipped Medium Arcana at 0 extra FP.
+        // SCUS_972.03 Action #179 Ark Scepter (0x0015015C..0x0015025C & 0x0024C020): invokes a random Arcana from the caster's
+        // equipped Mediums (0x0024C020 checks v1 = caster .. a3 = caster) with Extension (0x00150258 -> 0x0014F330) at 0 extra FP.
         if (itemId == Wild3ItemIds.ArkScepter)
         {
             int enemyIdx = -1;
@@ -6842,7 +6875,7 @@ public sealed class Wild3Battle
             actor.Fp -= fpCost;
             int res;
             _bypassArcanaSealForMystic = true;
-            try { res = PartyRandomizerArcana(memberIndex, enemyIdx, fpCost: 0, extension: true, partyWidePool: true); }
+            try { res = PartyRandomizerArcana(memberIndex, enemyIdx, fpCost: 0, extension: true, partyWidePool: false); }
             finally { _bypassArcanaSealForMystic = false; }
             return Math.Max(1, res);
         }
@@ -8063,6 +8096,13 @@ public sealed class Wild3Battle
                 {
                     memberIndex = di;
                     LastDefenderCoverIndex = di;
+                    // SCUS_972.03 0x0014D6FC..0x0014D738: if covering ally is not already Guarding (+0x2798 == 0), set +0x2798 = 3
+                    // so the Defender takes Guard-reduced (mPhys - 4) damage through end-of-round without counting as manual Guard (1) or SOS Guard (2).
+                    if (!_guarding.Contains(di))
+                    {
+                        _guarding.Add(di);
+                        _defenderGuarding.Add(di);
+                    }
                     RecordPersonalSkillActivation(di, 25);
                     _log.Add($"{ally.Name} jumped in with Defender!");
                     break;
@@ -11277,18 +11317,96 @@ public sealed class Wild3Battle
         return bounced;
     }
 
+    /// <summary>
+    /// Runs retail round-start Guard stance activation (<c>SCUS_972.03 0x0014FF48..0x0014FFB0</c>) and round-start
+    /// ARM reload / <c>#51 Force Charge</c> / <c>#52 Life Charge</c> (<c>SCUS_972.03 0x001516C8..0x001518EC</c>)
+    /// for every Guarding Drifter (<c>+0x2798 != 0</c>: both manual Guard <c>1</c> and <c>#31 SOS Guard</c> <c>2</c>)
+    /// BEFORE any combatant turn executes.
+    /// </summary>
+    public IReadOnlyList<Wild3RoundStartGuardEvent> ExecuteRoundStartGuardAndCharges(IReadOnlyList<Wild3QueuedCommand> partyCommands)
+    {
+        var events = new List<Wild3RoundStartGuardEvent>(4);
+        _roundStartGuardProcessed.Clear();
+        if (Outcome != Wild3BattleOutcome.Ongoing) return events;
+
+        // Pass 1 (0x0014FF48..0x0014FFB0): queued manual Guard sets +0x2798 = 1 immediately before turn execution.
+        var manualGuardQueued = new HashSet<int>();
+        foreach (Wild3QueuedCommand cmd in partyCommands)
+        {
+            if (cmd.Kind != Wild3BattleCommandKind.Guard) continue;
+            int mi = cmd.MemberIndex;
+            if (!TryResolvePartyMember(mi, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(mi, actor)) continue;
+            if (SystemChronosActive && mi != SystemChronosCasterIndex) continue;
+            if (actor.Status.HasFlag(Wild3Status.Confusion)) continue;
+            if (!manualGuardQueued.Add(mi)) continue;
+            _guarding.Add(mi);
+            _sosGuarding.Remove(mi);
+            _defenderGuarding.Remove(mi);
+            if (FormationId == TatzelwurmFormationId) _tatzelwurmPartyGuardOrBasicAttack = true;
+            if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
+            else if (IsLombardiaBattle) LombardiaGuardCount = Math.Min(5, LombardiaGuardCount + 1);
+            _roundStartGuardProcessed.Add(mi);
+        }
+
+        // Pass 2 (0x001516C8..0x001518EC): every on-field non-Confused Drifter with +0x2798 != 0 (manual Guard 1 or #31 SOS Guard 2)
+        // reloads ARM bullets (0x191930) and triggers #51 Force Charge (+25 FP) and #52 Life Charge (5%*rank MaxHP).
+        for (int mi = 0; mi < World.Party.Count; mi++)
+        {
+            if (!TryResolvePartyMember(mi, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(mi, actor)) continue;
+            if (SystemChronosActive && mi != SystemChronosCasterIndex) continue;
+            if (actor.Status.HasFlag(Wild3Status.Confusion)) continue;
+            if (!_guarding.Contains(mi)) continue;
+
+            bool isSos = _sosGuarding.Contains(mi);
+            bool reloaded = actor.Bullets < actor.MaxBullets;
+            actor.Bullets = actor.MaxBullets;
+            int fpGained = 0;
+            if (SkillRank(actor, Wild3PersonalSkill.ForceCharge) > 0)
+            {
+                int beforeFp = actor.Fp;
+                GainForcePoints(actor, 25);
+                fpGained = actor.Fp - beforeFp;
+                RecordPersonalSkillActivation(mi, 51);
+            }
+            int hpHealed = 0;
+            if (SkillRank(actor, Wild3PersonalSkill.LifeCharge) > 0)
+            {
+                RecordPersonalSkillActivation(mi, 52);
+                if (!actor.Status.HasFlag(Wild3Status.Disease) && World.GetItemCount(Wild3ItemIds.CorpseRing) == 0)
+                {
+                    int lcMax = EffectiveBattleMaxHp(actor);
+                    int beforeHp = actor.Hp;
+                    actor.Hp = Math.Min(lcMax, actor.Hp + RetailLifeChargeHeal(lcMax, SkillRank(actor, Wild3PersonalSkill.LifeCharge)));
+                    hpHealed = actor.Hp - beforeHp;
+                    SyncSosExitAfterHeal(mi, actor);
+                }
+            }
+            events.Add(new Wild3RoundStartGuardEvent(mi, isSos, reloaded, fpGained, hpHealed));
+        }
+
+        return events;
+    }
+
     /// <summary>Sets party member <paramref name="memberIndex"/> to Defend (<c>SCUS_972.03 0x0014FF80</c>/<c>0x00151714</c>): enters Guard stance, reloads ARM bullets, and grants +25 FP only with <c>#51 Force Charge</c> (0 base FP).</summary>
     public void PartyGuard(int memberIndex)
     {
         if (!TryResolvePartyMember(memberIndex, out Wild3PartyMember actor) || IsPartyIncapacitatedToAct(memberIndex, actor)) return;
         // SCUS_972.03 0x001516C8..0x001516F0: during System Chronos (0x2000), frozen non-caster allies skip Guard, ARM reload, #51 Force Charge, and #52 Life Charge.
         if (SystemChronosActive && memberIndex != SystemChronosCasterIndex) return;
+        // If ExecuteRoundStartGuardAndCharges already activated manual Guard + reload + #51/#52 for this round, only advance turn bookkeeping.
+        if (_roundStartGuardProcessed.Remove(memberIndex))
+        {
+            TickSandcraftCrewSpeedAfterAction(memberIndex);
+            Turn++;
+            return;
+        }
         // SCUS_972.03 0x0014FF74 & 0x00151714..0x00151888: Confusion (+0x2717) blocks Guard (+0x2798), ARM reload (0x191930), and #51/#52 triggers.
         bool guardChargeAllowed = !actor.Status.HasFlag(Wild3Status.Confusion);
         if (guardChargeAllowed)
         {
             _guarding.Add(memberIndex);
             _sosGuarding.Remove(memberIndex);
+            _defenderGuarding.Remove(memberIndex);
             if (FormationId == TatzelwurmFormationId) _tatzelwurmPartyGuardOrBasicAttack = true;
             // SCUS_972.03 0x002157A8..0x002157F8 & 0x00217B84: Sandcraft (0x5BE696, 0..4) & Lombardia (0x5BE6FE, 0..5) crew Guard counters.
             if (IsSandcraftBattle) SandcraftGuardCount = Math.Min(4, SandcraftGuardCount + 1);
@@ -11651,6 +11769,8 @@ public sealed class Wild3Battle
         _partyStatusTurns.Clear();
         _guarding.Clear();
         _sosGuarding.Clear();
+        _defenderGuarding.Clear();
+        _roundStartGuardProcessed.Clear();
         _enemyGuarding.Clear();
         _luckyCardMembers.Clear();
         _gellaCardEnemies.Clear();
@@ -12830,10 +12950,10 @@ public sealed class Wild3Battle
         LastAttackNullifiedByTrait = false;
         LastPartyArcanaReflectedDamage = 0;
         LastDistortionBarrierAbsorbed = 0;
-        // SCUS_972.03 0x00209CA8..0x00209D60: starts at 1 (caster) and adds +1 for each living ally currently Guarding (+0x2798 == 1).
+        // SCUS_972.03 0x00209CA8..0x00209D60: starts at 1 (caster) and adds +1 for each living ally currently in manual Guard (+0x2798 == 1, excluding #31 SOS Guard 2 & #25 Defender 3).
         int guardParticipants = 1;
         for (int i = 0; i < World.Party.Count; i++)
-            if (i != memberIndex && IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && (_guarding.Contains(i) || _fullGuarding.Contains(i)))
+            if (i != memberIndex && IsPartyMemberOnField(i) && World.Party[i].Hp > 0 && IsMemberManualGuarding(i))
                 guardParticipants++;
         int effMag = EffectivePartyMagicWithMedium(memberIndex, actor);
         int effMDef = target.EffectiveMagicDefense;

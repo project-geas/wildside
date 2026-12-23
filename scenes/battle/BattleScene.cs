@@ -2873,6 +2873,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private float _execElapsed;
     private bool _execImpactApplied;
     private bool _chronosStartedThisRound;
+    private readonly Dictionary<int, int> _roundStartGuardFpGained = [];
     private bool _battleResetThisRound;
     private float _execDuration = 1.15f;
     public bool IsExecutingRound => _execCurrent.HasValue || _execQueue.Count > 0;
@@ -6705,6 +6706,19 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _chronosStartedThisRound = false;
         // SCUS_972.03 0x00248ED0: round-start scripted boss actions (F#85 Humbaba, F#91/92/93 Zeins Prepare Intercepts).
         var roundStartBossEvents = battle.ExecuteRoundStartBossMechanics();
+        // SCUS_972.03 0x0014FF80 & 0x001516C8..0x001518EC: activate queued manual Guard (+0x2798 = 1) and run
+        // round-start ARM reload / #51 Force Charge / #52 Life Charge for both manual Guard (1) and #31 SOS Guard (2).
+        _roundStartGuardFpGained.Clear();
+        foreach (Wild3RoundStartGuardEvent ge in battle.ExecuteRoundStartGuardAndCharges(_queuedCommands))
+        {
+            if (ge.ForceChargeFp > 0) _roundStartGuardFpGained[ge.MemberIndex] = ge.ForceChargeFp;
+            if (ge.IsSosGuard && ge.MemberIndex >= 0 && ge.MemberIndex < _content.World.Party.Count)
+            {
+                Vector3 sgPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(_content.World.Party[ge.MemberIndex]), 0, 3)];
+                if (ge.ForceChargeFp > 0) ShowProjectedPopup($"+{ge.ForceChargeFp} FP", new Color(0.55f, 0.88f, 1f), sgPos);
+                if (ge.LifeChargeHeal > 0) ShowProjectedPopup($"+{ge.LifeChargeHeal} HP", new Color(0.40f, 0.95f, 0.72f), sgPos);
+            }
+        }
         if (roundStartBossEvents.Count > 0)
         {
             Wild3RoundStartBossEvent firstRs = roundStartBossEvents[0];
@@ -7914,7 +7928,7 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 {
                     int fpBeforeGuard = actor.Fp;
                     battle.PartyGuard(step.ActorIndex);
-                    int fpGained = actor.Fp - fpBeforeGuard;
+                    int fpGained = Math.Max(actor.Fp - fpBeforeGuard, _roundStartGuardFpGained.Remove(step.ActorIndex, out int rsFp) ? rsFp : 0);
                     Vector3 gPos = _cfPartyPos[Math.Clamp(DrifterMeshIndex(actor), 0, 3)];
                     // SCUS_972.03 0x00151764 / 0x002157A8 / 0x00217B84: Guard has 0 base FP; only #51 Force Charge grants +25 FP on foot.
                     string guardPopup = (battle.IsSandcraftBattle || battle.IsLombardiaBattle)
