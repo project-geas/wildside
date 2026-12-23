@@ -19541,6 +19541,114 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 160: #179 Ark Scepter (0x0024C020) must not pull Arcana from ally's Mediums: got {b160Ark.LastRandomizerArcanaKind}.");
             }
 
+            // Wave 162 (SCUS_972.03 0x0021415C + 0x00157374, 0x00214528, 0x0020B7A4, 0x0024D098 + 0x0020CCA0, 0x0024DE58, 0x0024E014 / 0x002F01B0):
+            // 1) #23 Counterattack at 0 bullets converts to free Reload on foot (not on horseback).
+            // 2) Single-slot priority counter queue (0x5860B6) caps AoE physical Counterattacks to at most 1 Drifter per enemy action.
+            // 3) #56 Status Guard blocks Fallen even when target is the active System Chronos caster (0x0020B7A4), while ailments still exempt the caster (0x0020B09C).
+            // 4) Smart Auto-Battle: last-enemy killing-blow Shoot override (0x0024D098 + 0x0020CCA0), Clive 100 FP Lock-On (0x0024DE58), and 10-Arcana support buff fallback (0x0024E014 / 0x002F01B0).
+            {
+                // 1) #23 Counterattack at 0 bullets on foot -> Reload (0x0021415C + 0x00157374)
+                var w162Ctr = new Wild3World(2048);
+                w162Ctr.Party.Add(new Wild3PartyMember("Virginia", 25, 1500, 60, 40, 40, maxBullets: 6)
+                {
+                    Hp = 1500, Bullets = 0, Luck = Wild3Luck.Best, CounterRank = 4,
+                });
+                var b162Foot = new Wild3Battle(0, w162Ctr, [new Wild3Enemy("Bandit", 500, 20, 10, 10, 10)], randomSeed: 16201);
+                b162Foot.EnemyAttack(0, 0, actionPower: 1);
+                if (!b162Foot.LastCounterReloaded || w162Ctr.Party[0].Bullets != 6 || b162Foot.LastCounterDamage != 0)
+                    throw new InvalidOperationException($"Wave 162: 0-bullet #23 Counterattack on foot must auto-Reload ARM (0x00157374): reloaded={b162Foot.LastCounterReloaded} bul={w162Ctr.Party[0].Bullets} dmg={b162Foot.LastCounterDamage}.");
+
+                // Horseback (F#63) at 0 bullets must NOT reload via Counterattack
+                w162Ctr.Party[0].Bullets = 0;
+                w162Ctr.Party[0].Hp = 1500;
+                var b162Horse = new Wild3Battle(63, w162Ctr, [new Wild3Enemy("Outlaw", 500, 20, 10, 10, 10)], randomSeed: 16202, formationCombatMode: Wild3FormationCombatMode.Horseback);
+                b162Horse.EnemyAttack(0, 0, actionPower: 1);
+                if (b162Horse.LastCounterReloaded || w162Ctr.Party[0].Bullets != 0)
+                    throw new InvalidOperationException($"Wave 162: Horseback 0-bullet #23 Counterattack must not reload ARM: reloaded={b162Horse.LastCounterReloaded} bul={w162Ctr.Party[0].Bullets}.");
+
+                // 2) Single-slot Counterattack queue on AoE physical hit (0x00214528: 0x5860B6)
+                var w162Aoe = new Wild3World(2048);
+                w162Aoe.Party.Add(new Wild3PartyMember("Virginia", 25, 1500, 60, 40, 40, maxBullets: 6) { Hp = 1500, Bullets = 6, Luck = Wild3Luck.Best, CounterRank = 4 });
+                w162Aoe.Party.Add(new Wild3PartyMember("Jet", 25, 1500, 60, 40, 40, maxBullets: 6) { Hp = 1500, Bullets = 6, Luck = Wild3Luck.Best, CounterRank = 4 });
+                var acts162 = new Wild3ActionRecord[910];
+                acts162[900] = new Wild3ActionRecord(0, 0, 0, 1, Flags0: 0, Flags1: 0, Kind: 0, NameId: 0, SpecialFormula: 0, TargetScope: 3);
+                acts162[901] = new Wild3ActionRecord(0, 0, 0, 0, Flags0: 0, Flags1: 0, Kind: 2, NameId: 901, SpecialFormula: 0, SpecialStatusBits: 0x0002, TargetScope: 1);
+                bool verifiedSingleSlot = false;
+                for (int sd = 0; sd < 30 && !verifiedSingleSlot; sd++)
+                {
+                    w162Aoe.Party[0].Hp = 1500; w162Aoe.Party[0].Bullets = 6;
+                    w162Aoe.Party[1].Hp = 1500; w162Aoe.Party[1].Bullets = 6;
+                    var sweeper = new Wild3Enemy("Sweeper", 5000, 30, 10, 10, 10) { AiRules = [new Wild3MonsterAiRule(0, 900, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)] };
+                    var bTry = new Wild3Battle(0, w162Aoe, [sweeper], actions: acts162, randomSeed: 16210 + sd);
+                    bTry.EnemyTakeTurn(0, 0);
+                    int spentTotal = (6 - w162Aoe.Party[0].Bullets) + (6 - w162Aoe.Party[1].Bullets);
+                    if (spentTotal > 1)
+                        throw new InvalidOperationException($"Wave 162: AoE physical hit must trigger at most 1 #23 Counterattack (0x00214528): p0Spent={6 - w162Aoe.Party[0].Bullets} p1Spent={6 - w162Aoe.Party[1].Bullets}.");
+                    if (spentTotal == 1) verifiedSingleSlot = true;
+                }
+                if (!verifiedSingleSlot)
+                    throw new InvalidOperationException("Wave 162: Expected AoE physical hit to trigger exactly 1 Counterattack across deterministic seeds.");
+
+                // 3) #56 Status Guard vs System Chronos caster: Fallen is still blocked (0x0020B7A4), Poison still lands (0x0020B09C)
+                var w162Sg = new Wild3World(2048);
+                w162Sg.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 50, 40, 40, maxBullets: 6) { Hp = 2000, Fp = 100, Mtc = 10, StatusLockRank = 1 });
+                w162Sg.Party[0].SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                var reaper162 = new Wild3Enemy("Reaper", 1000, 10, 10, 10, 10) { AiRules = [new Wild3MonsterAiRule(0, 901, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0)] };
+                var b162Sg = new Wild3Battle(0, w162Sg, [reaper162], actions: acts162, randomSeed: 16240);
+                b162Sg.PartySummonGuardian(0, mediumSlot: 0);
+                b162Sg.PartyGuard(0);
+                // Poison (non-Fallen ailment) must NOT be blocked by #56 Status Guard on the System Chronos caster (0x0020B09C..0x0020B110)
+                bool poisonHit = b162Sg.EnemyInflictStatus(0, 0, Wild3Status.Poison);
+                if (!poisonHit || !w162Sg.Party[0].Status.HasFlag(Wild3Status.Poison))
+                    throw new InvalidOperationException("Wave 162: #56 Status Guard must exempt System Chronos caster for ailments (0x0020B09C).");
+                // Fallen (0x0020B7A4..0x0020B7D4) MUST still be blocked by #56 Status Guard even on the System Chronos caster
+                b162Sg.EnemyTakeTurn(0, 0);
+                if (w162Sg.Party[0].Hp <= 0 || b162Sg.LastEnemyInflictedStatus.HasFlag(Wild3Status.Fallen))
+                    throw new InvalidOperationException("Wave 162: #56 Status Guard must still block Fallen on the System Chronos caster (0x0020B7A4).");
+
+                // 4a) Smart Auto-Battle last-enemy killing-blow Shoot override (0x0024D098 + 0x0020CCA0)
+                var w162Ab = new Wild3World(2048);
+                w162Ab.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 120, 40, 40, maxBullets: 6) { Hp = 2000, Bullets = 6, Fp = 50 });
+                w162Ab.Party.Add(new Wild3PartyMember("Jet", 30, 2000, 120, 40, 40, maxBullets: 6) { Hp = 300, Bullets = 6, Fp = 0 }); // < 30% HP!
+                w162Ab.AutoBattleEnabled = true;
+                w162Ab.AutoBattleMode = Wild3AutoBattleMode.BalancedAttack;
+                w162Ab.SetAutoBattleTactic(0, Wild3AutoBattleTactic.HealSupport);
+                w162Ab.SetAutoBattleTactic(1, Wild3AutoBattleTactic.Shoot);
+                w162Ab.SetItemCount(Wild3ItemIds.HealBerry, 5);
+                var b162Kill = new Wild3Battle(0, w162Ab, [new Wild3Enemy("NearlyDead", 50, 10, 10, 10, 10)], randomSeed: 16250);
+                int est162 = b162Kill.RetailEstimateAutoShootDamage(0, 0);
+                var plan162Kill = b162Kill.PlanAutoBattleRound();
+                if (est162 <= 50 || plan162Kill[0] is not { Kind: Wild3BattleCommandKind.Attack, TargetIndex: 0 })
+                    throw new InvalidOperationException($"Wave 162: Smart Auto-Battle must finish 1 low-HP enemy with Shoot before healing (0x0024D098): est={est162} cmd={plan162Kill[0]}.");
+
+                // 4b) Smart Auto-Battle 10-Arcana support buff fallback (0x0024E014 / 0x002F01B0: Shield #26)
+                var w162Buff = new Wild3World(2048);
+                w162Buff.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 50, 40, 40, maxBullets: 6) { Hp = 2000, Bullets = 6, Fp = 50 });
+                w162Buff.EquipMediumSlot(0, 0, 8); // Grudiev unlocks Shield (#26) & Protect (#27)
+                w162Buff.AutoBattleEnabled = true;
+                w162Buff.AutoBattleMode = Wild3AutoBattleMode.BalancedAttack;
+                w162Buff.SetAutoBattleTactic(0, Wild3AutoBattleTactic.HealSupport);
+                var b162Buff = new Wild3Battle(0, w162Buff, [new Wild3Enemy("Boss", 5000, 10, 10, 10, 10)], randomSeed: 16251);
+                var plan162Buff = b162Buff.PlanAutoBattleRound();
+                var virSpells162 = Wild3Catalog.ResolveMemberArcana(w162Buff.Party[0], w162Buff);
+                if (plan162Buff[0].Kind != Wild3BattleCommandKind.MediumArcana || virSpells162[plan162Buff[0].Param].Kind != Wild3ArcanaKind.Shield)
+                    throw new InvalidOperationException($"Wave 162: HealSupport idle fallback must cast Shield (#26, first in 0x002F01B0): got {plan162Buff[0]}.");
+
+                // 4c) Smart Auto-Battle Clive 100 FP Lock-On override (0x0024DE58..0x0024DEA8)
+                var w162Clive = new Wild3World(2048);
+                w162Clive.Party.Add(new Wild3PartyMember("Virginia", 30, 2000, 50, 40, 40, maxBullets: 6) { Hp = 2000, Bullets = 6, Fp = 0 });
+                w162Clive.Party.Add(new Wild3PartyMember("Jet", 30, 2000, 50, 40, 40, maxBullets: 6) { Hp = 2000, Bullets = 6, Fp = 0 });
+                w162Clive.Party.Add(new Wild3PartyMember("Clive", 30, 2000, 90, 40, 40, maxBullets: 2) { Hp = 2000, Bullets = 2, Fp = 100 });
+                w162Clive.AutoBattleEnabled = true;
+                w162Clive.AutoBattleMode = Wild3AutoBattleMode.BalancedAttack;
+                w162Clive.SetAutoBattleTactic(2, Wild3AutoBattleTactic.HealSupport);
+                var b162Clive = new Wild3Battle(0, w162Clive, [new Wild3Enemy("Boss", 5000, 10, 10, 10, 10)], randomSeed: 16252);
+                w162Clive.Party[2].Fp = 100;
+                var plan162Clive = b162Clive.PlanAutoBattleRound();
+                if (plan162Clive[2] is not { Kind: Wild3BattleCommandKind.LockOn, TargetIndex: 0 })
+                    throw new InvalidOperationException($"Wave 162: Clive at 100 FP in Smart Auto-Battle must fire LockOn (0x0024DE58): got {plan162Clive[2]}.");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }
