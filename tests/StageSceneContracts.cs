@@ -8563,6 +8563,70 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 155: Live StageScene Field Tool parity (Galecrest 8-frame Pit air-glide 0x0013C2AC..0x0013C738,
+            // Steady Doll state-42 lockout 0x00138B4C, and Galecrest non-triggering of EventFlags & 0x0002 switches).
+            {
+                var rc155 = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                int savedLeader155 = rc155.World.ActiveLeaderIndex;
+                int savedToolSlot0 = rc155.World.GetActiveToolSlot(0);
+                int savedToolSlot3 = rc155.World.GetActiveToolSlot(3);
+                StageScene s155 = GD.Load<PackedScene>(StageScene.Scene).Instantiate<StageScene>();
+                AddChild(s155);
+                await Frames(2);
+                try
+                {
+                    s155.Load("d01.bin", overrideSlice: 11);
+                    rc155.World.ActiveLeaderIndex = 0; // Virginia
+                    rc155.World.SetActiveToolSlot(0, 1); // Galecrest (#1)
+                    Wild3Tool usedGale = s155.UseFieldTool();
+                    if (usedGale != Wild3Tool.GaleCrest || !s155.GaleCrestActive || s155.LastFieldToolHitEntry != -1
+                        || s155.LastFieldToolSfxId != Wild3Executable.ResolveFieldToolSfxId(1))
+                        throw new InvalidOperationException($"Wave 155: Galecrest activate failed: tool={usedGale} active={s155.GaleCrestActive} hit={s155.LastFieldToolHitEntry} sfx=0x{s155.LastFieldToolSfxId:X4}.");
+
+                    // Steady Doll (#10) must be blocked while Galecrest state 42 is active (SCUS_972.03 0x00138B44..0x00138B64).
+                    rc155.World.ActiveLeaderIndex = 3; // Gallows
+                    rc155.World.SetActiveToolSlot(3, 1); // Steady Doll (#10)
+                    s155.UseFieldTool();
+                    if (!s155.LastFieldToolBlocked)
+                        throw new InvalidOperationException("Wave 155: Steady Doll (#10) must be blocked while Galecrest is active (0x00138B4C).");
+
+                    // Glide across d01 slice 11 0x4000 pit for 8 off-ground steps without falling, reset counter on solid ground, then fall on step 9.
+                    var safeFrom = new Vector3(128.3f, 245.0f, -81.7f);
+                    var pitOver = new Vector3(396.7f, 245.0f, -93.3f);
+                    if (!s155.TryResolveRoomStep(safeFrom, safeFrom, out Vector3 gSafe))
+                        throw new InvalidOperationException("Wave 155: d01 slice 11 safe floor baseline failed.");
+                    int respawnsBefore = s155.LastFieldFallRespawnCount;
+                    for (int step = 1; step <= StageScene.RetailGaleCrestMaxAirFrames; step++)
+                    {
+                        if (!s155.TryResolveRoomStep(gSafe, pitOver, out Vector3 glided)
+                            || MathF.Abs(glided.Y - 245.0f) > 2f
+                            || s155.LastFieldFallRespawnCount != respawnsBefore
+                            || s155.GaleCrestAirFrames != step)
+                            throw new InvalidOperationException($"Wave 155: Galecrest pit glide failed at step {step}: pos={glided} respawns={s155.LastFieldFallRespawnCount} air={s155.GaleCrestAirFrames}.");
+                    }
+                    // Stepping back onto solid ground resets GaleCrestAirFrames to 0 (0x0013C738).
+                    if (!s155.TryResolveRoomStep(gSafe, gSafe, out _) || s155.GaleCrestAirFrames != 0)
+                        throw new InvalidOperationException($"Wave 155: Solid ground must reset GaleCrestAirFrames to 0 (0x0013C738), got {s155.GaleCrestAirFrames}.");
+                    // Exceeding 8 consecutive air-glide steps terminates Galecrest and triggers normal 0x4000 pit respawn (0x0013C2EC).
+                    for (int step = 1; step <= StageScene.RetailGaleCrestMaxAirFrames; step++)
+                        s155.TryResolveRoomStep(gSafe, pitOver, out _);
+                    if (!s155.TryResolveRoomStep(gSafe, pitOver, out Vector3 fellAfter9)
+                        || s155.GaleCrestActive
+                        || s155.LastFieldFallRespawnCount != respawnsBefore + 1
+                        || fellAfter9.DistanceTo(gSafe) > 2f)
+                        throw new InvalidOperationException($"Wave 155: 9th Galecrest off-ground step must end glide and respawn: active={s155.GaleCrestActive} respawns={s155.LastFieldFallRespawnCount} pos={fellAfter9}.");
+                }
+                finally
+                {
+                    rc155.World.SetActiveToolSlot(0, savedToolSlot0);
+                    rc155.World.SetActiveToolSlot(3, savedToolSlot3);
+                    rc155.World.ActiveLeaderIndex = savedLeader155;
+                    RemoveChild(s155);
+                    s155.QueueFree();
+                    await Frames(2);
+                }
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

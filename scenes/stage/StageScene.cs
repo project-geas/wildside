@@ -378,6 +378,8 @@ public partial class StageScene : Node3D
 
     /// <summary>Event entry most recently struck by <see cref="UseFieldTool"/> or <see cref="UseFieldKeyItem"/>, or -1 if none.</summary>
     public int LastFieldToolHitEntry { get; private set; } = -1;
+    /// <summary>Total actors struck by the most recent <see cref="UseFieldTool"/> call (e.g. Bomb blast <c>0x00230670</c> or pass-through projectiles <c>0x002301EC</c>).</summary>
+    public int LastFieldToolHitCount { get; private set; }
     /// <summary>True when the most recent <see cref="UseFieldTool"/> call was blocked by a retail gate (<c>SCUS_972.03 0x00138330 / 0x00138614 / 0x001386E0</c>).</summary>
     public bool LastFieldToolBlocked { get; private set; }
     /// <summary>True when the most recent bare-hand lift attempt was rejected by a Heavy crate requiring Mighty Gloves (<c>SCUS_972.03 0x00130A58..0x00130AE8</c>).</summary>
@@ -577,9 +579,10 @@ public partial class StageScene : Node3D
                 flag => flag >= 0 && flag < _content.World.ValueCount ? _content.World[flag] : 0);
             if (hits.Count > 0)
             {
+                // SCUS_972.03 0x00230D40 & 0x00230D78: both the thrown crate's event and every struck actor's V[125]=100 / Flag[2003] event enqueue via 0x1774A0.
                 if (entry >= 0 && entry < img.EventEntries.Count)
                 {
-                    RunEvent(entry, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagTalk);
+                    QueueOrRunEvent(entry, Wild3EventVm.TriggerInteractionAction, Wild3EventVm.EventTriggerFlagTalk);
                     ranOwnEvent = true;
                 }
                 foreach (Wild3EventPoint hit in hits)
@@ -587,7 +590,7 @@ public partial class StageScene : Node3D
                     LastCrateThrowHitEntry = hit.Entry;
                     _content.World.ScriptRegisters[Wild3EventVm.TriggerToolRegister] = 100;
                     if (hit.Entry >= 0 && hit.Entry < img.EventEntries.Count)
-                        RunEvent(hit.Entry, 100, Wild3EventVm.EventTriggerFlagFieldTool);
+                        QueueOrRunEvent(hit.Entry, 100, Wild3EventVm.EventTriggerFlagFieldTool);
                 }
             }
         }
@@ -690,34 +693,66 @@ public partial class StageScene : Node3D
         return collected;
     }
 
-    private Wild3EventPoint? FindToolTargetPoint(int retailToolId)
+    private List<Wild3EventPoint> FindAllToolTargetPoints(int retailToolId)
     {
+        var results = new List<(Wild3EventPoint Point, bool Completed, float DistSq)>();
         if (_eventImage is not { } image || _eventPoints.Count == 0 || _field is null || !_field.Actors.TryGetValue("0", out Node3D? player))
-            return null;
+            return [];
         float px = player.Position.X, pz = -player.Position.Z;
         float yaw = player.Rotation.Y;
         float fx = MathF.Sin(yaw), fz = -MathF.Cos(yaw);
         float maxRange = retailToolId switch
         {
+            6 => 0f,      // Bomb (0x00230670..0x00230A10): omnidirectional blast radius around placed bomb
             11 => 0f,     // Kramer Dolls: omnidirectional sonic wave radius
-            0 or 5 or 6 or 7 => 280f,
-            _ => 650f,    // Galecrest, Changecrest, Boomerang, Grappling Hook, Freezer Doll
+            0 or 5 or 7 => 280f,
+            _ => 650f,    // Changecrest, Boomerang, Grappling Hook, Freeze Ray, Steady Doll
         };
-        float proximity = retailToolId == 11 ? 360f : 120f;
-        Wild3EventPoint? bestFresh = null, bestAny = null;
-        float bestFreshDist = float.MaxValue, bestAnyDist = float.MaxValue;
+        float proximity = retailToolId switch
+        {
+            11 => 360f,
+            6 => 280f,
+            _ => 120f,
+        };
         foreach (Wild3EventPoint pt in _eventPoints)
         {
             if (pt.Entry <= 0 || pt.Entry >= image.ActorDefinitions.Count) continue;
             Wild3StageActorDef def = image.ActorDefinitions[pt.Entry];
             if (pt.Entry >= image.EventEntries.Count && !(retailToolId == 7 && def.IsLiftableCrate)) continue;
+            if (retailToolId == 10 && def.StartsOnContact) continue; // SCUS_972.03 0x00177E40: Steady Doll skips contact warps
             if (!def.MatchesRetailTool(retailToolId)) continue;
             if (!pt.IsHitByRay(px, pz, fx, fz, maxRange, proximity, out float distSq)) continue;
             bool alreadyCompleted = def.Flag1 >= 0 && def.Flag1 < _content.World.ValueCount && _content.World[def.Flag1] != 0;
-            if (!alreadyCompleted && distSq < bestFreshDist) { bestFreshDist = distSq; bestFresh = pt; }
-            if (distSq < bestAnyDist) { bestAnyDist = distSq; bestAny = pt; }
+            results.Add((pt, alreadyCompleted, distSq));
         }
-        return bestFresh ?? bestAny;
+        if (results.Count == 0) return [];
+        if (retailToolId is 0 or 3 or 9)
+        {
+            // Retail projectile sweep (0x0022FED8 / 0x002301EC / 0x002304F4): nearest-first along ray; stop after first solid (non-pass-through) target.
+            results.Sort((a, b) => a.DistSq.CompareTo(b.DistSq));
+            var rayHits = new List<Wild3EventPoint>();
+            foreach (var item in results)
+            {
+                rayHits.Add(item.Point);
+                Wild3StageActorDef hitDef = image.ActorDefinitions[item.Point.Entry];
+                if (!hitDef.PassesThroughProjectileTool(retailToolId)) break;
+            }
+            return rayHits;
+        }
+        results.Sort((a, b) =>
+        {
+            int cmp = a.Completed.CompareTo(b.Completed);
+            return cmp != 0 ? cmp : a.DistSq.CompareTo(b.DistSq);
+        });
+        var ordered = new List<Wild3EventPoint>(results.Count);
+        foreach (var item in results) ordered.Add(item.Point);
+        return ordered;
+    }
+
+    private Wild3EventPoint? FindToolTargetPoint(int retailToolId)
+    {
+        List<Wild3EventPoint> hits = FindAllToolTargetPoints(retailToolId);
+        return hits.Count > 0 ? hits[0] : null;
     }
 
     private Wild3EventPoint? FindKeyItemTargetPoint()
@@ -811,10 +846,21 @@ public partial class StageScene : Node3D
     private float _toolEffectBaseScale = 1f;
     private Wild3Tool _toolEffectKind;
     private float _acceleratorTimer;
+    private float _galecrestTimer;
+    private int _galecrestAirFrames;
     private float _countdownFrameAccum;
+
+    /// <summary>Retail Galecrest (<c>#1</c>) maximum off-ground air-glide steps before fade-out (<c>SCUS_972.03 0x0013C2EC</c>: <c>slti v0, v0, 8</c>).</summary>
+    public const int RetailGaleCrestMaxAirFrames = 8;
+    /// <summary>Retail Galecrest (<c>#1</c>) glide speed in PS2 units/frame (<c>SCUS_972.03 0x0013BC98</c>: <c>0x41580000 = 13.5f</c>).</summary>
+    public const float RetailGaleCrestSpeedPs2 = 13.5f;
 
     /// <summary>True while Jet's Accelerator field tool speed burst is active.</summary>
     public bool AcceleratorActive => _acceleratorTimer > 0f;
+    /// <summary>True while Virginia's Galecrest (<c>#1</c>) wind-glide cloak is active (<c>SCUS_972.03 0x00134260..0x00134470</c>, <c>0x0013C564</c>).</summary>
+    public bool GaleCrestActive => _galecrestTimer > 0f;
+    /// <summary>Current off-ground air-glide step count during active Galecrest (<c>SCUS_972.03 0x00664666</c>, <c>0..8</c>).</summary>
+    public int GaleCrestAirFrames => _galecrestAirFrames;
     private float _fieldHazardInvulnTimer;
     /// <summary>
     /// Retail field hazard / trap knockback state (<c>SCUS_972.03 0x00664590</c>, <c>17808(0x66)</c>):
@@ -1676,6 +1722,8 @@ public partial class StageScene : Node3D
         if (_prologueTaken && _prologuePanel is not null) _prologuePanel.Visible = false;
         _prologueTaken = false;
         _acceleratorTimer = 0f;
+        _galecrestTimer = 0f;
+        _galecrestAirFrames = 0;
         // a stage starts with the field's display on; a script going on in the new room keeps what it set
         if (!preserveLiveEvent) _scriptHidesFieldDisplay = false;
         ClearSliceCutsceneState();
@@ -4351,6 +4399,7 @@ public partial class StageScene : Node3D
         Wild3Tool tool = _content.World.ActiveTool;
         LastKramerDollsAttractedEncounter = false;
         LastFieldToolHitEntry = -1;
+        LastFieldToolHitCount = 0;
         LastFieldToolBlocked = false;
         if (InOverworld)
         {
@@ -4414,10 +4463,11 @@ public partial class StageScene : Node3D
             RefreshEcnHud();
             return tool;
         }
-        else if (_encounterWarningActive || Wild3World.IsFieldToolBlockedInSlice(StageSlice))
+        else if (_encounterWarningActive || Wild3World.IsFieldToolBlockedInSlice(StageSlice)
+            || (tool == Wild3Tool.SteadyDoll && GaleCrestActive))
         {
-            // SCUS_972.03 0x001386E0..0x001386FC & 0x00138330..0x001383E8: Field Tools are locked out during active ECN "!"
-            // warnings and inside all 20 Millennium Puzzle chamber slices (439, 441, ..., 477).
+            // SCUS_972.03 0x001386E0..0x001386FC, 0x00138330..0x001383E8, & 0x00138B44..0x00138B64: Field Tools are locked out
+            // during active ECN "!" warnings and Millennium Puzzle slices; Steady Doll (#10) is also blocked in Galecrest state 42.
             LastFieldToolBlocked = true;
             return tool;
         }
@@ -4504,27 +4554,29 @@ public partial class StageScene : Node3D
         }
         else if (tool == Wild3Tool.GaleCrest)
         {
-            _acceleratorTimer = MathF.Max(_acceleratorTimer, 2.5f);
+            // SCUS_972.03 0x00138874..0x00138890 & 0x0013BC54..0x0013C738: Galecrest activates Virginia's wind-glide cloak
+            // (13.5u/frame speed, up to 8 off-ground air-glide steps across Pit 0x4000 / Water 0x2000 hazards).
+            _galecrestTimer = 2.5f;
+            _galecrestAirFrames = 0;
         }
         if (StageSlice >= 0) _content.World.DiscoverLocation(StageSlice % 64);
         LastFieldToolHitEntry = -1;
+        LastFieldToolHitCount = 0;
         int toolSfxOverride = detectorFoundUnopened ? Wild3Executable.ResolveFieldToolHitSfxId(4) : 0;
-        if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar && tool != Wild3Tool.Detector)
+        if (!InOverworld && !FieldEventRunning && tool != Wild3Tool.Radar && tool != Wild3Tool.Detector && tool != Wild3Tool.GaleCrest)
         {
             int dispatchAction = retailToolId;
-            Wild3EventPoint? hit = preDashRadicalHit ?? FindToolTargetPoint(retailToolId);
-            if (hit is null && tool == Wild3Tool.MightyGloves)
+            List<Wild3EventPoint> hits = preDashRadicalHit is { } preHit
+                ? [preHit]
+                : FindAllToolTargetPoints(retailToolId);
+            if (hits.Count == 0 && tool == Wild3Tool.SteadyDoll && FindSteadyDollRemoteTarget() is { } sdHit)
             {
-                hit = FindToolTargetPoint(100);
-                if (hit is not null) dispatchAction = 100;
+                hits = [sdHit];
+                dispatchAction = Wild3EventVm.TriggerInteractionAction;
             }
-            if (hit is null && tool == Wild3Tool.SteadyDoll)
+            if (hits.Count > 0)
             {
-                hit = FindSteadyDollRemoteTarget();
-                if (hit is not null) dispatchAction = Wild3EventVm.TriggerInteractionAction;
-            }
-            if (hit is { } target)
-            {
+                Wild3EventPoint target = hits[0];
                 // SCUS_972.03 0x00138A54..0x00138ABC -> 0x001306D0/0x001308A0: Mighty Gloves (#7) lifts stack-top crate and plays 0x403D (heavy) or 0x403C (light/medium).
                 bool liftedCrateWithGloves = false;
                 if (retailToolId == 7 && _eventImage is { } liftImg && target.Entry >= 0 && target.Entry < liftImg.ActorDefinitions.Count
@@ -4545,6 +4597,7 @@ public partial class StageScene : Node3D
                     }
                 }
                 LastFieldToolHitEntry = target.Entry;
+                LastFieldToolHitCount = 1;
                 int sliceBefore = StageSlice;
                 // Grappling Hook (#8, SCUS_972.03 0x00230354..0x0023041C): anchors with EventFlags & 0x0010 latch/zip and play
                 // SFX 0x4025 WITHOUT firing Event Trigger 2003; non-anchor targets (switches/bells) fire Trigger 2003 with V[125]=8.
@@ -4566,8 +4619,14 @@ public partial class StageScene : Node3D
                     int toolTriggerFlag = dispatchAction == Wild3EventVm.TriggerInteractionAction
                         ? Wild3EventVm.EventTriggerFlagTalk
                         : Wild3EventVm.EventTriggerFlagFieldTool;
-                    RunEvent(target.Entry, dispatchAction, toolTriggerFlag);
-                    if (toolSfxOverride == 0 && retailToolId is 0 or 1 or 2 or 3 or 5 or 6 or 10)
+                    // SCUS_972.03 0x00230670..0x00230A10 (Bomb #6) & 0x0022FED8/0x002301EC/0x002304F4 (pass-through projectiles #0/#3/#9):
+                    // queue all matched targets in FIFO order via 0x1774A0 (QueueOrRunEvent).
+                    bool multiHit = retailToolId is 0 or 3 or 6 or 9;
+                    int dispatchCount = multiHit ? hits.Count : 1;
+                    LastFieldToolHitCount = dispatchCount;
+                    for (int hi = 0; hi < dispatchCount; hi++)
+                        QueueOrRunEvent(hits[hi].Entry, dispatchAction, toolTriggerFlag);
+                    if (toolSfxOverride == 0 && retailToolId is 0 or 2 or 3 or 5 or 6 or 10)
                         toolSfxOverride = Wild3Executable.ResolveFieldToolHitSfxId(retailToolId);
                 }
                 _toolFeedback += $" [Hit #{target.Entry}]";
@@ -8871,6 +8930,11 @@ public partial class StageScene : Node3D
                 cmHide.Visible = false;
         }
         if (_acceleratorTimer > 0f) _acceleratorTimer = Math.Max(0f, _acceleratorTimer - (float)delta);
+        if (_galecrestTimer > 0f)
+        {
+            _galecrestTimer = Math.Max(0f, _galecrestTimer - (float)delta);
+            if (_galecrestTimer <= 0f) _galecrestAirFrames = 0;
+        }
         if (_fieldHazardInvulnTimer > 0f)
         {
             _fieldHazardInvulnTimer = Math.Max(0f, _fieldHazardInvulnTimer - (float)delta);
@@ -9130,7 +9194,8 @@ public partial class StageScene : Node3D
         if (hasMoveInput && _fieldDashState != Wild3FieldDashState.Skidding) _fieldDashDir = dir;
         LastFieldFacingLocked = fixFacing && hasMoveInput;
 
-        float speed = 90f * _content.World.TransportSpeedMultiplier * MathF.Max(0f, dashMult) * (_acceleratorTimer > 0f ? 1.8f : 1f);
+        float toolSpeedMult = GaleCrestActive ? (RetailGaleCrestSpeedPs2 / Wild3World.RetailFieldWalkSpeedPs2PerFrame) : (_acceleratorTimer > 0f ? 1.8f : 1f);
+        float speed = 90f * _content.World.TransportSpeedMultiplier * MathF.Max(0f, dashMult) * toolSpeedMult;
         Vector3 next = playerNode.Position + stepDir * speed * delta;
         if (_isDynamicVehicleStage)
         {
@@ -11507,6 +11572,27 @@ public partial class StageScene : Node3D
     /// (<c>0x0003</c>), non-walkable Sea-of-Sand hazards (<c>0x0040</c>), pit/water fall hazards (<c>0x4000</c>/<c>0x2000</c>
     /// and dynamic <c>0x0800</c>/<c>0x0400</c> actors, <c>SCUS_972.03 0x00132C30..0x00133520</c>), and ledge drops, sliding cleanly along X or Z.
     /// </summary>
+    private bool TryConsumeGaleCrestAirGlide(float x, float y, float z, out Vector3 resolved)
+    {
+        // SCUS_972.03 0x0013C2AC..0x0013C30C & 0x0013C564..0x0013C724: active Galecrest (#1) glides over pits, water,
+        // and floor gaps at current elevation for up to 8 off-ground steps (0x00664666 < 8) without saving hazard ground.
+        if (!GaleCrestActive)
+        {
+            resolved = default;
+            return false;
+        }
+        _galecrestAirFrames++;
+        if (_galecrestAirFrames > RetailGaleCrestMaxAirFrames)
+        {
+            _galecrestTimer = 0f;
+            _galecrestAirFrames = 0;
+            resolved = default;
+            return false;
+        }
+        resolved = new Vector3(x, y, z);
+        return true;
+    }
+
     public bool TryResolveRoomStep(Vector3 from, Vector3 target, out Vector3 resolved)
     {
         float curY = from.Y;
@@ -11526,12 +11612,19 @@ public partial class StageScene : Node3D
         if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, target.X, target.Z, curY))
         {
             if (TryDetectDynamicFallHazardActor(target.X, curY, target.Z, out bool dynWater))
+            {
+                if (TryConsumeGaleCrestAirGlide(target.X, curY, target.Z, out resolved)) return true;
                 return TriggerFieldFallRespawn(dynWater, out resolved);
+            }
 
             if (TrySampleRoomFloorSurface(target.X, target.Z, curY, out float fy, out Wild3StageSurfaceSample directSample))
             {
                 if (directSample.IsFallRespawnHazard)
+                {
+                    if (TryConsumeGaleCrestAirGlide(target.X, curY, target.Z, out resolved)) return true;
                     return TriggerFieldFallRespawn(directSample.IsWaterSinkSurface, out resolved);
+                }
+                _galecrestAirFrames = 0; // SCUS_972.03 0x0013C738: solid ground resets Galecrest off-ground counter
                 resolved = new Vector3(target.X, fy, target.Z);
                 LastSafeFieldPosition = resolved;
                 _hasSafeFieldPosition = true;
@@ -11544,7 +11637,11 @@ public partial class StageScene : Node3D
                 if (drop.Hit)
                 {
                     if (drop.IsFallRespawnHazard)
+                    {
+                        if (TryConsumeGaleCrestAirGlide(target.X, curY, target.Z, out resolved)) return true;
                         return TriggerFieldFallRespawn(drop.IsWaterSinkSurface, out resolved);
+                    }
+                    if (TryConsumeGaleCrestAirGlide(target.X, curY, target.Z, out resolved)) return true;
                     resolved = new Vector3(target.X, drop.FloorY, target.Z);
                     LastSafeFieldPosition = resolved;
                     _hasSafeFieldPosition = true;
@@ -11554,6 +11651,7 @@ public partial class StageScene : Node3D
                     PlaySfxClip(_content.ResolveRetailSfxClip(Wild3Executable.FieldLandSfxId, _eventImage, _stagePrimarySfxBank, _stageSecondarySfxBank));
                     return true;
                 }
+                if (TryConsumeGaleCrestAirGlide(target.X, curY, target.Z, out resolved)) return true;
             }
         }
         if (!Wild3StageField.IsStepBlockedByWall(ActiveSliceCollisionCells, from.X, from.Z, target.X, from.Z, curY)
