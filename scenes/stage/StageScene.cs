@@ -3987,6 +3987,10 @@ public partial class StageScene : Node3D
             _content.World.MarkOverworldPositionExplored(fx, fz);
             StreamOverworldTerrainForPosition(stepActor.Position);
         }
+        // SCUS_972.03 0x001F7C50..0x001F7CCC: Flag[128] != 0 && Flag[2474] == 0 aborts the encounter tick
+        // BEFORE 0x0018EF20 (#47 MTC Recovery) and BEFORE advancing the encounter gauge in both dungeons and Overworld.
+        if (_content.World.AreDungeonEncountersSuppressed)
+            return _encounterWarningActive;
         (int encStepDelta, int mtcStepDelta) = Wild3World.RetailFieldStepDelta(_content.World.ActiveTransport, isRunning);
         if (mtcStepDelta > 0) _content.World.AdvanceMtcRecoverySteps(mtcStepDelta);
         _encounterGauge += encStepDelta;
@@ -10257,7 +10261,10 @@ public partial class StageScene : Node3D
         }
         else if (StageSlice >= 0 && StageSlice < map.Slices.Count)
         {
-            weights = map.EncounterOpenings(map.Slices[StageSlice]);
+            // SCUS_972.03 0x001F71EC..0x001F7218: load openings from ActiveDungeonEncounterGroupIndex() (0x1F7100 -> 0x1F6D90).
+            int groupIndex = ActiveDungeonEncounterGroupIndex();
+            weights = map.EncounterGroup(map.Slices[StageSlice], groupIndex)?.Openings
+                ?? map.EncounterOpenings(map.Slices[StageSlice]);
         }
         else
         {

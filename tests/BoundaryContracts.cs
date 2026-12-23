@@ -6097,13 +6097,16 @@ public partial class BoundaryContracts : Node
                         new Wild3MonsterAiRule(3, 235, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
                     ],
                 };
-                var bNeb = new Wild3Battle(107, MakeAiWorld(), [nebiros], randomSeed: 1, actions: acts);
+                var wNeb = MakeAiWorld();
+                var bNeb = new Wild3Battle(107, wNeb, [nebiros], randomSeed: 1, actions: acts);
                 int[] expectedNeb = [229, 231, 233, 235];
                 for (int k = 0; k < 4; k++)
                 {
+                    // SCUS_972.03 0x00248650..0x00248654: F#107 Nebiros reads script register V[0] (0x0066B270) directly.
+                    wNeb.ScriptRegisters[0] = k;
                     bNeb.EnemyTakeTurn(0, 0);
                     if (bNeb.LastEnemyActionId != expectedNeb[k])
-                        throw new InvalidOperationException($"F#107 Nebiros turn {k} expected #{expectedNeb[k]}, got #{bNeb.LastEnemyActionId}");
+                        throw new InvalidOperationException($"F#107 Nebiros V[0]={k} expected #{expectedNeb[k]}, got #{bNeb.LastEnemyActionId}");
                 }
 
                 var wDop = MakeAiWorld();
@@ -13741,8 +13744,12 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 67: F#93 must NOT force Slot 1 on Round 1 when Turn==4 (0x0024861C), got action #{b67r.LastEnemyActionId}.");
                 for (int r = 0; r < 3; r++) b67r.ExecuteEndOfRoundMonsterMechanics(); // BattleRoundCount == 3 -> Round 4!
                 b67r.EnemyTakeTurn(0, 0);
+                if (b67r.LastEnemyActionId != 300)
+                    throw new InvalidOperationException($"Wave 67/156: F#93 with 2 living allies on Round 4 must NOT force Slot 1 (0x21ACF0 min=0,max=1), got action #{b67r.LastEnemyActionId}.");
+                r1.Hp = 0; // Now 1 living enemy (<= 1, combined/surviving lone Zaverga Zein)
+                b67r.EnemyTakeTurn(0, 0);
                 if (b67r.LastEnemyActionId != 301)
-                    throw new InvalidOperationException($"Wave 67: F#93 must force Slot 1 on Round 4 (BattleRoundCount+1==4, 0x0024861C), got action #{b67r.LastEnemyActionId}.");
+                    throw new InvalidOperationException($"Wave 67/156: F#93 with <= 1 living enemy on Round 4 must force Slot 1 (0x0024861C), got action #{b67r.LastEnemyActionId}.");
             }
             // 3. F#91 Ephrem Zein suppresses guaranteed #134 Dragon Idol drop when already Pickpocketed (0x0024B130) & F#87 does not write c0 (0x0024AC54).
             {
@@ -19173,6 +19180,83 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException("Wave 155: EventFlags & 0x8000 passes through Tindercrest/Freeze Ray (#0/#9), NOT Boomerang (#3).");
                 if (!passEvent4000.PassesThroughProjectileTool(3) || passEvent4000.PassesThroughProjectileTool(0) || passEvent4000.PassesThroughProjectileTool(9))
                     throw new InvalidOperationException("Wave 155: EventFlags & 0x4000 passes through Boomerang (#3, 0x002301F8), NOT Tindercrest/Freeze Ray (#0/#9).");
+            }
+
+            // Wave 156: SCUS_972.03 F#34 Tatzelwurm Post-AI Recovery (0x002481DC), F#93 Zaverga Zein <=1 ally Round-4 override (0x0024861C),
+            // F#107 Nebiros V[0] slot select (0x00248650), and Surrounded victim active-slot filter (0x001F705C).
+            {
+                // 1) F#34 Tatzelwurm (0x0024565C + 0x002481DC): post-tutorial (c0==1) after taking non-Gatling damage (c2!=0),
+                // basic Attack/Guard forces Slot 0 (#202 Recovery); without c0==1 or after reset, normal Slot 1 fires.
+                var w156 = new Wild3World(256);
+                w156.Party.Add(new Wild3PartyMember("Jet", 10, 500, 50, 20, 30) { Bullets = 4, MaxBullets = 4, Aim = 100 });
+                var acts156 = new Wild3ActionRecord[520];
+                acts156[202] = new Wild3ActionRecord(0, 0, 0, 1, 0x00, 0x00, 0, 0, SpecialFormula: 17, TargetScope: 1);
+                acts156[511] = new Wild3ActionRecord(0, 0, 0, 0, 0x00, 0x00, 5, 0, SpecialFormula: 0, TargetScope: 1);
+                var tatz156 = new Wild3Enemy("Tatzelwurm", 1000, 20, 0, 10, 10, eva: 0, monsterId: Wild3Battle.TatzelwurmMonsterId)
+                {
+                    ActionIds = [202, 511],
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 202, 100, Wild3MonsterAiCondition.BattleCounterEquals, 1, 5, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 511, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var bTatz156 = new Wild3Battle(Wild3Battle.TatzelwurmFormationId, w156, [tatz156], randomSeed: 15601, isBossBattle: true, actions: acts156);
+                bTatz156.SetBattleCounter(0, 1); // Post-tutorial phase
+                int hitDmg156 = bTatz156.PartyAttack(0, 0);
+                if (hitDmg156 <= 0 || bTatz156.GetBattleCounter(2) != hitDmg156)
+                    throw new InvalidOperationException($"Wave 156: F#34 party hit must record damage into BattleCounter[2] (0x0024566C): dmg={hitDmg156} c2={bTatz156.GetBattleCounter(2)}.");
+                bTatz156.EnemyTakeTurn(0, 0);
+                if (bTatz156.LastEnemyActionId != 202)
+                    throw new InvalidOperationException($"Wave 156: F#34 post-tutorial basic attack must force Slot 0 #202 Recovery (0x002481DC), got #{bTatz156.LastEnemyActionId}.");
+                // Guard also triggers Slot 0 when c0==1 & c2!=0:
+                bTatz156.PartyGuard(0);
+                bTatz156.EnemyTakeTurn(0, 0);
+                if (bTatz156.LastEnemyActionId != 202)
+                    throw new InvalidOperationException($"Wave 156: F#34 post-tutorial Guard with c2!=0 must force Slot 0 #202 Recovery (0x00248224), got #{bTatz156.LastEnemyActionId}.");
+                // Without basic attack/Guard in the round, falls back to Slot 1 (#511):
+                bTatz156.EnemyTakeTurn(0, 0);
+                if (bTatz156.LastEnemyActionId != 511)
+                    throw new InvalidOperationException($"Wave 156: F#34 without party Attack/Guard must use Slot 1 #511, got #{bTatz156.LastEnemyActionId}.");
+
+                // 2) F#107 Nebiros reads V[0] directly (0x00248650..0x00248654) even when BattleCounter[0] differs.
+                var wNeb156 = new Wild3World(256);
+                wNeb156.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 40, 20, 30));
+                wNeb156.ScriptRegisters[0] = 3;
+                var neb156 = new Wild3Enemy("Nebiros", 5000, 30, 10, 10, 10, monsterId: 158)
+                {
+                    ActionIds = [229, 231, 233, 235],
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(0, 229, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(1, 231, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(2, 233, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(3, 235, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                    ],
+                };
+                var actsNeb156 = new Wild3ActionRecord[240];
+                foreach (int id in new[] { 229, 231, 233, 235 })
+                    actsNeb156[id] = new Wild3ActionRecord(0, 0, 0, 2, 0x00, 0x00, 5, 0, SpecialFormula: 0, TargetScope: 1);
+                var bNeb156 = new Wild3Battle(Wild3Battle.NebirosFormationId, wNeb156, [neb156], randomSeed: 15602, isBossBattle: true, actions: actsNeb156);
+                bNeb156.SetBattleCounter(0, 0);
+                bNeb156.EnemyTakeTurn(0, 0);
+                if (bNeb156.LastEnemyActionId != 235 || bNeb156.GetBattleCounter(0) != 0)
+                    throw new InvalidOperationException($"Wave 156: F#107 Nebiros must select slot from V[0]=3 (#235) without mutating c0 (0x00248650), got act=#{bNeb156.LastEnemyActionId} c0={bNeb156.GetBattleCounter(0)}.");
+
+                // 3) Surrounded victim selection (0x001F705C..0x001F70DC) must ignore party members not in active slots 0..3.
+                var wSur156 = new Wild3World(256);
+                wSur156.Party.Add(new Wild3PartyMember("Virginia", 20, 500, 30, 15, 25) { Drifter = 0, EagleEyeRank = 1 });
+                wSur156.Party.Add(new Wild3PartyMember("Jet", 20, 500, 30, 15, 25) { Drifter = 1, EagleEyeRank = 1 });
+                wSur156.Party.Add(new Wild3PartyMember("Clive", 20, 500, 30, 15, 25) { Drifter = 2, EagleEyeRank = 0 });
+                wSur156.Party.Add(new Wild3PartyMember("Gallows", 20, 500, 30, 15, 25) { Drifter = 3, EagleEyeRank = 0 });
+                // Restrict active slots to [0, 1, 3, -1] (Clive at index 2 is inactive/benched)
+                wSur156.SetScriptPartyRoster(0, 1, 3, -1);
+                for (int seed = 1; seed <= 12; seed++)
+                {
+                    var bSur156 = new Wild3Battle(10, wSur156, [new Wild3Enemy("Gob", 100, 10, 5, 10, 10)], isBossBattle: false, initiative: Wild3EncounterInitiative.Surrounded, randomSeed: seed);
+                    if (bSur156.SurroundedVictimIndex != 3)
+                        throw new InvalidOperationException($"Wave 156: Surrounded victim must exclude inactive party member index 2 and pick active non-EagleEye slot 3 (0x001F705C), got {bSur156.SurroundedVictimIndex} (seed={seed}).");
+                }
             }
 
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
