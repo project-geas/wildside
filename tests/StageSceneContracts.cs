@@ -8683,6 +8683,35 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 157: F#128 Nega Filgaia Final 5-part pentagon battle arena positioning (SCUS_972.03 0x00248658..0x00248A08).
+            {
+                var b157Scene = GD.Load<PackedScene>(Scenes.Battle.BattleScene.Scene).Instantiate<Scenes.Battle.BattleScene>();
+                AddChild(b157Scene);
+                await Frames(2);
+                try
+                {
+                    b157Scene.StartEncounter(Wild3EncounterInitiative.Normal, Wild3Battle.NegaFilgaiaFinalFormationId, [389, 409, 410, 436, 437]);
+                    await Frames(2);
+                    Vector3 p0 = b157Scene.GetEnemyBattlePosition(0);
+                    Vector3 p1 = b157Scene.GetEnemyBattlePosition(1);
+                    Vector3 p2 = b157Scene.GetEnemyBattlePosition(2);
+                    Vector3 p3 = b157Scene.GetEnemyBattlePosition(3);
+                    Vector3 p4 = b157Scene.GetEnemyBattlePosition(4);
+                    // Main body centered on X=0, left pair (1,2) symmetric with right pair (3,4), front pair (1,3) ahead of back pair (2,4).
+                    if (MathF.Abs(p0.X) > 0.05f
+                        || MathF.Abs(p1.X + p3.X) > 0.05f || p1.X >= -1f || p3.X <= 1f
+                        || MathF.Abs(p2.X + p4.X) > 0.05f || MathF.Abs(p1.X - p2.X) > 0.05f
+                        || p1.Z <= p0.Z || p0.Z <= p2.Z || MathF.Abs(p1.Z - p3.Z) > 0.05f || MathF.Abs(p2.Z - p4.Z) > 0.05f)
+                        throw new InvalidOperationException($"Wave 157: F#128 pentagon layout mismatch (0x00248658): p0={p0} p1={p1} p2={p2} p3={p3} p4={p4}.");
+                }
+                finally
+                {
+                    RemoveChild(b157Scene);
+                    b157Scene.QueueFree();
+                    await Frames(2);
+                }
+            }
+
             GD.Print("STAGE_SCENE_CONTRACTS_OK: the colour table, the stage containers, the world map and the field the game enters read from the installed disc");
             GetTree().Quit(0);
         }

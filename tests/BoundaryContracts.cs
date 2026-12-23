@@ -6084,8 +6084,9 @@ public partial class BoundaryContracts : Node
                 var bF66 = new Wild3Battle(66, MakeAiWorld(), [asgard66, melody66], randomSeed: 1, actions: acts);
                 bF66.SetBattleCounter(0, 1);
                 bF66.EnemyTakeTurn(0, 0);
-                if (bF66.LastEnemyActionId != 402 || !asgard66.DefenseBoosted || !melody66.MagicDefenseBoosted)
-                    throw new InvalidOperationException($"F#66 Asgard Wide Barrier failed: act={bF66.LastEnemyActionId} asgDef={asgard66.DefenseBoosted} melMgr={melody66.MagicDefenseBoosted}");
+                if (bF66.LastEnemyActionId != 402 || !asgard66.DefenseBoosted || !melody66.MagicDefenseBoosted
+                    || !bF66.ScriptedBattleEnded || bF66.Outcome != Wild3BattleOutcome.Victory)
+                    throw new InvalidOperationException($"F#66 Asgard Wide Barrier failed (0x00245D90): act={bF66.LastEnemyActionId} asgDef={asgard66.DefenseBoosted} melMgr={melody66.MagicDefenseBoosted} concluded={bF66.ScriptedBattleEnded} out={bF66.Outcome}");
 
                 var nebiros = new Wild3Enemy("Nebiros", 20000, 40, 20, 10, 10, monsterId: 158)
                 {
@@ -6272,19 +6273,23 @@ public partial class BoundaryContracts : Node
 
                 var asg61 = new Wild3Enemy("Asgard", 2600, 40, 120, 0, 0, magicDefense: 100, monsterId: 343)
                 {
-                    AiRules = [new Wild3MonsterAiRule(3, 400, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0)],
+                    AiRules =
+                    [
+                        new Wild3MonsterAiRule(2, 401, 100, Wild3MonsterAiCondition.DeathOrScripted, 0, 0, Wild3MonsterCounterKind.None, 0, 0),
+                        new Wild3MonsterAiRule(3, 400, 100, Wild3MonsterAiCondition.None, 0, 0, Wild3MonsterCounterKind.OnPhysical, 0, 0),
+                    ],
                 };
                 var b61 = new Wild3Battle(61, MakeBossWorld(), [asg61], randomSeed: 1, actions: acts);
-                b61.EnemyTakeTurn(0, 0); // casts #400 High-power barrier erected. -> BattleCounter[0]=1
-                if (b61.GetBattleCounter(0) != 1 || b61.GetBattleCounter(2) != 120)
-                    throw new InvalidOperationException($"F#61 Asgard barrier counter init failed: c0={b61.GetBattleCounter(0)} c2={b61.GetBattleCounter(2)}");
-                b61.ExecuteEndOfRoundMonsterMechanics();
-                b61.ExecuteEndOfRoundMonsterMechanics();
-                if (b61.GetBattleCounter(0) != 1 || b61.GetBattleCounter(1) != 2)
-                    throw new InvalidOperationException("F#61 Asgard barrier expired prematurely before 3 rounds.");
-                b61.ExecuteEndOfRoundMonsterMechanics();
-                if (b61.GetBattleCounter(0) != 0 || b61.GetBattleCounter(1) != 0)
-                    throw new InvalidOperationException("F#61 Asgard barrier did not expire after 3 rounds.");
+                b61.EnemyTakeTurn(0, 0); // casts #400 High-power barrier erected. -> c1=1, c2=120, c3=100, DEF=999, MGR=999 (0x00245CCC)
+                if (b61.GetBattleCounter(1) != 1 || b61.GetBattleCounter(2) != 120 || b61.GetBattleCounter(3) != 100
+                    || asg61.Defense != 999 || asg61.MagicDefense != 999)
+                    throw new InvalidOperationException($"F#61 Asgard barrier init failed (0x00245CCC): c1={b61.GetBattleCounter(1)} c2={b61.GetBattleCounter(2)} c3={b61.GetBattleCounter(3)} def={asg61.Defense} mgr={asg61.MagicDefense}");
+                b61.ExecuteEndOfRoundMonsterMechanics(); // c1: 1 -> 2
+                if (b61.GetBattleCounter(1) != 2 || asg61.Defense != 999)
+                    throw new InvalidOperationException($"F#61 Asgard barrier expired prematurely at c1={b61.GetBattleCounter(1)} def={asg61.Defense}.");
+                b61.ExecuteEndOfRoundMonsterMechanics(); // c1: 2 -> 3 -> resets c1=0 & restores DEF=120, MGR=100 (0x0024A494)
+                if (b61.GetBattleCounter(1) != 0 || asg61.Defense != 120 || asg61.MagicDefense != 100)
+                    throw new InvalidOperationException($"F#61 Asgard barrier did not restore DEF/MGR at c1==3 (0x0024A494): c1={b61.GetBattleCounter(1)} def={asg61.Defense} mgr={asg61.MagicDefense}");
 
                 var decForms = new Wild3MonsterStats[]
                 {
@@ -19256,6 +19261,48 @@ public partial class BoundaryContracts : Node
                     var bSur156 = new Wild3Battle(10, wSur156, [new Wild3Enemy("Gob", 100, 10, 5, 10, 10)], isBossBattle: false, initiative: Wild3EncounterInitiative.Surrounded, randomSeed: seed);
                     if (bSur156.SurroundedVictimIndex != 3)
                         throw new InvalidOperationException($"Wave 156: Surrounded victim must exclude inactive party member index 2 and pick active non-EagleEye slot 3 (0x001F705C), got {bSur156.SurroundedVictimIndex} (seed={seed}).");
+                }
+            }
+
+            // Wave 157: System Chronos Poison/Contaminated Crust/Burning Afro freeze (0x00156334 -> skips 0x00205370),
+            // GetTurnOrder deterministic slot tie-break (0x00150CA4), F#61/F#66 Asgard #400 DEF/MGR=999 & #402 battle end (0x00245CCC..0x00245DEC).
+            {
+                // 1) System Chronos must freeze Poison & Burning Afro damage ticks in ExecuteRound (0x00156334..0x00156384).
+                var w157 = new Wild3World(256);
+                w157.Party.Add(new Wild3PartyMember("Virginia", 30, 1000, 40, 20, 40) { Status = Wild3Status.Poison, Fp = 100 });
+                w157.Party.Add(new Wild3PartyMember("Jet", 30, 1000, 40, 20, 40) { Status = Wild3Status.Poison, Fp = 0 });
+                var e157 = new Wild3Enemy("Poisoned Foe", 1000, 10, 10, 10, 10) { Status = Wild3Status.Poison };
+                w157.Party[0].SetMediumSlot(0, 9); // Dan Dairam (#17 System Chronos)
+                var b157 = new Wild3Battle(10, w157, [e157], randomSeed: 15701);
+                w157.Party[0].Fp = 100;
+                b157.PartySummonGuardian(0, mediumSlot: 0);
+                if (!b157.SystemChronosActive)
+                    throw new InvalidOperationException("Wave 157: Virginia failed to activate System Chronos.");
+                int vHpBefore = w157.Party[0].Hp, jHpBefore = w157.Party[1].Hp, eHpBefore = e157.Hp;
+                b157.ExecuteQueuedRound([new Wild3QueuedCommand(0, Wild3BattleCommandKind.Guard), new Wild3QueuedCommand(1, Wild3BattleCommandKind.Guard)]);
+                if (w157.Party[0].Hp != vHpBefore || w157.Party[1].Hp != jHpBefore || e157.Hp != eHpBefore || b157.LastPoisonTicked)
+                    throw new InvalidOperationException($"Wave 157: System Chronos must freeze EOR Poison ticks (0x00156334): vHp={w157.Party[0].Hp}/{vHpBefore} jHp={w157.Party[1].Hp}/{jHpBefore} eHp={e157.Hp}/{eHpBefore} ticked={b157.LastPoisonTicked}.");
+
+                // 2) GetTurnOrder tie-break keeps strictly lower retail combatant slot (0..15) on equal RFX (0x00150CA4..0x00150CFC).
+                var wTie157 = new Wild3World(256);
+                for (int pi = 0; pi < 4; pi++)
+                    wTie157.Party.Add(new Wild3PartyMember($"Drifter{pi}", 20, 500, 20, 10, 50));
+                var tiedEnemies = new[]
+                {
+                    new Wild3Enemy("E0", 500, 10, 10, 10, 50),
+                    new Wild3Enemy("E1", 500, 10, 10, 10, 50),
+                    new Wild3Enemy("E2", 500, 10, 10, 10, 50),
+                };
+                var bTie157 = new Wild3Battle(10, wTie157, tiedEnemies, randomSeed: 15702);
+                var tiedOrder = bTie157.GetTurnOrder();
+                if (tiedOrder.Count != 7)
+                    throw new InvalidOperationException($"Wave 157: Expected 7 combatants in GetTurnOrder, got {tiedOrder.Count}.");
+                for (int k = 0; k < 7; k++)
+                {
+                    int expectedSlot = k;
+                    int actualSlot = tiedOrder[k].IsParty ? tiedOrder[k].Index : 4 + tiedOrder[k].Index;
+                    if (actualSlot != expectedSlot)
+                        throw new InvalidOperationException($"Wave 157: Equal-RFX turn order must keep retail slot {expectedSlot} at position {k} (0x00150CA4), got slot {actualSlot}.");
                 }
             }
 
