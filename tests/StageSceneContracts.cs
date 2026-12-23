@@ -8486,6 +8486,38 @@ public partial class StageSceneContracts : Node
                     rcVeh.PendingContinueAfterGameOver = savedPendingGo;
                 }
 
+                // Wave 152: Retail 32-slot FIFO pending event queue (SCUS_972.03 0x001774A0 / 0x00172EC0..0x00173070) & Abyss d40.bin Hook 2/9 dispatch.
+                {
+                    exScene.Load("d40.bin");
+                    if (exScene.PendingEventQueueCount != 0)
+                        throw new InvalidOperationException($"Wave 152: Load must clear pending event queue (0x00172A78), got {exScene.PendingEventQueueCount}.");
+                    exScene.HandleLocalStageHook(1, 0, 0, 0, 0, 0, 0); // Initialize 100-floor Abyss deck
+                    rcVeh.World.ScriptRegisters[21] = 0;
+                    rcVeh.World.ScriptRegisters[29] = 0;
+                    exScene.HandleLocalStageHook(2, 0, 0, 0, 0, 0, 0); // Floor 1 -> Event 96 queued/executed via 0x001774A0
+                    if (rcVeh.World.LastAbyssQueuedEventId != 96
+                        || (exScene.LastExecutedEventIndex != 96 && exScene.PendingEventQueueCount == 0))
+                        throw new InvalidOperationException($"Wave 152: d40.bin Hook 2 must queue/run Event 96 via 0x001774A0: lastAbyss={rcVeh.World.LastAbyssQueuedEventId} lastExec={exScene.LastExecutedEventIndex} q={exScene.PendingEventQueueCount}.");
+
+                    // Verify 32-slot FIFO cap & triggerFlag == -2 rejection (0x001774D4..0x001774E4) while an event is running:
+                    exScene.Load("d50.bin"); // d50.bin opening cutscene enters Waiting state on Load
+                    if (!exScene.IsEventRunning)
+                        exScene.RunEvent(0);
+                    if (exScene.IsEventRunning)
+                    {
+                        if (exScene.QueueOrRunEvent(0, -1, -2))
+                            throw new InvalidOperationException("Wave 152: QueueOrRunEvent must reject triggerFlag == -2 while busy (SCUS_972.03 0x001774D4).");
+                        int queued = 0;
+                        for (int q = 0; q < StageScene.MaxPendingEventQueue + 4; q++)
+                            if (exScene.QueueOrRunEvent(0)) queued++;
+                        if (queued != StageScene.MaxPendingEventQueue || exScene.PendingEventQueueCount != StageScene.MaxPendingEventQueue)
+                            throw new InvalidOperationException($"Wave 152: pending event queue must cap at 32 (0x001774E4), queued={queued} count={exScene.PendingEventQueueCount}.");
+                        exScene.Load("d40.bin");
+                        if (exScene.PendingEventQueueCount != 0)
+                            throw new InvalidOperationException("Wave 152: Stage Load must reset pending event queue count to 0.");
+                    }
+                }
+
                 RemoveChild(exScene);
                 exScene.Free();
             }

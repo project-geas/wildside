@@ -3634,12 +3634,15 @@ public sealed class Wild3World(int valueCount)
         EncounterGauge = EncounterGaugeLimit;
     }
 
-    /// <summary>Consumes 1 retail Migrant Seal (item 95) from inventory to raise <see cref="MigrantLevel"/> and refill ECN.</summary>
+    /// <summary>Consumes 1 retail Migrant Seal (item 95) from inventory to raise <see cref="MigrantLevel"/> and refill ECN without lowering <see cref="EffectiveMigrantLevel"/> or vehicle HP.</summary>
     public bool UseMigrantSealItem()
     {
-        if (MigrantLevel >= MaxMigrantLevel) return false;
-        if (!TryConsumeItem(Wild3ItemIds.MigrantSeal)) return false;
-        AddMigrantSeal();
+        if (MigrantLevel >= MaxMigrantLevel || GetItemCount(Wild3ItemIds.MigrantSeal) <= 0) return false;
+        // Increment MigrantLevel before consuming #95 so EffectiveMigrantLevel and vehicle Max/Current HP never dip transiently.
+        MigrantLevel = Math.Min(MaxMigrantLevel, MigrantLevel + 1);
+        SetItemCount(Wild3ItemIds.MigrantSeal, GetItemCount(Wild3ItemIds.MigrantSeal) - 1);
+        EncounterGauge = EncounterGaugeLimit;
+        SyncVehicleMaxHp();
         return true;
     }
 
@@ -4420,7 +4423,7 @@ public sealed class Wild3World(int valueCount)
     /// items held in inventory (<see cref="RetailMigrantLevel"/>) as well as explicit <see cref="MigrantLevel"/> upgrades,
     /// capped at <see cref="MaxMigrantLevel"/> (20).
     /// </summary>
-    public int EffectiveMigrantLevel => Math.Min(MaxMigrantLevel, Math.Max(MigrantLevel, RetailMigrantLevel));
+    public int EffectiveMigrantLevel => Math.Min(MaxMigrantLevel, MigrantLevel + GetItemCount(Wild3ItemIds.MigrantSeal));
 
     /// <summary>
     /// Classifies an encounter's Migrant exclamation mark (<c>SCUS_972.03 0x001F8038..0x001F80FC</c>):

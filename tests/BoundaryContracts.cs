@@ -18956,6 +18956,25 @@ public partial class BoundaryContracts : Node
                     throw new InvalidOperationException($"Wave 151: 1 bought Black Market EX File Key must unlock SoundTest (cost 1) and leave 0 keys, got {w151Bm.TotalExFileKeys}.");
             }
 
+            // Wave 152 SCUS_972.03 parity:
+            // EffectiveMigrantLevel combines MigrantLevel + held #95 Migrant Seals (0x0018CEC0) so UseMigrantSealItem() never
+            // drops EffectiveMigrantLevel or transiently clamps Sandcraft/Lombardia HP downward.
+            {
+                var w152 = new Wild3World(32);
+                w152.Party.Add(new Wild3PartyMember("Virginia", 20, 400, 40, 20, 20));
+                w152.SetItemCount(Wild3ItemIds.MigrantSeal, 5); // EffectiveMigrantLevel = 1 + 5 = 6
+                w152.SyncVehicleMaxHp();
+                int scHpBefore = w152.SandcraftHp;
+                int scMaxBefore = w152.SandcraftMaxHp;
+                int lmHpBefore = w152.LombardiaHp;
+                if (w152.EffectiveMigrantLevel != 6)
+                    throw new InvalidOperationException($"Wave 152: expected EffectiveMigrantLevel=6 with 5 held Migrant Seals, got {w152.EffectiveMigrantLevel}.");
+                if (!w152.UseMigrantSealItem() || w152.GetItemCount(Wild3ItemIds.MigrantSeal) != 4 || w152.MigrantLevel != 2 || w152.EffectiveMigrantLevel != 6)
+                    throw new InvalidOperationException($"Wave 152: UseMigrantSealItem regressed EffectiveMigrantLevel: lv={w152.MigrantLevel} seals={w152.GetItemCount(Wild3ItemIds.MigrantSeal)} eff={w152.EffectiveMigrantLevel}.");
+                if (w152.SandcraftMaxHp != scMaxBefore || w152.SandcraftHp != scHpBefore || w152.LombardiaHp != lmHpBefore)
+                    throw new InvalidOperationException($"Wave 152: UseMigrantSealItem caused vehicle HP dip: sc={w152.SandcraftHp}/{w152.SandcraftMaxHp} (was {scHpBefore}/{scMaxBefore}) lm={w152.LombardiaHp} (was {lmHpBefore}).");
+            }
+
             GD.Print("BOUNDARY_CONTRACTS_OK: the script libraries name no engine type; the interpreter runs, budgets, calls and faults with the script address; the scanner lists the opcodes a program uses");
             GetTree().Quit(0);
         }

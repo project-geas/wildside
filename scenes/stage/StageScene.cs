@@ -1695,6 +1695,7 @@ public partial class StageScene : Node3D
         if (_campPanel is not null) _campPanel.Visible = false;
         if (_shopPanel is not null) _shopPanel.Visible = false;
         if (_worldMapPanel is not null) _worldMapPanel.Visible = false;
+        _pendingEventQueue.Clear();
         _encounterWarningActive = false;
         _encounterFormation = -1;
         _encounterWarningTimer = 0f;
@@ -8477,10 +8478,44 @@ public partial class StageScene : Node3D
             _fadeRect.Color = new Color(0f, 0f, 0f, 0f);
     }
 
+    /// <summary>Retail 32-slot pending event queue capacity (<c>SCUS_972.03 0x001774E4</c>: <c>slti at, v1, 32</c>).</summary>
+    public const int MaxPendingEventQueue = 32;
+    private readonly Queue<(int EventIndex, int TriggerAction, int TriggerFlag)> _pendingEventQueue = new();
+    private bool _drainingPendingEvents;
+
+    /// <summary>True while a stage event script is actively executing or waiting (<c>SCUS_972.03 0x00663F90 != 0</c>).</summary>
+    public bool IsEventRunning => _eventMachine is { Status: not ScriptStatus.Finished };
+
+    /// <summary>Number of queued events waiting behind the active event (<c>SCUS_972.03 -29120(gp)</c>, <c>0..32</c>).</summary>
+    public int PendingEventQueueCount => _pendingEventQueue.Count;
+
+    /// <summary>Most recent stage event index started via <see cref="RunEvent"/>, or <c>-1</c>.</summary>
+    public int LastExecutedEventIndex { get; private set; } = -1;
+
+    /// <summary>
+    /// Retail event launcher/queuer (<c>SCUS_972.03 0x001774A0..0x00177530</c>): starts <paramref name="eventIndex"/>
+    /// immediately when idle, or enqueues it onto the 32-slot FIFO pending queue when an event is currently running
+    /// (rejecting <paramref name="triggerFlag"/> == <c>-2</c> per <c>0x001774D4..0x001774D8</c> and overflow past 32 entries).
+    /// </summary>
+    public bool QueueOrRunEvent(int eventIndex, int triggerAction = -1, int triggerFlag = -1)
+    {
+        if (_eventVm is null || _eventImage is not { } stage) return false;
+        if (eventIndex < 0 || eventIndex >= stage.EventEntries.Count) return false;
+        if (_eventMachine is { Status: not ScriptStatus.Finished })
+        {
+            if (triggerFlag == -2 || _pendingEventQueue.Count >= MaxPendingEventQueue) return false;
+            _pendingEventQueue.Enqueue((eventIndex, triggerAction, triggerFlag));
+            return true;
+        }
+        RunEvent(eventIndex, triggerAction, triggerFlag);
+        return true;
+    }
+
     /// <summary>Starts event script <paramref name="eventIndex"/> on the current stage's live event VM.</summary>
     public void RunEvent(int eventIndex, int triggerAction = -1, int triggerFlag = -1)
     {
         if (_eventVm is not { } vm || _eventImage is not { } stage) return;
+        LastExecutedEventIndex = eventIndex;
         CancelEncounterWarningOnInterrupt();
         _eventHost = new Wild3Host(
             _content.World,
@@ -9915,6 +9950,24 @@ public partial class StageScene : Node3D
         }
         if (machine.Status == ScriptStatus.Waiting && !vm.WaitingForMessage)
             _waitSeconds = Math.Max(1, vm.WaitFrames) / 60f;
+        // SCUS_972.03 0x00172EC0..0x00173070: when top-level event finishes, pop next FIFO queued event and launch via 0x1774a0.
+        if (!_drainingPendingEvents && machine.Status == ScriptStatus.Finished && _pendingEventQueue.Count > 0 && !BattleOverlayOpen && vm.PendingWarp is null)
+        {
+            _drainingPendingEvents = true;
+            try
+            {
+                int guard = MaxPendingEventQueue;
+                while (guard-- > 0 && _pendingEventQueue.Count > 0 && !BattleOverlayOpen && _eventVm is { PendingWarp: null } && (_eventMachine is null || _eventMachine.Status == ScriptStatus.Finished))
+                {
+                    (int nextEv, int nextAction, int nextFlag) = _pendingEventQueue.Dequeue();
+                    RunEvent(nextEv, nextAction, nextFlag);
+                }
+            }
+            finally
+            {
+                _drainingPendingEvents = false;
+            }
+        }
     }
 
     /// <summary>The frames a room takes to come up out of black after a warp.</summary>
