@@ -2173,14 +2173,22 @@ public sealed class Wild3EventVm
                 }
                 break;
             case 2049:
-                // SCUS_972.03 0x001a92c0 / 0x001a9320 (14 calls / 7 stages): toggle screen-space fade overlay (0->128 / 128->0).
+                // SCUS_972.03 0x001a92c0 (init) / 0x001a9320 (tick) (14 calls / 7 stages): the screen fade.
+                // The retail init asks 0x001a9260 whether a fade is already running; if one is, it
+                // takes the same slot over and flips it to fade *out* (slot+0x00 = 1, slot+0x02 = 128),
+                // otherwise it takes a fresh slot with slot+0x00 = 0 and slot+0x02 = 0 to fade *in*.
+                // The tick moves the counter at slot+0x02 by two a frame -- up to 128 when fading in
+                // (64 frames) and down past zero when fading out (65 frames), which is when the hook
+                // frees its slot (0x001a94A4).
                 {
                     TimedHookTask? existing = _timedHooks.Find(t => t.Kind == TimedHookKind.ScreenFadeOverlay);
                     if (existing is not null)
                     {
+                        // The retail fade keeps its own counter and only the direction flips.
                         existing.Phase = 1;
                         existing.Value0 = 128f;
-                        existing.RemainingFrames = 16;
+                        existing.RemainingFrames = 65;
+                        existing.TotalFrames = 65;
                     }
                     else
                     {
@@ -2190,8 +2198,8 @@ public sealed class Wild3EventVm
                             HookId = 2049,
                             Phase = 0,
                             Value0 = 0f,
-                            RemainingFrames = 16,
-                            TotalFrames = 16,
+                            RemainingFrames = 64,
+                            TotalFrames = 64,
                         });
                     }
                 }
@@ -3998,10 +4006,14 @@ public sealed class Wild3EventVm
                 }
                 case TimedHookKind.ScreenFadeOverlay:
                 {
-                    t.RemainingFrames--;
+                    // SCUS_972.03 0x001A9454..0x001A94A8: the retail fade moves the counter at
+                    // slot+0x02 by two a frame.  Fading in (slot+0x00 == 0) it climbs from 0 and is
+                    // held at 128 once it reaches it -- 64 frames -- and the hook stays registered.
+                    // Fading out (slot+0x00 == 1) it falls from 128, and the frame it first reads
+                    // below zero the hook frees its slot (0x001A94A4) -- 65 frames.
                     if (t.Phase == 0)
                     {
-                        t.Value0 = MathF.Min(128f, t.Value0 + 8f);
+                        t.Value0 = MathF.Min(128f, t.Value0 + 2f);
                         var ov = new WildArmsScreenOverlay((short)t.Value0, 0, 0, 640, 448);
                         ActiveScreenOverlay = ov;
                         host.SetScreenOverlay(ov);
@@ -4009,11 +4021,11 @@ public sealed class Wild3EventVm
                     }
                     else
                     {
-                        t.Value0 = MathF.Max(0f, t.Value0 - 8f);
-                        var ov = new WildArmsScreenOverlay((short)t.Value0, 0, 0, 640, 448);
+                        t.Value0 -= 2f;
+                        var ov = new WildArmsScreenOverlay((short)MathF.Max(0f, t.Value0), 0, 0, 640, 448);
                         ActiveScreenOverlay = ov;
                         host.SetScreenOverlay(ov);
-                        if (t.Value0 <= 0f || t.RemainingFrames <= 0) done = true;
+                        if (t.Value0 < 0f) done = true;
                     }
                     break;
                 }

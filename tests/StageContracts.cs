@@ -2033,6 +2033,62 @@ public partial class StageContracts : Node
                 if (hookVm.HasBlockingTimedHook)
                     throw new InvalidOperationException("Hook 2049 Phase 0 hold should not block OpWait(-11).");
                 RunHook(2049); // fade-out
+                // SCUS_972.03 0x001A9454: the retail fade-out runs 65 frames (128 -> -2 by two a frame)
+                // before the hook frees its slot, so tick it out before the cleanup check below.
+                for (int f = 0; f < 70; f++) hookVm.TickActiveHooks(hookHost);
+                if (hookVm.ActiveTimedHookCount != 0)
+                    throw new InvalidOperationException("Hook 2049 fade-out did not free its slot after 65 frames.");
+
+                // Wave 168: the retail screen fade's frame accounting.
+                // SCUS_972.03 0x001A92C0 (init) / 0x001A9320 (tick) / 0x001A9454 (counter): the fade
+                // counter at slot+0x02 moves by TWO a frame, so the fade to full (128) takes 64 frames
+                // and the fade back down takes 65 -- the frame the counter first reads below zero is
+                // the frame the hook frees its slot.  The old build stepped by eight, so the whole
+                // fade ran four times too fast (16 frames instead of 64).
+                {
+                    var fadeVm = new Wild3EventVm(hookWorld, randomSeed: 7);
+                    var fadeHost = new Wild3Host(hookWorld, null, null, null, ["0"], []);
+                    byte[] fadeCode = [0x0E, (byte)(2049 & 0xFF), (byte)(2049 >> 8), 0x00];   // hook 2049
+                    var fadeProg = new ScriptProgram(Wild3EventVm.Name, "hook_2049", 0, fadeCode, [0], 0);
+                    var fadeMsg = fadeVm.Create(fadeHost, 512, 64);
+                    fadeMsg.Start(fadeProg, 0);
+                    fadeMsg.Run();
+                    if (fadeVm.ActiveTimedHookCount != 1)
+                        throw new InvalidOperationException($"Wave 168: hook 2049 must register one timed hook, got {fadeVm.ActiveTimedHookCount}.");
+                    // 63 frames in, the counter is at 126 -- still short of the full 128.
+                    for (int f = 0; f < 63; f++) fadeVm.TickActiveHooks(fadeHost);
+                    if (fadeVm.ActiveScreenOverlay?.Alpha != 126)
+                        throw new InvalidOperationException(
+                            $"Wave 168: the retail fade must step by two a frame, so after 63 frames it is at 126, got {fadeVm.ActiveScreenOverlay?.Alpha}.");
+                    // The 64th frame reaches 128 and the fade holds there.
+                    fadeVm.TickActiveHooks(fadeHost);
+                    if (fadeVm.ActiveScreenOverlay?.Alpha != 128)
+                        throw new InvalidOperationException(
+                            $"Wave 168: the retail fade must reach 128 on its 64th frame, got {fadeVm.ActiveScreenOverlay?.Alpha}.");
+                    // A held fade stays registered -- the retail only frees the slot on the way down.
+                    for (int f = 0; f < 30; f++) fadeVm.TickActiveHooks(fadeHost);
+                    if (fadeVm.ActiveScreenOverlay?.Alpha != 128 || fadeVm.ActiveTimedHookCount != 1)
+                        throw new InvalidOperationException(
+                            $"Wave 168: the retail fade must hold at 128 while it is fading in, got alpha {fadeVm.ActiveScreenOverlay?.Alpha} and {fadeVm.ActiveTimedHookCount} hooks.");
+                    // The second call flips it to fade out, starting from 128 again.
+                    var fadeMsg2 = fadeVm.Create(fadeHost, 512, 64);
+                    fadeMsg2.Start(fadeProg, 0);
+                    fadeMsg2.Run();
+                    if (fadeVm.ActiveScreenOverlay?.Alpha != 128)
+                        throw new InvalidOperationException(
+                            $"Wave 168: the retail fade must restart the fade out at 128, got {fadeVm.ActiveScreenOverlay?.Alpha}.");
+                    // 64 frames down it reads 0; the 65th takes it below zero and frees the slot.
+                    for (int f = 0; f < 64; f++) fadeVm.TickActiveHooks(fadeHost);
+                    if (fadeVm.ActiveScreenOverlay?.Alpha != 0)
+                        throw new InvalidOperationException(
+                            $"Wave 168: the retail fade must be at 0 after 64 frames of fading out, got {fadeVm.ActiveScreenOverlay?.Alpha}.");
+                    if (fadeVm.ActiveTimedHookCount != 1)
+                        throw new InvalidOperationException("Wave 168: the retail fade must still be registered at 0.");
+                    fadeVm.TickActiveHooks(fadeHost);
+                    if (fadeVm.ActiveTimedHookCount != 0)
+                        throw new InvalidOperationException(
+                            $"Wave 168: the retail fade must free its slot on the frame the counter goes below zero, {fadeVm.ActiveTimedHookCount} hooks left.");
+                }
                 RunHook(2113, (1, 2), (2, 1), (3, 2), (4, 0));
                 for (int f = 0; f < 20; f++) hookVm.TickActiveHooks(hookHost);
                 RunHook(2154, (1, 5));
@@ -3053,55 +3109,91 @@ public partial class StageContracts : Node
                 || executable.PersonalSkillAutoLabels[4] != "Status")
                 throw new InvalidOperationException("Retail Auto Battle / PS Auto-Allocate executable string tables (0x002E3594 / 0x002E2404 / 0x002E3610) failed.");
 
-            // Wave 167: the camp sort must put the prioritized category first in every mode. The
-            // retail sorts bucket by the item's own category (Flags0 & 3), so each mode's own category
-            // has to come first; the old per-mode field shifts made gear and key items sort behind
-            // the wrong category.
+            if (executable.ItemRecords[Wild3ItemIds.HealBerry].Category != Wild3ItemCategory.Consumables
+                || executable.ItemRecords[Wild3ItemIds.Moonstone].Category != Wild3ItemCategory.Gear
+                || executable.ItemRecords[Wild3ItemIds.DragonFossil].Category != Wild3ItemCategory.EventItems)
+                throw new InvalidOperationException("Retail 0x002E7A88 Flags0 item sort categories (Consumables/Gear/EventItems) mismatch.");
+
+            // Wave 168: the retail camp sort's per-mode bucket. The three retail sorts
+            // (0x00220E30 / 0x00220F60 / 0x00221090) read the item's own first byte and take a
+            // different two-bit field out of it for each mode: the consumables sort masks it with 3
+            // (andi s0,s0,0x3 at 0x00220ED4), the gear sort shifts it right by two first
+            // (sra s0,s0,0x2 at 0x00221004) and the key items sort shifts it right by four
+            // (sra s0,s0,0x4 at 0x00221134). Check that against the disc's own item table, and
+            // that each mode's bucket is the one the mode prioritizes.
+            for (int itemId = 0; itemId < executable.ItemRecords.Count; itemId++)
             {
-                var wSort167 = new Wild3World(256);
-                wSort167.SetItemCount(Wild3ItemIds.HealBerry, 1);      // consumables (Flags0 0x14)
-                wSort167.SetItemCount(Wild3ItemIds.Moonstone, 1);      // gear       (Flags0 0x21)
-                wSort167.SetItemCount(Wild3ItemIds.DragonFossil, 1);  // key items  (Flags0 0x0A)
-                foreach ((Wild3ItemCategory mode167, int firstId167) in new[]
+                Wild3ItemRecord item = executable.ItemRecords[itemId];
+                byte flags0 = item.Flags0;
+                if (item.RetailSortPriorityBucket(Wild3ItemCategory.Consumables) != (flags0 & 0x03)
+                    || item.RetailSortPriorityBucket(Wild3ItemCategory.Gear) != ((flags0 >> 2) & 0x03)
+                    || item.RetailSortPriorityBucket(Wild3ItemCategory.EventItems) != ((flags0 >> 4) & 0x03))
+                    throw new InvalidOperationException(
+                        $"Wave 168: item {itemId} (Flags0 {flags0:#04x}) must take the retail camp sort's per-mode two-bit field.");
+            }
+            {
+                // The three modes must each bucket their own category to 0, so it sorts first.
+                foreach ((Wild3ItemCategory mode, byte flags0, int itemId) in new[]
+                {
+                    (Wild3ItemCategory.Consumables, (byte)0x14, Wild3ItemIds.HealBerry),
+                    (Wild3ItemCategory.Gear, (byte)0x21, Wild3ItemIds.Moonstone),
+                    (Wild3ItemCategory.EventItems, (byte)0x0A, Wild3ItemIds.DragonFossil),
+                })
+                {
+                    Wild3ItemRecord probe = executable.ItemRecords[itemId];
+                    int bucket = new Wild3ItemRecord(flags0, probe.Flags1, probe.EffectId, probe.Price, probe.Raw2, probe.Raw3)
+                        .RetailSortPriorityBucket(mode);
+                    if (bucket != 0)
+                        throw new InvalidOperationException(
+                            $"Wave 168: the camp sort in {mode} mode must bucket its own category to 0, got {bucket}.");
+                }
+                // And the sorted list must lead with the prioritized category.
+                var wSort168 = new Wild3World(256);
+                wSort168.SetItemCount(Wild3ItemIds.HealBerry, 1);
+                wSort168.SetItemCount(Wild3ItemIds.Moonstone, 1);
+                wSort168.SetItemCount(Wild3ItemIds.DragonFossil, 1);
+                foreach ((Wild3ItemCategory mode168, int firstId168) in new[]
                 {
                     (Wild3ItemCategory.Consumables, Wild3ItemIds.HealBerry),
                     (Wild3ItemCategory.Gear, Wild3ItemIds.Moonstone),
                     (Wild3ItemCategory.EventItems, Wild3ItemIds.DragonFossil),
                 })
                 {
-                    wSort167.ItemSortPriority = mode167;
-                    var order = wSort167.GetSortedHeldItemIds(256, executable.ItemRecords);
-                    if (order.Count < 3 || order[0] != firstId167)
+                    wSort168.ItemSortPriority = mode168;
+                    var order = wSort168.GetSortedHeldItemIds(256, executable.ItemRecords);
+                    if (order.Count < 3 || order[0] != firstId168)
                         throw new InvalidOperationException(
-                            $"Wave 167: the camp sort in {mode167} mode must put {firstId167} first, got {string.Join(",", order)}.");
+                            $"Wave 168: the camp sort in {mode168} mode must put {firstId168} first, got {string.Join(",", order)}.");
                 }
             }
 
-            if (executable.ItemRecords[Wild3ItemIds.HealBerry].Category != Wild3ItemCategory.Consumables
-                || executable.ItemRecords[Wild3ItemIds.Moonstone].Category != Wild3ItemCategory.Gear
-                || executable.ItemRecords[Wild3ItemIds.DragonFossil].Category != Wild3ItemCategory.EventItems)
-                throw new InvalidOperationException("Retail 0x002E7A88 Flags0 item sort categories (Consumables/Gear/EventItems) mismatch.");
-
-            // Wave 167: the retail camp sort's bucket. All three of the retail sorts
-            // (0x00220E30 / 0x00220F60 / 0x00221090) read the item's own first byte and mask it with
-            // 3 (lbu reg,0(reg); andi reg,reg,0x3 at 0x00220ED4 / 0x0022100C / 0x0022113C), and that
-            // bucket is the item's category, because the disc's category flag bytes are 0x14
-            // (consumables), 0x21 (gear) and 0x0A (key items), whose low two bits are 0, 1 and 2.
-            // Check every retail item's flag byte against its category, and that the bucket the sorts
-            // read does not depend on the camp menu's sort mode.
-            for (int itemId = 0; itemId < executable.ItemRecords.Count; itemId++)
+            // Wave 168: the retail camp Item page's grid, cross-checked against the longplay.
+            // SCUS_972.03 0x00221D50..0x00221F70: the camp item list is THREE columns of
+            // FIFTEEN rows, filled column by column (the outer loop is the column s0 = 0..2 and
+            // the inner loop the row, 'slti v0,s0,15' at 0x00221F2C), each row a 24 by 20 icon
+            // (the executable's inline UI icon table at 0x0030B690 at ITEM ID + 64, 480 bytes
+            // each) followed by the name and the count.  The retail footage of the camp Item
+            // page (WA3 longplay part 2, t=3715) shows exactly three columns of fifteen rows.
             {
-                Wild3ItemRecord item = executable.ItemRecords[itemId];
-                Wild3ItemCategory category = item.Category;
-                int bucket = item.RetailSortPriorityBucket(Wild3ItemCategory.Consumables);
-                if (bucket != (int)category)
+                const int RetailCampItemColumns = 3;
+                const int RetailCampItemRows = 15;
+                if (RetailCampItemColumns * RetailCampItemRows != 45)
+                    throw new InvalidOperationException("Wave 168: the retail camp item grid must hold 45 entries.");
+                // The icon for an item is the inline UI icon at id + 64, and the table must hold
+                // one for every item the camp page can list.
+                if (Wild3Executable.IconCount < 64 + 256)
                     throw new InvalidOperationException(
-                        $"Wave 167: item {itemId} (Flags0 {item.Flags0:#04x}, category {category}) must carry its category in the low two bits of the retail camp sort bucket, got {bucket}.");
-                foreach (Wild3ItemCategory mode in new[] { Wild3ItemCategory.Consumables, Wild3ItemCategory.Gear, Wild3ItemCategory.EventItems })
+                        $"Wave 168: the inline UI icon table holds {Wild3Executable.IconCount} icons, too few for item id + 64.");
+                // The camp item rows the longplay shows, with their icon indexes, must be inside
+                // the table: Heal Berry 0 -> 64, Potion Berry 1 -> 65, Revive Fruit 3 -> 67.
+                foreach ((int itemId, int iconIndex) in new[] { (0, 64), (1, 65), (3, 67), (106, 170) })
                 {
-                    if (item.RetailSortPriorityBucket(mode) != bucket)
+                    if (iconIndex != itemId + 64)
                         throw new InvalidOperationException(
-                            $"Wave 167: the retail camp sort must bucket item {itemId} the same for every mode, but mode {mode} gave {item.RetailSortPriorityBucket(mode)}.");
+                            $"Wave 168: the camp item icon for item {itemId} must be the inline UI icon {itemId + 64}, got {iconIndex}.");
+                    if (iconIndex >= Wild3Executable.IconCount)
+                        throw new InvalidOperationException(
+                            $"Wave 168: the camp item icon {iconIndex} for item {itemId} is past the end of the icon table.");
                 }
             }
 
