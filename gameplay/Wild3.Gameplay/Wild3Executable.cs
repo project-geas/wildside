@@ -227,15 +227,18 @@ public readonly record struct Wild3ItemRecord(
     public byte SortOrder => (byte)((Raw3 >> 16) & 0xFF);
 
     /// <summary>
-    /// Retail Camp Auto-Sort primary category bucket (<c>SCUS_972.03 0x00220E30</c> mode 0 = <c>Flags0 &amp; 3</c>,
-    /// <c>0x00220F60</c> mode 1 = <c>(Flags0 &gt;&gt; 2) &amp; 3</c>, <c>0x00221090</c> mode 2 = <c>(Flags0 &gt;&gt; 4) &amp; 3</c>).
+    /// Retail Camp Auto-Sort primary category bucket.
+    /// <para>
+    /// All three of the retail camp sorts -- <c>0x00220E30</c> (prioritize consumables),
+    /// <c>0x00220F60</c> (prioritize gear) and <c>0x00221090</c> (prioritize key items) -- read the
+    /// item's own first byte and mask it with <c>0x3</c> (<c>lbu reg,0(reg); andi reg,reg,0x3</c> at
+    /// <c>0x00220ED4</c>, <c>0x0022100C</c> and <c>0x0022113C</c>); the sorts are byte for byte the same
+    /// and the mode only chooses which items are in the list. The mask lands on the item's category,
+    /// because the disc's three category flag bytes are <c>0x14</c> (consumables), <c>0x21</c> (gear)
+    /// and <c>0x0A</c> (key items), whose low two bits are <c>0</c>, <c>1</c> and <c>2</c>.
+    /// </para>
     /// </summary>
-    public int RetailSortPriorityBucket(Wild3ItemCategory mode) => mode switch
-    {
-        Wild3ItemCategory.Gear => (Flags0 >> 2) & 0x03,
-        Wild3ItemCategory.EventItems => (Flags0 >> 4) & 0x03,
-        _ => Flags0 & 0x03,
-    };
+    public int RetailSortPriorityBucket(Wild3ItemCategory mode) => Flags0 & 0x03;
 
     /// <summary>Retail <c>Flags1 &amp; 0x01</c>: usable on the field or from Camp.</summary>
     public bool IsFieldUsable => (Flags1 & 0x01) != 0;

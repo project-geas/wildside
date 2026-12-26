@@ -4896,6 +4896,17 @@ public sealed class Wild3World(int valueCount)
         return Wild3ItemCategory.Consumables;
     }
 
+    /// <summary>
+    /// The retail camp sort rank of an item: the item's own 2-bit category bucket
+    /// (<c>Flags0 &amp; 3</c>, the bucket the retail sorts read at <c>0x00220ED4</c>), with the
+    /// category the camp menu prioritizes ranked first.
+    /// </summary>
+    private static int RetailSortRank(Wild3ItemRecord record, Wild3ItemCategory priority)
+    {
+        int bucket = record.RetailSortPriorityBucket(priority);
+        return bucket == (int)priority ? 0 : 1 + bucket;
+    }
+
     /// <summary>Returns all held item IDs ordered by custom <c>Move</c> slot order (if set) or retail <see cref="ItemSortPriority"/> first, then remaining categories in ID order.</summary>
     public List<int> GetSortedHeldItemIds(int maxItemCount, IReadOnlyList<Wild3ItemRecord>? itemRecords = null)
     {
@@ -4914,12 +4925,16 @@ public sealed class Wild3World(int valueCount)
             if (GetItemCount(i) > 0 && seen.Add(i)) remaining.Add(i);
         remaining.Sort((a, b) =>
         {
-            // SCUS_972.03 0x00220E30 / 0x00220F60 / 0x00221090: sort by 2-bit Flags0 bucket for the selected mode, then byte +14 SortOrder.
+            // SCUS_972.03 0x00220E30 / 0x00220F60 / 0x00221090: the retail camp sorts order the items
+            // by the 2-bit bucket the item's own flag byte carries (lbu reg,0(reg); andi reg,reg,0x3) and
+            // then by byte +14, the item's sort order. That bucket is the item's category, because the
+            // disc's category flag bytes are 0x14 (consumables), 0x21 (gear) and 0x0A (key items),
+            // whose low two bits are 0, 1 and 2. The selected mode's own category comes first.
             if (itemRecords is not null && a >= 0 && a < itemRecords.Count && b >= 0 && b < itemRecords.Count)
             {
                 Wild3ItemRecord ra = itemRecords[a];
                 Wild3ItemRecord rb = itemRecords[b];
-                int bucketCmp = ra.RetailSortPriorityBucket(ItemSortPriority).CompareTo(rb.RetailSortPriorityBucket(ItemSortPriority));
+                int bucketCmp = RetailSortRank(ra, ItemSortPriority).CompareTo(RetailSortRank(rb, ItemSortPriority));
                 if (bucketCmp != 0) return bucketCmp;
                 int orderCmp = ra.SortOrder.CompareTo(rb.SortOrder);
                 return orderCmp != 0 ? orderCmp : a.CompareTo(b);
