@@ -213,6 +213,13 @@ public sealed class Wild3EventVm
         public int CountdownStep { get; internal set; }
 
         /// <summary>
+        /// True when the hook releases its slot at a countdown of zero, as retail's hook <c>2111</c>
+        /// does (<c>0x001B587C</c>), and false when it releases only below zero, as retail's hook
+        /// <c>2071</c> does (<c>0x001AC580</c>: bgez skips the release while the countdown is not negative).
+        /// </summary>
+        public bool CountdownStopAtZero { get; internal set; }
+
+        /// <summary>
         /// The hook's first stored float, as retail keeps one beside the words (SCUS_972.03
         /// 0x001AC488 stores V[2] divided by 4096 as a float at the slot's <c>+0x04</c>).
         /// </summary>
@@ -2878,6 +2885,7 @@ public sealed class Wild3EventVm
                         // zero or below (0x001b5874 / 0x001b5888).
                         slot.Countdown = 128;
                         slot.CountdownStep = arg2;
+                        slot.CountdownStopAtZero = true;
                         if (arg1 == 1)
                         {
                             // Retail never registers this hook when the selector is 1.
@@ -2987,13 +2995,26 @@ public sealed class Wild3EventVm
                 // never deregister themselves; 2074 and 2075 end by clearing the slot.
                 {
                     int aid = ResolveHookActorSlot(v1);
-                    RetailHookSlot slot = InstallRetailHook(hook, aid, persistent: hook is 2071 or 2150, limit: 0);
+                    // SCUS_972.03 0x001AC580: hook 2071's tick releases its own slot once its
+                    // countdown falls below zero, so it is not persistent; hook 2150 never clears
+                    // its slot and stays live until a later call replaces it.
+                    RetailHookSlot slot = InstallRetailHook(hook, aid, persistent: hook is 2150, limit: 0);
                     slot.Arg0 = v1;
                     slot.Arg1 = v2;
                     slot.Arg2 = v3;
                     slot.Arg3 = v4;
                     slot.Arg4 = v5;
                     slot.Arg5 = v6;
+                    if (hook == 2071)
+                    {
+                        // SCUS_972.03 0x001AC574: the tick keeps its own countdown in the slot at
+                        // +0x08, which the init seeds with V[2], and decrements it every frame. When
+                        // it falls below zero the tick calls 0x001A3BE0 and the hook leaves the pool,
+                        // so the hook runs for V[2] + 1 frames.
+                        slot.Countdown = v2;
+                        slot.CountdownStep = 1;
+                        slot.CountdownStopAtZero = false;
+                    }
                     if (hook == 2075)
                     {
                         // SCUS_972.03 0x001ad740: the init copies V[2], V[3], V[4] and V[5] into the
@@ -3006,10 +3027,10 @@ public sealed class Wild3EventVm
                     else if (hook == 2071)
                     {
                         // SCUS_972.03 0x001ac488: the init stores V[2] twice, once as the raw word
-                        // (slot+0x08) and once divided by 4096 as a float (slot+0x04) -- the twelve
-                        // bit fixed point the retail stage uses for one unit.
+                        // (slot+0x08) and once divided by pi as a float (slot+0x04) -- the retail
+                        // build is lui 0x4049 / ori 0x0fdb, which is 3.14159274f.
                         slot.Arg1 = v2;
-                        slot.Value0 = v2 / 4096f;
+                        slot.Value0 = v2 / MathF.PI;
                     }
                     else if (hook == 2074)
                     {
@@ -4300,12 +4321,21 @@ public sealed class Wild3EventVm
                         break;
                     }
                     slot.Counter++;
-                    if (slot.Countdown > 0)
+                    // SCUS_972.03 0x001AD1A4 (hook 2074) and 0x001AD948 (hook 2075): the tick walks the
+                    // stage's actors, finds the one the player has walked into, reads its object id and
+                    // awards the gem through 0x0018E420 (VIT for 202/205) and 0x0018E4B0 (encounter
+                    // gauge for 200/203), then clears the slot when the actor it watches is gone.
+                    if (t.HookId is 2074 or 2075) CollectScriptedFieldGem(t.HookId, host);
+                    if (slot.Countdown != 0 || !slot.CountdownStopAtZero)
                     {
-                        // SCUS_972.03 0x001b5874: the hook's own tick subtracts its step from the
+                        // SCUS_972.03 0x001b5874 (hook 2111): the tick subtracts its step from the
                         // countdown and releases the slot once the countdown reaches zero or below.
+                        // SCUS_972.03 0x001ac574 (hook 2071): the same shape, but the countdown is
+                        // decremented by one and the slot is released only once it falls *below* zero,
+                        // so the hook runs for V[2] + 1 frames.
                         slot.Countdown -= slot.CountdownStep;
-                        if (slot.Countdown <= 0)
+                        bool finished = slot.CountdownStopAtZero ? slot.Countdown <= 0 : slot.Countdown < 0;
+                        if (finished)
                         {
                             ReleaseRetailHook(slot);
                             done = true;
@@ -4318,6 +4348,20 @@ public sealed class Wild3EventVm
             if (done) _timedHooks.RemoveAt(i);
         }
         return _timedHooks.Count;
+    }
+
+    /// <summary>
+    /// Collects the dungeon Field Gem the player has walked into, for the scripted gem hooks
+    /// <c>2074</c> and <c>2075</c>. The retail tick (<c>SCUS_972.03 0x001AD1A4</c> / <c>0x001AD948</c>)
+    /// walks the stage's actors, finds the one the player is standing on, reads its object id and
+    /// awards it through the very same routines the automatic pickup uses: <c>0x0018E420</c> gives
+    /// VIT for object <c>202</c>/<c>205</c> and <c>0x0018E4B0</c> recharges the encounter gauge for
+    /// object <c>200</c>/<c>203</c>. The gem's own flag word is then marked so it is not taken twice.
+    /// </summary>
+    private void CollectScriptedFieldGem(int hookId, IWildArmsHost host)
+    {
+        int delta = host.CollectScriptedFieldGem(-1);
+        if (delta < 0) return;
     }
 
     private static float WrapAnglePi(float rad)

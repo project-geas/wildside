@@ -2267,14 +2267,28 @@ public partial class StageContracts : Node
                 if (s2075 is null || s2075.Arg1 != 0x34 || s2075.Arg2 != 0x56 || s2075.Arg3 != 0x78 || s2075.Arg4 != 0x9A)
                     throw new InvalidOperationException("Hook 2075 did not store its arguments as bytes in the retail slot.");
 
-                // Hook 2071 keeps V[2] twice: as the raw word and divided by 4096 as a float
-                // (SCUS_972.03 0x001AC488: lwc1 V[2]; div.s f0,f1,f0; swc1 f0,4(slot)).
+                // Hook 2071 keeps V[2] twice: as the raw word and divided by pi as a float
+                // (SCUS_972.03 0x001AC488: lwc1 V[2]; div.s f0,f1,f0 with f1 = 0x40490FDB = pi).
                 LifeHook(2071, (1, 5), (2, 8192));
                 var s2071 = lifeVm.RetailHookSlots.FirstOrDefault(s => s.HookId == 2071);
-                if (s2071 is null || s2071.Arg1 != 8192 || MathF.Abs(s2071.Value0 - 2f) > 0.001f)
-                    throw new InvalidOperationException($"Hook 2071 did not store V[2]=8192 as 2.0 in the retail slot (got {s2071?.Value0}).");
-                if (!s2071.Persistent)
-                    throw new InvalidOperationException("Hook 2071 must be persistent (its retail tick never clears the slot).");
+                if (s2071 is null || s2071.Arg1 != 8192 || MathF.Abs(s2071.Value0 - 8192f / MathF.PI) > 0.01f)
+                    throw new InvalidOperationException($"Hook 2071 did not store V[2]=8192 divided by pi in the retail slot (got {s2071?.Value0}).");
+
+                // Hook 2071's tick keeps its own countdown in the slot at +0x08, seeded with V[2], and
+                // decrements it every frame; when it falls below zero the tick calls 0x001A3BE0 and the
+                // hook leaves the pool (SCUS_972.03 0x001AC574 / 0x001AC580).
+                LifeHook(2071, (1, 5), (2, 3));
+                var s2071b = lifeVm.RetailHookSlots.FirstOrDefault(s => s.HookId == 2071);
+                if (s2071b is null || s2071b.Countdown != 3)
+                    throw new InvalidOperationException("Hook 2071 did not seed its retail countdown with V[2].");
+                if (s2071b.Persistent)
+                    throw new InvalidOperationException("Hook 2071 must not be persistent; its retail tick releases the slot.");
+                for (int f = 0; f < 3; f++) lifeVm.TickActiveHooks(lifeHost);
+                if (!lifeVm.RetailHookSlots.Any(s => s.HookId == 2071))
+                    throw new InvalidOperationException("Hook 2071 released its retail slot before its countdown ran out.");
+                lifeVm.TickActiveHooks(lifeHost);
+                if (lifeVm.RetailHookSlots.Any(s => s.HookId == 2071))
+                    throw new InvalidOperationException("Hook 2071 did not release its retail slot when its countdown fell below zero.");
 
                 // Hook 2150 copies V[1], V[2], V[5], V[6], V[7], V[9] and V[10] into the slot
                 // (SCUS_972.03 0x001BBF10), and never deregisters itself.
