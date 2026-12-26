@@ -3053,10 +3053,57 @@ public partial class StageContracts : Node
                 || executable.PersonalSkillAutoLabels[4] != "Status")
                 throw new InvalidOperationException("Retail Auto Battle / PS Auto-Allocate executable string tables (0x002E3594 / 0x002E2404 / 0x002E3610) failed.");
 
+            // Wave 167: the camp sort must put the prioritized category first in every mode. The
+            // retail sorts bucket by the item's own category (Flags0 & 3), so each mode's own category
+            // has to come first; the old per-mode field shifts made gear and key items sort behind
+            // the wrong category.
+            {
+                var wSort167 = new Wild3World(256);
+                wSort167.SetItemCount(Wild3ItemIds.HealBerry, 1);      // consumables (Flags0 0x14)
+                wSort167.SetItemCount(Wild3ItemIds.Moonstone, 1);      // gear       (Flags0 0x21)
+                wSort167.SetItemCount(Wild3ItemIds.DragonFossil, 1);  // key items  (Flags0 0x0A)
+                foreach ((Wild3ItemCategory mode167, int firstId167) in new[]
+                {
+                    (Wild3ItemCategory.Consumables, Wild3ItemIds.HealBerry),
+                    (Wild3ItemCategory.Gear, Wild3ItemIds.Moonstone),
+                    (Wild3ItemCategory.EventItems, Wild3ItemIds.DragonFossil),
+                })
+                {
+                    wSort167.ItemSortPriority = mode167;
+                    var order = wSort167.GetSortedHeldItemIds(256, executable.ItemRecords);
+                    if (order.Count < 3 || order[0] != firstId167)
+                        throw new InvalidOperationException(
+                            $"Wave 167: the camp sort in {mode167} mode must put {firstId167} first, got {string.Join(",", order)}.");
+                }
+            }
+
             if (executable.ItemRecords[Wild3ItemIds.HealBerry].Category != Wild3ItemCategory.Consumables
                 || executable.ItemRecords[Wild3ItemIds.Moonstone].Category != Wild3ItemCategory.Gear
                 || executable.ItemRecords[Wild3ItemIds.DragonFossil].Category != Wild3ItemCategory.EventItems)
                 throw new InvalidOperationException("Retail 0x002E7A88 Flags0 item sort categories (Consumables/Gear/EventItems) mismatch.");
+
+            // Wave 167: the retail camp sort's bucket. All three of the retail sorts
+            // (0x00220E30 / 0x00220F60 / 0x00221090) read the item's own first byte and mask it with
+            // 3 (lbu reg,0(reg); andi reg,reg,0x3 at 0x00220ED4 / 0x0022100C / 0x0022113C), and that
+            // bucket is the item's category, because the disc's category flag bytes are 0x14
+            // (consumables), 0x21 (gear) and 0x0A (key items), whose low two bits are 0, 1 and 2.
+            // Check every retail item's flag byte against its category, and that the bucket the sorts
+            // read does not depend on the camp menu's sort mode.
+            for (int itemId = 0; itemId < executable.ItemRecords.Count; itemId++)
+            {
+                Wild3ItemRecord item = executable.ItemRecords[itemId];
+                Wild3ItemCategory category = item.Category;
+                int bucket = item.RetailSortPriorityBucket(Wild3ItemCategory.Consumables);
+                if (bucket != (int)category)
+                    throw new InvalidOperationException(
+                        $"Wave 167: item {itemId} (Flags0 {item.Flags0:#04x}, category {category}) must carry its category in the low two bits of the retail camp sort bucket, got {bucket}.");
+                foreach (Wild3ItemCategory mode in new[] { Wild3ItemCategory.Consumables, Wild3ItemCategory.Gear, Wild3ItemCategory.EventItems })
+                {
+                    if (item.RetailSortPriorityBucket(mode) != bucket)
+                        throw new InvalidOperationException(
+                            $"Wave 167: the retail camp sort must bucket item {itemId} the same for every mode, but mode {mode} gave {item.RetailSortPriorityBucket(mode)}.");
+                }
+            }
 
             if (executable.SandcraftElementalShellLabels.Count != Wild3Executable.SandcraftElementalShellLabelCount
                 || executable.SandcraftElementalShellLabels[0] != "Fire elemental shell"
