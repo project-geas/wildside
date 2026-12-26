@@ -258,6 +258,16 @@ public sealed class Wild3Host : IWildArmsHost
 
     public void InvokeStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6) => StageHookInvoked?.Invoke(hook, a1, a2, a3, a4, a5, a6);
 
+    /// <summary>
+    /// Collects the dungeon Field Gem the player has walked into, for the scripted gem hooks
+    /// <c>2074</c> and <c>2075</c> (<c>SCUS_972.03 0x001AD1A4</c> / <c>0x001AD948</c>). The stage scene
+    /// knows the actors and their places, so it does the work and reports the applied VIT/ECN delta.
+    /// </summary>
+    public event Func<int, int>? ScriptedFieldGemRequested;
+
+    /// <inheritdoc/>
+    public int CollectScriptedFieldGem(int gemObjectId) => ScriptedFieldGemRequested?.Invoke(gemObjectId) ?? -1;
+
     public void SetScrollingProp(int actor, int speed, int period, int axis) => ScrollingPropRequested?.Invoke(actor, speed, period, axis);
 
     public void SetCamera(in WildArmsCamera camera)

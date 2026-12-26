@@ -97,6 +97,15 @@ public interface IWildArmsHost
     /// <summary>Invoked for every <c>0x0E</c> stage or global hook with its <c>V[1..6]</c> argument registers.</summary>
     void InvokeStageHook(int hook, int a1, int a2, int a3, int a4, int a5, int a6) { }
 
+    /// <summary>
+    /// Collects a dungeon Field Gem the script walked into, for the scripted gem hooks
+    /// <c>2074</c> and <c>2075</c> (<c>SCUS_972.03 0x001AD1A4</c> / <c>0x001AD948</c>). The retail tick
+    /// reads the touched actor's object id and awards it: <c>202</c>/<c>205</c> give VIT and
+    /// <c>200</c>/<c>203</c> recharge the encounter gauge, through the same routines the automatic
+    /// pickup uses (<c>0x0018E420</c> / <c>0x0018E4B0</c>). Returns the applied VIT/ECN delta.
+    /// </summary>
+    int CollectScriptedFieldGem(int gemObjectId) => -1;
+
     /// <summary>Configures a scrolling scenery actor (such as moving terrain).</summary>
     void SetScrollingProp(int actor, int speed, int period, int axis) { }
 

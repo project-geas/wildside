@@ -6800,6 +6800,7 @@ public partial class StageSceneContracts : Node
                             if (exScene.ScriptCutsceneActive || exScene.EventStatus is Wol.Games.WildArms.Scripts.ScriptStatus.Running or Wol.Games.WildArms.Scripts.ScriptStatus.Waiting) continue;
                             var pts121 = exScene.EventPoints;
                             Wild3EventPoint? gemTarget = null;
+                            Wild3EventPoint? gemTarget2 = null;
                             Wild3EventPoint? grapTarget = null;
                             foreach (Wild3EventPoint pt in pts121)
                             {
@@ -6808,6 +6809,10 @@ public partial class StageSceneContracts : Node
                                 if (!testedGem && gemTarget is null && d.IsRetailFieldGem && (d.ContactFlags & 0x8000) == 0
                                     && !Wild3StageActorDef.IsRetailFieldGemBlockedByActor(pt, pts121, img121.ActorDefinitions, _ => 0))
                                     gemTarget = pt;
+                                else if (!testedGem && gemTarget2 is null && gemTarget is { } firstGem && pt.Entry != firstGem.Entry
+                                    && d.IsRetailFieldGem && (d.ContactFlags & 0x8000) == 0
+                                    && !Wild3StageActorDef.IsRetailFieldGemBlockedByActor(pt, pts121, img121.ActorDefinitions, _ => 0))
+                                    gemTarget2 = pt;
                                 if (!testedGrapple && grapTarget is null && d.ReactsToGrapplePost && pt.Entry < img121.EventEntries.Count)
                                     grapTarget = pt;
                             }
@@ -6830,6 +6835,33 @@ public partial class StageSceneContracts : Node
                                 if (gd.Flag1 >= 0 && gd.Flag1 < w121.ValueCount) w121[gd.Flag1] = savedGemFlag1;
                                 w121.Party[0].Vit = savedVit0;
                                 testedGem = true;
+                            }
+                            // Wave 164: the scripted gem hooks 2074 and 2075 collect the same gem the
+                            // automatic pickup does. The retail tick (SCUS_972.03 0x001AD1A4 / 0x001AD948)
+                            // finds the actor the player is standing on, reads its object id and awards
+                            // it through 0x0018E420 (VIT) and 0x0018E4B0 (encounter gauge).
+                            if (gemTarget2 is { } gp2)
+                            {
+                                Wild3StageActorDef gd2 = img121.ActorDefinitions[gp2.Entry];
+                                int savedGemFlag1b = gd2.Flag1 >= 0 && gd2.Flag1 < w121.ValueCount ? w121[gd2.Flag1] : 0;
+                                if (gd2.Flag1 >= 0 && gd2.Flag1 < w121.ValueCount) w121[gd2.Flag1] = 0;
+                                int savedVit0b = w121.Party[0].Vit;
+                                w121.Party[0].Hp = w121.Party[0].MaxHp;
+                                w121.Party[0].Vit = 50;
+                                if (exScene.Field is { } sgf2 && sgf2.Actors.TryGetValue("0", out Node3D? gplayer2))
+                                    gplayer2.Position = new Vector3(gp2.X, 0f, -gp2.Z);
+                                int scripted = exScene.CollectScriptedFieldGem(gd2.ModelSlot);
+                                if (scripted < 0)
+                                    throw new InvalidOperationException($"Wave 164: scripted Field Gem pickup failed on {st.Name} entry {gp2.Entry}.");
+                                if (exScene.LastCollectedFieldGemEntry != gp2.Entry
+                                    || exScene.LastCollectedFieldGemSfxId != Wild3Executable.FieldGemPickupSfxId)
+                                    throw new InvalidOperationException($"Wave 164: scripted Field Gem pickup must report entry {gp2.Entry} and the pickup SFX.");
+                                if (gd2.Flag1 >= 0 && gd2.Flag1 < w121.ValueCount && w121[gd2.Flag1] != 1)
+                                    throw new InvalidOperationException("Wave 164: scripted Field Gem pickup must set Flag1.");
+                                if (exScene.CollectScriptedFieldGem(gd2.ModelSlot) != -1)
+                                    throw new InvalidOperationException("Wave 164: an already-collected Field Gem must not be taken twice.");
+                                if (gd2.Flag1 >= 0 && gd2.Flag1 < w121.ValueCount) w121[gd2.Flag1] = savedGemFlag1b;
+                                w121.Party[0].Vit = savedVit0b;
                             }
                             if (grapTarget is { } grp && exScene.Field is { } grapField && grapField.Actors.TryGetValue("0", out Node3D? gPlayer))
                             {
