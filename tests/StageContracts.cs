@@ -2194,6 +2194,118 @@ public partial class StageContracts : Node
                     throw new InvalidOperationException("Hook 2039 X-axis rotation did not emit 3-axis PlaceActor(-1,-1,-1) to host.");
             }
 
+            // Wave 163: retail global event-hook lifecycle (SCUS_972.03 0x005CC550 hook-state pool,
+            // 0x001848B0 frame scheduler, 0x002EBEB0 init/tick table). Retail frees a hook's slot
+            // before allocating a new one for the same id (0x001A3BE0 / 0x001A3C50), so re-issuing a
+            // hook replaces it instead of stacking a second instance; and a hook leaves the pool only
+            // when its own tick clears the slot's hook id (sh zero,128(slot)). Hooks 2034, 2071, 2097
+            // and 2150 never clear it, so they stay live until a later call replaces them.
+            {
+                var lifeWorld = new Wild3World(Wild3World.RetailFlagCount);
+                var lifeVm = new Wild3EventVm(lifeWorld, randomSeed: 11);
+                var lifeHost = new Wild3Host(lifeWorld, null, null, null, ["0"], []);
+                void LifeHook(ushort id, params (int Reg, int Val)[] regs)
+                {
+                    byte[] code = [0x0E, (byte)(id & 0xFF), (byte)(id >> 8), 0x00];
+                    var prog = new ScriptProgram(Wild3EventVm.Name, $"life_{id}", 0, code, [0], 0);
+                    var m = lifeVm.Create(lifeHost, 512, 64);
+                    foreach ((int r, int v) in regs) m.Variables[r] = v;
+                    m.Start(prog, 0);
+                    m.Run();
+                }
+
+                // Hook 2036 ends on its own after exactly 48 frames (0x001A7E20 tick: the counter is
+                // compared with 48 *before* it is incremented, so the slot is released on the 49th tick).
+                LifeHook(2036, (1, 5), (2, 100));
+                var s2036 = lifeVm.RetailHookSlots.FirstOrDefault(s => s.HookId == 2036);
+                if (s2036 is null || s2036.Limit != 48)
+                    throw new InvalidOperationException("Hook 2036 did not take a retail pool slot with a 48-frame limit.");
+                // The retail tick compares the counter with 48 before incrementing it
+                // (0x001A81A4: lh v0,0(s0); slti v0,v0,48), so the hook is still live after 48
+                // ticks and releases its slot on the 49th.
+                for (int f = 0; f < 48; f++) lifeVm.TickActiveHooks(lifeHost);
+                if (!lifeVm.RetailHookSlots.Any(s => s.HookId == 2036))
+                    throw new InvalidOperationException("Hook 2036 released its retail slot before 48 frames.");
+                lifeVm.TickActiveHooks(lifeHost);
+                if (lifeVm.RetailHookSlots.Any(s => s.HookId == 2036))
+                    throw new InvalidOperationException("Hook 2036 did not release its retail slot at 48 frames.");
+
+                // Hook 2111 clamps its first argument to 0..2 and writes the clamped value back
+                // (SCUS_972.03 0x001B54B0: bltz / slti at,v0,3 -> sw zero when out of range).
+                LifeHook(2111, (1, 7), (2, 42));
+                if (lifeWorld.ScriptRegisters[1] != 0)
+                    throw new InvalidOperationException($"Hook 2111 must clamp V[1]=7 to 0, got {lifeWorld.ScriptRegisters[1]}.");
+                LifeHook(2111, (1, 2), (2, 42));
+                if (lifeWorld.ScriptRegisters[1] != 2)
+                    throw new InvalidOperationException($"Hook 2111 must keep V[1]=2, got {lifeWorld.ScriptRegisters[1]}.");
+                LifeHook(2111, (1, -5), (2, 42));
+                if (lifeWorld.ScriptRegisters[1] != 0)
+                    throw new InvalidOperationException($"Hook 2111 must clamp V[1]=-5 to 0, got {lifeWorld.ScriptRegisters[1]}.");
+
+                // Hook 2111 is never registered when the clamped selector is 1
+                // (SCUS_972.03 0x001B55B4: beq v1,v0,0x001B55C0 skips the slot's hook id store).
+                LifeHook(2111, (1, 1), (2, 42));
+                if (lifeVm.RetailHookSlots.Any(s => s.HookId == 2111))
+                    throw new InvalidOperationException("Hook 2111 must not register a slot when its selector is 1.");
+
+                // Hook 2111 counts down from 128 by V[2] each tick and releases its slot at zero
+                // (SCUS_972.03 0x001B54F0 seeds 128; 0x001B5874 subtracts; 0x001B5888 releases).
+                LifeHook(2111, (1, 2), (2, 32));
+                var s2111 = lifeVm.RetailHookSlots.FirstOrDefault(s => s.HookId == 2111);
+                if (s2111 is null || s2111.Countdown != 128 || s2111.CountdownStep != 32)
+                    throw new InvalidOperationException("Hook 2111 did not seed its retail countdown from 128.");
+                for (int f = 0; f < 3; f++) lifeVm.TickActiveHooks(lifeHost);
+                if (!lifeVm.RetailHookSlots.Any(s => s.HookId == 2111))
+                    throw new InvalidOperationException("Hook 2111 released its retail slot before its countdown ran out.");
+                lifeVm.TickActiveHooks(lifeHost);
+                if (lifeVm.RetailHookSlots.Any(s => s.HookId == 2111))
+                    throw new InvalidOperationException("Hook 2111 did not release its retail slot when the countdown reached zero.");
+
+                // Hook 2075 stores V[2..V[5] as bytes (SCUS_972.03 0x001AD740: lb / sb).
+                LifeHook(2075, (1, 5), (2, 0x1234), (3, 0x56), (4, 0x78), (5, 0x9A));
+                var s2075 = lifeVm.RetailHookSlots.FirstOrDefault(s => s.HookId == 2075);
+                if (s2075 is null || s2075.Arg1 != 0x34 || s2075.Arg2 != 0x56 || s2075.Arg3 != 0x78 || s2075.Arg4 != 0x9A)
+                    throw new InvalidOperationException("Hook 2075 did not store its arguments as bytes in the retail slot.");
+
+                // Hook 2071 keeps V[2] twice: as the raw word and divided by 4096 as a float
+                // (SCUS_972.03 0x001AC488: lwc1 V[2]; div.s f0,f1,f0; swc1 f0,4(slot)).
+                LifeHook(2071, (1, 5), (2, 8192));
+                var s2071 = lifeVm.RetailHookSlots.FirstOrDefault(s => s.HookId == 2071);
+                if (s2071 is null || s2071.Arg1 != 8192 || MathF.Abs(s2071.Value0 - 2f) > 0.001f)
+                    throw new InvalidOperationException($"Hook 2071 did not store V[2]=8192 as 2.0 in the retail slot (got {s2071?.Value0}).");
+                if (!s2071.Persistent)
+                    throw new InvalidOperationException("Hook 2071 must be persistent (its retail tick never clears the slot).");
+
+                // Hook 2150 copies V[1], V[2], V[5], V[6], V[7], V[9] and V[10] into the slot
+                // (SCUS_972.03 0x001BBF10), and never deregisters itself.
+                LifeHook(2150, (1, 11), (2, 22), (3, 33), (4, 44), (5, 55), (6, 66), (7, 77), (9, 99), (10, 100));
+                var s2150 = lifeVm.RetailHookSlots.FirstOrDefault(s => s.HookId == 2150);
+                if (s2150 is null || s2150.Arg0 != 11 || s2150.Arg1 != 22 || s2150.Arg4 != 55 || s2150.Arg5 != 66)
+                    throw new InvalidOperationException("Hook 2150 did not copy its arguments into the retail slot.");
+                if (!s2150.Persistent)
+                    throw new InvalidOperationException("Hook 2150 must be persistent (its retail tick never clears the slot).");
+                for (int f = 0; f < 120; f++) lifeVm.TickActiveHooks(lifeHost);
+                if (!lifeVm.RetailHookSlots.Any(s => s.HookId == 2150))
+                    throw new InvalidOperationException("Hook 2150 must stay live; its retail tick never clears the slot.");
+
+                // Re-issuing a hook replaces the earlier instance instead of stacking a second one
+                // (retail frees the old slot before allocating the new one).
+                LifeHook(2071, (1, 5), (2, 64));
+                int live2071 = lifeVm.RetailHookSlots.Count(s => s.HookId == 2071);
+                LifeHook(2071, (1, 5), (2, 64));
+                int live2071After = lifeVm.RetailHookSlots.Count(s => s.HookId == 2071);
+                if (live2071 != 1 || live2071After != 1)
+                    throw new InvalidOperationException($"Re-issuing hook 2071 must replace it, not stack it ({live2071} -> {live2071After}).");
+                LifeHook(2150, (1, 11), (2, 22), (3, 33), (4, 44), (5, 55), (6, 66), (7, 77), (9, 99), (10, 100));
+                if (lifeVm.RetailHookSlots.Count(s => s.HookId == 2150) != 1)
+                    throw new InvalidOperationException("Re-issuing hook 2150 must replace it, not stack it.");
+
+                // The pool hooks run on the frame scheduler (0x001848B0) and end on their own, so they
+                // never gate the script the way the blocking timed hooks do.
+                if (lifeVm.HasBlockingTimedHook)
+                    throw new InvalidOperationException("Pool hooks must not block the script.");
+            }
+
             // Retail Field Tool & Key Item trigger masks (SCUS_972.03 0x138154..0x230D68, Header[1] +0x14 EventFlags & V[125]).
             {
                 int projCount = 0, keyItemCount = 0, changeCount = 0, glovesCount = 0, kramerCount = 0, sneakersCount = 0;

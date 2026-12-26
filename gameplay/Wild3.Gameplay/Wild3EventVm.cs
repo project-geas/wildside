@@ -126,6 +126,7 @@ public sealed class Wild3EventVm
         CameraRollFade,
         ActorWaypointPath,
         BackgroundVisualEffect,
+        RetailPersistentHook,
     }
 
     private sealed class TimedHookTask
@@ -157,6 +158,99 @@ public sealed class Wild3EventVm
         public float Target2;
         public float Target3;
         public (float X, float Y, float Z, int SegmentFrames)[]? Waypoints;
+    }
+
+    /// <summary>
+    /// One live global event hook, mirroring a slot of the retail hook-state pool
+    /// (<c>SCUS_972.03 0x005CC550</c>, 64 slots of <c>0x90</c> bytes). Retail frees a hook's
+    /// slot before allocating a new one for the same id (<c>0x001A3BE0</c> frees, <c>0x001A3C50</c>
+    /// allocates), so re-issuing a hook replaces the previous instance instead of stacking a
+    /// second one. A hook leaves the pool only when its own tick routine writes
+    /// <c>sh zero,128(slot)</c>.
+    /// </summary>
+    public sealed class RetailHookSlot
+    {
+        /// <summary>The global hook id this slot belongs to, or 0 when the slot is free.</summary>
+        public int HookId { get; internal set; }
+
+        /// <summary>The actor the hook was issued for.</summary>
+        public int ActorId { get; internal set; }
+
+        /// <summary>How many frames the hook's tick has run.</summary>
+        public int Counter { get; internal set; }
+
+        /// <summary>The frame count the hook ends on, or 0 when it never ends on its own.</summary>
+        public int Limit { get; internal set; }
+
+        /// <summary>True when the hook never clears its own slot, as retail's 2034/2071/2097/2150 do not.</summary>
+        public bool Persistent { get; internal set; }
+
+        /// <summary>The hook's first script argument, as retail stores it in the slot.</summary>
+        public int Arg0 { get; internal set; }
+
+        /// <summary>The hook's second script argument, as retail stores it in the slot.</summary>
+        public int Arg1 { get; internal set; }
+
+        /// <summary>The hook's third script argument, as retail stores it in the slot.</summary>
+        public int Arg2 { get; internal set; }
+
+        /// <summary>The hook's fourth script argument, as retail stores it in the slot.</summary>
+        public int Arg3 { get; internal set; }
+
+        /// <summary>The hook's fifth script argument, as retail stores it in the slot.</summary>
+        public int Arg4 { get; internal set; }
+
+        /// <summary>The hook's sixth script argument, as retail stores it in the slot.</summary>
+        public int Arg5 { get; internal set; }
+
+        /// <summary>
+        /// The countdown the hook's own tick decrements each frame, as retail's hook 2111 does
+        /// (<c>SCUS_972.03 0x001B5874</c>: subu v0,v0,v1 with the step in <c>slot+0x04</c>).
+        /// </summary>
+        public int Countdown { get; internal set; }
+
+        /// <summary>The amount the countdown loses each frame.</summary>
+        public int CountdownStep { get; internal set; }
+
+        /// <summary>
+        /// The hook's first stored float, as retail keeps one beside the words (SCUS_972.03
+        /// 0x001AC488 stores V[2] divided by 4096 as a float at the slot's <c>+0x04</c>).
+        /// </summary>
+        public float Value0 { get; internal set; }
+
+        /// <summary>True while the slot still belongs to a live hook.</summary>
+        public bool Live => HookId != 0;
+    }
+
+    /// <summary>The live retail hook slots, in the order the retail pool hands them out.</summary>
+    private readonly List<RetailHookSlot> _retailHookSlots = [];
+
+    /// <summary>The retail hook slots that are still live, in allocation order.</summary>
+    public IReadOnlyList<RetailHookSlot> RetailHookSlots => _retailHookSlots;
+
+    /// <summary>
+    /// Installs a global event hook the way retail does: any live slot for the same hook id is
+    /// released first, then a fresh slot takes its place.
+    /// </summary>
+    private RetailHookSlot InstallRetailHook(int hookId, int actorId, bool persistent, int limit)
+    {
+        _retailHookSlots.RemoveAll(s => s.HookId == hookId);
+        var slot = new RetailHookSlot
+        {
+            HookId = hookId,
+            ActorId = actorId,
+            Persistent = persistent,
+            Limit = limit,
+        };
+        _retailHookSlots.Add(slot);
+        return slot;
+    }
+
+    /// <summary>Releases a retail hook slot, as a hook's tick does when it finishes.</summary>
+    private void ReleaseRetailHook(RetailHookSlot slot)
+    {
+        slot.HookId = 0;
+        _retailHookSlots.Remove(slot);
     }
     private readonly List<int> _trace = [];
     private readonly int[] _localItems = new int[Wild3Catalog.ItemCount];
@@ -363,8 +457,14 @@ public sealed class Wild3EventVm
     public int ActiveTimedHookCount => _timedHooks.Count;
 
     /// <summary>True while any finite blocking timed global hook is running (queried by <c>OpWait(-11)</c>).</summary>
+    /// <remarks>
+    /// The retail hooks that run in the hook-state pool (2034, 2036, 2071, 2074, 2075, 2097, 2111 and
+    /// 2150) never gate the script: they are driven by the frame scheduler at <c>0x001848B0</c> and
+    /// end on their own, so they are excluded here as they are the background visual effects.
+    /// </remarks>
     public bool HasBlockingTimedHook => _timedHooks.Exists(t =>
-        t.Kind is not (TimedHookKind.RepeatingSfx or TimedHookKind.BackgroundVisualEffect or TimedHookKind.DelayedEventTrigger)
+        t.Kind is not (TimedHookKind.RepeatingSfx or TimedHookKind.BackgroundVisualEffect
+            or TimedHookKind.RetailPersistentHook or TimedHookKind.DelayedEventTrigger)
         && !(t.Kind == TimedHookKind.ScreenFadeOverlay && t.Phase == 0));
 
     /// <summary>True while a scene tint or hook <c>2073</c> ambient fade is still interpolating (queried by <c>OpWait(-9)</c>).</summary>
@@ -713,6 +813,7 @@ public sealed class Wild3EventVm
         Array.Clear(_actorShadowFlags);
         ResetActorVisualDefaults();
         _timedHooks.Clear();
+        _retailHookSlots.Clear();
         _sceneTintFramesRemaining = 0;
         LastRequestedMovieId = -1;
         ScriptMovieActive = false;
@@ -2744,16 +2845,57 @@ public sealed class Wild3EventVm
             case 2097:
             case 2111:
                 // SCUS_972.03 0x001a7590 / 0x001a7dd0 / 0x001b15d0 / 0x001b54b0: ambient weather/climb/viewport background visual controllers.
-                _timedHooks.RemoveAll(t => t.Kind == TimedHookKind.BackgroundVisualEffect && t.HookId == hook);
-                _timedHooks.Add(new TimedHookTask
+                //
+                // Retail runs each of these as a hook-state pool slot (0x005CC550): the init routine
+                // frees the slot of any earlier instance of the same hook id (0x001a3be0) and
+                // allocates a fresh one (0x001a3c50), and the tick routine runs every frame until
+                // the hook deregisters itself. A second call therefore *replaces* the hook rather
+                // than stacking a second timer, and 2034/2097 never end on their own.
                 {
-                    Kind = TimedHookKind.BackgroundVisualEffect,
-                    HookId = hook,
-                    RemainingFrames = 30,
-                    TotalFrames = 30,
-                    Value0 = v1,
-                    Value1 = v2,
-                });
+                    int aid = ResolveHookActorSlot(v1);
+                    int arg1 = v1;
+                    int arg2 = v2;
+                    if (hook == 2111)
+                    {
+                        // SCUS_972.03 0x001b54b0: V[1] is a viewport selector clamped to 0..2 (the
+                        // retail init writes 0 back when V[1] is negative or >= 3), and V[2] is the
+                        // step the countdown takes each frame. When the clamped selector is 1 the
+                        // retail init leaves the slot unregistered (0x001b55b4: beq v1,v0 -> skip),
+                        // so the hook never runs at all.
+                        arg1 = v1 < 0 || v1 >= 3 ? 0 : v1;
+                        if (context.Variables.Count > 1) context.Variables[1] = arg1;
+                    }
+                    RetailHookSlot slot = InstallRetailHook(hook, aid, persistent: hook is 2034 or 2097, limit: 0);
+                    slot.Arg0 = arg1;
+                    slot.Arg1 = arg2;
+                    // SCUS_972.03 0x001a7e20: hook 2036's tick ramps a colour curve and clears the
+                    // slot once its own counter reaches 48 frames; 2034 and 2097 never clear it.
+                    slot.Limit = hook == 2036 ? 48 : 0;
+                    if (hook == 2111)
+                    {
+                        // The retail init seeds the slot's countdown with 128 (0x001b54f0) and the
+                        // tick subtracts V[2] from it each frame, releasing the slot when it reaches
+                        // zero or below (0x001b5874 / 0x001b5888).
+                        slot.Countdown = 128;
+                        slot.CountdownStep = arg2;
+                        if (arg1 == 1)
+                        {
+                            // Retail never registers this hook when the selector is 1.
+                            ReleaseRetailHook(slot);
+                            break;
+                        }
+                    }
+                    _timedHooks.RemoveAll(t => (t.Kind == TimedHookKind.BackgroundVisualEffect || t.Kind == TimedHookKind.RetailPersistentHook) && t.HookId == hook);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.RetailPersistentHook,
+                        HookId = hook,
+                        RemainingFrames = 30,
+                        TotalFrames = 30,
+                        Value0 = arg1,
+                        Value1 = arg2,
+                    });
+                }
                 break;
             case 2058:
             case 2146:
@@ -2838,15 +2980,64 @@ public sealed class Wild3EventVm
             case 2150:
                 // SCUS_972.03 0x001ac3b0 / 0x001acd60 / 0x001ad740 / 0x001bbf10:
                 // dungeon puzzle/orbital/pushable/switch timed controllers on actor V[1].
-                _timedHooks.Add(new TimedHookTask
+                //
+                // Retail gives each of these one hook-state pool slot (0x005CC550). Issuing the
+                // hook again frees the earlier slot of the same id (0x001a3be0) before allocating
+                // the new one (0x001a3c50), so the hook is replaced, not duplicated. 2071 and 2150
+                // never deregister themselves; 2074 and 2075 end by clearing the slot.
                 {
-                    Kind = TimedHookKind.BackgroundVisualEffect,
-                    HookId = hook,
-                    ActorId = ResolveHookActorSlot(v1),
-                    RemainingFrames = Math.Max(1, v3 > 0 ? v3 : 16),
-                    TotalFrames = Math.Max(1, v3 > 0 ? v3 : 16),
-                    Value0 = v2,
-                });
+                    int aid = ResolveHookActorSlot(v1);
+                    RetailHookSlot slot = InstallRetailHook(hook, aid, persistent: hook is 2071 or 2150, limit: 0);
+                    slot.Arg0 = v1;
+                    slot.Arg1 = v2;
+                    slot.Arg2 = v3;
+                    slot.Arg3 = v4;
+                    slot.Arg4 = v5;
+                    slot.Arg5 = v6;
+                    if (hook == 2075)
+                    {
+                        // SCUS_972.03 0x001ad740: the init copies V[2], V[3], V[4] and V[5] into the
+                        // slot as *bytes*, so only their low eight bits are kept.
+                        slot.Arg1 = (byte)v2;
+                        slot.Arg2 = (byte)v3;
+                        slot.Arg3 = (byte)v4;
+                        slot.Arg4 = (byte)v5;
+                    }
+                    else if (hook == 2071)
+                    {
+                        // SCUS_972.03 0x001ac488: the init stores V[2] twice, once as the raw word
+                        // (slot+0x08) and once divided by 4096 as a float (slot+0x04) -- the twelve
+                        // bit fixed point the retail stage uses for one unit.
+                        slot.Arg1 = v2;
+                        slot.Value0 = v2 / 4096f;
+                    }
+                    else if (hook == 2074)
+                    {
+                        // SCUS_972.03 0x001acd8c: the init marks the actor's own state word with 5.
+                        slot.Arg1 = v2;
+                    }
+                    else if (hook == 2150)
+                    {
+                        // SCUS_972.03 0x001bbf10: the init copies V[1], V[2], V[5], V[6], V[7], V[9]
+                        // and V[10] into the slot, and V[3] and V[4] as floats.
+                        slot.Arg0 = v1;
+                        slot.Arg1 = v2;
+                        slot.Arg2 = v3;
+                        slot.Arg3 = v4;
+                        slot.Arg4 = v5;
+                        slot.Arg5 = v6;
+                    }
+                    _timedHooks.RemoveAll(t => (t.Kind == TimedHookKind.BackgroundVisualEffect || t.Kind == TimedHookKind.RetailPersistentHook) && t.HookId == hook);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.RetailPersistentHook,
+                        HookId = hook,
+                        ActorId = aid,
+                        RemainingFrames = Math.Max(1, v3 > 0 ? v3 : 16),
+                        TotalFrames = Math.Max(1, v3 > 0 ? v3 : 16),
+                        Value0 = v2,
+                    });
+                }
                 break;
             case 2153:
             case 2156:
@@ -4086,6 +4277,43 @@ public sealed class Wild3EventVm
                         done = true;
                     }
                     break;
+                case TimedHookKind.RetailPersistentHook:
+                {
+                    // SCUS_972.03 0x001848B0: the frame scheduler walks the 64 hook-state pool slots
+                    // and calls each live hook's own tick. The hook leaves the pool only when its
+                    // tick clears the slot's hook id (sh zero,128(slot)); 2034, 2071, 2097 and 2150
+                    // never do, so they stay live until a later hook call replaces them.
+                    RetailHookSlot? slot = _retailHookSlots.Find(s => s.HookId == t.HookId);
+                    if (slot is null)
+                    {
+                        done = true;
+                        break;
+                    }
+                    // The retail tick compares its counter with the limit *before* incrementing it
+                    // (SCUS_972.03 0x001A81A4: lh v0,0(s0); slti v0,v0,48 -> sh zero,128(s0)), so with
+                    // a limit of N the hook deregisters on the tick where its counter has already
+                    // reached N, i.e. on tick N+1 counting from the first tick after the init.
+                    if (!slot.Persistent && slot.Limit > 0 && slot.Counter >= slot.Limit)
+                    {
+                        ReleaseRetailHook(slot);
+                        done = true;
+                        break;
+                    }
+                    slot.Counter++;
+                    if (slot.Countdown > 0)
+                    {
+                        // SCUS_972.03 0x001b5874: the hook's own tick subtracts its step from the
+                        // countdown and releases the slot once the countdown reaches zero or below.
+                        slot.Countdown -= slot.CountdownStep;
+                        if (slot.Countdown <= 0)
+                        {
+                            ReleaseRetailHook(slot);
+                            done = true;
+                            break;
+                        }
+                    }
+                    break;
+                }
             }
             if (done) _timedHooks.RemoveAt(i);
         }
