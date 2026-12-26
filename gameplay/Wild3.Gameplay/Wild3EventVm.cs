@@ -225,6 +225,32 @@ public sealed class Wild3EventVm
         /// </summary>
         public float Value0 { get; internal set; }
 
+        /// <summary>
+        /// The drift angles of hook <c>2133</c>, in radians: the step the actor's X angle takes
+        /// each frame and the step its Z angle takes (SCUS_972.03 0x001B8578 stores them at the
+        /// slot's <c>+0x14</c> and <c>+0x18</c>), and the step its height takes
+        /// (<c>+0x30</c>, halved by the tick).
+        /// </summary>
+        public float DriftAngleX { get; internal set; }
+
+        /// <summary>The step hook <c>2133</c>'s actor's Z angle takes each frame.</summary>
+        public float DriftAngleZ { get; internal set; }
+
+        /// <summary>The step hook <c>2133</c>'s actor rises by each frame.</summary>
+        public float DriftRise { get; internal set; }
+
+        /// <summary>The heading hook <c>2133</c> drew, in radians.</summary>
+        public float DriftHeading { get; internal set; }
+
+        /// <summary>The distance hook <c>2133</c>'s actor drifts by each frame.</summary>
+        public float DriftDistance { get; internal set; }
+
+        /// <summary>The height hook <c>2133</c>'s actor rises by.</summary>
+        public float DriftHeight { get; internal set; }
+
+        /// <summary>The step hook <c>2133</c>'s heading advances by each frame.</summary>
+        public float DriftStep { get; internal set; }
+
         /// <summary>True while the slot still belongs to a live hook.</summary>
         public bool Live => HookId != 0;
     }
@@ -3605,8 +3631,54 @@ public sealed class Wild3EventVm
                     context.Host.SetCamera(new WildArmsCamera(0, 0, 0, 0, 0));
                 break;
             case 2133:
-                if (context.Variables.Count > 3)
-                    context.Host.RotateActorTimed(context.Variables[1], context.Variables[2], context.Variables[3]);
+                // SCUS_972.03 0x001B7F20 (init) / 0x001B8870 (tick): the actor V[1] drifts about a
+                // point with a heading drawn from an eight-way table, jittered inside its own band.
+                //   V[2] == -1  -> table A: -pi, -2.243995, -1.346397, -0.448799 and their mirrors
+                //   0 <= V[2] < 5 -> table B: -1.4, -1.0, -0.6, -0.2 and their mirrors
+                //   otherwise     -> pi * (V[2] - 2) / 100
+                // The distance (V[3]) and the height (V[4]) are hundredths, and -1 means a random
+                // value in the retail ranges 1.5..4.0, 8.0..12.0 and 4.0..8.0 (0x0018FE10).
+                {
+                    int aid = ResolveHookActorSlot(v1);
+                    if (aid < 0 || aid >= _actorPositions.Length) break;
+                    // The retail init (SCUS_972.03 0x001B7F20) draws a heading and stores it in the
+                    // slot, together with the two per-frame angle steps and the rise step:
+                    //   V[2] == -1   -> table A: -pi, -2.243995, -1.346397, -0.448799 and their mirrors
+                    //   0 <= V[2] < 5 -> table B: -1.4, -1.0, -0.6, -0.2 and their mirrors
+                    //   otherwise      -> pi * V[2] / 8192 (0x001B84C4: the 0x45000000 divisor)
+                    // The distance (V[3]) and the height (V[4]) are hundredths, and -1 means a random
+                    // value in the retail ranges 1.5..4.0, 8.0..12.0 and 4.0..8.0 (0x0018FE10).
+                    float heading = RetailDriftHeading(v2);
+                    float distance = v3 == -1 ? 1.5f + (float)_random.NextDouble() * 2.5f : v3 / 100f;
+                    float height = v4 == -1 ? 8f + (float)_random.NextDouble() * 4f : v4 / 100f;
+                    float step = v5 == -1 ? 4f + (float)_random.NextDouble() * 4f : v5 / 100f;
+                    // The two angle steps the tick adds are random within plus or minus pi/16
+                    // (0x001B85A0: 0x0018FE10 with -pi/16 .. +pi/16).
+                    float angleStepX = (float)(_random.NextDouble() - 0.5) * (MathF.PI / 8f);
+                    float angleStepZ = (float)(_random.NextDouble() - 0.5) * (MathF.PI / 8f);
+                    RetailHookSlot slot = InstallRetailHook(hook, aid, persistent: true, limit: 0);
+                    slot.Arg0 = v1;
+                    slot.Arg1 = v2;
+                    slot.Arg2 = v3;
+                    slot.Arg3 = v4;
+                    slot.Arg4 = v5;
+                    slot.DriftHeading = heading;
+                    slot.DriftDistance = distance;
+                    slot.DriftHeight = height;
+                    slot.DriftStep = step;
+                    slot.DriftAngleX = angleStepX;
+                    slot.DriftAngleZ = angleStepZ;
+                    slot.DriftRise = height;
+                    _timedHooks.RemoveAll(t => (t.Kind == TimedHookKind.BackgroundVisualEffect || t.Kind == TimedHookKind.RetailPersistentHook) && t.HookId == hook);
+                    _timedHooks.Add(new TimedHookTask
+                    {
+                        Kind = TimedHookKind.RetailPersistentHook,
+                        HookId = hook,
+                        ActorId = aid,
+                        RemainingFrames = int.MaxValue,
+                        TotalFrames = int.MaxValue,
+                    });
+                }
                 break;
             case 2080:
                 context.Host.StartCameraTrack(new WildArmsCameraTrack([]));
@@ -4326,6 +4398,7 @@ public sealed class Wild3EventVm
                     // awards the gem through 0x0018E420 (VIT for 202/205) and 0x0018E4B0 (encounter
                     // gauge for 200/203), then clears the slot when the actor it watches is gone.
                     if (t.HookId is 2074 or 2075) CollectScriptedFieldGem(t.HookId, host);
+                    if (t.HookId == 2133) DriftActor(slot, host);
                     if (slot.Countdown != 0 || !slot.CountdownStopAtZero)
                     {
                         // SCUS_972.03 0x001b5874 (hook 2111): the tick subtracts its step from the
@@ -4351,18 +4424,42 @@ public sealed class Wild3EventVm
     }
 
     /// <summary>
+    /// Moves the actor of hook <c>2133</c> one frame, the way the retail tick does
+    /// (<c>SCUS_972.03 0x001B8870</c>):
+    /// the actor's height rises by half the slot's rise step, the actor's X and Z angles advance by
+    /// the slot's own angle steps with each wrapped at plus or minus pi, and the slot's two angle
+    /// steps are damped by 0.6 while its heading advances by the drift distance.
+    /// </summary>
+    private void DriftActor(RetailHookSlot slot, IWildArmsHost host)
+    {
+        int aid = slot.ActorId;
+        if (aid < 0 || aid >= _actorPositions.Length) return;
+        var (x, y, z) = _actorPositions[aid];
+        float y2 = y + slot.DriftRise * 0.5f;
+        float yawX = WrapAnglePi(_actorEulerRad[aid].X + slot.DriftAngleX);
+        float yawZ = WrapAnglePi(_actorEulerRad[aid].Z + slot.DriftAngleZ);
+        _actorPositions[aid] = (x, y2, z);
+        _actorEulerRad[aid] = (yawX, _actorEulerRad[aid].Y, yawZ);
+        // The retail tick damps the slot's two angle steps by 0.6 and advances its heading by the
+        // drift distance (0x001B8B00 / 0x001B8B3C).
+        slot.DriftAngleX *= 0.6f;
+        slot.DriftAngleZ *= 0.6f;
+        slot.DriftHeading = WrapAnglePi(slot.DriftHeading + slot.DriftDistance);
+        ApplyActorAxisEuler(aid, 0, yawX, host);
+        ApplyActorAxisEuler(aid, 2, yawZ, host);
+        host.MoveActor(aid, new WildArmsMove((int)MathF.Round(x), (int)MathF.Round(z), (int)MathF.Round(y2), 0, false));
+    }
+
+    /// <summary>
     /// Collects the dungeon Field Gem the player has walked into, for the scripted gem hooks
     /// <c>2074</c> and <c>2075</c>. The retail tick (<c>SCUS_972.03 0x001AD1A4</c> / <c>0x001AD948</c>)
     /// walks the stage's actors, finds the one the player is standing on, reads its object id and
     /// awards it through the very same routines the automatic pickup uses: <c>0x0018E420</c> gives
     /// VIT for object <c>202</c>/<c>205</c> and <c>0x0018E4B0</c> recharges the encounter gauge for
-    /// object <c>200</c>/<c>203</c>. The gem's own flag word is then marked so it is not taken twice.
+    /// object <c>200</c>/<c>203</c>. The stage scene does the work, since it knows the actors and
+    /// their places, and reports the applied VIT/ECN delta.
     /// </summary>
-    private void CollectScriptedFieldGem(int hookId, IWildArmsHost host)
-    {
-        int delta = host.CollectScriptedFieldGem(-1);
-        if (delta < 0) return;
-    }
+    private void CollectScriptedFieldGem(int hookId, IWildArmsHost host) => host.CollectScriptedFieldGem(-1);
 
     private static float WrapAnglePi(float rad)
     {
@@ -4418,6 +4515,41 @@ public sealed class Wild3EventVm
             ActiveFade = new Wild3EventFade(mode, 0, 0, 0, target, 16);
             context.Host.SetFade(new WildArmsFade(start, start, start, target, target, target, 2, 16));
         }
+    }
+
+    /// <summary>
+    /// The drift heading retail's hook <c>2133</c> draws for <c>V[2]</c>
+    /// (<c>SCUS_972.03 0x001B7FB4</c> / <c>0x001B81F4</c> / <c>0x001B8428</c>).
+    /// <para>
+    /// <c>V[2] == -1</c> picks one of the eight headings <c>-pi, -2.243995, -1.346397, -0.448799</c> and
+    /// their mirrors; <c>0 &lt;= V[2] &lt; 5</c> picks one of the seven headings
+    /// <c>-1.4, -1.0, -0.6, -0.2</c> and their mirrors; any other value is
+    /// <c>pi + (V[2] - 2) / pi</c>, wrapped into plus or minus pi. The heading is then jittered
+    /// inside its own 0.35-wide band, the way the retail init offsets it by a random fraction of
+    /// the gap.
+    /// </para>
+    /// </summary>
+    private float RetailDriftHeading(int v2)
+    {
+        float[] tableA = [-MathF.PI, -2.243995f, -1.346397f, -0.448799f, 0.448799f, 1.346397f, 2.243995f, MathF.PI];
+        float[] tableB = [-1.4f, -1.0f, -0.6f, -0.2f, 0.2f, 0.6f, 1.0f];
+        float heading;
+        if (v2 == -1)
+        {
+            heading = tableA[_random.Next(tableA.Length)];
+        }
+        else if (v2 >= 0 && v2 < 5)
+        {
+            heading = tableB[_random.Next(tableB.Length)];
+        }
+        else
+        {
+            // The retail build is pi * V[2] / 8192 (0x001B84C4: the 0x45000000 divisor), wrapped at
+            // plus or minus pi by 0x001B844C.
+            heading = WrapAnglePi(MathF.PI * v2 / 8192f);
+        }
+        // The heading is jittered inside its own 0.35-wide band (0x3F65C8FA).
+        return heading + (((float)_random.NextDouble() - 0.5f) * 0.35f);
     }
 
     /// <summary>
