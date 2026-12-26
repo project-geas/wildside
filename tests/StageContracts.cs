@@ -2366,6 +2366,65 @@ public partial class StageContracts : Node
                         throw new InvalidOperationException("Hook 2133 must advance its heading by the drift distance each frame.");
                 }
 
+                // Wave 166: hook 2132's gate. The retail tick (SCUS_972.03 0x001B7E9C) holds the delay
+                // while the gate register does not read 1; when it reads 1 the hook clears that
+                // register and clears the gate for good, and only then may the delay run down.
+                {
+                    var gateVm = new Wild3EventVm(new Wild3World(Wild3World.RetailFlagCount), randomSeed: 31);
+                    var gateWorld = gateVm.World!;
+                    var gateHost = new Wild3Host(gateWorld, null, null, null, ["0"], []);
+                    void GateHook(ushort id, params (int Reg, int Val)[] regs)
+                    {
+                        byte[] code = [0x0E, (byte)(id & 0xFF), (byte)(id >> 8), 0x00];
+                        var prog = new ScriptProgram(Wild3EventVm.Name, $"gate_{id}", 0, code, [0], 0);
+                        var m = gateVm.Create(gateHost, 512, 64);
+                        foreach ((int r, int v) in regs) m.Variables[r] = v;
+                        m.Start(prog, 0);
+                        m.Run();
+                    }
+                    // The gate register 18 reads 5, so the delay must not run and no event may fire.
+                    gateWorld.ScriptRegisters[18] = 5;
+                    GateHook(2132, (1, 92), (2, 3), (3, 18));
+                    for (int f = 0; f < 10; f++) gateVm.TickActiveHooks(gateHost);
+                    if (gateVm.PendingDelayedEventId >= 0)
+                        throw new InvalidOperationException("Hook 2132 must hold the event while its gate register does not read 1.");
+                    if (gateWorld.ScriptRegisters[18] != 5)
+                        throw new InvalidOperationException($"Hook 2132 must leave a gate register that does not read 1 alone, got {gateWorld.ScriptRegisters[18]}.");
+                    // Once the gate register reads 1 the hook clears it and the gate for good.
+                    // The frame it clears the gate on does not decrement the delay (0x001B7ECC jumps
+                    // past the decrement), so the delay of 3 runs out on the fifth frame: the gate
+                    // frame, then three decrements, then the launch.
+                    gateWorld.ScriptRegisters[18] = 1;
+                    gateVm.TickActiveHooks(gateHost);
+                    if (gateWorld.ScriptRegisters[18] != 0)
+                        throw new InvalidOperationException("Hook 2132 must clear its gate register when it reads 1.");
+                    for (int f = 0; f < 4; f++) gateVm.TickActiveHooks(gateHost);
+                    if (gateVm.PendingDelayedEventId != 92)
+                        throw new InvalidOperationException($"Hook 2132 must launch its event once the delay runs out, got {gateVm.PendingDelayedEventId}.");
+                    gateVm.ClearPendingDelayedEvent();
+
+                    // With no gate the delay runs from the first frame.
+                    var plainVm = new Wild3EventVm(new Wild3World(Wild3World.RetailFlagCount), randomSeed: 31);
+                    var plainHost = new Wild3Host(plainVm.World!, null, null, null, ["0"], []);
+                    byte[] plainCode = [0x0E, 0x54, 0x08, 0x00];
+                    var plainProg = new ScriptProgram(Wild3EventVm.Name, "plain_2132", 0, plainCode, [0], 0);
+                    var plainMachine = plainVm.Create(plainHost, 512, 64);
+                    plainMachine.Variables[1] = 110;
+                    plainMachine.Variables[2] = 30;
+                    plainMachine.Variables[3] = 0;
+                    plainMachine.Start(plainProg, 0);
+                    plainMachine.Run();
+                    // With no gate the delay runs from the first frame, so a delay of 30 launches on
+                    // the thirty-first frame (0x001B7ED4 decrements, 0x001B7EE0 launches when the
+                    // delay has gone negative).
+                    for (int f = 0; f < 30; f++) plainVm.TickActiveHooks(plainHost);
+                    if (plainVm.PendingDelayedEventId >= 0)
+                        throw new InvalidOperationException("Hook 2132 must not launch its event before the delay runs out.");
+                    plainVm.TickActiveHooks(plainHost);
+                    if (plainVm.PendingDelayedEventId != 110)
+                        throw new InvalidOperationException($"Hook 2132 must launch event 110 once its delay of 30 runs out, got {plainVm.PendingDelayedEventId}.");
+                }
+
                 // Re-issuing a hook replaces the earlier instance instead of stacking a second one
                 // (retail frees the old slot before allocating the new one).
                 LifeHook(2071, (1, 5), (2, 64));
