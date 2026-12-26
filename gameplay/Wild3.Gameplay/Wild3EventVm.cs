@@ -683,6 +683,14 @@ public sealed class Wild3EventVm
     /// <summary>Clears <see cref="PendingWarp"/> once the host has processed the stage/slice transition.</summary>
     public void ClearPendingWarp() => PendingWarp = null;
 
+    /// <summary>The world this VM reads and writes, when it was built with one.</summary>
+    /// <remarks>
+    /// The script's own registers live in the world's shared block
+    /// (<see cref="Wild3World.ScriptRegisters"/>), which is where retail's hook <c>2132</c> keeps the
+    /// gate register it watches, so the world is part of the VM's public surface.
+    /// </remarks>
+    public Wild3World? World => _world;
+
     /// <summary>The current Gella balance accessible to event expressions (<c>0x21</c>).</summary>
     public int Gella
     {
@@ -3251,7 +3259,11 @@ public sealed class Wild3EventVm
                 }
                 break;
             case 2132:
-                // SCUS_972.03 0x001b7e30 / 0x001b7e90 (6 calls / 6 stages): delayed event launcher (V[1]=eventId, V[2]=delayFrames, V[3]=optional gate reg).
+                // SCUS_972.03 0x001b7e30 (init) / 0x001b7e90 (tick): the delayed event launcher.
+                // The init copies V[1] (the event id), V[2] (the delay in frames) and V[3] (the gate
+                // register) into the slot. The tick holds the delay while the gate register does not
+                // read 1, clears that register when it does, and launches the event through
+                // 0x001774a0 once the delay goes negative.
                 _timedHooks.Add(new TimedHookTask
                 {
                     Kind = TimedHookKind.DelayedEventTrigger,
@@ -3259,8 +3271,8 @@ public sealed class Wild3EventVm
                     ActorId = v1,
                     DelayFrames = Math.Max(0, v2),
                     Phase = v3,
-                    RemainingFrames = Math.Max(1, v2 + 1),
-                    TotalFrames = Math.Max(1, v2 + 1),
+                    RemainingFrames = int.MaxValue,
+                    TotalFrames = int.MaxValue,
                 });
                 break;
             case 2136:
@@ -4295,7 +4307,32 @@ public sealed class Wild3EventVm
                 }
                 case TimedHookKind.DelayedEventTrigger:
                 {
-                    t.DelayFrames--;
+                    // SCUS_972.03 0x001B7E9C: the retail tick looks at the gate register first.
+                    // V[3] names a script register. While that register does not read exactly 1 the
+                    // delay stands still; when it does read 1 the hook clears the register and the
+                    // gate for good. Only a tick with no gate left decrements the delay. When the
+                    // delay has gone negative the event is launched through 0x001774A0 and the slot
+                    // is freed.
+                    int gate = t.Phase;
+                    if (gate != 0)
+                    {
+                        // The gate names a register; the retail tick reads it and, only when it reads
+                        // exactly 1, clears the register and the gate. The delay does not move while
+                        // a gate is still in place.
+                        if (_world is { } gateWorld)
+                        {
+                            int gi = NormalizeVariableIndex(gate, gateWorld.ScriptRegisters.Count);
+                            if (gi >= 0 && gateWorld.ScriptRegisters[gi] == 1)
+                            {
+                                gateWorld.ScriptRegisters[gi] = 0;
+                                t.Phase = 0;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        t.DelayFrames--;
+                    }
                     if (t.DelayFrames < 0)
                     {
                         PendingDelayedEventId = t.ActorId;
