@@ -2302,6 +2302,70 @@ public partial class StageContracts : Node
                 if (!lifeVm.RetailHookSlots.Any(s => s.HookId == 2150))
                     throw new InvalidOperationException("Hook 2150 must stay live; its retail tick never clears the slot.");
 
+                // Hook 2133 makes the actor V[1] drift: the retail init (SCUS_972.03 0x001B7F20) draws a
+                // heading from an eight-way table, turns it into the two per-frame angle steps
+                // (0x00182DB0 gives -cos, 0x00182A68 gives sin) and the two angle steps the tick adds
+                // (random within plus or minus pi/16, 0x001B85A0), and the tick (0x001B8870) raises
+                // the actor by half the rise step and turns its X and Z angles, wrapping at plus or
+                // minus pi.
+                {
+                    var driftVm = new Wild3EventVm(new Wild3World(Wild3World.RetailFlagCount), randomSeed: 23);
+                    var driftHost = new Wild3Host(new Wild3World(Wild3World.RetailFlagCount), null, null, null, ["0"], []);
+                    void DriftHook(ushort id, params (int Reg, int Val)[] regs)
+                    {
+                        byte[] code = [0x0E, (byte)(id & 0xFF), (byte)(id >> 8), 0x00];
+                        var prog = new ScriptProgram(Wild3EventVm.Name, $"drift_{id}", 0, code, [0], 0);
+                        var m = driftVm.Create(driftHost, 512, 64);
+                        foreach ((int r, int v) in regs) m.Variables[r] = v;
+                        m.Start(prog, 0);
+                        m.Run();
+                    }
+                    driftVm.SetActorPosition(5, 100f, 0f, 200f);
+                    // The retail scripts call hook 2133 with V[2] = -1 (the eight-way table),
+                    // V[3] = -40/-80/-120 (the distance in hundredths) and V[4] = V[5] = -1 (the
+                    // random height and step), which is what the disc's own scripts do.
+                    DriftHook(2133, (1, 5), (2, -1), (3, -40), (4, -1), (5, -1));
+                    var s2133 = driftVm.RetailHookSlots.FirstOrDefault(s => s.HookId == 2133);
+                    if (s2133 is null)
+                        throw new InvalidOperationException("Hook 2133 did not take a retail hook-state slot.");
+                    if (!s2133.Persistent)
+                        throw new InvalidOperationException("Hook 2133 must stay live; its retail tick never clears the slot.");
+                    // The drawn heading is one of the eight table values (0x001B7FB4), jittered inside
+                    // its own band, and the two angle steps are within plus or minus pi/16.
+                    float[] tableA = [-MathF.PI, -2.243995f, -1.346397f, -0.448799f, 0.448799f, 1.346397f, 2.243995f, MathF.PI];
+                    bool nearTable = tableA.Any(h => MathF.Abs(MathF.Abs(s2133.DriftHeading) - MathF.Abs(h)) < 0.36f);
+                    if (!nearTable)
+                        throw new InvalidOperationException($"Hook 2133 drew a heading outside retail's table ({s2133.DriftHeading}).");
+                    if (MathF.Abs(s2133.DriftAngleX) > MathF.PI / 8f + 0.001f || MathF.Abs(s2133.DriftAngleZ) > MathF.PI / 8f + 0.001f)
+                        throw new InvalidOperationException("Hook 2133's angle steps must stay within plus or minus pi/16.");
+                    // The retail init divides V[3] by 100 (0x42C80000), so V[3] = -40 gives a distance
+                    // of -0.4, and V[4] = -1 asks for a random height in 8.0..12.0.
+                    if (MathF.Abs(s2133.DriftDistance + 0.4f) > 0.001f)
+                        throw new InvalidOperationException($"Hook 2133 must take its distance from V[3]=-40 hundredths, got {s2133.DriftDistance}.");
+                    if (s2133.DriftRise < 8f || s2133.DriftRise > 12f)
+                        throw new InvalidOperationException($"Hook 2133 must draw a random height in 8..12 for V[4]=-1, got {s2133.DriftRise}.");
+                    // The tick turns the actor's X and Z angles by its angle steps, raises it by half its
+                    // rise step, damps the angle steps by 0.6 and advances the heading by the distance.
+                    float beforeX = driftVm.ActorEulerRad(5).X;
+                    float beforeZ = driftVm.ActorEulerRad(5).Z;
+                    float beforeY = driftVm.ActorPosition(5).Y;
+                    float stepX = s2133.DriftAngleX;
+                    float stepZ = s2133.DriftAngleZ;
+                    float heading = s2133.DriftHeading;
+                    driftVm.TickActiveHooks(driftHost);
+                    if (MathF.Abs(driftVm.ActorEulerRad(5).X - (beforeX + stepX)) > 0.01f)
+                        throw new InvalidOperationException("Hook 2133 did not turn the actor's X angle by its step.");
+                    if (MathF.Abs(driftVm.ActorEulerRad(5).Z - (beforeZ + stepZ)) > 0.01f)
+                        throw new InvalidOperationException("Hook 2133 did not turn the actor's Z angle by its step.");
+                    if (MathF.Abs(driftVm.ActorPosition(5).Y - (beforeY + s2133.DriftRise * 0.5f)) > 0.01f)
+                        throw new InvalidOperationException("Hook 2133 did not raise the actor by half its rise step.");
+                    var after = driftVm.RetailHookSlots.First(s => s.HookId == 2133);
+                    if (MathF.Abs(after.DriftAngleX - stepX * 0.6f) > 0.0005f || MathF.Abs(after.DriftAngleZ - stepZ * 0.6f) > 0.0005f)
+                        throw new InvalidOperationException("Hook 2133 must damp its angle steps by 0.6 each frame.");
+                    if (MathF.Abs(after.DriftHeading - (heading + s2133.DriftDistance)) > 0.01f)
+                        throw new InvalidOperationException("Hook 2133 must advance its heading by the drift distance each frame.");
+                }
+
                 // Re-issuing a hook replaces the earlier instance instead of stacking a second one
                 // (retail frees the old slot before allocating the new one).
                 LifeHook(2071, (1, 5), (2, 64));
