@@ -1,0 +1,135 @@
+using System;
+using System.Collections.Generic;
+using Godot;
+
+namespace Wol.Games.Wild3.Scenes.Stage;
+
+/// <summary>
+/// The retail Filgaia World Map's region list: the names on the right of the map, twenty
+/// pixels apart, with the chosen one in a lighter box.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Read off the retail disc (<c>SCUS_972.03 0x0029ED60..0x0029EDEC</c>): the draw reads the region
+/// name pointer table at <c>0x002D722C</c> -- which is entry 53 and onwards of the world's name
+/// table at <c>0x002D7158</c> -- and lays the names out twenty pixels apart
+/// (<c>addiu s2,s2,20</c> at <c>0x0029EDE4</c>, the name at <c>addiu a1,s2,16</c> at
+/// <c>0x0029EDB8</c>).  The chosen region is drawn in a lighter box: the code flips a flag with
+/// <c>xori v0,v0,1</c> at <c>0x0029EE20</c> and draws a 144 by 20 rectangle at the region's own
+/// position.
+/// </para>
+/// <para>
+/// The names are laid out in the **right panel's own coordinates**, not the screen's: the retail's
+/// world map window is four 64-byte windows -- the frame at <c>+0</c>, the map's base picture slot
+/// at <c>+64</c>, the overlay slot at <c>+128</c> and this region panel at <c>+192</c> (the
+/// <c>jal 0x11D370</c> calls at <c>0x0029EBC0</c>, <c>0x0029EB6C</c>, <c>0x0029EB78</c> and
+/// <c>0x0029EE34</c>) -- and the names are drawn inside the panel's own frame.  The longplay's
+/// world map shows the panel's left border and the chosen region's box a little to the right of
+/// it, so the list's own origin is that border, not the screen's.
+/// </para>
+/// <para>
+/// The longplay (Wild Arms 3 part 2, t=3729 s, the Teleport Orb opened over the camp) shows the
+/// map on the left and the regions on the right -- Midland Station, Westwood, East Highlands, Dune
+/// Canyon and Southfarm -- with the chosen one in a lighter box.
+/// </para>
+/// </remarks>
+public sealed partial class WorldMapRegionList : Control
+{
+    /// <summary>The retail world map's region names, in the disc's table order.</summary>
+    private readonly List<string> _regions = [];
+
+    /// <summary>The index of the region the world map's table holds first.</summary>
+    public const int FirstRegionIndex = 53;
+
+    /// <summary>The retail world map's region row pitch, in the 640 by 448 game screen.</summary>
+    public const float RowPitch = 20f;
+
+    /// <summary>The retail world map's region list's first row, in the 640 by 448 game screen.</summary>
+    public const float FirstRowY = 16f;
+
+    /// <summary>The retail world map's region list's left edge, in the 640 by 448 game screen.</summary>
+    public const float ListX = 366f;
+
+    /// <summary>The retail world map's region list's width, in the 640 by 448 game screen.</summary>
+    public const float ListWidth = 144f;
+
+    private readonly Label[] _labels = new Label[8];
+    private readonly Panel[] _boxes = new Panel[8];
+
+    /// <summary>How many regions the list shows.</summary>
+    public const int ShownRegions = 5;
+
+    /// <summary>The region the list has selected.</summary>
+    public int SelectedRegion { get; private set; }
+
+    /// <summary>Builds the list's rows.</summary>
+    public void Build(Font? font, Color ink, Color selectedInk)
+    {
+        for (int i = 0; i < ShownRegions; i++)
+        {
+            var box = new Panel { Name = $"RegionBox{i}", Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+            box.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+            {
+                BgColor = new Color(0.98f, 0.95f, 0.86f, 0.85f),
+                BorderColor = new Color(0.23f, 0.15f, 0.06f),
+                BorderWidthLeft = 2,
+                BorderWidthTop = 2,
+                BorderWidthRight = 2,
+                BorderWidthBottom = 2,
+            });
+            var label = new Label { Name = $"RegionLabel{i}", MouseFilter = MouseFilterEnum.Ignore };
+            if (font is not null)
+            {
+                label.AddThemeFontOverride("font", font);
+                label.AddThemeFontSizeOverride("font_size", 16);
+            }
+            label.AddThemeColorOverride("font_color", ink);
+            AddChild(box);
+            AddChild(label);
+            _boxes[i] = box;
+            _labels[i] = label;
+        }
+        Resized += LayoutRows;
+    }
+
+    /// <summary>
+    /// Fills the list with the retail's region names and marks the chosen one.
+    /// </summary>
+    /// <param name="regionNames">The world's name table, entries 53 onwards being the regions.</param>
+    /// <param name="selected">The chosen region, counted from the first region.</param>
+    public void SetRegions(IReadOnlyList<string> regionNames, int selected)
+    {
+        SelectedRegion = selected;
+        for (int i = 0; i < ShownRegions; i++)
+        {
+            int index = FirstRegionIndex + i;
+            string name = index < regionNames.Count ? regionNames[index] : string.Empty;
+            _regions.Add(name);
+            if (_labels[i] is { } label) label.Text = name;
+            if (_boxes[i] is { } box) box.Visible = i == selected;
+            if (_labels[i] is { } lbl && i == selected)
+                lbl.AddThemeColorOverride("font_color", new Color(0.10f, 0.06f, 0.02f));
+        }
+    }
+
+    /// <summary>Lays the list out in the retail's geometry: twenty pixels a row.</summary>
+    private void LayoutRows()
+    {
+        if (Size.X <= 0f || Size.Y <= 0f) return;
+        float scale = Size.Y / 448f;
+        for (int i = 0; i < ShownRegions; i++)
+        {
+            float y = (FirstRowY + i * RowPitch) * scale;
+            if (_boxes[i] is { } box)
+            {
+                box.Position = new Vector2(ListX * scale, y);
+                box.Size = new Vector2(ListWidth * scale, RowPitch * scale);
+            }
+            if (_labels[i] is { } label)
+            {
+                label.Position = new Vector2((ListX + 14) * scale, y);
+                label.Size = new Vector2((ListWidth - 14) * scale, RowPitch * scale);
+            }
+        }
+    }
+}

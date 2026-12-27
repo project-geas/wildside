@@ -280,7 +280,22 @@ public sealed partial class CampItemGrid : Control
     /// <param name="name">The item's name.</param>
     /// <param name="count">How many of the item are held.</param>
     /// <param name="highlighted">True when the row is the one under the cursor.</param>
-    public void SetRow(int slot, Texture2D? icon, string name, int count, bool highlighted)
+    /// <summary>
+    /// Fills one row of the grid: the item's icon, its name and its count.
+    /// </summary>
+    /// <param name="slot">The slot, counted column by column, fifteen rows to a column.</param>
+    /// <param name="icon">The item's 24 by 20 icon.</param>
+    /// <param name="name">The item's name.</param>
+    /// <param name="count">How many of the item the player holds.</param>
+    /// <param name="highlighted">Whether the retail's cursor is on this row.</param>
+    /// <param name="usable">
+    /// Whether the item can be used where the player is standing.  The retail draws an item the
+    /// rules do not allow in a dimmer colour -- <c>SCUS_972.03 0x00221EF0</c> picks colour **7** over
+    /// colour **1** with <c>movz s1,a2,a3</c> on the item's own "not usable" flag, and the longplay
+    /// (WA3 part 2, t=3715 s) shows exactly that: Mini Carrot, Seed Powder, Magicleaner, Clear Chime
+    /// and Heart Leaf in a grey-green against the panel's brown for the rest.
+    /// </param>
+    public void SetRow(int slot, Texture2D? icon, string name, int count, bool highlighted, bool usable = true)
     {
         if (slot < 0 || slot >= Capacity) return;
         LayoutRows();
@@ -289,6 +304,11 @@ public sealed partial class CampItemGrid : Control
         if (_names[slot] is { } n) n.Text = name;
         if (_counts[slot] is { } c) c.Text = count.ToString();
         if (_highlights[slot] is { } h) h.Visible = highlighted;
+        // The retail's dim colour (7) against its own (1): the longplay's dimmed names read about
+        // (88, 81, 48) where the rest read about (47, 26, 0).
+        Color rowInk = usable ? _ink : new Color(0.35f, 0.32f, 0.19f);
+        if (_names[slot] is { } nm) nm.AddThemeColorOverride("font_color", rowInk);
+        if (_counts[slot] is { } ct) ct.AddThemeColorOverride("font_color", rowInk);
     }
 
     /// <summary>

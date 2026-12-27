@@ -193,9 +193,13 @@ public partial class StageScene : Node3D
     private Label? _ecnLabel;
     private PanelContainer? _worldMapPanel;
     private Label? _worldMapLabel;
+    private WorldMapRegionList? _worldMapRegions;
     private ProgressBar? _worldMapDiscoveryBar;
     private ProgressBar? _worldMapCompletionBar;
     private int _worldMapSelection;
+
+    /// <summary>The retail world map's selected region (Midland Station, Westwood, ...).</summary>
+    private int _worldMapRegionCursor;
     public bool WorldMapOpen => _worldMapPanel is { Visible: true };
 
     /// <summary>
@@ -3424,6 +3428,17 @@ public partial class StageScene : Node3D
         wmVBox.AddChild(wmBarRow);
         _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
+        // The retail world map's region list, on the right of the map (SCUS_972.03
+        // 0x0029ED60..0x0029EDEC): the names twenty pixels apart, the chosen one in a lighter box.
+        // It is drawn over the map itself, in the game screen's own coordinates.
+        _worldMapRegions = new WorldMapRegionList
+        {
+            Position = new Vector2(0, 0),
+            Size = new Vector2(640, 448),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            ZIndex = 2,
+        };
+        _worldMapRegions.Build(font, ParchmentInk, ParchmentGreen);
         wmVBox.AddChild(BuildRetailButtonStrip(
             (Wild3ButtonPrompt.Circle, "Teleport"),
             (Wild3ButtonPrompt.Square, "Overworld"),
@@ -3432,6 +3447,8 @@ public partial class StageScene : Node3D
             (Wild3ButtonPrompt.R2, "Close")));
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
+        // The region list is drawn over the map, in the game screen's own coordinates.
+        _worldMapPanel.AddChild(_worldMapRegions!);
 
         _chapterCard = CreateWindowPanel(0.24f, 0.020f, 0.76f, 0.125f, ignoreMouse: true);
         _chapterCard.AddThemeStyleboxOverride("panel", new StyleBoxFlat
@@ -5717,6 +5734,15 @@ public partial class StageScene : Node3D
             $"Location: {locLbl}   Ride: {_content.World.ActiveTransportUpgradeSummary()} ({_content.World.UnlockedTransportCount}/4)",
             "----------------------------------------------------------------",
         };
+        // The retail world map lists its REGIONS on the right of the map (the longplay shows
+        // Midland Station, Westwood, East Highlands, Dune Canyon and Southfarm, with the chosen
+        // one in a lighter box -- SCUS_972.03 0x002D7158 entries 53 onwards, drawn by
+        // 0x0029ED60..0x0029EDEC), then the landmarks below.
+        if (_content.Executable is { WorldMapRegionNames.Count: >= 58 } regionNames)
+        {
+            _worldMapRegions?.SetRegions(regionNames.WorldMapRegionNames, _worldMapRegionCursor);
+            lines.Add("");
+        }
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
         {
             string cursor = i == _worldMapSelection ? ">>" : "  ";
@@ -7980,7 +8006,11 @@ public partial class StageScene : Node3D
                     string nm = _content.Catalog is { } cat && id < cat.ItemNames.Count && cat.ItemNames[id].Length > 0 ? cat.ItemNames[id] : $"Item #{id}";
                     // The retail's camp item icon is the inline UI icon at item id + 64.
                     var icon = _content.LoadInterfaceIcon(id + 64);
-                    _campItemGrid.SetRow(slot, icon, nm, _content.World.GetItemCount(id), slot == _campItemMenuCursor);
+                    // SCUS_972.03 0x00221ED4..0x00221EF0: the item's name is drawn in the dim
+                    // colour 7 instead of the panel's own colour 1 when the item cannot be used
+                    // where the player is standing.
+                    bool usable = _content.World.IsCampItemUsable(id, InOverworld);
+                    _campItemGrid.SetRow(slot, icon, nm, _content.World.GetItemCount(id), slot == _campItemMenuCursor, usable);
                 }
             }
             if (held.Count == 0)

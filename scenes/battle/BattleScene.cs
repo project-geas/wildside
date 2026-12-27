@@ -725,8 +725,30 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     private static readonly int[][] CommandCrossIcons = [[14, 12, 15, 16, 13], [19, 17, 18, 21, 20]];
     private const int ReloadCommandIcon = 22;
 
+    /// <summary>
+    /// The brightness the retail's command cross draws an unoffered cell's icon at, as a multiple
+    /// of the disc's own art.  The longplay's Encounter cross (WA3 part 1, t=1311 s) has one
+    /// Drifter and no Medium invoked, so its up cell (Medium) and down cell (Formation) are
+    /// drawn at about 0.4 of the art while the offered cells are drawn in full.
+    /// </summary>
+    public const float CommandCrossDimmedTint = 0.4f;
+
     public int CommandCrossLevel => _crossLevel;
     public int CommandCrossCell => _crossCell;
+
+    /// <summary>Places the command cross's cursor on a cell, for the capture harness.</summary>
+    public void SetCommandCrossCell(int cell)
+    {
+        _crossCell = Math.Clamp(cell, 0, 4);
+        RefreshCommandCross(0f);
+    }
+
+    /// <summary>Places the command cross on a level, for the capture harness.</summary>
+    public void SetCommandCrossLevel(int level)
+    {
+        _crossLevel = Math.Clamp(level, 0, 1);
+        RefreshCommandCross(0f);
+    }
     /// <summary>Retail <c>SCUS_972.03 0x00301690</c> command icon index of the currently highlighted Command Cross cell.</summary>
     public int ActiveCommandCrossIconIndex => ResolveCrossCellVisual(_crossLevel, _crossCell).IconIndex;
     /// <summary>Whether Jet's retail <c>Accelerator</c> follow-up cross (<c>SCUS_972.03 0x002EF660</c>) is currently active.</summary>
@@ -844,6 +866,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         bool isVehicle = Battle.IsSandcraftBattle || Battle.IsLombardiaBattle;
         if (level == 0)
         {
+            // The disc's Encounter Cross (SCUS_972.03 0x002E9C90) and its help table
+            // (0x002E231C): up is Medium (needs a Medium invoked), left is Auto Battle
+            // (always), centre is Get Ready (always), right is System (always) and down is
+            // Formation (needs a comrade).  The longplay's cross (WA3 part 1, t=1311 s) shows
+            // exactly that: with one Drifter and no Medium invoked, the up and down cells are
+            // drawn dim while left, centre and right are bright.
             return cell switch
             {
                 0 => true,
@@ -914,7 +942,24 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _statusLayer.AddChild(_commandCross);
     }
 
-    /// <summary>The cross's icons for its level, the offered cells bright and the rest dimmed, the cursor's cell larger.</summary>
+    /// <summary>
+    /// The cross's icons for its level: every cell the retail's rules offer at full brightness,
+    /// the cells they do not offer dimmed.
+    ///
+    /// The retail draws every cell the same size -- the longplay's cross (WA3 part 1, t=1311 s)
+    /// shows all five pictures in the same 32 by 32 box, the cursor's cell included, so nothing
+    /// is scaled or swelled.  The retail's <c>SCUS_972.03 0x0011D390</c> cross draw blends each
+    /// cell's picture with a 12-bit tint it reads from the picture descriptor's own colour
+    /// register (<c>+44</c> bright, <c>+48</c> dim) under the GS multiply mode
+    /// (<c>ori v1,v1,0x21</c> at <c>0x0011D8B8</c>).
+    ///
+    /// Fitting the footage's cells against the disc's own command icons (the executable's 32 by 32
+    /// sprites at <c>0x00301690</c>) gives the retail's rule: a cell the rules offer is drawn at
+    /// full brightness, and a cell they do not offer at about 0.4 of it.  The longplay's Encounter
+    /// cross at t=1311 s has one Drifter and no Medium invoked, so the up cell (Medium) and the
+    /// down cell (Formation) are dim while left (Auto Battle), centre (Get Ready) and right
+    /// (System) are bright -- and the cursor's cell is bright whichever cell it is on.
+    /// </summary>
     private void RefreshCommandCross(float time)
     {
         if (_commandCross is null || _content is null || Battle is null) return;
@@ -926,10 +971,14 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             TextureRect icon = _commandCells[cell];
             (Vector2 pos, int iconId) = ResolveCrossCellVisual(_crossLevel, cell);
             icon.Position = pos;
-            icon.Texture = _content.LoadCommandIcon(iconId);
-            icon.Modulate = IsCommandCellOffered(_crossLevel, cell) ? Colors.White : new Color(0.3f, 0.3f, 0.3f);
-            float swell = cell == _crossCell ? 1.2f + 0.05f * MathF.Sin(time * 6f) : 1f;
-            icon.Scale = new Vector2(swell, swell);
+            bool offered = IsCommandCellOffered(_crossLevel, cell);
+            // The retail dims with the GS multiply mode, so the dim has to be baked into the
+            // texture; a Godot Modulate would lift the dimmed cell toward the scene instead.
+            icon.Texture = offered
+                ? _content.LoadCommandIcon(iconId)
+                : _content.LoadDimmedCommandIcon(iconId, CommandCrossDimmedTint);
+            icon.Modulate = Colors.White;
+            icon.Scale = Vector2.One;
             icon.ZIndex = cell == _crossCell ? 1 : 0;
         }
     }
