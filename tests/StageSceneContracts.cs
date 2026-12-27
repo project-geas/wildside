@@ -2959,6 +2959,64 @@ public partial class StageSceneContracts : Node
                     seenEnemyIdleMeshes.Add(eMi.Mesh);
             }
             GD.Print($"LIVE_BATTLE_AUDIT: uniqueDrifterMeshes={seenBtlDrifterMeshes.Count} uniqueEnemyMeshes={seenEnemyIdleMeshes.Count}");
+            // Wave 179: the retail battle command cross's cell brightness, measured off the longplay.
+            // The disc's Encounter Cross (SCUS_972.03 0x002E9C90) and its help table (0x002E231C)
+            // give the five cells: up is Medium (slot 0), left Auto Battle (slot 1), centre Get
+            // Ready (slot 2), right System (slot 3) and down Formation (slot 4).  The retail's
+            // cross draw (0x0011D390) blends each cell's picture with a 12-bit tint it reads from
+            // the picture descriptor's own colour register under the GS multiply mode
+            // ('ori v1,v1,0x21' at 0x0011D8B8), so a cell the rules do not offer is drawn dimmer
+            // than the disc's art.  The longplay's Encounter cross (WA3 part 1, t=1311 s) has one
+            // Drifter and no Medium invoked, so its up and down cells are dim and its left,
+            // centre and right cells are bright.
+            {
+                // The dimmed tint the retail draws an unoffered cell at.
+                if (Scenes.Battle.BattleScene.CommandCrossDimmedTint is not (>= 0.35f and <= 0.45f))
+                    throw new InvalidOperationException(
+                        $"Wave 179: the retail command cross must dim an unoffered cell to about 0.4 of the art, got {Scenes.Battle.BattleScene.CommandCrossDimmedTint}.");
+                // The retail draws every cell the same size -- no swell on the cursor's cell.
+                for (int c179 = 0; c179 < 5; c179++)
+                {
+                    bool offered179 = battleScene.IsCommandCellOffered(0, c179);
+                    if (!offered179 && battleScene.CommandCrossCell == c179)
+                        throw new InvalidOperationException(
+                            $"Wave 179: the retail command cross's cursor sat on cell {c179}, which the rules do not offer.");
+                }
+                // With one Drifter and no Medium invoked, the retail offers only the centre, the
+                // left and the right cells: the up cell needs a Medium and the down cell a comrade.
+                List<Wild3PartyMember> savedParty179 = [.. content.World.Party];
+                List<int[]> savedMed179 = [];
+                foreach (Wild3PartyMember pm179 in savedParty179)
+                {
+                    int[] slots179 = new int[3];
+                    for (int s179 = 0; s179 < 3; s179++) slots179[s179] = pm179.GetMediumSlot(s179);
+                    savedMed179.Add(slots179);
+                }
+                while (content.World.Party.Count > 1) content.World.Party.RemoveAt(content.World.Party.Count - 1);
+                for (int m179 = 0; m179 < content.World.Party.Count; m179++)
+                    for (int s179 = 0; s179 < 3; s179++) content.World.Party[m179].SetMediumSlot(s179, -1);
+                try
+                {
+                    // cell 1 is up (Medium), cell 3 is down (Formation), per the disc's slots.
+                    if (battleScene.IsCommandCellOffered(0, 1))
+                        throw new InvalidOperationException(
+                            "Wave 179: the retail command cross's up cell (Medium) must not be offered with no Medium invoked.");
+                    if (battleScene.IsCommandCellOffered(0, 3))
+                        throw new InvalidOperationException(
+                            "Wave 179: the retail command cross's down cell (Formation) must not be offered with a single Drifter.");
+                    if (!battleScene.IsCommandCellOffered(0, 0) || !battleScene.IsCommandCellOffered(0, 2) || !battleScene.IsCommandCellOffered(0, 4))
+                        throw new InvalidOperationException(
+                            "Wave 179: the retail command cross's centre, right and left cells must always be offered.");
+                }
+                finally
+                {
+                    while (content.World.Party.Count > 0) content.World.Party.RemoveAt(content.World.Party.Count - 1);
+                    foreach (Wild3PartyMember pm179 in savedParty179) content.World.Party.Add(pm179);
+                    for (int m179 = 0; m179 < content.World.Party.Count && m179 < savedMed179.Count; m179++)
+                        for (int s179 = 0; s179 < 3; s179++) content.World.Party[m179].SetMediumSlot(s179, savedMed179[m179][s179]);
+                }
+            }
+
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
             // 0x002D7158 holds the landmarks first and then the regions: the longplay's world map
             // (WA3 part 2, t=3729 s) lists Midland Station, Westwood, East Highlands, Dune Canyon
@@ -3019,11 +3077,31 @@ public partial class StageSceneContracts : Node
                 Directory.CreateDirectory(Path.GetDirectoryName(btlPath) ?? ".");
                 await Frames(2);
                 SaveScreen(btlPath);
-                // and the command cross on its own, with the cursor on the centre cell
+                // And the command cross on its own, with the cursor on the centre cell and the
+                // party reduced to the single Drifter the longplay's battle (WA3 part 1, t=1311 s)
+                // has, so the cross's unoffered cells -- the up cell (Medium, none invoked) and the
+                // down cell (Formation, no comrade in sight) -- are dimmed as the footage shows.
+                List<Wild3PartyMember> savedParty = [.. content.World.Party];
+                List<int[]> savedMediums = [];
+                foreach (Wild3PartyMember pm in savedParty)
+                {
+                    int[] slots = new int[3];
+                    for (int s = 0; s < 3; s++) slots[s] = pm.GetMediumSlot(s);
+                    savedMediums.Add(slots);
+                }
+                while (content.World.Party.Count > 1) content.World.Party.RemoveAt(content.World.Party.Count - 1);
+                for (int m = 0; m < content.World.Party.Count; m++)
+                    for (int s = 0; s < 3; s++) content.World.Party[m].SetMediumSlot(s, -1);
                 battleScene.SelectCommand(0);
+                battleScene.SetCommandCrossCell(0);
                 await Frames(2);
                 string crossPath = Path.Combine(Path.GetDirectoryName(btlPath) ?? ".", "battle_cross.png");
                 SaveScreen(crossPath);
+                while (content.World.Party.Count > 0) content.World.Party.RemoveAt(content.World.Party.Count - 1);
+                foreach (Wild3PartyMember pm in savedParty) content.World.Party.Add(pm);
+                for (int m = 0; m < content.World.Party.Count && m < savedMediums.Count; m++)
+                    for (int s = 0; s < 3; s++) content.World.Party[m].SetMediumSlot(s, savedMediums[m][s]);
+                GD.Print($"CAPTURE_BATTLE_CROSS: party={content.World.Party.Count} mediums={content.World.CountEquippedMediums()} crossCell={battleScene.CommandCrossCell}");
             }
             if (seenBtlDrifterMeshes.Count < 2)
                 throw new InvalidOperationException($"Live BattleScene did not animate RetailDrifterMesh across 12 frames (unique={seenBtlDrifterMeshes.Count}).");

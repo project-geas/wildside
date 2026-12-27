@@ -186,6 +186,7 @@ public partial class RetailContent : Node
         _stageTextureMapCache.Clear();
         _icons.Clear();
         _commandIcons.Clear();
+        _dimmedCommandIcons.Clear();
         _buttonPrompts.Clear();
         _sysPictures.Clear();
         _continueBannerTex = null;
@@ -606,6 +607,9 @@ public partial class RetailContent : Node
 
     private readonly Dictionary<int, ImageTexture> _commandIcons = [];
 
+    /// <summary>The command icons dimmed the way the retail dims the cross's unselected cells.</summary>
+    private readonly Dictionary<int, ImageTexture> _dimmedCommandIcons = [];
+
     private readonly Dictionary<int, ImageTexture> _campTabIcons = [];
 
     /// <summary>
@@ -633,6 +637,35 @@ public partial class RetailContent : Node
         byte[] rgba = sys.ColourIndexes(indexes, Wild3SysArchive.CommandIconPalette);
         if (rgba.Length == 0) return null;
         return _commandIcons[index] = CreateRgbaTexture(Wild3Executable.CommandIconSize, Wild3Executable.CommandIconSize, rgba);
+    }
+
+    /// <summary>
+    /// One of the battle's 32 by 32 command icons, dimmed the way the retail dims them.
+    ///
+    /// The retail's command cross (<c>SCUS_972.03 0x0011D390</c>) blends each cell's picture with a
+    /// 12-bit tint under the GS **multiply** mode (<c>ori v1,v1,0x21</c> at <c>0x0011D8B8</c>), so
+    /// an unselected cell's art is scaled down without being lifted toward the scene behind it.
+    /// A Godot <c>Modulate</c> is an alpha blend, which lifts the dimmed cell instead, so the
+    /// dimming has to be baked into the texture: the art's own colours are multiplied by
+    /// <paramref name="factor"/> and its coverage is left alone.
+    /// </summary>
+    public ImageTexture? LoadDimmedCommandIcon(int index, float factor)
+    {
+        int key = (index + 1) * 1000 + Math.Clamp((int)(factor * 1000f), 0, 999);
+        if (_dimmedCommandIcons.TryGetValue(key, out ImageTexture? held)) return held;
+        if (SysArchive is not { } sys || Executable is not { } exe) return null;
+        byte[] indexes = exe.CommandIcon(index);
+        if (indexes.Length == 0) return null;
+        byte[] rgba = sys.ColourIndexes(indexes, Wild3SysArchive.CommandIconPalette);
+        if (rgba.Length == 0) return null;
+        float k = Math.Clamp(factor, 0f, 1f);
+        for (int i = 0; i < rgba.Length; i += 4)
+        {
+            rgba[i] = (byte)(rgba[i] * k);
+            rgba[i + 1] = (byte)(rgba[i + 1] * k);
+            rgba[i + 2] = (byte)(rgba[i + 2] * k);
+        }
+        return _dimmedCommandIcons[key] = CreateRgbaTexture(Wild3Executable.CommandIconSize, Wild3Executable.CommandIconSize, rgba);
     }
 
     /// <summary>A rectangle of one of <c>SYS/SYS.BIN</c>'s 4-bit sheets in <paramref name="palette"/>.</summary>
@@ -2694,6 +2727,7 @@ void fragment() {
         _actionSfxCache.Clear();
         _icons.Clear();
         _commandIcons.Clear();
+        _dimmedCommandIcons.Clear();
         _sysPictures.Clear();
         _continueBannerTex = null;
         _battleCameraCache.Clear();
