@@ -1414,6 +1414,8 @@ public partial class StageScene : Node3D
     private int _encounterCancelPresses;
     private int _campPage;
 
+    private bool _campPanelHiddenForCapture;
+
     /// <summary>The camp menu's World Map page's selected place.</summary>
     private int _campWorldMapCursor;
     private int _campStatusView; // 0=Character, 1=Sandcraft, 2=Lombardia (SCUS_972.03 0x002E34F8..0x002E3500)
@@ -1508,8 +1510,24 @@ public partial class StageScene : Node3D
     /// <summary>The camp <c>Item</c> page's icon grid, built once and refilled on every refresh.</summary>
     private CampItemGrid? _campItemGrid;
 
+    /// <summary>The camp menu's page tab bar, built once and refreshed on every page change.</summary>
+    private CampPageBar? _campPageBar;
+
+    /// <summary>Lets the capture harness rebuild the camp page bar with a different icon set.</summary>
+    public Action? CampPageBarRebuild { get; set; }
+
     /// <summary>Whether the in-game Camp Menu overlay is currently open.</summary>
     public bool CampMenuOpen => _campPanel?.Visible == true;
+
+    /// <summary>
+    /// Hides the camp panel so a capture of something behind it can be taken; the capture
+    /// harness sets it and the panel is restored on the next refresh.
+    /// </summary>
+    public bool CampPanelHiddenForCapture
+    {
+        get => _campPanelHiddenForCapture;
+        set { _campPanelHiddenForCapture = value; if (_campPanel is not null) _campPanel.Visible = !value; }
+    }
     private ColorRect? _fadeRect;
     private ColorRect? _screenSaverRect;
     private float _idleSeconds;
@@ -3223,6 +3241,14 @@ public partial class StageScene : Node3D
         var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         campVBox.AddThemeConstantOverride("separation", 6);
         campVBox.AddChild(BuildRetailWindowTab("RetailCampTab", "Camp - Items", out _campTabLabel));
+        // SCUS_972.03 0x00228188..0x00228348: the retail camp menu's page tab bar is a row of
+        // tabs, each a 32 by 32 icon (the inline UI icon table at 0x0030B690) with the active one
+        // boxed.  The longplay (WA3 part 2, t=3715 s) shows the Item tab -- a flask -- beside
+        // four icon-only tabs: a horn, a green swirl, a bird and a star field.
+        _campPageBar = new CampPageBar { CustomMinimumSize = new Vector2(0, 40), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _campPageBar.Build(_content, ParchmentGreen, ParchmentInk);
+        CampPageBarRebuild = () => _campPageBar?.RebuildForCapture();
+        campVBox.AddChild(_campPageBar);
         var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
         portraitStrip.AddThemeConstantOverride("separation", 8);
         for (int i = 0; i < 4; i++)
@@ -7845,12 +7871,14 @@ public partial class StageScene : Node3D
     private void RefreshCampMenu()
     {
         if (_campLabel is null) return;
+        if (_campPageBar is not null) _campPageBar.SetActivePage(_campPage);
         if (_campTabLabel is not null) _campTabLabel.Text = _campPage switch
         {
             0 => "Items & Status",
             1 => "ARMs & Medium",
             2 => "Garden & Quests",
-            _ => "System & Data",
+            3 => "System & Data",
+            _ => "World Map",
         };
         for (int i = 0; i < 4; i++)
         {

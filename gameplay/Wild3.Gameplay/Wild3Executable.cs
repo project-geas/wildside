@@ -499,6 +499,15 @@ public sealed class Wild3Executable
     public const uint CommandIconAddress = 0x00301690;
     public const int CommandIconSize = 32, CommandIconCount = 40;
 
+    /// <summary>
+    /// The camp menu's page tab icons: 32 by 32, eight bits a pixel, from <c>0x0030B690</c>,
+    /// 1024 bytes each.  The draw at <c>0x00228188</c> reads them at <c>0x0030B690 + 15360</c>
+    /// (the first tab) and the camp <c>Item</c> tab's own icon at <c>0x00226698</c> reads
+    /// <c>0x0030B690 + 17408</c>.
+    /// </summary>
+    public const uint CampTabIconAddress = 0x0030B690;
+    public const int CampTabIconSize = 32, CampTabIconCount = 40;
+
     /// <summary>Retail battle command cross layout table (<c>SCUS_972.03 0x002E9C90</c>): 10 entries of 16 bytes (0..4 Encounter Cross, 5..9 Fight Cross).</summary>
     public const uint FootCommandCrossAddress = 0x002E9C90;
     /// <summary>Retail Lombardia battle command cross table (<c>SCUS_972.03 0x002F0770</c>, referenced at <c>0x0025C148</c>): 10 entries of 16 bytes (0..4 Encounter Cross, 5..9 Missile Might/Force/Attack Arm/Dragon ARM/Guard).</summary>
@@ -961,12 +970,22 @@ public sealed class Wild3Executable
 
     private readonly byte[] _commandIcons;
 
+    private readonly byte[] _campTabIcons;
+
     /// <summary>One command icon's palette indexes, row by row, or none when there is no such icon.</summary>
     public byte[] CommandIcon(int index)
     {
         int size = CommandIconSize * CommandIconSize;
         if (index < 0 || index >= CommandIconCount) return [];
         return _commandIcons.AsSpan(index * size, size).ToArray();
+    }
+
+    /// <summary>One camp menu page tab icon's palette indexes, row by row, or none when there is no such icon.</summary>
+    public byte[] CampTabIcon(int index)
+    {
+        int size = CampTabIconSize * CampTabIconSize;
+        if (index < 0 || index >= CampTabIconCount || (index + 1) * size > _campTabIcons.Length) return [];
+        return _campTabIcons.AsSpan(index * size, size).ToArray();
     }
 
     /// <summary>One interface icon's palette indexes, row by row, or none when there is no such icon.</summary>
@@ -1992,6 +2011,10 @@ public sealed class Wild3Executable
         if (commandIcons < 0 || commandIcons + CommandIconCount * CommandIconSize * CommandIconSize > bytes.Length)
             throw new InvalidDataException("The executable is too small to hold the battle's command icons.");
         _commandIcons = bytes.AsSpan(commandIcons, CommandIconCount * CommandIconSize * CommandIconSize).ToArray();
+        int campTabIcons = OffsetOf(CampTabIconAddress);
+        if (campTabIcons < 0 || campTabIcons + CampTabIconCount * CampTabIconSize * CampTabIconSize > bytes.Length)
+            throw new InvalidDataException("The executable is too small to hold the camp menu's tab icons.");
+        _campTabIcons = bytes.AsSpan(campTabIcons, CampTabIconCount * CampTabIconSize * CampTabIconSize).ToArray();
         int battleObjects = OffsetOf(BattleObjectTableAddress);
         if (battleObjects < 0 || battleObjects + BattleObjectCount * 4 > bytes.Length)
             throw new InvalidDataException("The executable holds no battle object sector table.");

@@ -974,12 +974,35 @@ public partial class StageSceneContracts : Node
             scene.CloseMillenniumPuzzleOverlay();
             if (scene.PuzzleOverlayOpen)
                 throw new InvalidOperationException("CloseMillenniumPuzzleOverlay failed.");
+            foreach (string argPre in OS.GetCmdlineUserArgs())
+            {
+                if (argPre.StartsWith("--capture-ui-icons=", StringComparison.Ordinal))
+                {
+                    int first = 0, count = 32;
+                    string spec = argPre["--capture-ui-icons=".Length..];
+                    int at = spec.IndexOf('=');
+                    if (at >= 0)
+                    {
+                        first = int.Parse(spec[..at]);
+                        count = int.Parse(spec[(at + 1)..]);
+                    }
+                    CampPageBar.CaptureIconIndexes = Enumerable.Range(first, count).ToArray();
+                }
+            }
             scene.ToggleCampMenu();
             if (!scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not open.");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-camp=", StringComparison.Ordinal))
                 {
+                    foreach (string argPre in OS.GetCmdlineUserArgs())
+                    {
+                        if (!argPre.StartsWith("--capture-ui-icons=", StringComparison.Ordinal)) continue;
+                        string spec = argPre["--capture-ui-icons=".Length..];
+                        CampPageBar.CaptureIconIndexes = spec.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                            .Select(int.Parse).ToArray();
+                        scene.CampPageBarRebuild?.Invoke();
+                    }
                     await Frames(2);
                     string cPath = arg["--capture-camp=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(cPath) ?? ".");
@@ -988,6 +1011,45 @@ public partial class StageSceneContracts : Node
             }
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
+                if (arg.StartsWith("--capture-ui-icons=", StringComparison.Ordinal))
+                {
+                    // Show a wide row of the executable's inline UI icons so they can be
+                    // compared with the footage's camp tab bar.
+                    // Render the executable's inline UI icons through the repo's own loader, so
+                    // the palette is the retail's.
+                    var rc169 = GetNode<Runtime.RetailContent>("/root/RetailContent");
+                    var sheet = new Image();
+                    for (int i169 = 0; i169 < 64; i169++)
+                    {
+                        if (rc169.LoadInterfaceIcon(i169) is not { } tex169) continue;
+                        var img169 = tex169.GetImage();
+                        sheet.BlitRect(img169, new Rect2I(0, 0, img169.GetWidth(), img169.GetHeight()),
+                            new Vector2I((i169 % 16) * 24, (i169 / 16) * 20));
+                    }
+                    var s169 = sheet.GetSize();
+                    var ui169 = new TextureRect
+                    {
+                        Texture = ImageTexture.CreateFromImage(sheet),
+                        Position = new Vector2(0, 0),
+                        Size = new Vector2(s169.X * 3, s169.Y * 3),
+                        TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+                        MouseFilter = Control.MouseFilterEnum.Ignore,
+                        ZIndex = 100,
+                    };
+                    // Draw the sheet over everything: a full-screen CanvasLayer so nothing
+                    // else in the scene can cover it.
+                    var uiLayer = new CanvasLayer { Layer = 100 };
+                    uiLayer.AddChild(ui169);
+                    AddChild(uiLayer);
+                    scene.CampPanelHiddenForCapture = true;
+                    CampPageBar.CaptureIconIndexes = [36, 37, 38, 39, 40];
+                    await Frames(2);
+                    scene.CampPanelHiddenForCapture = false;
+                    string uiPath = arg["--capture-ui-icons=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(uiPath) ?? ".");
+                    SaveScreen(uiPath);
+                    ui169.QueueFree();
+                }
                 if (arg.StartsWith("--capture-camp-items=", StringComparison.Ordinal))
                 {
                     // Give the player a spread of items so the grid's three columns show.
@@ -5506,6 +5568,20 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
+                // Wave 174: the retail camp menu's page tab bar.  The longplay (WA3 part 2,
+                // t=3715 s) shows the camp tab bar as the Item tab -- a flask -- beside four
+                // icon-only tabs: a golden wing, a green swirl, an orange bird and a blue field
+                // of stars.  The Item tab's icon is inline UI icon 36 (the retail reads it at a
+                // fixed offset, 'addiu s7,v0,17408' at 0x00226698) and the wing, the bird and the
+                // stars are icons 41, 149 and 277 by shape.
+                if (CampPageBar.TabIconIndexes.Length != 5
+                    || CampPageBar.TabIconIndexes[0] != 36
+                    || CampPageBar.TabIconIndexes[1] != 41
+                    || CampPageBar.TabIconIndexes[3] != 149
+                    || CampPageBar.TabIconIndexes[4] != 277)
+                    throw new InvalidOperationException(
+                        $"Wave 174: the camp page tab bar's icons must be 36, 41, the swirl, 149 and 277, got [{string.Join(",", CampPageBar.TabIconIndexes)}].");
+
                 // Wave 171: the retail camp Item page's geometry, cross-checked against the
                 // longplay.  SCUS_972.03 0x00221D50..0x00221F70: the list is three columns of
                 // fifteen rows with a twenty-pixel row pitch in the 640 by 448 game screen
