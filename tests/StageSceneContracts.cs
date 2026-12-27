@@ -3017,6 +3017,22 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 185: the retail camp menu's page tab bar draws each tab's ICON and then its
+            // LABEL (SCUS_972.03 0x00228168..0x00228278): the icon 24 by 20 at the tab's own x plus
+            // fourteen and the label at that x plus sixteen in a 32-wide box, the label's text from
+            // the camp menu's label table at 0x002E3390.  Only the Item tab carries a label; the four
+            // icon-only tabs have none, which the longplay's camp bar (WA3 part 2, t=3715 s) shows as
+            // the flask with the word "Item" beside it and then four bare icons.
+            {
+                if (CampPageBar.ItemTabLabel != "Item")
+                    throw new InvalidOperationException(
+                        $"Wave 185: the retail camp Item tab's label must be \"Item\", got \"{CampPageBar.ItemTabLabel}\".");
+                // The Item tab's own icon is the command icon 17, the flask.
+                if (CampPageBar.ItemTabCommandIcon != 17)
+                    throw new InvalidOperationException(
+                        $"Wave 185: the retail camp Item tab's icon must be command icon 17, got {CampPageBar.ItemTabCommandIcon}.");
+            }
+
             // Wave 182: the retail camp item list's dimmed names.  The disc's camp item list
             // (SCUS_972.03 0x00221E30..0x00221F00) draws each item's name in colour 1 normally
             // and in the dimmer colour 7 when the item cannot be used where the player stands:

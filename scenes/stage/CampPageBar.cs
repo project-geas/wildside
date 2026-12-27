@@ -83,6 +83,10 @@ public sealed partial class CampPageBar : Control
 
     private readonly TextureRect[] _icons = new TextureRect[CaptureCapacity];
     private readonly Panel[] _frames = new Panel[CaptureCapacity];
+    private readonly Label[] _labels = new Label[CaptureCapacity];
+
+    /// <summary>The camp <c>Item</c> tab's own label, the one the longplay shows beside its flask.</summary>
+    public const string ItemTabLabel = "Item";
 
     /// <summary>The most tabs the capture harness can show at once.</summary>
     public const int CaptureCapacity = 32;
@@ -94,6 +98,9 @@ public sealed partial class CampPageBar : Control
     public int ActivePage { get; private set; }
 
     private RetailContent? _content;
+
+    /// <summary>The font the bar's tab labels are drawn in.</summary>
+    private Font? _font;
 
     /// <summary>
     /// Rebuilds the bar's tabs for the capture harness's icon set, if it changed since the
@@ -117,9 +124,10 @@ public sealed partial class CampPageBar : Control
     }
 
     /// <summary>Builds the bar's five tabs.</summary>
-    public void Build(RetailContent content, Color active, Color inactive)
+    public void Build(RetailContent content, Color active, Color inactive, Font? font = null)
     {
         _content = content;
+        _font = font;
         int tabs = Math.Min(CaptureIconIndexes is { } ci ? ci.Length : PageCount, CaptureCapacity);
         for (int i = 0; i < tabs; i++)
         {
@@ -158,6 +166,29 @@ public sealed partial class CampPageBar : Control
             }
             else if (content.LoadInterfaceIcon(iconIndex) is { } tex) icon.Texture = tex;
             frame.AddChild(icon);
+            // SCUS_972.03 0x00228168..0x00228278: the retail's tab bar draws each tab's ICON and then
+            // its LABEL beside it -- the icon 24 by 20 at the tab's own x plus fourteen and the label
+            // at that x plus sixteen in a 32-wide box.  Only the Item tab carries a label; the four
+            // icon-only tabs have none, which the longplay's camp bar (WA3 part 2, t=3715 s) shows as
+            // the flask with the word "Item" beside it and then four bare icons.
+            if (i == 0)
+            {
+                var label = new Label
+                {
+                    Name = "ItemTabLabel",
+                    Text = ItemTabLabel,
+                    MouseFilter = MouseFilterEnum.Ignore,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                if (_font is not null)
+                {
+                    label.AddThemeFontOverride("font", _font);
+                    label.AddThemeFontSizeOverride("font_size", 16);
+                }
+                label.AddThemeColorOverride("font_color", inactive);
+                frame.AddChild(label);
+                if (i < CaptureCapacity) _labels[i] = label;
+            }
             AddChild(frame);
             if (i < CaptureCapacity) { _frames[i] = frame; _icons[i] = icon; }
         }
@@ -175,7 +206,16 @@ public sealed partial class CampPageBar : Control
         }
     }
 
-    /// <summary>Lays the five tabs out in a row, each 32 by 32 as the retail draws them.</summary>
+    /// <summary>
+    /// Lays the five tabs out in a row, each 32 by 32 as the retail draws them.
+    ///
+    /// The retail's tab bar (SCUS_972.03 0x00228168..0x00228278) draws each tab's **icon and then its
+    /// label**: the icon 24 by 20 at the tab's own x plus fourteen and the label at that x plus sixteen in
+    /// a 32-wide box.  The longplay's camp bar (WA3 part 2, t=3715 s) shows the <c>Item</c> tab as a
+    /// flask with the word "Item" beside it, its ink measured at game x 185 to 214, and then the four
+    /// icon-only tabs.  So the <c>Item</c> tab's icon is drawn at the tab's left plus fourteen and its
+    /// label beside it, while the other tabs keep a bare centred icon.
+    /// </summary>
     private void LayoutTabs()
     {
         if (Size.X <= 0f) return;
@@ -190,8 +230,19 @@ public sealed partial class CampPageBar : Control
             }
             if (_icons[i] is { } ic)
             {
-                ic.Position = new Vector2((slot - 32f) / 2f, 4f);
-                ic.Size = new Vector2(32f, 32f);
+                if (i == 0 && _labels[0] is { } lab)
+                {
+                    // The Item tab: the icon at the tab's left plus fourteen, the label beside it.
+                    ic.Position = new Vector2(14f, 4f);
+                    ic.Size = new Vector2(24f, 20f);
+                    lab.Position = new Vector2(30f, 2f);
+                    lab.Size = new Vector2(32f, 24f);
+                }
+                else
+                {
+                    ic.Position = new Vector2((slot - 32f) / 2f, 4f);
+                    ic.Size = new Vector2(32f, 32f);
+                }
             }
         }
     }

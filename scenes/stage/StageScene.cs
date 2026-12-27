@@ -3256,7 +3256,7 @@ public partial class StageScene : Node3D
         // boxed.  The longplay (WA3 part 2, t=3715 s) shows the Item tab -- a flask -- beside
         // four icon-only tabs: a horn, a green swirl, a bird and a star field.
         _campPageBar = new CampPageBar { CustomMinimumSize = new Vector2(0, 40), MouseFilter = Control.MouseFilterEnum.Ignore };
-        _campPageBar.Build(_content, ParchmentGreen, ParchmentInk);
+        _campPageBar.Build(_content, ParchmentGreen, ParchmentInk, font);
         CampPageBarRebuild = () => _campPageBar?.RebuildForCapture();
         campVBox.AddChild(_campPageBar);
         var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
