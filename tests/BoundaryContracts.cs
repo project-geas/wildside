@@ -5067,6 +5067,11 @@ public partial class BoundaryContracts : Node
                 wLoaded29.SetItemCount(Wild3ItemIds.Moonstone, 1);
                 wLoaded29.SetItemCount(Wild3ItemIds.DragonFossil, 3);
                 wLoaded29.ItemSortPriority = Wild3ItemCategory.Gear;
+                // The retail's camp Sort re-orders the item list, so the sort mode only applies
+                // once Sort has been used (SCUS_972.03 0x00221748 / 0x00225844).
+                wLoaded29.CycleItemSortPriority();
+                wLoaded29.CycleItemSortPriority();
+                wLoaded29.CycleItemSortPriority();
                 var sortedGear = wLoaded29.GetSortedHeldItemIds(256);
                 if (sortedGear.Count < 3 || sortedGear[0] != Wild3ItemIds.Moonstone)
                     throw new InvalidOperationException($"ItemSortPriority=Gear did not prioritize Moonstone first (got {string.Join(",", sortedGear)}).");
@@ -16805,6 +16810,12 @@ public partial class BoundaryContracts : Node
                 foreach (int id in new[] { 0, 13, 24, 28, 37, 48, 106, 128, 132 }) w109.SetItemCount(id, 1);
 
                 w109.ItemSortPriority = Wild3ItemCategory.Consumables;
+                // The retail's camp Sort re-orders the camp item list, so the sorted order is
+                // only what the page shows once Sort has been used (SCUS_972.03 0x00221748 /
+                // 0x00225844 dispatching to 0x00220E30 / 0x00220F60 / 0x00221090).
+                w109.CycleItemSortPriority();
+                w109.CycleItemSortPriority();
+                w109.CycleItemSortPriority();
                 var m0 = w109.GetSortedHeldItemIds(160, recs109);
                 int[] expM0 = [0, 24, 13, 106, 28, 48, 37, 132, 128];
                 if (!m0.SequenceEqual(expM0))

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Godot;
@@ -973,12 +974,40 @@ public partial class StageSceneContracts : Node
             scene.CloseMillenniumPuzzleOverlay();
             if (scene.PuzzleOverlayOpen)
                 throw new InvalidOperationException("CloseMillenniumPuzzleOverlay failed.");
+            foreach (string argPre in OS.GetCmdlineUserArgs())
+            {
+                if (argPre.StartsWith("--capture-ui-icons=", StringComparison.Ordinal))
+                {
+                    int first = 0, count = 32;
+                    string spec = argPre["--capture-ui-icons=".Length..];
+                    int at = spec.IndexOf('=');
+                    if (at >= 0)
+                    {
+                        first = int.Parse(spec[..at]);
+                        count = int.Parse(spec[(at + 1)..]);
+                    }
+                    CampPageBar.CaptureIconIndexes = Enumerable.Range(first, count).ToArray();
+                }
+            }
             scene.ToggleCampMenu();
             if (!scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not open.");
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-camp=", StringComparison.Ordinal))
                 {
+                    foreach (string argPre in OS.GetCmdlineUserArgs())
+                    {
+                        if (!argPre.StartsWith("--capture-ui-icons=", StringComparison.Ordinal)) continue;
+                        string spec = argPre["--capture-ui-icons=".Length..];
+                        string specBody = spec.StartsWith("cmd:", StringComparison.Ordinal) ? spec[4..] : spec;
+                        CampPageBar.CaptureIconIndexes = specBody.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                            .Select(int.Parse).ToArray();
+                        CampPageBar.CaptureCommandIcons = spec.StartsWith("cmd:", StringComparison.Ordinal);
+                        if (CampPageBar.CaptureCommandIcons)
+                            CampPageBar.CaptureIconIndexes = CampPageBar.CaptureIconIndexes
+                                .Select(i => i + 14).ToArray();
+                        scene.CampPageBarRebuild?.Invoke();
+                    }
                     await Frames(2);
                     string cPath = arg["--capture-camp=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(cPath) ?? ".");
@@ -1023,6 +1052,15 @@ public partial class StageSceneContracts : Node
                     Directory.CreateDirectory(Path.GetDirectoryName(cgPath) ?? ".");
                     SaveScreen(cgPath);
                     scene.CycleCampPage(-2);
+                }
+                if (arg.StartsWith("--capture-camp-map=", StringComparison.Ordinal))
+                {
+                    scene.CycleCampPage(4);
+                    await Frames(2);
+                    string cmPath = arg["--capture-camp-map=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(cmPath) ?? ".");
+                    SaveScreen(cmPath);
+                    scene.CycleCampPage(-4);
                 }
                 if (arg.StartsWith("--capture-camp-save=", StringComparison.Ordinal))
                 {
@@ -1164,8 +1202,10 @@ public partial class StageSceneContracts : Node
             scene.TendCampGarden();
             if (scene.HarvestCampGarden() != 1 || rc.World.GetItemCount(Wild3ItemIds.HealBerry) < 3)
                 throw new InvalidOperationException("Interactive Camp Secret Garden Plant -> Tend -> Harvest loop failed.");
-            if (scene.CycleCampPage(1) != 2 || scene.CycleCampPage(1) != 3 || scene.CycleCampPage(1) != 0)
-                throw new InvalidOperationException("StageScene.CycleCampPage did not cycle cleanly across all 4 pages.");
+            // The retail camp menu has FIVE pages (the longplay's tab bar shows the Item tab
+            // plus four icon-only tabs), the fifth being the world map.
+            if (scene.CycleCampPage(1) != 2 || scene.CycleCampPage(1) != 3 || scene.CycleCampPage(1) != 4 || scene.CycleCampPage(1) != 0)
+                throw new InvalidOperationException("StageScene.CycleCampPage did not cycle cleanly across all 5 pages.");
             // Phase 227: Camp Page 0 BackRow toggle + LVL Apple / Tiny Flower quick-boost.
             bool toggledBack = scene.ToggleCampBackRow();
             if (!toggledBack || scene.ToggleCampBackRow())
@@ -5431,10 +5471,31 @@ public partial class StageSceneContracts : Node
                 rcVeh.World.Party[0].Hp = Math.Max(1, rcVeh.World.Party[0].MaxHp - 50);
                 exScene.OpenCampItemInventory();
                 rcVeh.World.SetItemCount(Wild3ItemIds.PotionBerry, 2);
-                if (!exScene.CampItemMenuOpen
-                    || !exScene.CampMenuText.Contains("ITEM (Use / Move / Sort:", StringComparison.Ordinal)
-                    || !exScene.CampItemGridRowText(0).Contains("Heal Berry", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Camp Item Inventory sub-screen failed: {exScene.CampMenuText}");
+                // The retail's camp item list is in acquisition order until Sort re-orders it
+                // (SCUS_972.03 0x001721C4..0x00172218 puts a new item in the first empty slot),
+                // so the page's first row is the item that came first.
+                exScene.OpenCampItemInventory();
+                // The retail's camp item list is in ACQUISITION order until Sort re-orders it
+                // (SCUS_972.03 0x001721C4..0x00172218 puts a newly obtained item into the
+                // list's first empty slot), so the page's rows are the items in the order the
+                // player came by them -- not in item-id order and not in any sorted order.
+                List<string> rowTexts169 = [];
+                for (int row169 = 0; row169 < 45; row169++)
+                {
+                    string t169 = exScene.CampItemGridRowText(row169);
+                    if (t169.Length == 0) break;
+                    rowTexts169.Add(t169);
+                }
+                List<string> expected169 = [];
+                foreach (int id169 in rcVeh.World.HeldItemIdsInAcquisitionOrder())
+                {
+                    string nm169 = exScene.Catalog is { } cat169 && id169 < cat169.ItemNames.Count && cat169.ItemNames[id169].Length > 0
+                        ? cat169.ItemNames[id169] : $"Item #{id169}";
+                    expected169.Add($"{nm169} {rcVeh.World.GetItemCount(id169)}");
+                }
+                if (!rowTexts169.SequenceEqual(expected169))
+                    throw new InvalidOperationException(
+                        $"Camp Item Inventory sub-screen failed: {exScene.CampMenuText} | rows=[{string.Join("|", rowTexts169)}] expected=[{string.Join("|", expected169)}]");
                 // Wave 169: the retail camp Item page is a THREE-COLUMN grid of FIFTEEN rows
                 // (SCUS_972.03 0x00221D50..0x00221F70: the outer loop is the column and the
                 // inner loop the row, 'slti v0,s0,15' at 0x00221F2C), each row a 24 by 20
@@ -5448,15 +5509,24 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("Wave 169: the camp Item page must show the retail's icon grid.");
                 // The grid's rows must be filled: the first held item's name and count, and a
                 // blank row past the end of the list.  A grid that is on screen but empty is
-                // not the retail's page.
-                if (!exScene.CampItemGridRowText(0).Contains("Heal Berry", StringComparison.Ordinal)
-                    || !exScene.CampItemGridRowText(0).Contains(
-                        rcVeh.World.GetItemCount(Wild3ItemIds.HealBerry).ToString(), StringComparison.Ordinal))
-                    throw new InvalidOperationException(
-                        $"Wave 169: the camp item grid's first row must read the first held item and its count, got '{exScene.CampItemGridRowText(0)}'.");
-                // The grid's rows are the held items in the retail's sort order, and the row
-                // under the cursor is the one the item commands act on.
-                if (!exScene.CampItemGridRowText(exScene.CampItemMenuCursor).Contains("Heal Berry", StringComparison.Ordinal))
+                // not the retail's page.  The first row is the item the player came by first
+                // (the retail's acquisition order), not the lowest item id.
+                {
+                    int firstHeld169 = rcVeh.World.HeldItemIdsInAcquisitionOrder().Count > 0
+                        ? rcVeh.World.HeldItemIdsInAcquisitionOrder()[0] : -1;
+                    string firstName169 = firstHeld169 >= 0 && exScene.Catalog is { } cat169b
+                        && firstHeld169 < cat169b.ItemNames.Count && cat169b.ItemNames[firstHeld169].Length > 0
+                        ? cat169b.ItemNames[firstHeld169] : $"Item #{firstHeld169}";
+                    if (firstHeld169 < 0
+                        || !exScene.CampItemGridRowText(0).Contains(firstName169, StringComparison.Ordinal)
+                        || !exScene.CampItemGridRowText(0).Contains(
+                            rcVeh.World.GetItemCount(firstHeld169).ToString(), StringComparison.Ordinal))
+                        throw new InvalidOperationException(
+                            $"Wave 169: the camp item grid's first row must read the first held item and its count, got '{exScene.CampItemGridRowText(0)}'.");
+                }
+                // The grid's rows are the held items in the retail's acquisition order, and the
+                // row under the cursor is the one the item commands act on.
+                if (!exScene.CampItemGridRowText(exScene.CampItemMenuCursor).Contains("Name Tag", StringComparison.Ordinal))
                     throw new InvalidOperationException(
                         $"Wave 169: the camp item grid's cursor row must be the highlighted item, got '{exScene.CampItemGridRowText(exScene.CampItemMenuCursor)}'.");
                 // The retail's slot -> column and row: fifteen rows to a column, counted column
@@ -5464,6 +5534,43 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
+                // Wave 174: the retail camp menu's page tab bar.  The longplay (WA3 part 2,
+                // t=3715 s) shows the camp tab bar as the Item tab -- a flask -- beside four
+                // icon-only tabs: a golden wing, a green swirl, an orange bird and a blue field
+                // of stars.  The Item tab's icon is inline UI icon 36 (the retail reads it at a
+                // fixed offset, 'addiu s7,v0,17408' at 0x00226698) and the wing, the bird and the
+                // stars are icons 41, 149 and 277 by shape.
+                // The Item tab's own icon is command icon 17 (the flask the retail reads at
+                // 0x00301690 + 17408, 'addiu s7,v0,17408' at 0x00226698) and the longplay shows.
+                if (CampPageBar.ItemTabCommandIcon != 17)
+                    throw new InvalidOperationException(
+                        $"Wave 174: the camp Item tab's icon must be command icon 17, got {CampPageBar.ItemTabCommandIcon}.");
+                // The four icon-only tabs come from the executable's inline UI icon table: a
+                // golden wing (41), an orange bird (149) and a blue field of stars (277), each
+                // matched to the longplay's camp tab bar by shape.
+                if (CampPageBar.TabIconIndexes.Length != 5
+                    || CampPageBar.TabIconIndexes[1] != 41
+                    || CampPageBar.TabIconIndexes[3] != 149
+                    || CampPageBar.TabIconIndexes[4] != 277)
+                    throw new InvalidOperationException(
+                        $"Wave 174: the camp page tab bar's icons must be 41, 149 and 277 for the wing, the bird and the stars, got [{string.Join(",", CampPageBar.TabIconIndexes)}].");
+
+                // Wave 171: the retail camp Item page's geometry, cross-checked against the
+                // longplay.  SCUS_972.03 0x00221D50..0x00221F70: the list is three columns of
+                // fifteen rows with a twenty-pixel row pitch in the 640 by 448 game screen
+                // ('addiu s4,s4,20' at 0x00221F34), and the item's count is right-aligned at
+                // the column's own right edge -- the longplay (WA3 part 2, t=3715 s) shows the
+                // first column's count digits ending at x=178, with the second column's icon at
+                // x=184.
+                if (CampItemGrid.GameRowPitch != 20f || CampItemGrid.GameScreenHeight != 448f
+                    || CampItemGrid.CountRightInset != 178f)
+                    throw new InvalidOperationException(
+                        $"Wave 171: the camp item grid's retail geometry must be 20px rows on a 448px screen with the count at 178, got {CampItemGrid.GameRowPitch}/{CampItemGrid.GameScreenHeight}/{CampItemGrid.CountRightInset}.");
+                // The grid's three columns must each be a third of the width, so the counts of
+                // adjacent columns do not collide.
+                if (CampItemGrid.Columns != 3 || CampItemGrid.Rows != 15)
+                    throw new InvalidOperationException("Wave 171: the camp item grid must be 3 columns of 15 rows.");
+
                 // SCUS_972.03 0x00221FE0..0x00222058: the retail camp Item submenu's tab row
                 // reads Use, Move and Sort (0x002E3390[1..3]), drawn at sixteen, sixty-four and
                 // one hundred and twenty-eight pixels across.

@@ -606,6 +606,23 @@ public partial class RetailContent : Node
 
     private readonly Dictionary<int, ImageTexture> _commandIcons = [];
 
+    private readonly Dictionary<int, ImageTexture> _campTabIcons = [];
+
+    /// <summary>
+    /// One of the camp menu's page tab icons: 32 by 32, from the executable's tab icon table
+    /// at <c>0x0030B690</c>, in SYS.BIN's icon palette.
+    /// </summary>
+    public ImageTexture? LoadCampTabIcon(int index)
+    {
+        if (_campTabIcons.TryGetValue(index, out ImageTexture? held)) return held;
+        if (SysArchive is not { } sys || Executable is not { } exe) return null;
+        byte[] indexes = exe.CampTabIcon(index);
+        if (indexes.Length == 0) return null;
+        byte[] rgba = sys.ColourIndexes(indexes, Wild3SysArchive.IconPalette);
+        if (rgba.Length == 0) return null;
+        return _campTabIcons[index] = CreateRgbaTexture(Wild3Executable.CampTabIconSize, Wild3Executable.CampTabIconSize, rgba);
+    }
+
     /// <summary>One of the battle's 32 by 32 command icons, from the executable, in SYS.BIN's command palette.</summary>
     public ImageTexture? LoadCommandIcon(int index)
     {
