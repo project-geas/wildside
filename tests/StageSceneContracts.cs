@@ -3017,6 +3017,36 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 182: the retail camp item list's dimmed names.  The disc's camp item list
+            // (SCUS_972.03 0x00221E30..0x00221F00) draws each item's name in colour 1 normally
+            // and in the dimmer colour 7 when the item cannot be used where the player stands:
+            // 'li s1,1' at 0x00221EB8, 'li a2,7' at 0x00221EBC, the item's own not-usable flag read
+            // at 'lh a3,8(v0)' (0x00221ED4) and picked with 'movz s1,a2,a3' (0x00221EF0).  The
+            // longplay's camp page (WA3 part 2, t=3715 s) shows exactly that: Mini Carrot, Seed
+            // Powder, Magicleaner, Clear Chime and Heart Leaf in a grey-green ink of about
+            // (88, 81, 48) while the rest are in the panel's brown of about (47, 26, 0) -- and
+            // those five are precisely the items the camp rules do not allow.
+            {
+                // The five the longplay dims are camp-unusable.
+                foreach (int dim182 in new[] { Wild3ItemIds.MiniCarrot, Wild3ItemIds.SeedPowder,
+                                              Wild3ItemIds.Magicleanser, Wild3ItemIds.ClearChime,
+                                              Wild3ItemIds.HeartLeaf })
+                {
+                    if (Wild3World.IsRetailCampUsableItem(dim182))
+                        throw new InvalidOperationException(
+                            $"Wave 182: the retail camp page dims item {dim182}, so the camp rules must not allow it.");
+                }
+                // And the ones the longplay leaves bright are camp-usable.
+                foreach (int bright182 in new[] { Wild3ItemIds.HealBerry, Wild3ItemIds.HolyRoot,
+                                                Wild3ItemIds.ToyHammer, Wild3ItemIds.Duplicator,
+                                                Wild3ItemIds.GrowthEgg })
+                {
+                    if (!Wild3World.IsRetailCampUsableItem(bright182))
+                        throw new InvalidOperationException(
+                            $"Wave 182: the retail camp page leaves item {bright182} bright, so the camp rules must allow it.");
+                }
+            }
+
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
             // 0x002D7158 holds the landmarks first and then the regions: the longplay's world map
             // (WA3 part 2, t=3729 s) lists Midland Station, Westwood, East Highlands, Dune Canyon

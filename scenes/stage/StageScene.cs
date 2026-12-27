@@ -8006,7 +8006,11 @@ public partial class StageScene : Node3D
                     string nm = _content.Catalog is { } cat && id < cat.ItemNames.Count && cat.ItemNames[id].Length > 0 ? cat.ItemNames[id] : $"Item #{id}";
                     // The retail's camp item icon is the inline UI icon at item id + 64.
                     var icon = _content.LoadInterfaceIcon(id + 64);
-                    _campItemGrid.SetRow(slot, icon, nm, _content.World.GetItemCount(id), slot == _campItemMenuCursor);
+                    // SCUS_972.03 0x00221ED4..0x00221EF0: the item's name is drawn in the dim
+                    // colour 7 instead of the panel's own colour 1 when the item cannot be used
+                    // where the player is standing.
+                    bool usable = _content.World.IsCampItemUsable(id, InOverworld);
+                    _campItemGrid.SetRow(slot, icon, nm, _content.World.GetItemCount(id), slot == _campItemMenuCursor, usable);
                 }
             }
             if (held.Count == 0)
