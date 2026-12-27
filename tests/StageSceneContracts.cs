@@ -978,15 +978,24 @@ public partial class StageSceneContracts : Node
             {
                 if (argPre.StartsWith("--capture-ui-icons=", StringComparison.Ordinal))
                 {
-                    int first = 0, count = 32;
+                    // "first=count" for a range, or a comma separated list, optionally prefixed
+                    // "cmd:" for the 32 by 32 command icons.
                     string spec = argPre["--capture-ui-icons=".Length..];
-                    int at = spec.IndexOf('=');
+                    bool useCommands = spec.StartsWith("cmd:", StringComparison.Ordinal);
+                    string body = useCommands ? spec[4..] : spec;
+                    int at = body.IndexOf('=');
                     if (at >= 0)
                     {
-                        first = int.Parse(spec[..at]);
-                        count = int.Parse(spec[(at + 1)..]);
+                        int first = int.Parse(body[..at]);
+                        int count = int.Parse(body[(at + 1)..]);
+                        CampPageBar.CaptureIconIndexes = Enumerable.Range(first, count).ToArray();
                     }
-                    CampPageBar.CaptureIconIndexes = Enumerable.Range(first, count).ToArray();
+                    else
+                    {
+                        CampPageBar.CaptureIconIndexes = body.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                            .Select(int.Parse).ToArray();
+                    }
+                    CampPageBar.CaptureCommandIcons = useCommands;
                 }
             }
             scene.ToggleCampMenu();
@@ -1003,9 +1012,13 @@ public partial class StageSceneContracts : Node
                         CampPageBar.CaptureIconIndexes = specBody.Split(',', StringSplitOptions.RemoveEmptyEntries)
                             .Select(int.Parse).ToArray();
                         CampPageBar.CaptureCommandIcons = spec.StartsWith("cmd:", StringComparison.Ordinal);
-                        if (CampPageBar.CaptureCommandIcons)
-                            CampPageBar.CaptureIconIndexes = CampPageBar.CaptureIconIndexes
-                                .Select(i => i + 14).ToArray();
+                    }
+                    await Frames(2);
+                    // The tab bar is rebuilt once the camp menu is up, so the capture shows the
+                    // icons the harness asked for.
+                    foreach (string argPre in OS.GetCmdlineUserArgs())
+                    {
+                        if (!argPre.StartsWith("--capture-ui-icons=", StringComparison.Ordinal)) continue;
                         scene.CampPageBarRebuild?.Invoke();
                     }
                     await Frames(2);
@@ -2946,6 +2959,44 @@ public partial class StageSceneContracts : Node
                     seenEnemyIdleMeshes.Add(eMi.Mesh);
             }
             GD.Print($"LIVE_BATTLE_AUDIT: uniqueDrifterMeshes={seenBtlDrifterMeshes.Count} uniqueEnemyMeshes={seenEnemyIdleMeshes.Count}");
+            // Wave 176: the retail battle status window's per-member layout, read off the
+            // longplay.  The one member battle (WA3 part 1, t=1310 s) shows the single HP tag
+            // at game x 225; the four member battle (t=8495 s) shows the tags at -15, 145, 305
+            // and 465 -- a pitch of 160 = 640/4, with the first member's tag clipped off the
+            // screen's left edge.  Each member's window starts thirty pixels left of its column.
+            {
+                int[] one169 = [225];
+                int[] four169 = [-15, 145, 305, 465];
+                IReadOnlyList<int> gotOne169 = Scenes.Battle.BattleScene.RetailStatusHpTagPositions(1);
+                IReadOnlyList<int> gotFour169 = Scenes.Battle.BattleScene.RetailStatusHpTagPositions(4);
+                if (!gotOne169.SequenceEqual(one169))
+                    throw new InvalidOperationException(
+                        $"Wave 176: the retail battle status window's one member HP tag must sit at {one169[0]}, got {string.Join(",", gotOne169)}.");
+                if (!gotFour169.SequenceEqual(four169))
+                    throw new InvalidOperationException(
+                        $"Wave 176: the retail battle status window's four member HP tags must sit at {string.Join(",", four169)}, got {string.Join(",", gotFour169)}.");
+                IReadOnlyList<int> origins169 = Scenes.Battle.BattleScene.RetailStatusWindowOrigins(4);
+                int[] wantOrigins169 = [-30, 130, 290, 450];
+                if (!origins169.SequenceEqual(wantOrigins169))
+                    throw new InvalidOperationException(
+                        $"Wave 176: the retail battle status window's four member windows must start at {string.Join(",", wantOrigins169)}, got {string.Join(",", origins169)}.");
+            }
+
+            // Capture the battle's command cross, so it can be compared pixel-wise against the
+            // retail longplay's battle footage.
+            foreach (string argBtl in OS.GetCmdlineUserArgs())
+            {
+                if (!argBtl.StartsWith("--capture-battle=", StringComparison.Ordinal)) continue;
+                string btlPath = argBtl["--capture-battle=".Length..];
+                Directory.CreateDirectory(Path.GetDirectoryName(btlPath) ?? ".");
+                await Frames(2);
+                SaveScreen(btlPath);
+                // and the command cross on its own, with the cursor on the centre cell
+                battleScene.SelectCommand(0);
+                await Frames(2);
+                string crossPath = Path.Combine(Path.GetDirectoryName(btlPath) ?? ".", "battle_cross.png");
+                SaveScreen(crossPath);
+            }
             if (seenBtlDrifterMeshes.Count < 2)
                 throw new InvalidOperationException($"Live BattleScene did not animate RetailDrifterMesh across 12 frames (unique={seenBtlDrifterMeshes.Count}).");
             if (seenEnemyIdleMeshes.Count < 2)
@@ -5496,6 +5547,19 @@ public partial class StageSceneContracts : Node
                 if (!rowTexts169.SequenceEqual(expected169))
                     throw new InvalidOperationException(
                         $"Camp Item Inventory sub-screen failed: {exScene.CampMenuText} | rows=[{string.Join("|", rowTexts169)}] expected=[{string.Join("|", expected169)}]");
+                // Wave 177: the camp Item page's rows are twenty game pixels apart, and the
+                // page is the list alone.  The longplay (WA3 part 2, t=3715 s) shows the camp
+                // Item page with only the tab bar and the three columns -- no party cards and
+                // no button strip -- and its rows twenty game pixels apart (addiu s4,s4,20 at
+                // 0x00221F34).
+                if (CampItemGrid.GameRowPitch != 20f)
+                    throw new InvalidOperationException(
+                        $"Wave 177: the camp item grid's rows must be twenty game pixels apart, got {CampItemGrid.GameRowPitch}.");
+                if (exScene.CampItemGridControl is not { } grid177b || !grid177b.Visible)
+                    throw new InvalidOperationException("Wave 177: the camp Item page must show the retail's icon grid.");
+                if (!exScene.CampPartyCardsHidden)
+                    throw new InvalidOperationException("Wave 177: the camp Item page must hide the party cards, as the retail does.");
+
                 // Wave 169: the retail camp Item page is a THREE-COLUMN grid of FIFTEEN rows
                 // (SCUS_972.03 0x00221D50..0x00221F70: the outer loop is the column and the
                 // inner loop the row, 'slti v0,s0,15' at 0x00221F2C), each row a 24 by 20

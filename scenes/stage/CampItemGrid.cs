@@ -48,6 +48,27 @@ public sealed partial class CampItemGrid : Control
     /// <summary>The retail game screen's height in pixels.</summary>
     public const float GameScreenHeight = 448f;
 
+    /// <summary>
+    /// How many of the retail's game pixels one of ours is worth, set by the stage scene from the
+    /// panel's own size.  The retail's camp item rows are twenty game pixels apart, so the scale
+    /// has to come from the panel rather than from the grid's own height.
+    /// </summary>
+    public float GameScale
+    {
+        get => _gameScale;
+        set
+        {
+            // The panel's size can be transiently wrong while the scene lays out, so the scale
+            // is clamped to what the 640 by 448 screen can give.
+            float clamped = value > 0.05f && value < 8f ? value : _gameScale;
+            if (Mathf.IsEqualApprox(_gameScale, clamped)) return;
+            _gameScale = clamped;
+            LayoutRows();
+        }
+    }
+
+    private float _gameScale = 1f;
+
     /// <summary>The retail camp item list's row pitch in the 640 by 448 game screen.</summary>
     public const float GameRowPitch = 20f;
 
@@ -175,19 +196,23 @@ public sealed partial class CampItemGrid : Control
     {
         if (Size.X <= 0f || Size.Y <= 0f) return;
         if (_font is null) return;
+        
         float columnWidth = Size.X / Columns;
         // The retail's camp item list is laid out in the 640 by 448 game screen: the rows are
         // TWENTY pixels apart (addiu s4,s4,20 at 0x00221F34) and each row's count is drawn at
         // its base plus sixteen with the count's right edge at plus thirty-two (li a1,180 /
         // li a0,32 at 0x00221F24 / 0x00221ED8).  The grid is scaled from the game screen, so
         // the row pitch is the screen's twenty pixels times the grid's scale.
-        float scale = Size.Y / GameScreenHeight;
+        float scale = GameScale > 0f ? GameScale : Size.Y / GameScreenHeight;
+        // The retail's rows are twenty game pixels apart, always: the camp Item page's list
+        // fills the screen and its fifteen rows a column simply run down it.
         float rowPitch = GameRowPitch * scale;
         for (int i = 0; i < Capacity; i++)
         {
             if (_cells[i] is not { } cell) continue;
             int column = i / Rows;
             int row = i % Rows;
+
             // The tab row takes the top of the grid, so the list starts below it.
             cell.Position = new Vector2(column * columnWidth, GameTabRowHeight * scale + row * rowPitch);
             cell.Size = new Vector2(columnWidth, rowPitch);

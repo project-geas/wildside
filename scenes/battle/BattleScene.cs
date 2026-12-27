@@ -2281,6 +2281,39 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
     /// <summary>True while the acting member's command is being chosen: on the cross, in a menu or picking a target.</summary>
     private bool CommandChoiceShown => Battle is { Outcome: Wild3BattleOutcome.Ongoing } && !IsExecutingRound;
 
+    /// <summary>
+    /// The retail battle status window's per-member layout, in the 640 by 448 game screen: the
+    /// screen x of each member's HP tag.
+    /// </summary>
+    /// <remarks>
+    /// Read off the retail longplay (Wild Arms 3 part 1): the one member battle at t=1310 s shows
+    /// the single HP tag at x 225, and the four member battle at t=8495 s shows the tags at
+    /// x -15, 145, 305 and 465 -- a pitch of 160 = 640/4, the first member's tag clipped off the
+    /// screen's left edge.  So the tag of member i sits at 225 - width*(n-1)/2 + width*i.
+    /// </remarks>
+    public static IReadOnlyList<int> RetailStatusHpTagPositions(int memberCount)
+    {
+        int n = Math.Max(1, memberCount);
+        float width = 640f / n;
+        float offset = 225f - width * (n - 1) * 0.5f;
+        var positions = new List<int>(n);
+        for (int i = 0; i < n; i++) positions.Add((int)MathF.Round(width * i + offset));
+        return positions;
+    }
+
+    /// <summary>
+    /// The retail battle status window's per-member window origin, in the 640 by 448 game screen:
+    /// each member's window starts thirty pixels left of its column.
+    /// </summary>
+    public static IReadOnlyList<int> RetailStatusWindowOrigins(int memberCount)
+    {
+        int n = Math.Max(1, memberCount);
+        float width = 640f / n;
+        var origins = new List<int>(n);
+        for (int i = 0; i < n; i++) origins.Add((int)MathF.Round(width * i - 30f));
+        return origins;
+    }
+
     private void RefreshStatusWindow()
     {
         if (_statusLayer is null || _content is null) return;
@@ -2294,9 +2327,18 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
             FontFile? nameFont = _content.CreateGodotFont(Wild3FontFace.Compact16);
             FontFile? boldFont = _content.CreateBoldFont();
             float width = 640f / Math.Max(1, party.Count);
+            // The retail's HP tag for member i sits at 225 - width*(n-1)/2 + width*i in the 640 by
+            // 448 screen: the longplay shows -15, 145, 305 and 465 for a four member party, and
+            // 225 for a one member party.  So the tag moves left as the party grows, while the
+            // columns themselves run left to right from the first member.
+            float tagX = 225f - width * (party.Count - 1) * 0.5f;
             for (int i = 0; i < party.Count; i++)
             {
-                var column = new Control { Name = $"Column{i}", Position = new Vector2(width * i + width * 0.5f - 320f, 0f), Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore };
+                // The retail's columns run left to right from the party's first member, one
+                // column wide each: the longplay (WA3 part 1, t=8495 s, a four member party)
+                // shows the four windows at game x -25, 130, 290 and 450, the first clipped off
+                // the screen's left edge.
+                var column = new Control { Name = $"Column{i}", Position = new Vector2(width * i, 0f), Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore };
                 Label Text(Font? font, int size, Color colour, Vector2 at, float w, HorizontalAlignment align)
                 {
                     var label = new Label { Position = at, Size = new Vector2(w, 18f), HorizontalAlignment = align, MouseFilter = MouseFilterEnum.Ignore };
@@ -2306,9 +2348,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     column.AddChild(label);
                     return label;
                 }
-                // each member has a window of its own, 4 short of the column with a gap of 4 between (the longplay: Virginia's
-                // from x 2 to 158, Clive's from 162 to 318)
-                var box = new Panel { Name = "Box", Position = new Vector2(322f - width * 0.5f, 357f), Size = new Vector2(width - 4f, 92f), MouseFilter = MouseFilterEnum.Ignore };
+                // Each member has a window of its own.  The retail lays the columns out from the
+                // party member's own HP tag position: the longplay (WA3 part 1, t=8495 s, a four
+                // member party) shows the HP tags at game x -15, 145, 305 and 465, a pitch of
+                // 160 = 640/4, and the first member's tag clipped off the screen's left edge;
+                // the one member battle (t=1310 s) shows the single tag at x 225.  So the tag of
+                // member i sits at 545 - pitch/2 + pitch*i in the 640 by 448 screen.
+                // The retail's window for member i starts at its column's left edge less thirty
+                // pixels (the longplay shows the four windows at game x -25, 130, 290 and 450),
+                // and is 152 wide with an eight pixel gap.
+                var box = new Panel { Name = "Box", Position = new Vector2(-30f, 357f), Size = new Vector2(width - 8f, 92f), MouseFilter = MouseFilterEnum.Ignore };
                 box.AddThemeStyleboxOverride("panel", new StyleBoxFlat
                 {
                     BgColor = StatusTan, BorderColor = StatusEdge,
@@ -2318,12 +2367,12 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     box.AddChild(new TextureRect
                     {
                         Texture = ImageTexture.CreateFromImage(_resultsStripes), StretchMode = TextureRect.StretchModeEnum.Tile,
-                        Position = new Vector2(3f, 7f), Size = new Vector2(width - 10f, 82f), MouseFilter = MouseFilterEnum.Ignore,
+                        Position = new Vector2(3f, 7f), Size = new Vector2(width - 14f, 82f), MouseFilter = MouseFilterEnum.Ignore,
                     });
-                box.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(width - 8f, 4f), MouseFilter = MouseFilterEnum.Ignore });
+                box.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(2f, 2f), Size = new Vector2(width - 12f, 4f), MouseFilter = MouseFilterEnum.Ignore });
                 column.AddChild(box);
                 // the member's bust, faded into the tan behind the name and numbers and cut by the window's frame
-                var emblemClip = new Control { Position = new Vector2(224f, 364f), Size = new Vector2(Wild3EventImage.BustWidth, 82f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
+                var emblemClip = new Control { Position = new Vector2(tagX - 20f, 364f), Size = new Vector2(Wild3EventImage.BustWidth, 82f), ClipContents = true, MouseFilter = MouseFilterEnum.Ignore };
                 var emblem = new TextureRect
                 {
                     Name = "StatusEmblem",
@@ -2336,9 +2385,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                 emblemClip.AddChild(emblem);
                 column.AddChild(emblemClip);
                 _statusEmblems.Add(emblem);
-                Label name = Text(nameFont, 16, StatusInk, new Vector2(220f, 371f), 200f, HorizontalAlignment.Center);
-                Text(boldFont, 16, StatusGreen, new Vector2(254f, 393f), 30f, HorizontalAlignment.Left).Text = "HP";
-                Label hp = Text(boldFont, 16, StatusInk, new Vector2(284f, 393f), 100f, HorizontalAlignment.Right);
+                // The retail's HP tag sits at a fixed place inside each member's column, so
+                // that the tag's screen position advances with the column's pitch: the tag of
+                // member i lands at 545 - pitch/2 + pitch*i (the longplay shows -15, 145, 305 and
+                // 465 for a four member party, and 225 for a one member party).
+                Label name = Text(nameFont, 16, StatusInk, new Vector2(tagX - 34f, 371f), 200f, HorizontalAlignment.Center);
+                Text(boldFont, 16, StatusGreen, new Vector2(tagX, 393f), 30f, HorizontalAlignment.Left).Text = "HP";
+                Label hp = Text(boldFont, 16, StatusInk, new Vector2(tagX + 30f, 393f), 100f, HorizontalAlignment.Right);
                 // the FP row: its label, figure, gauge and force segments, which "FORCE LEVEL UP !" stands in for a while
                 var fpRow = new Control { Name = "FpRow", Size = new Vector2(640f, 448f), MouseFilter = MouseFilterEnum.Ignore };
                 column.AddChild(fpRow);
@@ -2349,16 +2402,16 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
                     fpRow.AddChild(label);
                     return label;
                 }
-                RowText(boldFont, StatusGreen, new Vector2(254f, 413f), 30f, HorizontalAlignment.Left).Text = "FP";
-                Label fp = RowText(boldFont, StatusInk, new Vector2(270f, 413f), 50f, HorizontalAlignment.Right);
-                fpRow.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(322f, 414f), Size = new Vector2(63f, 18f), MouseFilter = MouseFilterEnum.Ignore });
-                fpRow.AddChild(new ColorRect { Color = StatusBarGround, Position = new Vector2(323f, 415f), Size = new Vector2(61f, 8f), MouseFilter = MouseFilterEnum.Ignore });
-                var fill = new ColorRect { Color = StatusBarFill, Position = new Vector2(323f, 415f), Size = new Vector2(0f, 8f), MouseFilter = MouseFilterEnum.Ignore };
+                RowText(boldFont, StatusGreen, new Vector2(tagX, 413f), 30f, HorizontalAlignment.Left).Text = "FP";
+                Label fp = RowText(boldFont, StatusInk, new Vector2(tagX + 16f, 413f), 50f, HorizontalAlignment.Right);
+                fpRow.AddChild(new ColorRect { Color = StatusEdge, Position = new Vector2(tagX + 68f, 414f), Size = new Vector2(63f, 18f), MouseFilter = MouseFilterEnum.Ignore });
+                fpRow.AddChild(new ColorRect { Color = StatusBarGround, Position = new Vector2(tagX + 69f, 415f), Size = new Vector2(61f, 8f), MouseFilter = MouseFilterEnum.Ignore });
+                var fill = new ColorRect { Color = StatusBarFill, Position = new Vector2(tagX + 69f, 415f), Size = new Vector2(0f, 8f), MouseFilter = MouseFilterEnum.Ignore };
                 fpRow.AddChild(fill);
                 var segments = new ColorRect[4];
                 for (int seg = 0; seg < 4; seg++)
-                    fpRow.AddChild(segments[seg] = new ColorRect { Color = StatusForce, Position = new Vector2(323f + seg * 15.5f, 425f), Size = new Vector2(14f, 6f), MouseFilter = MouseFilterEnum.Ignore });
-                Label forceUp = Text(boldFont, 16, StatusGreen, new Vector2(254f, 413f), 131f, HorizontalAlignment.Center);
+                    fpRow.AddChild(segments[seg] = new ColorRect { Color = StatusForce, Position = new Vector2(tagX + 69f + seg * 15.5f, 425f), Size = new Vector2(14f, 6f), MouseFilter = MouseFilterEnum.Ignore });
+                Label forceUp = Text(boldFont, 16, StatusGreen, new Vector2(tagX, 413f), 131f, HorizontalAlignment.Center);
                 forceUp.Name = "ForceLevelUp";
                 forceUp.Text = "FORCE LEVEL UP !";
                 forceUp.Visible = false;
