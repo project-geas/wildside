@@ -2978,6 +2978,13 @@ public partial class StageSceneContracts : Node
                 if (regions178[0] != "Filgaia" || regions178[3] != "Boot Hill")
                     throw new InvalidOperationException(
                         $"Wave 178: the retail world map table must start with the landmarks, got {regions178[0]} / {regions178[3]}.");
+                // The retail draws the list twenty pixels a row (SCUS_972.03 0x0029ED60..0x0029EDEC:
+                // 'addiu s2,s2,20' at 0x0029EDE4) with the chosen region in a 144 by 20 box.
+                if (WorldMapRegionList.RowPitch != 20f || WorldMapRegionList.ListWidth != 144f
+                    || WorldMapRegionList.FirstRowY != 16f || WorldMapRegionList.FirstRegionIndex != 53
+                    || WorldMapRegionList.ShownRegions != 5)
+                    throw new InvalidOperationException(
+                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart at x=366 y=16, got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
             }
 
             // Wave 176: the retail battle status window's per-member layout, read off the
