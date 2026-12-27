@@ -978,15 +978,24 @@ public partial class StageSceneContracts : Node
             {
                 if (argPre.StartsWith("--capture-ui-icons=", StringComparison.Ordinal))
                 {
-                    int first = 0, count = 32;
+                    // "first=count" for a range, or a comma separated list, optionally prefixed
+                    // "cmd:" for the 32 by 32 command icons.
                     string spec = argPre["--capture-ui-icons=".Length..];
-                    int at = spec.IndexOf('=');
+                    bool useCommands = spec.StartsWith("cmd:", StringComparison.Ordinal);
+                    string body = useCommands ? spec[4..] : spec;
+                    int at = body.IndexOf('=');
                     if (at >= 0)
                     {
-                        first = int.Parse(spec[..at]);
-                        count = int.Parse(spec[(at + 1)..]);
+                        int first = int.Parse(body[..at]);
+                        int count = int.Parse(body[(at + 1)..]);
+                        CampPageBar.CaptureIconIndexes = Enumerable.Range(first, count).ToArray();
                     }
-                    CampPageBar.CaptureIconIndexes = Enumerable.Range(first, count).ToArray();
+                    else
+                    {
+                        CampPageBar.CaptureIconIndexes = body.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                            .Select(int.Parse).ToArray();
+                    }
+                    CampPageBar.CaptureCommandIcons = useCommands;
                 }
             }
             scene.ToggleCampMenu();
@@ -1003,9 +1012,13 @@ public partial class StageSceneContracts : Node
                         CampPageBar.CaptureIconIndexes = specBody.Split(',', StringSplitOptions.RemoveEmptyEntries)
                             .Select(int.Parse).ToArray();
                         CampPageBar.CaptureCommandIcons = spec.StartsWith("cmd:", StringComparison.Ordinal);
-                        if (CampPageBar.CaptureCommandIcons)
-                            CampPageBar.CaptureIconIndexes = CampPageBar.CaptureIconIndexes
-                                .Select(i => i + 14).ToArray();
+                    }
+                    await Frames(2);
+                    // The tab bar is rebuilt once the camp menu is up, so the capture shows the
+                    // icons the harness asked for.
+                    foreach (string argPre in OS.GetCmdlineUserArgs())
+                    {
+                        if (!argPre.StartsWith("--capture-ui-icons=", StringComparison.Ordinal)) continue;
                         scene.CampPageBarRebuild?.Invoke();
                     }
                     await Frames(2);

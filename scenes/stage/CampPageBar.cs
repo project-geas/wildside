@@ -102,8 +102,18 @@ public sealed partial class CampPageBar : Control
     public void RebuildForCapture()
     {
         if (_content is null) return;
-        foreach (var child in GetChildren()) child.QueueFree();
+        // The old tabs are removed at once: QueueFree would leave them in the tree for a frame,
+        // and the refresh that follows would still touch them.
+        foreach (Node child in GetChildren())
+        {
+            RemoveChild(child);
+            child.QueueFree();
+        }
+        Array.Clear(_frames, 0, _frames.Length);
+        Array.Clear(_icons, 0, _icons.Length);
         Build(_content, Colors.White, Colors.Black);
+        LayoutTabs();
+        SetActivePage(ActivePage);
     }
 
     /// <summary>Builds the bar's five tabs.</summary>
