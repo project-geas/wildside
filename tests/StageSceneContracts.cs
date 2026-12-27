@@ -2964,7 +2964,7 @@ public partial class StageSceneContracts : Node
             // (WA3 part 2, t=3729 s) lists Midland Station, Westwood, East Highlands, Dune Canyon
             // and Southfarm, which are entries 53 to 57 of that table.
             {
-                IReadOnlyList<string> regions178 = rc.Executable.WorldMapRegionNames;
+                IReadOnlyList<string> regions178 = rc.Executable?.WorldMapRegionNames ?? [];
                 if (regions178.Count != Wild3Executable.WorldMapRegionNameCount)
                     throw new InvalidOperationException(
                         $"Wave 178: the retail world map region table must hold {Wild3Executable.WorldMapRegionNameCount} names, got {regions178.Count}.");
