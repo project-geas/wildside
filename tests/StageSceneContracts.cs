@@ -2959,6 +2959,27 @@ public partial class StageSceneContracts : Node
                     seenEnemyIdleMeshes.Add(eMi.Mesh);
             }
             GD.Print($"LIVE_BATTLE_AUDIT: uniqueDrifterMeshes={seenBtlDrifterMeshes.Count} uniqueEnemyMeshes={seenEnemyIdleMeshes.Count}");
+            // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
+            // 0x002D7158 holds the landmarks first and then the regions: the longplay's world map
+            // (WA3 part 2, t=3729 s) lists Midland Station, Westwood, East Highlands, Dune Canyon
+            // and Southfarm, which are entries 53 to 57 of that table.
+            {
+                IReadOnlyList<string> regions178 = rc.Executable.WorldMapRegionNames;
+                if (regions178.Count != Wild3Executable.WorldMapRegionNameCount)
+                    throw new InvalidOperationException(
+                        $"Wave 178: the retail world map region table must hold {Wild3Executable.WorldMapRegionNameCount} names, got {regions178.Count}.");
+                string[] want178 = ["Midland Station", "Westwood", "East Highlands", "Dune Canyon", "Southfarm"];
+                for (int i178 = 0; i178 < want178.Length; i178++)
+                {
+                    if (regions178[53 + i178] != want178[i178])
+                        throw new InvalidOperationException(
+                            $"Wave 178: the retail world map region {i178} must be {want178[i178]}, got {regions178[53 + i178]}.");
+                }
+                if (regions178[0] != "Filgaia" || regions178[3] != "Boot Hill")
+                    throw new InvalidOperationException(
+                        $"Wave 178: the retail world map table must start with the landmarks, got {regions178[0]} / {regions178[3]}.");
+            }
+
             // Wave 176: the retail battle status window's per-member layout, read off the
             // longplay.  The one member battle (WA3 part 1, t=1310 s) shows the single HP tag
             // at game x 225; the four member battle (t=8495 s) shows the tags at -15, 145, 305

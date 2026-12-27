@@ -578,6 +578,24 @@ public sealed class Wild3Executable
 
     /// <summary>Retail Filgaia World Map location category labels (<c>SCUS_972.03 0x002E367C..0x002E3688</c>): Town, Dungeon, Millennium Puzzle, Telepath Tower.</summary>
     public const uint WorldMapCategoryLabelAddress = 0x002E367C;
+
+    /// <summary>
+    /// The retail Filgaia World Map's **region** names, a pointer table of 88 entries from
+    /// <c>0x002D7158</c>: the landmarks first (Filgaia, Little Rock, Baskar Colony, Boot Hill,
+    /// Humphrey's Peak, Claiborne, Ballack Rise, Jolly Roger, Laxisland, Little Twister, Gunner's
+    /// Heaven, Station, The Secret Garden, Greenlodge, Gob's Hideout, Den of Miasma, Fallen
+    /// Sanctuary, Doomed to Obscurity, Prologue, Ruins of Memory, Serpent's Coils, Ka Dingel, The
+    /// Unclean Mark, Lunatic Garden, Sand Canal, Glimmering Emblem, Leyline Observatory, Gemstone
+    /// Cave, Fortune Gear, Faraway Lands, Survey Point #17, Infinitum, Nidhogg Pass, Yggdrasil, Iron
+    /// Dragon's Nest, The World's Footprint, Ruins of Dreams, Fila del Fia, Caging Tower,
+    /// Dissection Facility, Dim Root Path, Cradle of the Metal God, Deus Ex Machina, Sacrificial
+    /// Altar, Demondor Pillar, Demondor Pillar-Rear, Mimir's Well, Nightmare Castle, Dragon's Lair,
+    /// Ark of Destiny, Decaying Labyrinth, Millennium Puzzle, The Abyss) and then the regions
+    /// (Midland Station, Westwood, East Highlands, Dune Canyon, Southfarm, Sunset Peak, Lombardia,
+    /// Sandcraft, Telepath Tower, EX File, End of Chapter 1..3, Millennium Puzzle #1..).
+    /// </summary>
+    public const uint WorldMapRegionNameAddress = 0x002D7158;
+    public const int WorldMapRegionNameCount = 88;
     public const int WorldMapCategoryLabelCount = 4;
 
     /// <summary>Retail Sandcraft battle action description table (<c>SCUS_972.03 0x002D7978</c>): 12 entries matching actions <c>94..105</c>.</summary>
@@ -767,6 +785,12 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded Filgaia World Map category labels (Town, Dungeon, Millennium Puzzle, Telepath Tower) from <see cref="WorldMapCategoryLabelAddress"/>.</summary>
     public IReadOnlyList<string> WorldMapCategoryLabels { get; }
+
+    /// <summary>
+    /// The retail Filgaia World Map's region and landmark names, from
+    /// <see cref="WorldMapRegionNameAddress"/>: the landmarks first, then the regions.
+    /// </summary>
+    public IReadOnlyList<string> WorldMapRegionNames { get; }
 
     /// <summary>Decoded 12-entry Sandcraft battle action descriptions (actions 94..105) from <see cref="SandcraftActionDescriptionAddress"/>.</summary>
     public IReadOnlyList<string> SandcraftActionDescriptions { get; }
@@ -2160,6 +2184,7 @@ public sealed class Wild3Executable
         MenuHelps = ReadPointerStringTable(bytes, MenuHelpAddress, MenuHelpCount);
         PrologueTitles = ReadPointerStringTable(bytes, PrologueTitleAddress, PrologueTitleCount);
         WorldMapCategoryLabels = ReadPointerStringTable(bytes, WorldMapCategoryLabelAddress, WorldMapCategoryLabelCount);
+        WorldMapRegionNames = ReadPointerStringTable(bytes, WorldMapRegionNameAddress, WorldMapRegionNameCount);
         SandcraftActionDescriptions = ReadPointerStringTable(bytes, SandcraftActionDescriptionAddress, SandcraftActionDescriptionCount);
         LombardiaActionDescriptions = ReadPointerStringTable(bytes, LombardiaActionDescriptionAddress, LombardiaActionDescriptionCount);
         BattleCombatMessages = ReadPointerStringTable(bytes, BattleCombatMessageAddress, BattleCombatMessageCount);

@@ -196,6 +196,9 @@ public partial class StageScene : Node3D
     private ProgressBar? _worldMapDiscoveryBar;
     private ProgressBar? _worldMapCompletionBar;
     private int _worldMapSelection;
+
+    /// <summary>The retail world map's selected region (Midland Station, Westwood, ...).</summary>
+    private int _worldMapRegionCursor;
     public bool WorldMapOpen => _worldMapPanel is { Visible: true };
 
     /// <summary>
@@ -5717,6 +5720,19 @@ public partial class StageScene : Node3D
             $"Location: {locLbl}   Ride: {_content.World.ActiveTransportUpgradeSummary()} ({_content.World.UnlockedTransportCount}/4)",
             "----------------------------------------------------------------",
         };
+        // The retail world map lists its REGIONS on the right (the longplay shows Midland
+        // Station, Westwood, East Highlands, Dune Canyon and Southfarm, with the chosen one in a
+        // lighter box -- SCUS_972.03 0x002D7158 entries 53 onwards), then the landmarks below.
+        if (_content.Executable is { WorldMapRegionNames.Count: >= 58 } regionNames)
+        {
+            lines.Add("REGIONS:");
+            for (int r = 53; r < 58; r++)
+            {
+                string cursor = r - 53 == _worldMapRegionCursor ? ">>" : "  ";
+                lines.Add($"{cursor} {regionNames.WorldMapRegionNames[r]}");
+            }
+            lines.Add("");
+        }
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
         {
             string cursor = i == _worldMapSelection ? ">>" : "  ";
