@@ -82,6 +82,19 @@ public sealed partial class CampItemGrid : Control
     public const float CountRightInset = 178f;
 
     /// <summary>
+    /// The retail camp item list's first column's left edge, in the 640 by 448 game screen.
+    ///
+    /// The longplay's camp page (WA3 part 2, t=3715 s) shows the three columns' icons starting at
+    /// game x 36, 216 and 396 -- a hundred and eighty pixels apart -- so the columns sit at fixed
+    /// game positions rather than at equal shares of the panel.  The grid itself sits inside the
+    /// camp panel, so this is the inset from the grid's own left edge.
+    /// </summary>
+    public const float GameColumnInset = 36f;
+
+    /// <summary>The retail camp item list's column pitch, in the 640 by 448 game screen.</summary>
+    public const float GameColumnPitch = 180f;
+
+    /// <summary>
     /// What one grid row reads: the item's name and its count, or an empty string when the
     /// row is blank.
     /// </summary>
@@ -207,15 +220,21 @@ public sealed partial class CampItemGrid : Control
         // The retail's rows are twenty game pixels apart, always: the camp Item page's list
         // fills the screen and its fifteen rows a column simply run down it.
         float rowPitch = GameRowPitch * scale;
-        for (int i = 0; i < Capacity; i++)
+        // The columns are at fixed game positions, not equal shares of the panel: the longplay's
+        // camp page (WA3 part 2, t=3715 s) shows the three columns' icons starting at game x 36,
+        // 216 and 396 -- a hundred and eighty pixels apart -- with each row's count right-aligned
+        // at the column's own right edge, at 178 for the first column and so on.
+        float columnPitch = GameColumnPitch * scale;
+        // Each row's cell spans the column, from the column's left edge to its right edge.
+        float cellWidth = columnPitch;        for (int i = 0; i < Capacity; i++)
         {
             if (_cells[i] is not { } cell) continue;
             int column = i / Rows;
             int row = i % Rows;
 
             // The tab row takes the top of the grid, so the list starts below it.
-            cell.Position = new Vector2(column * columnWidth, GameTabRowHeight * scale + row * rowPitch);
-            cell.Size = new Vector2(columnWidth, rowPitch);
+            cell.Position = new Vector2(GameColumnInset + column * columnPitch, GameTabRowHeight * scale + row * rowPitch);
+            cell.Size = new Vector2(cellWidth, rowPitch);
             // The retail's icon is 24 by 20 in the game screen, then the name, then the
             // right-aligned count at the column's right edge.
             float iconWidth = 24f * scale;
@@ -229,7 +248,7 @@ public sealed partial class CampItemGrid : Control
             if (_names[i] is { } name)
             {
                 name.Position = new Vector2(iconWidth + 3f * scale, 0f);
-                name.Size = new Vector2(Math.Max(10f, columnWidth - iconWidth - countWidth - 6f * scale), iconHeight);
+                name.Size = new Vector2(Math.Max(10f, cellWidth - iconWidth - countWidth - 10f * scale), iconHeight);
                 name.AddThemeFontSizeOverride("font_size", Math.Max(9, (int)MathF.Round(13f * scale)));
             }
             if (_counts[i] is { } count)
@@ -238,7 +257,7 @@ public sealed partial class CampItemGrid : Control
                 // inside the column so the next column's icon does not collide with it: in the
                 // 640 by 448 game screen the longplay (WA3 part 2, t=3715 s) shows the first
                 // column's count digits ending at x=178, with the second column's icon at x=184.
-                count.Position = new Vector2(CountRightInset * scale - countWidth, 0f);
+                count.Position = new Vector2((GameColumnInset + CountRightInset + column * columnPitch) * scale - countWidth, 0f);
                 count.Size = new Vector2(countWidth, iconHeight);
                 count.AddThemeFontSizeOverride("font_size", Math.Max(9, (int)MathF.Round(13f * scale)));
             }

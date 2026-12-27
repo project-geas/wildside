@@ -2971,9 +2971,10 @@ public partial class StageSceneContracts : Node
             // centre and right cells are bright.
             {
                 // The dimmed tint the retail draws an unoffered cell at.
-                if (Scenes.Battle.BattleScene.CommandCrossDimmedTint is not (>= 0.35f and <= 0.45f))
+                float dim179 = Scenes.Battle.BattleScene.CommandCrossDimmedTint;
+                if (dim179 < 0.35f || dim179 > 0.45f)
                     throw new InvalidOperationException(
-                        $"Wave 179: the retail command cross must dim an unoffered cell to about 0.4 of the art, got {Scenes.Battle.BattleScene.CommandCrossDimmedTint}.");
+                        $"Wave 179: the retail command cross must dim an unoffered cell to about 0.4 of the art, got {dim179}.");
                 // The retail draws every cell the same size -- no swell on the cursor's cell.
                 for (int c179 = 0; c179 < 5; c179++)
                 {
