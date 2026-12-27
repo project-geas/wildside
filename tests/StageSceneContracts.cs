@@ -3064,6 +3064,21 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 188: the retail camp item list's column positions.  The three columns sit at fixed
+            // game positions, not at equal shares of the panel: the longplay's camp page (WA3 part 2,
+            // t=3715 s) shows the columns' icons starting at game x 36, 216 and 396 -- a hundred and
+            // eighty pixels apart -- with each row's count right-aligned at its own column's right
+            // edge, the first column's count digits ending at game x 178.  The disc agrees: fifteen
+            // rows to a column ('slti v0,s0,15' at 0x00221F2C) and a twenty game pixel row pitch
+            // ('addiu s4,s4,20' at 0x00221F34).
+            {
+                if (CampItemGrid.GameColumnInset != 36f || CampItemGrid.GameColumnPitch != 180f
+                    || CampItemGrid.GameRowPitch != 20f || CampItemGrid.Rows != 15
+                    || CampItemGrid.Columns != 3 || CampItemGrid.CountRightInset != 178f)
+                    throw new InvalidOperationException(
+                        $"Wave 188: the retail camp item list must put its three columns at game x 36, 216 and 396 with a twenty pixel row pitch and fifteen rows a column, got the inset {CampItemGrid.GameColumnInset}, the pitch {CampItemGrid.GameColumnPitch} and {CampItemGrid.Rows} rows.");
+            }
+
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
             // 0x002D7158 holds the landmarks first and then the regions: the longplay's world map
             // (WA3 part 2, t=3729 s) lists Midland Station, Westwood, East Highlands, Dune Canyon
