@@ -40,7 +40,7 @@ public sealed partial class CampItemGrid : Control
     private readonly TextureRect[] _icons = new TextureRect[Capacity];
     private readonly Label[] _names = new Label[Capacity];
     private readonly Label[] _counts = new Label[Capacity];
-    private readonly ColorRect[] _highlights = new ColorRect[Capacity];
+    private readonly Panel[] _highlights = new Panel[Capacity];
 
     private Font? _font;
     private Color _ink = Colors.Black;
@@ -103,11 +103,22 @@ public sealed partial class CampItemGrid : Control
             // A plain Control, not a Container: the grid places every row itself, so the
             // children are positioned by hand below.
             var cell = new Control { MouseFilter = MouseFilterEnum.Ignore };
-            var highlight = new ColorRect
+            // The retail's cursor is a light BOX around the whole row -- the longplay shows a
+            // border round the icon, the name and the count, not a fill behind them.
+            var highlight = new Panel
             {
-                Color = new Color(1f, 0.94f, 0.72f, 0.28f),
                 MouseFilter = MouseFilterEnum.Ignore,
             };
+            var highlightStyle = new StyleBoxFlat
+            {
+                BgColor = new Color(0f, 0f, 0f, 0f),
+                BorderColor = new Color(1f, 0.94f, 0.72f, 0.85f),
+                BorderWidthLeft = 2,
+                BorderWidthTop = 2,
+                BorderWidthRight = 2,
+                BorderWidthBottom = 2,
+            };
+            highlight.AddThemeStyleboxOverride("panel", highlightStyle);
             var icon = new TextureRect
             {
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
