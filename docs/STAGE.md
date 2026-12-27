@@ -907,9 +907,11 @@ The stage scene says what it cannot show rather than showing a world the disc di
   32 by 32, and the four icon-only tabs take their icon from the inline UI table with the index
   `0x0066B968 + n` (zero meaning no icon).  The longplay's camp bar (WA3 part 2, t=3715 s) shows the `Item` tab
   as a **flask icon with the word "Item" beside it**, its ink measured at game x 185 to 214, so the icon sits
-  at the tab's own x plus fourteen and the label follows it -- the repo centres a bare icon in an equal
-  slot across the whole bar instead, and the label is missing.  The per-tab positions the disc's table
-  holds are the next thing to wire in.
+  at the tab's own x plus fourteen and the label follows it -- the repo centred a bare icon in an equal
+  slot across the whole bar instead, with no label at all.  The camp tab bar now draws the `Item` tab
+  that way -- the flask at the tab's left plus fourteen and the label beside it in the panel's own ink
+  (the longplay measures the label's ink at `(10, 0, 0)`) -- while the four icon-only tabs keep their
+  bare centred icon.  The per-tab positions the disc's table holds are the next thing to wire in.
 - **Wave 184 (the retail world map picture's place in the retail's global picture table)**: the world map's picture is
   not a separate resource but an entry in the **one global picture table** the battle command cross uses too:
   the cross draw at `0x00121D390` and the world map's base blit at `0x00120FB0` compute their picture's record
