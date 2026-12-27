@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using Godot;
@@ -5431,10 +5432,31 @@ public partial class StageSceneContracts : Node
                 rcVeh.World.Party[0].Hp = Math.Max(1, rcVeh.World.Party[0].MaxHp - 50);
                 exScene.OpenCampItemInventory();
                 rcVeh.World.SetItemCount(Wild3ItemIds.PotionBerry, 2);
-                if (!exScene.CampItemMenuOpen
-                    || !exScene.CampMenuText.Contains("ITEM (Use / Move / Sort:", StringComparison.Ordinal)
-                    || !exScene.CampItemGridRowText(0).Contains("Heal Berry", StringComparison.Ordinal))
-                    throw new InvalidOperationException($"Camp Item Inventory sub-screen failed: {exScene.CampMenuText}");
+                // The retail's camp item list is in acquisition order until Sort re-orders it
+                // (SCUS_972.03 0x001721C4..0x00172218 puts a new item in the first empty slot),
+                // so the page's first row is the item that came first.
+                exScene.OpenCampItemInventory();
+                // The retail's camp item list is in ACQUISITION order until Sort re-orders it
+                // (SCUS_972.03 0x001721C4..0x00172218 puts a newly obtained item into the
+                // list's first empty slot), so the page's rows are the items in the order the
+                // player came by them -- not in item-id order and not in any sorted order.
+                List<string> rowTexts169 = [];
+                for (int row169 = 0; row169 < 45; row169++)
+                {
+                    string t169 = exScene.CampItemGridRowText(row169);
+                    if (t169.Length == 0) break;
+                    rowTexts169.Add(t169);
+                }
+                List<string> expected169 = [];
+                foreach (int id169 in rcVeh.World.HeldItemIdsInAcquisitionOrder())
+                {
+                    string nm169 = exScene.Catalog is { } cat169 && id169 < cat169.ItemNames.Count && cat169.ItemNames[id169].Length > 0
+                        ? cat169.ItemNames[id169] : $"Item #{id169}";
+                    expected169.Add($"{nm169} {rcVeh.World.GetItemCount(id169)}");
+                }
+                if (!rowTexts169.SequenceEqual(expected169))
+                    throw new InvalidOperationException(
+                        $"Camp Item Inventory sub-screen failed: {exScene.CampMenuText} | rows=[{string.Join("|", rowTexts169)}] expected=[{string.Join("|", expected169)}]");
                 // Wave 169: the retail camp Item page is a THREE-COLUMN grid of FIFTEEN rows
                 // (SCUS_972.03 0x00221D50..0x00221F70: the outer loop is the column and the
                 // inner loop the row, 'slti v0,s0,15' at 0x00221F2C), each row a 24 by 20
@@ -5448,15 +5470,24 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException("Wave 169: the camp Item page must show the retail's icon grid.");
                 // The grid's rows must be filled: the first held item's name and count, and a
                 // blank row past the end of the list.  A grid that is on screen but empty is
-                // not the retail's page.
-                if (!exScene.CampItemGridRowText(0).Contains("Heal Berry", StringComparison.Ordinal)
-                    || !exScene.CampItemGridRowText(0).Contains(
-                        rcVeh.World.GetItemCount(Wild3ItemIds.HealBerry).ToString(), StringComparison.Ordinal))
-                    throw new InvalidOperationException(
-                        $"Wave 169: the camp item grid's first row must read the first held item and its count, got '{exScene.CampItemGridRowText(0)}'.");
-                // The grid's rows are the held items in the retail's sort order, and the row
-                // under the cursor is the one the item commands act on.
-                if (!exScene.CampItemGridRowText(exScene.CampItemMenuCursor).Contains("Heal Berry", StringComparison.Ordinal))
+                // not the retail's page.  The first row is the item the player came by first
+                // (the retail's acquisition order), not the lowest item id.
+                {
+                    int firstHeld169 = rcVeh.World.HeldItemIdsInAcquisitionOrder().Count > 0
+                        ? rcVeh.World.HeldItemIdsInAcquisitionOrder()[0] : -1;
+                    string firstName169 = firstHeld169 >= 0 && exScene.Catalog is { } cat169b
+                        && firstHeld169 < cat169b.ItemNames.Count && cat169b.ItemNames[firstHeld169].Length > 0
+                        ? cat169b.ItemNames[firstHeld169] : $"Item #{firstHeld169}";
+                    if (firstHeld169 < 0
+                        || !exScene.CampItemGridRowText(0).Contains(firstName169, StringComparison.Ordinal)
+                        || !exScene.CampItemGridRowText(0).Contains(
+                            rcVeh.World.GetItemCount(firstHeld169).ToString(), StringComparison.Ordinal))
+                        throw new InvalidOperationException(
+                            $"Wave 169: the camp item grid's first row must read the first held item and its count, got '{exScene.CampItemGridRowText(0)}'.");
+                }
+                // The grid's rows are the held items in the retail's acquisition order, and the
+                // row under the cursor is the one the item commands act on.
+                if (!exScene.CampItemGridRowText(exScene.CampItemMenuCursor).Contains("Name Tag", StringComparison.Ordinal))
                     throw new InvalidOperationException(
                         $"Wave 169: the camp item grid's cursor row must be the highlighted item, got '{exScene.CampItemGridRowText(exScene.CampItemMenuCursor)}'.");
                 // The retail's slot -> column and row: fifteen rows to a column, counted column

@@ -3114,6 +3114,47 @@ public partial class StageContracts : Node
                 || executable.ItemRecords[Wild3ItemIds.DragonFossil].Category != Wild3ItemCategory.EventItems)
                 throw new InvalidOperationException("Retail 0x002E7A88 Flags0 item sort categories (Consumables/Gear/EventItems) mismatch.");
 
+            // Wave 170: the retail camp item list is in ACQUISITION order until Sort re-orders
+            // it.  SCUS_972.03 0x001721C4..0x00172218 walks the camp item list and puts a newly
+            // obtained item into the list's FIRST EMPTY SLOT ('lh v1,14998(slot); beqz v1' at
+            // 0x001721D0), so the list is in the order the player came by the items.
+            // The retail longplay's camp Item page (WA3 part 2, t=3715 s) shows exactly that:
+            // the items are in no sorted order at all.
+            {
+                var wAcq170 = new Wild3World(256);
+                // Take the items in a deliberately non-id order.
+                foreach (int id170 in new[] { 26, 0, 17, 14, 8, 11, 12, 34, 40, 42, 5, 23, 44, 106, 133, 32, 1, 19, 6, 9, 13, 20, 31, 139, 18, 96, 4, 24, 16, 3, 7, 10, 21, 35, 95, 155, 88, 99, 30, 53, 45, 103 })
+                    wAcq170.SetItemCount(id170, 1);
+                List<int> acq170 = wAcq170.HeldItemIdsInAcquisitionOrder().ToList();
+                int[] want170 = [26, 0, 17, 14, 8, 11, 12, 34, 40, 42, 5, 23, 44, 106, 133, 32, 1, 19, 6, 9, 13, 20, 31, 139, 18, 96, 4, 24, 16, 3, 7, 10, 21, 35, 95, 155, 88, 99, 30, 53, 45, 103];
+                if (!acq170.SequenceEqual(want170))
+                    throw new InvalidOperationException(
+                        $"Wave 170: the camp item list must be in acquisition order, got [{string.Join(",", acq170)}].");
+                // The camp Item page shows that order until Sort re-orders it.
+                var page170 = wAcq170.GetSortedHeldItemIds(256, executable.ItemRecords);
+                if (!page170.SequenceEqual(want170))
+                    throw new InvalidOperationException(
+                        $"Wave 170: the unsorted camp Item page must show the acquisition order, got [{string.Join(",", page170)}].");
+                // After Sort, the page shows the retail's sorted order: the mode's own category
+                // first, then the item record's byte 14.  One cycle moves the mode from
+                // Consumables to Gear, whose bucket is 0, so a gear item leads.
+                wAcq170.CycleItemSortPriority();
+                var sorted170 = wAcq170.GetSortedHeldItemIds(256, executable.ItemRecords);
+                if (sorted170.Count != want170.Length)
+                    throw new InvalidOperationException(
+                        $"Wave 170: the sorted camp Item page must hold every item, got {sorted170.Count} of {want170.Length}.");
+                // Gear leads, and the gear items come before the consumables and the key items.
+                int firstGear170 = sorted170.FindIndex(id => executable.ItemRecords[id].Category == Wild3ItemCategory.Gear);
+                int firstCons170 = sorted170.FindIndex(id => executable.ItemRecords[id].Category == Wild3ItemCategory.Consumables);
+                int firstKey170 = sorted170.FindIndex(id => executable.ItemRecords[id].Category == Wild3ItemCategory.EventItems);
+                if (firstGear170 < 0 || firstGear170 > firstCons170 || firstGear170 > firstKey170)
+                    throw new InvalidOperationException(
+                        $"Wave 170: the sorted camp Item page must lead with the gear, got [{string.Join(",", sorted170.Take(5))}].");
+                // And the acquisition order is what the camp Move re-orders.
+                if (!wAcq170.ItemListIsSorted)
+                    throw new InvalidOperationException("Wave 170: the camp Sort must mark the item list as sorted.");
+            }
+
             // Wave 168: the retail camp sort's per-mode bucket. The three retail sorts
             // (0x00220E30 / 0x00220F60 / 0x00221090) read the item's own first byte and take a
             // different two-bit field out of it for each mode: the consumables sort masks it with 3
@@ -3160,6 +3201,12 @@ public partial class StageContracts : Node
                 })
                 {
                     wSort168.ItemSortPriority = mode168;
+                    // The retail's camp Sort re-orders the list, so the sort mode only applies
+                    // once Sort has been used (SCUS_972.03 0x00221748 / 0x00225844 dispatching
+                    // to 0x00220E30 / 0x00220F60 / 0x00221090).
+                    wSort168.CycleItemSortPriority();
+                    wSort168.CycleItemSortPriority();
+                    wSort168.CycleItemSortPriority();
                     var order = wSort168.GetSortedHeldItemIds(256, executable.ItemRecords);
                     if (order.Count < 3 || order[0] != firstId168)
                         throw new InvalidOperationException(

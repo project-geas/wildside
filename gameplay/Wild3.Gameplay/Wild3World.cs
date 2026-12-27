@@ -1804,6 +1804,8 @@ public sealed class Wild3World(int valueCount)
         // wipe inventory, seed New Game starter items (#0 Heal Berry x10, #24 Gimel Coin x10; #25 removed at 0x0015F9F0),
         // and restore only carried-over #91 Sheriff Stars.
         Array.Clear(_items);
+        _itemAcquisitionOrder.Clear();
+        ItemListIsSorted = false;
         SetItemCount(Wild3ItemIds.HealBerry, 10);
         SetItemCount(Wild3ItemIds.GimelCoin, 10);
         if (savedSheriffStars > 0)
@@ -4863,14 +4865,31 @@ public sealed class Wild3World(int valueCount)
 
     private readonly List<int> _customItemOrder = [];
 
+    /// <summary>
+    /// The retail camp item list's slot order: the order in which the player came by the
+    /// items.  <c>SCUS_972.03 0x001721C4..0x00172218</c> walks the camp item list and puts a
+    /// newly obtained item into the <b>first empty slot</b> (<c>lh v1,14998(slot); beqz v1</c>),
+    /// so the list is in acquisition order until the camp's <c>Sort</c> re-orders it.
+    /// </summary>
+    private readonly List<int> _itemAcquisitionOrder = [];
+
     /// <summary>True when the player has customized item bag order via retail Camp <c>Move</c> (<c>0x002E3390[2]</c>).</summary>
     public bool HasCustomItemOrder => _customItemOrder.Count > 0;
 
-    /// <summary>Cycles <see cref="ItemSortPriority"/> (Consumables -&gt; Gear -&gt; Event Items -&gt; Consumables) and resets custom <c>Move</c> order.</summary>
+    /// <summary>
+    /// Cycles <see cref="ItemSortPriority"/> (Consumables -&gt; Gear -&gt; Event Items -&gt;
+    /// Consumables) and resets custom <c>Move</c> order.
+    /// </summary>
+    /// <remarks>
+    /// The retail's camp <c>Sort</c> (<c>0x00221748</c> / <c>0x00225844</c> dispatching to
+    /// <c>0x00220E30</c> / <c>0x00220F60</c> / <c>0x00221090</c>) re-orders the camp item list, so
+    /// from here on it is the sorted order and no longer the acquisition order.
+    /// </remarks>
     public Wild3ItemCategory CycleItemSortPriority()
     {
         ItemSortPriority = (Wild3ItemCategory)(((int)ItemSortPriority + 1) % 3);
         _customItemOrder.Clear();
+        ItemListIsSorted = true;
         return ItemSortPriority;
     }
 
@@ -4883,6 +4902,8 @@ public sealed class Wild3World(int valueCount)
         (held[fromIndex], held[toIndex]) = (held[toIndex], held[fromIndex]);
         _customItemOrder.Clear();
         _customItemOrder.AddRange(held);
+        // The retail's camp Move re-orders the list, so it is no longer the acquisition order.
+        ItemListIsSorted = true;
         return true;
     }
 
@@ -4896,7 +4917,42 @@ public sealed class Wild3World(int valueCount)
         return Wild3ItemCategory.Consumables;
     }
 
-    /// <summary>Returns all held item IDs ordered by custom <c>Move</c> slot order (if set) or retail <see cref="ItemSortPriority"/> first, then remaining categories in ID order.</summary>
+    /// <summary>True when the camp item list has been re-ordered by the camp's <c>Sort</c> or <c>Move</c>.</summary>
+    public bool ItemListIsSorted { get; private set; }
+
+    /// <summary>
+    /// The held item ids in the order the player came by them, which is the camp item list's
+    /// order until the camp's <c>Sort</c> or <c>Move</c> re-orders it.
+    /// </summary>
+    public IReadOnlyList<int> HeldItemIdsInAcquisitionOrder()
+    {
+        var ids = new List<int>();
+        var seen = new HashSet<int>();
+        foreach (int id in _itemAcquisitionOrder)
+            if (id >= 0 && id < _items.Length && GetItemCount(id) > 0 && seen.Add(id)) ids.Add(id);
+        for (int i = 0; i < _items.Length; i++)
+            if (GetItemCount(i) > 0 && seen.Add(i)) ids.Add(i);
+        return ids;
+    }
+
+
+    /// <summary>
+    /// Returns all held item IDs in the order the camp <c>Item</c> page lists them.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>SCUS_972.03 0x001721C4..0x00172218</c> puts a newly obtained item into the camp item
+    /// list's <b>first empty slot</b>, so until the camp's <c>Sort</c> (<c>0x00220E30</c> /
+    /// <c>0x00220F60</c> / <c>0x00221090</c>) or <c>Move</c> re-orders it, the list is in
+    /// <b>acquisition order</b>.  The retail longplay's camp <c>Item</c> page (Wild Arms 3
+    /// longplay part 2, t=3715 s) shows exactly that: the items are in no sorted order at all.
+    /// </para>
+    /// <para>
+    /// Once sorted, the order is the retail's: the 2-bit bucket the item's own flag byte carries
+    /// for the selected mode (the sorts shift it right by two for gear and by four for key items
+    /// before masking with 3), then the item record's byte 14.
+    /// </para>
+    /// </remarks>
     public List<int> GetSortedHeldItemIds(int maxItemCount, IReadOnlyList<Wild3ItemRecord>? itemRecords = null)
     {
         var held = new List<int>();
@@ -4909,6 +4965,19 @@ public sealed class Wild3World(int valueCount)
                 if (id >= 0 && id < maxItemCount && GetItemCount(id) > 0 && seen.Add(id))
                     held.Add(id);
             }
+        }
+        if (!ItemListIsSorted)
+        {
+            // The retail's camp item list is in acquisition order until Sort re-orders it.
+            foreach (int id in _itemAcquisitionOrder)
+            {
+                if (id >= 0 && id < maxItemCount && GetItemCount(id) > 0 && seen.Add(id))
+                    held.Add(id);
+            }
+            for (int i = 0; i < maxItemCount; i++)
+                if (GetItemCount(i) > 0 && seen.Add(i)) remaining.Add(i);
+            held.AddRange(remaining);
+            return held;
         }
         for (int i = 0; i < maxItemCount; i++)
             if (GetItemCount(i) > 0 && seen.Add(i)) remaining.Add(i);
@@ -7414,6 +7483,12 @@ public sealed class Wild3World(int valueCount)
         int next = Math.Clamp(count, 0, 99);
         int prev = _items[itemId];
         _items[itemId] = next;
+        // SCUS_972.03 0x001721C4..0x00172218: a newly obtained item goes into the camp item
+        // list's first empty slot, so the list is in acquisition order.
+        if (prev <= 0 && next > 0 && !_itemAcquisitionOrder.Contains(itemId))
+            _itemAcquisitionOrder.Add(itemId);
+        else if (next <= 0)
+            _itemAcquisitionOrder.Remove(itemId);
         // SCUS_972.03 0x0018D430..0x0018D448: gaining/losing #95 Migrant Seal recomputes Sandcraft & Lombardia Max HP.
         if (itemId == Wild3ItemIds.MigrantSeal && next != prev && (_sandcraftMaxHp > 0 || _lombardiaMaxHp > 0))
             SyncVehicleMaxHp();
@@ -8145,6 +8220,8 @@ public sealed class Wild3World(int valueCount)
             ScreenOffsetY = reader.ReadSByte();
         }
         _customItemOrder.Clear();
+        _itemAcquisitionOrder.Clear();
+        ItemListIsSorted = false;
         if (version >= 35 && stream.Position + 2 <= bodyEnd)
         {
             int ordCount = reader.ReadUInt16();

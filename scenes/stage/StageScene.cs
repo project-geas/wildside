@@ -6250,6 +6250,9 @@ public partial class StageScene : Node3D
     /// <summary>What one row of the camp <c>Item</c> page's grid reads: the name and the count.</summary>
     public string CampItemGridRowText(int slot) => _campItemGrid?.RowText(slot) ?? string.Empty;
 
+    /// <summary>The game's catalog, which holds the retail item names.</summary>
+    public Wild3Catalog? Catalog => _content.Catalog;
+
     /// <summary>
     /// The retail camp <c>Item</c> submenu's three tab labels -- <c>Use</c>, <c>Move</c> and
     /// <c>Sort</c> (<c>SCUS_972.03 0x002E3390[1..3]</c>).
