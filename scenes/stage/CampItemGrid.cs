@@ -45,8 +45,20 @@ public sealed partial class CampItemGrid : Control
     private Font? _font;
     private Color _ink = Colors.Black;
 
-    /// <summary>The height the retail's tab row takes above the list, in the grid's own pixels.</summary>
-    private const float TabRowHeight = 26f;
+    /// <summary>The retail game screen's height in pixels.</summary>
+    public const float GameScreenHeight = 448f;
+
+    /// <summary>The retail camp item list's row pitch in the 640 by 448 game screen.</summary>
+    public const float GameRowPitch = 20f;
+
+    /// <summary>The retail camp Item submenu's tab row, in the 640 by 448 game screen.</summary>
+    public const float GameTabRowHeight = 26f;
+
+    /// <summary>
+    /// Where the retail's item count is right-aligned, in the 640 by 448 game screen: the
+    /// longplay shows the first column's count digits ending at x=178.
+    /// </summary>
+    public const float CountRightInset = 178f;
 
     /// <summary>
     /// What one grid row reads: the item's name and its count, or an empty string when the
@@ -164,15 +176,20 @@ public sealed partial class CampItemGrid : Control
         if (Size.X <= 0f || Size.Y <= 0f) return;
         if (_font is null) return;
         float columnWidth = Size.X / Columns;
-        float rowPitch = (Size.Y - TabRowHeight) / Rows;
-        float scale = rowPitch / 20f;
+        // The retail's camp item list is laid out in the 640 by 448 game screen: the rows are
+        // TWENTY pixels apart (addiu s4,s4,20 at 0x00221F34) and each row's count is drawn at
+        // its base plus sixteen with the count's right edge at plus thirty-two (li a1,180 /
+        // li a0,32 at 0x00221F24 / 0x00221ED8).  The grid is scaled from the game screen, so
+        // the row pitch is the screen's twenty pixels times the grid's scale.
+        float scale = Size.Y / GameScreenHeight;
+        float rowPitch = GameRowPitch * scale;
         for (int i = 0; i < Capacity; i++)
         {
             if (_cells[i] is not { } cell) continue;
             int column = i / Rows;
             int row = i % Rows;
             // The tab row takes the top of the grid, so the list starts below it.
-            cell.Position = new Vector2(column * columnWidth, TabRowHeight + row * rowPitch);
+            cell.Position = new Vector2(column * columnWidth, GameTabRowHeight * scale + row * rowPitch);
             cell.Size = new Vector2(columnWidth, rowPitch);
             // The retail's icon is 24 by 20 in the game screen, then the name, then the
             // right-aligned count at the column's right edge.
@@ -192,9 +209,11 @@ public sealed partial class CampItemGrid : Control
             }
             if (_counts[i] is { } count)
             {
-                // The retail's count sits sixteen pixels from the row's base with its right
-                // edge at thirty-two, so it is right-aligned a little in from the column's end.
-                count.Position = new Vector2(32f * scale - countWidth, 0f);
+                // The retail's count is right-aligned at the column's own right edge, well
+                // inside the column so the next column's icon does not collide with it: in the
+                // 640 by 448 game screen the longplay (WA3 part 2, t=3715 s) shows the first
+                // column's count digits ending at x=178, with the second column's icon at x=184.
+                count.Position = new Vector2(CountRightInset * scale - countWidth, 0f);
                 count.Size = new Vector2(countWidth, iconHeight);
                 count.AddThemeFontSizeOverride("font_size", Math.Max(9, (int)MathF.Round(13f * scale)));
             }

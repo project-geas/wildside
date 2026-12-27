@@ -1413,6 +1413,9 @@ public partial class StageScene : Node3D
     private float _encounterWarningTimer;
     private int _encounterCancelPresses;
     private int _campPage;
+
+    /// <summary>The camp menu's World Map page's selected place.</summary>
+    private int _campWorldMapCursor;
     private int _campStatusView; // 0=Character, 1=Sandcraft, 2=Lombardia (SCUS_972.03 0x002E34F8..0x002E3500)
     private int _campCharSubTab; // 0=Parameter, 1=Personal Skill, 2=Arcana, 3=ARM Specs (SCUS_972.03 0x002E3504..0x002E3510)
     private int _campSaveSlot;
@@ -3212,7 +3215,11 @@ public partial class StageScene : Node3D
             return tabHolder;
         }
 
-        _campPanel = CreateWindowPanel(0.08f, 0.08f, 0.92f, 0.88f);
+        // SCUS_972.03 0x00221D50..0x00221F70: the retail camp Item page's list covers the
+        // WHOLE 640 by 448 screen -- the longplay (WA3 part 2, t=3715 s) shows the item list
+        // filling the frame, with the camp's tab bar across the top.  The panel therefore
+        // spans the screen when the Item page is open.
+        _campPanel = CreateWindowPanel(0.0f, 0.0f, 1.0f, 1.0f);
         var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         campVBox.AddThemeConstantOverride("separation", 6);
         campVBox.AddChild(BuildRetailWindowTab("RetailCampTab", "Camp - Items", out _campTabLabel));
@@ -3462,7 +3469,13 @@ public partial class StageScene : Node3D
         new(0.45f, 0.72f, 0.96f), new(0.38f, 0.88f, 0.62f),
     ];
     private static readonly string[] ShopNames = ["General Store", "Black Market", "Gear Shop", "Remedy Shop"];
-    private static readonly string[] CampTabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE"];
+    /// <summary>
+    /// The retail camp menu's page tabs.  The longplay (WA3 part 2, t=3715 s) shows the camp
+    /// tab bar as the <c>Item</c> tab plus four icon-only tabs -- a horn (ARM), a green swirl
+    /// (Garden), a bird (Mediums) and a star field (System/Save) -- so the camp menu has five
+    /// pages, not four.  The world map is the fifth, reached from the camp's Item page.
+    /// </summary>
+    private static readonly string[] CampTabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE", "5:WORLD MAP"];
     private static readonly string[] CompassDirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
     private static PanelContainer CreateWindowPanel(
@@ -5052,13 +5065,13 @@ public partial class StageScene : Node3D
     /// <summary>Opens the Camp Menu directly on <paramref name="page"/> (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
     public void OpenCampMenuOnPage(int page)
     {
-        _campPage = Math.Clamp(page, 0, 3);
+        _campPage = Math.Clamp(page, 0, 4);
         _campStatus = "";
         if (!CampMenuOpen) ToggleCampMenu();
         else RefreshCampMenu();
     }
 
-    /// <summary>Switches between the 4 Camp Menu pages (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
+    /// <summary>Switches between the 5 Camp Menu pages (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save, 4=World Map).</summary>
     public int CycleCampPage(int delta)
     {
         _campSystemSubMode = 0;
@@ -5071,7 +5084,7 @@ public partial class StageScene : Node3D
         _campItemMoveSource = -1;
         _campFormationOpen = false;
         _campForceToolsOpen = false;
-        _campPage = ((_campPage + delta) % 4 + 4) % 4;
+        _campPage = ((_campPage + delta) % 5 + 5) % 5;
         _campStatus = "";
         PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshCampMenu();
@@ -8507,7 +8520,9 @@ public partial class StageScene : Node3D
             lines.Add("------------------------------------------------------------------------");
             lines.Add("[O] Garden  [G] 8-Bed Garden  [L1] Tend  [R1] Bestiary  [B] Browse  [L2] Bounty  [R2] Seal  [Sq] Ride  [A] Abyss  [P] Puzzle");
         }
-        else if (_campSystemSubMode == 1) // CONTROLLER CUSTOMIZE (SCUS_972.03 0x002E3624)
+        else if (_campPage == 3) // SYSTEM & SAVE (SCUS_972.03 0x002E35E4)
+        {
+        if (_campSystemSubMode == 1) // CONTROLLER CUSTOMIZE (SCUS_972.03 0x002E3624)
         {
             string ctrlHdr = _content.Executable is { SystemSettingLabels.Count: > 2 }
                 ? $"{_content.Executable.SystemSettingLabels[0]} — {_content.Executable.SystemSettingLabels[2]}"
@@ -8616,6 +8631,30 @@ public partial class StageScene : Node3D
                 lines.Add(RetailMenuHelp(56, "New Game EX: Start a New Game with current level and Gella."));
             string l2Tag = _content.World.StoryBeat == Wild3StoryBeat.GameCleared ? "[L2] New Game EX" : "[L2] EX Unlock";
             lines.Add($"[O] Save  [Y] System  [L1] AutoReload  [R1] Speed  {l2Tag}  [R2] Theater  [Sq] Shop  [Sel] Title");
+        }
+        }
+        else if (_campPage == 4) // WORLD MAP (the retail camp menu's fifth tab)
+        {
+            // The longplay (WA3 part 2, t=3729 s) shows the camp's world map page: the map
+            // itself on the left, and on the right the list of places, with the selected one
+            // highlighted at the top.
+            lines.Add("=== WORLD MAP ===");
+            lines.Add("");
+            string[] regions170 =
+            [
+                "Midland Station", "Westwood", "East Highlands", "Dune Canyon",
+                "Southfarm", "Sunset Peak",
+            ];
+            int sel170 = Math.Clamp(_campWorldMapCursor, 0, regions170.Length - 1);
+            for (int r170 = 0; r170 < regions170.Length; r170++)
+            {
+                string mark = r170 == sel170 ? ">>" : "  ";
+                lines.Add($"{mark} {regions170[r170]}");
+            }
+            lines.Add("");
+            lines.Add($"Discovered: {_content.World.DiscoveredLandmarkCount}/{FilgaiaLandmarks.Length}   Map: {_content.World.WorldMapExplorationPercent}%   Filgaia: {_content.World.CompletionPercent.ToString("0.0", CultureInfo.InvariantCulture)}%");
+            lines.Add("----------------------------------------------------------------");
+            lines.Add("[U/D] Select  [O] Teleport  [X] Back");
         }
         if (_campStatus.Length > 0) lines.Add(_campStatus);
         _campLabel.Text = string.Join("\n", lines);

@@ -1025,6 +1025,15 @@ public partial class StageSceneContracts : Node
                     SaveScreen(cgPath);
                     scene.CycleCampPage(-2);
                 }
+                if (arg.StartsWith("--capture-camp-map=", StringComparison.Ordinal))
+                {
+                    scene.CycleCampPage(4);
+                    await Frames(2);
+                    string cmPath = arg["--capture-camp-map=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(cmPath) ?? ".");
+                    SaveScreen(cmPath);
+                    scene.CycleCampPage(-4);
+                }
                 if (arg.StartsWith("--capture-camp-save=", StringComparison.Ordinal))
                 {
                     scene.CycleCampPage(3);
@@ -1165,8 +1174,10 @@ public partial class StageSceneContracts : Node
             scene.TendCampGarden();
             if (scene.HarvestCampGarden() != 1 || rc.World.GetItemCount(Wild3ItemIds.HealBerry) < 3)
                 throw new InvalidOperationException("Interactive Camp Secret Garden Plant -> Tend -> Harvest loop failed.");
-            if (scene.CycleCampPage(1) != 2 || scene.CycleCampPage(1) != 3 || scene.CycleCampPage(1) != 0)
-                throw new InvalidOperationException("StageScene.CycleCampPage did not cycle cleanly across all 4 pages.");
+            // The retail camp menu has FIVE pages (the longplay's tab bar shows the Item tab
+            // plus four icon-only tabs), the fifth being the world map.
+            if (scene.CycleCampPage(1) != 2 || scene.CycleCampPage(1) != 3 || scene.CycleCampPage(1) != 4 || scene.CycleCampPage(1) != 0)
+                throw new InvalidOperationException("StageScene.CycleCampPage did not cycle cleanly across all 5 pages.");
             // Phase 227: Camp Page 0 BackRow toggle + LVL Apple / Tiny Flower quick-boost.
             bool toggledBack = scene.ToggleCampBackRow();
             if (!toggledBack || scene.ToggleCampBackRow())
@@ -5495,6 +5506,22 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
+                // Wave 171: the retail camp Item page's geometry, cross-checked against the
+                // longplay.  SCUS_972.03 0x00221D50..0x00221F70: the list is three columns of
+                // fifteen rows with a twenty-pixel row pitch in the 640 by 448 game screen
+                // ('addiu s4,s4,20' at 0x00221F34), and the item's count is right-aligned at
+                // the column's own right edge -- the longplay (WA3 part 2, t=3715 s) shows the
+                // first column's count digits ending at x=178, with the second column's icon at
+                // x=184.
+                if (CampItemGrid.GameRowPitch != 20f || CampItemGrid.GameScreenHeight != 448f
+                    || CampItemGrid.CountRightInset != 178f)
+                    throw new InvalidOperationException(
+                        $"Wave 171: the camp item grid's retail geometry must be 20px rows on a 448px screen with the count at 178, got {CampItemGrid.GameRowPitch}/{CampItemGrid.GameScreenHeight}/{CampItemGrid.CountRightInset}.");
+                // The grid's three columns must each be a third of the width, so the counts of
+                // adjacent columns do not collide.
+                if (CampItemGrid.Columns != 3 || CampItemGrid.Rows != 15)
+                    throw new InvalidOperationException("Wave 171: the camp item grid must be 3 columns of 15 rows.");
+
                 // SCUS_972.03 0x00221FE0..0x00222058: the retail camp Item submenu's tab row
                 // reads Use, Move and Sort (0x002E3390[1..3]), drawn at sixteen, sixty-four and
                 // one hundred and twenty-eight pixels across.
