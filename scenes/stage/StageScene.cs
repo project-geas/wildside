@@ -1513,6 +1513,12 @@ public partial class StageScene : Node3D
     /// <summary>The camp menu's page tab bar, built once and refreshed on every page change.</summary>
     private CampPageBar? _campPageBar;
 
+    /// <summary>The camp menu's party card strip, hidden on the Item page as the retail does.</summary>
+    private HBoxContainer? _campPortraitStrip;
+
+    /// <summary>The camp menu's button strip, hidden on the Item page as the retail does.</summary>
+    private HBoxContainer? _campButtonStrip;
+
     /// <summary>Lets the capture harness rebuild the camp page bar with a different icon set.</summary>
     public Action? CampPageBarRebuild { get; set; }
 
@@ -3322,6 +3328,7 @@ public partial class StageScene : Node3D
             return bar;
         }
 
+        _campPortraitStrip = portraitStrip;
         campVBox.AddChild(portraitStrip);
         // The grid lays its own rows out, so it sits in a plain Control that the camp box
         // only gives a size to -- a Container would take the rows' positions over.
@@ -3348,12 +3355,13 @@ public partial class StageScene : Node3D
         campVBox.AddChild(campItemGridHolder);
         _campLabel = CreateOverlayLabel(font, 16);
         campVBox.AddChild(_campLabel);
-        campVBox.AddChild(BuildRetailButtonStrip(
+        _campButtonStrip = BuildRetailButtonStrip(
             (Wild3ButtonPrompt.Circle, "Confirm"),
             (Wild3ButtonPrompt.Cross, "Back"),
             (Wild3ButtonPrompt.L1, "Prev"),
             (Wild3ButtonPrompt.R1, "Next"),
-            (Wild3ButtonPrompt.Triangle, "Close")));
+            (Wild3ButtonPrompt.Triangle, "Close"));
+        campVBox.AddChild(_campButtonStrip);
         _campPanel.AddChild(campVBox);
         AddChild(_campPanel);
 
@@ -6289,6 +6297,13 @@ public partial class StageScene : Node3D
     /// <summary>What one row of the camp <c>Item</c> page's grid reads: the name and the count.</summary>
     public string CampItemGridRowText(int slot) => _campItemGrid?.RowText(slot) ?? string.Empty;
 
+    /// <summary>
+    /// True while the camp <c>Item</c> page hides the party cards, as the retail does: the
+    /// longplay's camp <c>Item</c> page (WA3 part 2, t=3715 s) shows only the tab bar and the
+    /// three columns of items.
+    /// </summary>
+    public bool CampPartyCardsHidden => _campPortraitStrip is not null && !_campPortraitStrip.Visible;
+
     /// <summary>The game's catalog, which holds the retail item names.</summary>
     public Wild3Catalog? Catalog => _content.Catalog;
 
@@ -7871,6 +7886,19 @@ public partial class StageScene : Node3D
     private void RefreshCampMenu()
     {
         if (_campLabel is null) return;
+        // The retail's camp item rows are twenty game pixels apart on a 448-tall screen, so the
+        // grid needs the panel's own scale to place them.
+        if (_campItemGrid is not null && _campPanel is not null && _campPanel.Size.Y > 0f)
+        {
+            _campItemGrid.GameScale = _campPanel.Size.Y / 448f;
+
+        }
+        // The retail's camp Item page is the list alone: no party cards and no button strip
+        // (the longplay's camp Item page at WA3 part 2, t=3715 s, shows only the tab bar and
+        // the three columns of items).
+        bool itemPage169 = _campPage == 0 && _campItemMenuOpen;
+        if (_campPortraitStrip is not null) _campPortraitStrip.Visible = !itemPage169;
+        if (_campButtonStrip is not null) _campButtonStrip.Visible = !itemPage169;
         if (_campPageBar is not null) _campPageBar.SetActivePage(_campPage);
         if (_campTabLabel is not null) _campTabLabel.Text = _campPage switch
         {

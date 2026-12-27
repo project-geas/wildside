@@ -5534,6 +5534,19 @@ public partial class StageSceneContracts : Node
                 if (!rowTexts169.SequenceEqual(expected169))
                     throw new InvalidOperationException(
                         $"Camp Item Inventory sub-screen failed: {exScene.CampMenuText} | rows=[{string.Join("|", rowTexts169)}] expected=[{string.Join("|", expected169)}]");
+                // Wave 177: the camp Item page's rows are twenty game pixels apart, and the
+                // page is the list alone.  The longplay (WA3 part 2, t=3715 s) shows the camp
+                // Item page with only the tab bar and the three columns -- no party cards and
+                // no button strip -- and its rows twenty game pixels apart (addiu s4,s4,20 at
+                // 0x00221F34).
+                if (CampItemGrid.GameRowPitch != 20f)
+                    throw new InvalidOperationException(
+                        $"Wave 177: the camp item grid's rows must be twenty game pixels apart, got {CampItemGrid.GameRowPitch}.");
+                if (exScene.CampItemGridControl is not { } grid177b || !grid177b.Visible)
+                    throw new InvalidOperationException("Wave 177: the camp Item page must show the retail's icon grid.");
+                if (!exScene.CampPartyCardsHidden)
+                    throw new InvalidOperationException("Wave 177: the camp Item page must hide the party cards, as the retail does.");
+
                 // Wave 169: the retail camp Item page is a THREE-COLUMN grid of FIFTEEN rows
                 // (SCUS_972.03 0x00221D50..0x00221F70: the outer loop is the column and the
                 // inner loop the row, 'slti v0,s0,15' at 0x00221F2C), each row a 24 by 20
