@@ -1262,9 +1262,17 @@ ECN word at half size and the count, a slash and 10 in the counters' 13 by 17 di
 
 The longplay's first battle (Gob's Hideout, 903 s) shows a tan striped window across the whole picture from y 357 to
 the bottom, edged and banded along the top as the dialogue window is. Each party member has a column: the name centred
-at y 373 in the 16-pixel face, HP and FP in green (3, 63, 0) from x 254 at y 393 and 413 in the bold face, the numbers
-in dark ink (42, 23, 0) ending at 384, and FP's gauge from 323 to 384, a blue bar for the share of 100 FP over four dark
+at y 373 in the 16-pixel face, HP and FP in green (3, 63, 0) at y 393 and 413 in the bold face, the numbers
+in dark ink (42, 23, 0) ending at 384, and FP's gauge, a blue bar for the share of 100 FP over four dark
 red force segments. The battle draws it in place of its earlier, made-up party panel.
+
+**Where each member's column sits** was measured off the footage: the one member battle (WA3 part 1, t=1310 s) shows
+the single HP tag at game x **225**, and the four member battle (t=8495 s) shows the tags at **-15, 145, 305 and 465**
+-- a pitch of 160 = 640/4, with the first member's tag clipped off the screen's left edge. So the tag of member i sits
+at `225 - width*(n-1)/2 + width*i`, each member's window starts thirty pixels left of its column (the four windows at
+-25, 130, 290 and 450), and the window is 152 wide with an eight pixel gap. The battle status window had centred the
+columns instead, which put the first member's name off the screen and every column some twenty-five pixels too far
+right.
 The action's name has its own window of the same make at the top, from (161, 8), 318 by 38, the name centred in it
 ("Shoot" at 900 s). The earlier made-up banner, which named the member, the ARM and the result, no longer shows.
 

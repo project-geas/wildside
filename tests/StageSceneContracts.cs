@@ -2946,6 +2946,44 @@ public partial class StageSceneContracts : Node
                     seenEnemyIdleMeshes.Add(eMi.Mesh);
             }
             GD.Print($"LIVE_BATTLE_AUDIT: uniqueDrifterMeshes={seenBtlDrifterMeshes.Count} uniqueEnemyMeshes={seenEnemyIdleMeshes.Count}");
+            // Wave 176: the retail battle status window's per-member layout, read off the
+            // longplay.  The one member battle (WA3 part 1, t=1310 s) shows the single HP tag
+            // at game x 225; the four member battle (t=8495 s) shows the tags at -15, 145, 305
+            // and 465 -- a pitch of 160 = 640/4, with the first member's tag clipped off the
+            // screen's left edge.  Each member's window starts thirty pixels left of its column.
+            {
+                int[] one169 = [225];
+                int[] four169 = [-15, 145, 305, 465];
+                IReadOnlyList<int> gotOne169 = Scenes.Battle.BattleScene.RetailStatusHpTagPositions(1);
+                IReadOnlyList<int> gotFour169 = Scenes.Battle.BattleScene.RetailStatusHpTagPositions(4);
+                if (!gotOne169.SequenceEqual(one169))
+                    throw new InvalidOperationException(
+                        $"Wave 176: the retail battle status window's one member HP tag must sit at {one169[0]}, got {string.Join(",", gotOne169)}.");
+                if (!gotFour169.SequenceEqual(four169))
+                    throw new InvalidOperationException(
+                        $"Wave 176: the retail battle status window's four member HP tags must sit at {string.Join(",", four169)}, got {string.Join(",", gotFour169)}.");
+                IReadOnlyList<int> origins169 = Scenes.Battle.BattleScene.RetailStatusWindowOrigins(4);
+                int[] wantOrigins169 = [-30, 130, 290, 450];
+                if (!origins169.SequenceEqual(wantOrigins169))
+                    throw new InvalidOperationException(
+                        $"Wave 176: the retail battle status window's four member windows must start at {string.Join(",", wantOrigins169)}, got {string.Join(",", origins169)}.");
+            }
+
+            // Capture the battle's command cross, so it can be compared pixel-wise against the
+            // retail longplay's battle footage.
+            foreach (string argBtl in OS.GetCmdlineUserArgs())
+            {
+                if (!argBtl.StartsWith("--capture-battle=", StringComparison.Ordinal)) continue;
+                string btlPath = argBtl["--capture-battle=".Length..];
+                Directory.CreateDirectory(Path.GetDirectoryName(btlPath) ?? ".");
+                await Frames(2);
+                SaveScreen(btlPath);
+                // and the command cross on its own, with the cursor on the centre cell
+                battleScene.SelectCommand(0);
+                await Frames(2);
+                string crossPath = Path.Combine(Path.GetDirectoryName(btlPath) ?? ".", "battle_cross.png");
+                SaveScreen(crossPath);
+            }
             if (seenBtlDrifterMeshes.Count < 2)
                 throw new InvalidOperationException($"Live BattleScene did not animate RetailDrifterMesh across 12 frames (unique={seenBtlDrifterMeshes.Count}).");
             if (seenEnemyIdleMeshes.Count < 2)
