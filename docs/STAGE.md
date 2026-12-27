@@ -907,9 +907,16 @@ The stage scene says what it cannot show rather than showing a world the disc di
   `v0 = 0x0066B950 + tab`), which the retail fills at run time, and a tab whose byte is zero draws
   no icon at all.  The four icon-only tabs the longplay shows as a golden wing, a green swirl, an orange
   bird and a field of stars therefore have their indexes in that second table, and the repo's
-  `TabIconIndexes` (36, 41, 38, 149, 277) are read from the wrong one.  The camp tab bar's per-tab
-  positions come from the table at `0x002F07E0` and the labels from `0x002E3390`; both still need
-  wiring in, and the icons' true indexes with them.
+  `TabIconIndexes` (36, 41, 38, 149, 277) are read from the wrong one.  The tab's index byte
+  selects the entry: the draw takes the entry `14` when the tab has no icon of its own and `15`
+  when it has one (`movz a3,v0,v1` with `v0 = 15` at `0x002282B8` and `0x002830C`), so the two
+  entries live at `0x0031D0D0` and `0x0031D2B0`, and the picture within an entry is picked by its
+  id -- **204** for the inline UI icon and **348** for the command icon (`li a0,204` at
+  `0x002282AC` and `li a0,348` at `0x0028304`).  An entry is not a bare image but a **container**
+  of pictures: the entry 15's bytes run `96 93 03 00 00 00 00 00 04 d2 ac aa ...`, a header
+  followed by picture data, so the second table needs the retail's picture-resource loader before
+  the four icons can be drawn.  The camp tab bar's per-tab positions come from the table at
+  `0x002F07E0` and the labels from `0x002E3390`; both still need wiring in, and the icons with them.
 - **Wave 185 (the retail camp menu's page tab bar's structure, decoded from the disc)**: the retail's camp tab bar is
   a row of up to **ten** tabs (`slti v0,s0,10` at `0x00228288`), and each tab is an **icon followed by its label**, not a
   bare icon in a box.  The draw at `0x00228168..0x00228278` reads the tab's own **x** from the table at
