@@ -193,6 +193,7 @@ public partial class StageScene : Node3D
     private Label? _ecnLabel;
     private PanelContainer? _worldMapPanel;
     private Label? _worldMapLabel;
+    private WorldMapRegionList? _worldMapRegions;
     private ProgressBar? _worldMapDiscoveryBar;
     private ProgressBar? _worldMapCompletionBar;
     private int _worldMapSelection;
@@ -3427,6 +3428,17 @@ public partial class StageScene : Node3D
         wmVBox.AddChild(wmBarRow);
         _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
+        // The retail world map's region list, on the right of the map (SCUS_972.03
+        // 0x0029ED60..0x0029EDEC): the names twenty pixels apart, the chosen one in a lighter box.
+        // It is drawn over the map itself, in the game screen's own coordinates.
+        _worldMapRegions = new WorldMapRegionList
+        {
+            Position = new Vector2(0, 0),
+            Size = new Vector2(640, 448),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            ZIndex = 2,
+        };
+        _worldMapRegions.Build(font, ParchmentInk, ParchmentGreen);
         wmVBox.AddChild(BuildRetailButtonStrip(
             (Wild3ButtonPrompt.Circle, "Teleport"),
             (Wild3ButtonPrompt.Square, "Overworld"),
@@ -3435,6 +3447,8 @@ public partial class StageScene : Node3D
             (Wild3ButtonPrompt.R2, "Close")));
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
+        // The region list is drawn over the map, in the game screen's own coordinates.
+        _worldMapPanel.AddChild(_worldMapRegions!);
 
         _chapterCard = CreateWindowPanel(0.24f, 0.020f, 0.76f, 0.125f, ignoreMouse: true);
         _chapterCard.AddThemeStyleboxOverride("panel", new StyleBoxFlat
@@ -5720,17 +5734,13 @@ public partial class StageScene : Node3D
             $"Location: {locLbl}   Ride: {_content.World.ActiveTransportUpgradeSummary()} ({_content.World.UnlockedTransportCount}/4)",
             "----------------------------------------------------------------",
         };
-        // The retail world map lists its REGIONS on the right (the longplay shows Midland
-        // Station, Westwood, East Highlands, Dune Canyon and Southfarm, with the chosen one in a
-        // lighter box -- SCUS_972.03 0x002D7158 entries 53 onwards), then the landmarks below.
+        // The retail world map lists its REGIONS on the right of the map (the longplay shows
+        // Midland Station, Westwood, East Highlands, Dune Canyon and Southfarm, with the chosen
+        // one in a lighter box -- SCUS_972.03 0x002D7158 entries 53 onwards, drawn by
+        // 0x0029ED60..0x0029EDEC), then the landmarks below.
         if (_content.Executable is { WorldMapRegionNames.Count: >= 58 } regionNames)
         {
-            lines.Add("REGIONS:");
-            for (int r = 53; r < 58; r++)
-            {
-                string cursor = r - 53 == _worldMapRegionCursor ? ">>" : "  ";
-                lines.Add($"{cursor} {regionNames.WorldMapRegionNames[r]}");
-            }
+            _worldMapRegions?.SetRegions(regionNames.WorldMapRegionNames, _worldMapRegionCursor);
             lines.Add("");
         }
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)
