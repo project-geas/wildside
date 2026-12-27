@@ -742,6 +742,13 @@ public partial class BattleScene : Control, ICombatRules<Wild3Battle, Wild3Battl
         _crossCell = Math.Clamp(cell, 0, 4);
         RefreshCommandCross(0f);
     }
+
+    /// <summary>Places the command cross on a level, for the capture harness.</summary>
+    public void SetCommandCrossLevel(int level)
+    {
+        _crossLevel = Math.Clamp(level, 0, 1);
+        RefreshCommandCross(0f);
+    }
     /// <summary>Retail <c>SCUS_972.03 0x00301690</c> command icon index of the currently highlighted Command Cross cell.</summary>
     public int ActiveCommandCrossIconIndex => ResolveCrossCellVisual(_crossLevel, _crossCell).IconIndex;
     /// <summary>Whether Jet's retail <c>Accelerator</c> follow-up cross (<c>SCUS_972.03 0x002EF660</c>) is currently active.</summary>

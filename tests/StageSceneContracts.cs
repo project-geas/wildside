@@ -3097,6 +3097,16 @@ public partial class StageSceneContracts : Node
                 await Frames(2);
                 string crossPath = Path.Combine(Path.GetDirectoryName(btlPath) ?? ".", "battle_cross.png");
                 SaveScreen(crossPath);
+                // And the Fight Cross (the retail's second cross, SCUS_972.03 0x002E9C90 slots 5..9:
+                // up Item, left Force Ability, centre Shoot, right Arcana, down Guard), with the
+                // cursor on the down cell as the longplay shows it at t=1314 s.
+                battleScene.SetCommandCrossLevel(1);
+                battleScene.SetCommandCrossCell(3);
+                await Frames(2);
+                SaveScreen(Path.Combine(Path.GetDirectoryName(btlPath) ?? ".", "battle_cross_fight.png"));
+                battleScene.SetCommandCrossLevel(0);
+                battleScene.SetCommandCrossCell(0);
+                await Frames(2);
                 while (content.World.Party.Count > 0) content.World.Party.RemoveAt(content.World.Party.Count - 1);
                 foreach (Wild3PartyMember pm in savedParty) content.World.Party.Add(pm);
                 for (int m = 0; m < content.World.Party.Count && m < savedMediums.Count; m++)
