@@ -44,14 +44,42 @@ public sealed partial class WorldMapRegionList : Control
     /// <summary>The retail world map's region row pitch, in the 640 by 448 game screen.</summary>
     public const float RowPitch = 20f;
 
-    /// <summary>The retail world map's region list's first row, in the 640 by 448 game screen.</summary>
+    /// <summary>
+    /// The retail world map's region list's first row, in the **right panel's** own coordinates.
+    ///
+    /// The disc draws the names in the panel's frame, not the screen's: the loop at
+    /// <c>0x0029EDA0</c> walks the region records and draws each name at <c>s2 + 16</c> with
+    /// <c>s2</c> stepping by twenty (<c>addiu s2,s2,20</c> at <c>0x0029EDE4</c>), so the names sit
+    /// at the panel's y 16, 36, 56, 76 and 96.
+    /// </summary>
     public const float FirstRowY = 16f;
 
-    /// <summary>The retail world map's region list's left edge, in the 640 by 448 game screen.</summary>
-    public const float ListX = 366f;
+    /// <summary>
+    /// The retail world map's region list's left edge, in the **right panel's** own coordinates.
+    /// The disc's highlight box for the chosen region is 144 wide and 20 tall
+    /// (<c>li a2,144</c> / <c>li a3,20</c> at <c>0x0029EE0C</c> / <c>0x0029EE10</c>), and the
+    /// name is drawn fourteen pixels inside it (<c>addiu a1,v1,14</c> at <c>0x0029EE24</c>).
+    /// </summary>
+    public const float ListX = 0f;
 
     /// <summary>The retail world map's region list's width, in the 640 by 448 game screen.</summary>
     public const float ListWidth = 144f;
+
+    /// <summary>The retail world map's region list's text inset, in the right panel's coordinates.</summary>
+    public const float TextInset = 14f;
+
+    /// <summary>
+    /// The right panel's origin in the 640 by 448 game screen, measured off the longplay.
+    ///
+    /// The retail draws the region names inside the world map window's fourth frame -- the right
+    /// panel -- and not over the map itself.  The longplay's world map (WA3 part 2, t=3729 s) shows
+    /// that panel's frame border at game x 355 to 356 and its top border at game y 90 to 94, with the
+    /// chosen region's lighter box from game x 363 to 552 and its top edge at game y 93.
+    /// </summary>
+    public const float PanelX = 355f;
+
+    /// <summary>The right panel's top in the 640 by 448 game screen, measured off the longplay.</summary>
+    public const float PanelY = 90f;
 
     private readonly Label[] _labels = new Label[8];
     private readonly Panel[] _boxes = new Panel[8];
@@ -112,7 +140,10 @@ public sealed partial class WorldMapRegionList : Control
         }
     }
 
-    /// <summary>Lays the list out in the retail's geometry: twenty pixels a row.</summary>
+    /// <summary>
+    /// Lays the list out in the retail's geometry: twenty pixels a row, in the right panel's own
+    /// coordinates (the disc draws the names inside the panel's frame, not the screen's).
+    /// </summary>
     private void LayoutRows()
     {
         if (Size.X <= 0f || Size.Y <= 0f) return;
@@ -127,8 +158,8 @@ public sealed partial class WorldMapRegionList : Control
             }
             if (_labels[i] is { } label)
             {
-                label.Position = new Vector2((ListX + 14) * scale, y);
-                label.Size = new Vector2((ListWidth - 14) * scale, RowPitch * scale);
+                label.Position = new Vector2((ListX + TextInset) * scale, y);
+                label.Size = new Vector2((ListWidth - TextInset) * scale, RowPitch * scale);
             }
         }
     }

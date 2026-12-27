@@ -3083,12 +3083,17 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException(
                         $"Wave 178: the retail world map table must start with the landmarks, got {regions178[0]} / {regions178[3]}.");
                 // The retail draws the list twenty pixels a row (SCUS_972.03 0x0029ED60..0x0029EDEC:
-                // 'addiu s2,s2,20' at 0x0029EDE4) with the chosen region in a 144 by 20 box.
+                // 'addiu s2,s2,20' at 0x0029EDE4) with the chosen region in a 144 by 20 box, and it
+                // draws the names in the RIGHT PANEL's own coordinates -- the world map window's
+                // fourth frame -- not the screen's.  The longplay's world map (WA3 part 2, t=3729 s)
+                // measures that panel's border at game x 355 and its top at game y 90.
                 if (WorldMapRegionList.RowPitch != 20f || WorldMapRegionList.ListWidth != 144f
                     || WorldMapRegionList.FirstRowY != 16f || WorldMapRegionList.FirstRegionIndex != 53
-                    || WorldMapRegionList.ShownRegions != 5)
+                    || WorldMapRegionList.ShownRegions != 5
+                    || WorldMapRegionList.ListX != 0f || WorldMapRegionList.TextInset != 14f
+                    || WorldMapRegionList.PanelX != 355f || WorldMapRegionList.PanelY != 90f)
                     throw new InvalidOperationException(
-                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart at x=366 y=16, got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
+                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart in the right panel's own coordinates (the panel at x=355 y=90, the list at x=0 y=16, the box 144 wide with the text fourteen in), got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
             }
 
             // Wave 176: the retail battle status window's per-member layout, read off the

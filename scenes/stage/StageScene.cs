@@ -3428,12 +3428,22 @@ public partial class StageScene : Node3D
         wmVBox.AddChild(wmBarRow);
         _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
-        // The retail world map's region list, on the right of the map (SCUS_972.03
-        // 0x0029ED60..0x0029EDEC): the names twenty pixels apart, the chosen one in a lighter box.
-        // It is drawn over the map itself, in the game screen's own coordinates.
+        // The retail world map's region list (SCUS_972.03 0x0029ED60..0x0029EDEC): the names twenty
+        // pixels apart in the RIGHT PANEL's own coordinates, the chosen one in a lighter box.
+        //
+        // The retail's world map window is four 64-byte windows -- the frame at +0, the map's base
+        // picture slot at +64, the overlay slot at +128 and this region panel at +192 (the
+        // 'jal 0x11D370' calls at 0x0029EBC0, 0x0029EB6C, 0x0029EB78 and 0x0029EE34) -- and the
+        // names are drawn inside the panel's own frame, not the screen's.
+        //
+        // The longplay's world map (WA3 part 2, t=3729 s) measures that panel: its frame border at
+        // game x 355 to 356 and its top border at game y 90 to 94, with the chosen region's
+        // lighter box from game x 363 to 552 and its top edge at game y 93, so the box's left edge
+        // is the panel's border plus eight game pixels and the first name's top is the panel's
+        // border plus four.
         _worldMapRegions = new WorldMapRegionList
         {
-            Position = new Vector2(0, 0),
+            Position = new Vector2(WorldMapRegionList.PanelX, WorldMapRegionList.PanelY),
             Size = new Vector2(640, 448),
             MouseFilter = Control.MouseFilterEnum.Ignore,
             ZIndex = 2,
