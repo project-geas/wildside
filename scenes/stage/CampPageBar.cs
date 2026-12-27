@@ -57,7 +57,18 @@ public sealed partial class CampPageBar : Control
     /// index is still open, so the Garden tab keeps a placeholder.
     /// </remarks>
     /// <summary>The inline UI icon each page's tab carries, in the retail's tab order.</summary>
+    /// <remarks>
+    /// The <c>Item</c> tab's own icon is a 32 by 32 **command** icon instead -- the retail reads
+    /// it at <c>0x00301690 + 17408</c> (<c>addiu s7,v0,17408</c> at <c>0x00226698</c>), which is
+    /// command icon 17, the flask the longplay shows.  The four icon-only tabs come from the
+    /// executable's inline UI icon table at <c>0x0030B690</c> (the draw at <c>0x00228254</c> reads
+    /// <c>0x0030B690 + n*480</c>), and the longplay shows them as a golden wing, a green swirl,
+    /// an orange bird and a blue field of stars.
+    /// </remarks>
     public static readonly int[] TabIconIndexes = [36, 41, 38, 149, 277];
+
+    /// <summary>The camp <c>Item</c> tab's own icon: command icon 17, the flask.</summary>
+    public const int ItemTabCommandIcon = 17;
 
     /// <summary>
     /// The inline UI icon indexes to show, for the capture harness; the retail's own tabs use
@@ -75,6 +86,9 @@ public sealed partial class CampPageBar : Control
 
     /// <summary>The most tabs the capture harness can show at once.</summary>
     public const int CaptureCapacity = 32;
+
+    /// <summary>True when the capture harness shows the 32 by 32 command icons instead.</summary>
+    public static bool CaptureCommandIcons { get; set; }
 
     /// <summary>The camp menu's page the bar is showing.</summary>
     public int ActivePage { get; private set; }
@@ -122,7 +136,17 @@ public sealed partial class CampPageBar : Control
             int iconIndex = CaptureIconIndexes is { } cidx && i < cidx.Length
                 ? cidx[i]
                 : (i < TabIconIndexes.Length ? TabIconIndexes[i] : 0);
-            if (content.LoadInterfaceIcon(iconIndex) is { } tex) icon.Texture = tex;
+            if (CaptureCommandIcons)
+            {
+                // The camp Item tab's own icon is a 32 by 32 command icon (0x00301690).
+                if (content.LoadCommandIcon(iconIndex) is { } texCmd) icon.Texture = texCmd;
+            }
+            else if (i == 0 && content.LoadCommandIcon(ItemTabCommandIcon) is { } texItem)
+            {
+                // The Item tab carries the command icon 17, the flask the longplay shows.
+                icon.Texture = texItem;
+            }
+            else if (content.LoadInterfaceIcon(iconIndex) is { } tex) icon.Texture = tex;
             frame.AddChild(icon);
             AddChild(frame);
             if (i < CaptureCapacity) { _frames[i] = frame; _icons[i] = icon; }
