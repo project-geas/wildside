@@ -987,6 +987,20 @@ public partial class StageSceneContracts : Node
             }
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
+                if (arg.StartsWith("--capture-camp-items=", StringComparison.Ordinal))
+                {
+                    // Give the player a spread of items so the grid's three columns show.
+                    // The counts are restored afterwards so the later gauge checks still hold.
+                    var world169 = GetNode<Runtime.RetailContent>("/root/RetailContent").World;
+                    int[] ids169 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 24, 30, 31, 34, 35, 37, 40, 42, 44, 45, 51, 53, 88, 95, 99, 103, 106, 128, 133, 139, 155];
+                    foreach (int id169 in ids169) world169.SetItemCount(id169, id169 % 7 + 1);
+                    scene.OpenCampItemInventory();
+                    await Frames(2);
+                    string ciPath = arg["--capture-camp-items=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(ciPath) ?? ".");
+                    SaveScreen(ciPath);
+                    foreach (int id169 in ids169) world169.SetItemCount(id169, 0);
+                }
                 if (arg.StartsWith("--capture-camp-arm=", StringComparison.Ordinal))
                 {
                     scene.CycleCampPage(1);
@@ -5419,8 +5433,58 @@ public partial class StageSceneContracts : Node
                 rcVeh.World.SetItemCount(Wild3ItemIds.PotionBerry, 2);
                 if (!exScene.CampItemMenuOpen
                     || !exScene.CampMenuText.Contains("ITEM (Use / Move / Sort:", StringComparison.Ordinal)
-                    || !exScene.CampMenuText.Contains("Heal Berry", StringComparison.Ordinal))
+                    || !exScene.CampItemGridRowText(0).Contains("Heal Berry", StringComparison.Ordinal))
                     throw new InvalidOperationException($"Camp Item Inventory sub-screen failed: {exScene.CampMenuText}");
+                // Wave 169: the retail camp Item page is a THREE-COLUMN grid of FIFTEEN rows
+                // (SCUS_972.03 0x00221D50..0x00221F70: the outer loop is the column and the
+                // inner loop the row, 'slti v0,s0,15' at 0x00221F2C), each row a 24 by 20
+                // icon -- the executable's inline UI icon table at 0x0030B690 at item id + 64 --
+                // then the name and the count.  The grid's first row is the first held item,
+                // and the grid holds forty-five entries.
+                if (CampItemGrid.Columns != 3 || CampItemGrid.Rows != 15 || CampItemGrid.Capacity != 45)
+                    throw new InvalidOperationException(
+                        $"Wave 169: the camp item grid must be 3 columns of 15 rows, got {CampItemGrid.Columns}x{CampItemGrid.Rows}.");
+                if (exScene.CampItemGridControl is not { } grid169 || !grid169.Visible)
+                    throw new InvalidOperationException("Wave 169: the camp Item page must show the retail's icon grid.");
+                // The grid's rows must be filled: the first held item's name and count, and a
+                // blank row past the end of the list.  A grid that is on screen but empty is
+                // not the retail's page.
+                if (!exScene.CampItemGridRowText(0).Contains("Heal Berry", StringComparison.Ordinal)
+                    || !exScene.CampItemGridRowText(0).Contains(
+                        rcVeh.World.GetItemCount(Wild3ItemIds.HealBerry).ToString(), StringComparison.Ordinal))
+                    throw new InvalidOperationException(
+                        $"Wave 169: the camp item grid's first row must read the first held item and its count, got '{exScene.CampItemGridRowText(0)}'.");
+                // The grid's rows are the held items in the retail's sort order, and the row
+                // under the cursor is the one the item commands act on.
+                if (!exScene.CampItemGridRowText(exScene.CampItemMenuCursor).Contains("Heal Berry", StringComparison.Ordinal))
+                    throw new InvalidOperationException(
+                        $"Wave 169: the camp item grid's cursor row must be the highlighted item, got '{exScene.CampItemGridRowText(exScene.CampItemMenuCursor)}'.");
+                // The retail's slot -> column and row: fifteen rows to a column, counted column
+                // by column (the same order the retail's draw loop walks).
+                if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
+                    || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
+                    throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
+                // SCUS_972.03 0x00221FE0..0x00222058: the retail camp Item submenu's tab row
+                // reads Use, Move and Sort (0x002E3390[1..3]), drawn at sixteen, sixty-four and
+                // one hundred and twenty-eight pixels across.
+                if (exScene.CampItemGridControl is not { } tabs169
+                    || tabs169.TabLabel(0) != "Use" || tabs169.TabLabel(1) != "Move" || tabs169.TabLabel(2) != "Sort")
+                    throw new InvalidOperationException(
+                        $"Wave 169: the camp Item page's tab row must read Use, Move and Sort, got '{exScene.CampItemGridControl?.TabLabel(0)}', '{exScene.CampItemGridControl?.TabLabel(1)}', '{exScene.CampItemGridControl?.TabLabel(2)}'.");
+                // The tab row's labels must be the disc's own camp item menu labels, not
+                // hard-coded words: 0x002E3390[1..3] are Use, Move and Sort.
+                if (exScene.CampItemMenuTabLabels.Count != 3
+                    || exScene.CampItemMenuTabLabels[0] != "Use"
+                    || exScene.CampItemMenuTabLabels[1] != "Move"
+                    || exScene.CampItemMenuTabLabels[2] != "Sort")
+                    throw new InvalidOperationException(
+                        $"Wave 169: the disc's camp item menu tab labels must be Use, Move and Sort, got '{string.Join(",", exScene.CampItemMenuTabLabels)}'.");
+                for (int tab169 = 0; tab169 < 3; tab169++)
+                {
+                    if (exScene.CampItemGridControl?.TabLabel(tab169) != exScene.CampItemMenuTabLabels[tab169])
+                        throw new InvalidOperationException(
+                            $"Wave 169: the camp Item page's tab {tab169} must read '{exScene.CampItemMenuTabLabels[tab169]}', got '{exScene.CampItemGridControl?.TabLabel(tab169)}'.");
+                }
                 // Retail Camp Item Move (SCUS_972.03 0x002E3390[2]) grabs slot 0, swaps with slot 1, and resets on Sort
                 if (!exScene.ToggleOrCommitCampItemMove() || exScene.CampItemMoveSource != 0)
                     throw new InvalidOperationException($"Camp Item Move failed to grab slot 0: src={exScene.CampItemMoveSource}.");

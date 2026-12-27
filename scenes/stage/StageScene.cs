@@ -1491,6 +1491,20 @@ public partial class StageScene : Node3D
     private readonly Label[] _campCardLabels = new Label[4];
     private readonly ProgressBar[] _campCardHpBars = new ProgressBar[4];
 
+    /// <summary>
+    /// The retail camp <c>Item</c> page's list, a three-column grid of fifteen rows
+    /// (<c>SCUS_972.03 0x00221D50..0x00221F70</c>: the outer loop is the column and the
+    /// inner loop the row, <c>slti v0,s0,15</c> at <c>0x00221F2C</c>), each row a 24 by 20
+    /// icon (the executable's inline UI icon table at <c>0x0030B690</c> at item id + 64),
+    /// the item's name and its count.
+    /// </summary>
+    private const int CampItemGridColumns = 3;
+    private const int CampItemGridRows = 15;
+    private const int CampItemGridCapacity = CampItemGridColumns * CampItemGridRows;
+
+    /// <summary>The camp <c>Item</c> page's icon grid, built once and refilled on every refresh.</summary>
+    private CampItemGrid? _campItemGrid;
+
     /// <summary>Whether the in-game Camp Menu overlay is currently open.</summary>
     public bool CampMenuOpen => _campPanel?.Visible == true;
     private ColorRect? _fadeRect;
@@ -3276,6 +3290,29 @@ public partial class StageScene : Node3D
         }
 
         campVBox.AddChild(portraitStrip);
+        // The grid lays its own rows out, so it sits in a plain Control that the camp box
+        // only gives a size to -- a Container would take the rows' positions over.
+        var campItemGridHolder = new Control
+        {
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 20 * 15),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _campItemGrid = new CampItemGrid
+        {
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+        };
+        _campItemGrid.Build(font, ParchmentInk);
+        // SCUS_972.03 0x00221FE0..0x00222058: the retail camp Item submenu's tab row reads
+        // Use, Move and Sort (0x002E3390[1..3]), drawn at sixteen, sixty-four and one
+        // hundred and twenty-eight pixels across.
+        _campItemGrid.BuildTabs(font, ParchmentInk, _content.Executable?.CampItemMenuLabels is { } campLbls169 && campLbls169.Count >= 4
+            ? [campLbls169[1], campLbls169[2], campLbls169[3]]
+            : ["Use", "Move", "Sort"]);
+        _campItemGrid.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+        campItemGridHolder.AddChild(_campItemGrid);
+        campVBox.AddChild(campItemGridHolder);
         _campLabel = CreateOverlayLabel(font, 16);
         campVBox.AddChild(_campLabel);
         campVBox.AddChild(BuildRetailButtonStrip(
@@ -6204,6 +6241,22 @@ public partial class StageScene : Node3D
     /// <summary>Current highlighted item row in Camp Page 0's Item Inventory sub-screen.</summary>
     public int CampItemMenuCursor => _campItemMenuCursor;
 
+    /// <summary>
+    /// The retail camp <c>Item</c> page's three-column icon grid, or null before the camp
+    /// panel is built.
+    /// </summary>
+    public CampItemGrid? CampItemGridControl => _campItemGrid;
+
+    /// <summary>What one row of the camp <c>Item</c> page's grid reads: the name and the count.</summary>
+    public string CampItemGridRowText(int slot) => _campItemGrid?.RowText(slot) ?? string.Empty;
+
+    /// <summary>
+    /// The retail camp <c>Item</c> submenu's three tab labels -- <c>Use</c>, <c>Move</c> and
+    /// <c>Sort</c> (<c>SCUS_972.03 0x002E3390[1..3]</c>).
+    /// </summary>
+    public IReadOnlyList<string> CampItemMenuTabLabels => _content.Executable?.CampItemMenuLabels
+        is { } lbls169 && lbls169.Count >= 4 ? lbls169.Skip(1).Take(3).ToArray() : ["Use", "Move", "Sort"];
+
     /// <summary>Source slot grabbed for retail Camp Item <c>Move</c> (<c>0x002E3390[2]</c>), or <c>-1</c> when idle.</summary>
     public int CampItemMoveSource => _campItemMoveSource;
 
@@ -7817,6 +7870,8 @@ public partial class StageScene : Node3D
             $"({(_content.World.CurrentChapter == 0 ? "Prologue" : $"Ch.{_content.World.CurrentChapter}")}) {(StageTitle.Length > 0 ? StageTitle : StageName)}{(StageFloorNumber > 0 ? $" [FLOOR:{StageFloorNumber:D3}]" : "")}   Gella:{_content.World.Gella}G  Chests:{_content.World.OpenedChestCount}  Migrant Lv{_content.World.EffectiveMigrantLevel}  ECN:{_content.World.EncounterGauge}/{_content.World.EncounterGaugeLimit}  TIME {TimeSpan.FromSeconds(_content.World.PlayTimeSeconds).ToString(@"hh\:mm\:ss")}",
             "------------------------------------------------------------------------",
         };
+        // The camp Item page draws its list in the retail's icon grid, not in the text body.
+        if (_campItemGrid is not null && !(_campPage == 0 && _campItemMenuOpen)) _campItemGrid.Visible = false;
         if (_campPage == 0 && _campItemMenuOpen) // INTERACTIVE CAMP ITEM INVENTORY (0x002E3390 / 0x002DFB88)
         {
             var ciLbls = _content.Executable?.CampItemMenuLabels;
@@ -7837,25 +7892,31 @@ public partial class StageScene : Node3D
             string orderTag = _content.World.HasCustomItemOrder ? $"{Ci(2, "Move")} (Custom)" : $"{Ci(3, "Sort")}: {sortCatLbl}";
             lines.Add($"=== {Ci(0, "Item").ToUpperInvariant()} ({Ci(1, "Use")} / {Ci(2, "Move")} / {orderTag}) ===   Target: {tgtTag}");
             lines.Add("");
+            // SCUS_972.03 0x00221D50..0x00221F70: the retail camp Item page is a THREE-COLUMN
+            // grid of FIFTEEN rows, filled column by column, each row the item's 24 by 20 icon
+            // (the executable's inline UI icon table at 0x0030B690 at item id + 64), its name and
+            // its count.  The longplay of the retail page (part 2, t=3715) shows exactly that.
+            if (_campItemGrid is not null)
+            {
+                _campItemGrid.Visible = true;
+                // The active tab is Move while an item is grabbed, otherwise Use.
+                _campItemGrid.SetActiveTab(_campItemMoveSource >= 0 ? 1 : 0);
+                _campItemGrid.ClearRows();
+                for (int slot = 0; slot < CampItemGridCapacity && slot < held.Count; slot++)
+                {
+                    int id = held[slot];
+                    string nm = _content.Catalog is { } cat && id < cat.ItemNames.Count && cat.ItemNames[id].Length > 0 ? cat.ItemNames[id] : $"Item #{id}";
+                    // The retail's camp item icon is the inline UI icon at item id + 64.
+                    var icon = _content.LoadInterfaceIcon(id + 64);
+                    _campItemGrid.SetRow(slot, icon, nm, _content.World.GetItemCount(id), slot == _campItemMenuCursor);
+                }
+            }
             if (held.Count == 0)
             {
                 lines.Add("  (No items carried)");
             }
             else
             {
-                int start = Math.Clamp(_campItemMenuCursor - 4, 0, Math.Max(0, held.Count - 10));
-                int end = Math.Min(held.Count, start + 10);
-                for (int r = start; r < end; r++)
-                {
-                    int id = held[r];
-                    string mark = r == _campItemMenuCursor && r == _campItemMoveSource ? "<>"
-                        : r == _campItemMenuCursor ? ">>"
-                        : r == _campItemMoveSource ? "**" : "  ";
-                    string nm = _content.Catalog is { } cat && id < cat.ItemNames.Count && cat.ItemNames[id].Length > 0 ? cat.ItemNames[id] : $"Item #{id}";
-                    Wild3ItemCategory c = Wild3World.ClassifyItemCategory(id, _content.Executable?.ItemRecords);
-                    string catTag = c switch { Wild3ItemCategory.Gear => Ci(5, "Gear"), Wild3ItemCategory.EventItems => Ci(6, "Event Items"), _ => Ci(4, "Consumables") };
-                    lines.Add($"{mark} {nm,-22} x{_content.World.GetItemCount(id),2}   [{catTag}]");
-                }
                 int selId = held[_campItemMenuCursor];
                 string desc = _content.Catalog?.FormatItemDescription(selId) ?? "";
                 lines.Add("------------------------------------------------------------------------");
@@ -8555,6 +8616,10 @@ public partial class StageScene : Node3D
         }
         if (_campStatus.Length > 0) lines.Add(_campStatus);
         _campLabel.Text = string.Join("\n", lines);
+        // The camp Item page's list lives in the retail's icon grid, so the text body steps
+        // aside for it (the rest of the camp page still reads as text).
+        bool itemGridShown = _campItemGrid is not null && _campItemGrid.Visible;
+        _campLabel.Visible = !itemGridShown;
         RefreshEcnHud();
     }
 
