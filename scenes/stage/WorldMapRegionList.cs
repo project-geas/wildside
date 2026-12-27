@@ -11,11 +11,21 @@ namespace Wol.Games.Wild3.Scenes.Stage;
 /// <remarks>
 /// <para>
 /// Read off the retail disc (<c>SCUS_972.03 0x0029ED60..0x0029EDEC</c>): the draw reads the region
-/// name pointer table at <c>0x002D722C</c> -- entries 53 and onwards of the world's name table at
-/// <c>0x002D7158</c> -- and lays the names out twenty pixels apart (<c>addiu s2,s2,20</c> at
-/// <c>0x0029EDE4</c>, the name at <c>addiu a1,s2,16</c> at <c>0x0029EDB8</c>).  The chosen
-/// region is drawn in a lighter box: the code flips a flag with <c>xori v0,v0,1</c> at
-/// <c>0x0029EE20</c> and draws a 144 by 20 rectangle at the region's own position.
+/// name pointer table at <c>0x002D722C</c> -- which is entry 53 and onwards of the world's name
+/// table at <c>0x002D7158</c> -- and lays the names out twenty pixels apart
+/// (<c>addiu s2,s2,20</c> at <c>0x0029EDE4</c>, the name at <c>addiu a1,s2,16</c> at
+/// <c>0x0029EDB8</c>).  The chosen region is drawn in a lighter box: the code flips a flag with
+/// <c>xori v0,v0,1</c> at <c>0x0029EE20</c> and draws a 144 by 20 rectangle at the region's own
+/// position.
+/// </para>
+/// <para>
+/// The names are laid out in the **right panel's own coordinates**, not the screen's: the retail's
+/// world map window is four 64-byte windows -- the frame at <c>+0</c>, the map's base picture slot
+/// at <c>+64</c>, the overlay slot at <c>+128</c> and this region panel at <c>+192</c> (the
+/// <c>jal 0x11D370</c> calls at <c>0x0029EBC0</c>, <c>0x0029EB6C</c>, <c>0x0029EB78</c> and
+/// <c>0x0029EE34</c>) -- and the names are drawn inside the panel's own frame.  The longplay's
+/// world map shows the panel's left border and the chosen region's box a little to the right of
+/// it, so the list's own origin is that border, not the screen's.
 /// </para>
 /// <para>
 /// The longplay (Wild Arms 3 part 2, t=3729 s, the Teleport Orb opened over the camp) shows the
