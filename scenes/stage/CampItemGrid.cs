@@ -268,7 +268,10 @@ public sealed partial class CampItemGrid : Control
             }
         }
         // The retail's tab row sits above the list: Use at sixteen pixels, Move at
-        // sixty-four, Sort at one hundred and twenty-eight, in the 640 by 448 screen.
+        // sixty-four, Sort at one hundred and twenty-eight, in the 640 by 448 screen.  Those are
+        // the camp MENU's own tabs -- the labels at 0x002E3390[1..3] -- and the camp Item page
+        // has its own row of five, the Sort submenu's entries, from the second label table at
+        // 0x002E339C (Sort, Consumables, Gear, Event Items, Skill).
         float tabPitch = 64f * scale;
         for (int i = 0; i < _tabLabels.Length; i++)
         {
