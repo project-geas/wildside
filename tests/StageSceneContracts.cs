@@ -5464,6 +5464,27 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
+                // SCUS_972.03 0x00221FE0..0x00222058: the retail camp Item submenu's tab row
+                // reads Use, Move and Sort (0x002E3390[1..3]), drawn at sixteen, sixty-four and
+                // one hundred and twenty-eight pixels across.
+                if (exScene.CampItemGridControl is not { } tabs169
+                    || tabs169.TabLabel(0) != "Use" || tabs169.TabLabel(1) != "Move" || tabs169.TabLabel(2) != "Sort")
+                    throw new InvalidOperationException(
+                        $"Wave 169: the camp Item page's tab row must read Use, Move and Sort, got '{exScene.CampItemGridControl?.TabLabel(0)}', '{exScene.CampItemGridControl?.TabLabel(1)}', '{exScene.CampItemGridControl?.TabLabel(2)}'.");
+                // The tab row's labels must be the disc's own camp item menu labels, not
+                // hard-coded words: 0x002E3390[1..3] are Use, Move and Sort.
+                if (exScene.CampItemMenuTabLabels.Count != 3
+                    || exScene.CampItemMenuTabLabels[0] != "Use"
+                    || exScene.CampItemMenuTabLabels[1] != "Move"
+                    || exScene.CampItemMenuTabLabels[2] != "Sort")
+                    throw new InvalidOperationException(
+                        $"Wave 169: the disc's camp item menu tab labels must be Use, Move and Sort, got '{string.Join(",", exScene.CampItemMenuTabLabels)}'.");
+                for (int tab169 = 0; tab169 < 3; tab169++)
+                {
+                    if (exScene.CampItemGridControl?.TabLabel(tab169) != exScene.CampItemMenuTabLabels[tab169])
+                        throw new InvalidOperationException(
+                            $"Wave 169: the camp Item page's tab {tab169} must read '{exScene.CampItemMenuTabLabels[tab169]}', got '{exScene.CampItemGridControl?.TabLabel(tab169)}'.");
+                }
                 // Retail Camp Item Move (SCUS_972.03 0x002E3390[2]) grabs slot 0, swaps with slot 1, and resets on Sort
                 if (!exScene.ToggleOrCommitCampItemMove() || exScene.CampItemMoveSource != 0)
                     throw new InvalidOperationException($"Camp Item Move failed to grab slot 0: src={exScene.CampItemMoveSource}.");

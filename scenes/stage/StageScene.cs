@@ -3304,6 +3304,12 @@ public partial class StageScene : Node3D
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         _campItemGrid.Build(font, ParchmentInk);
+        // SCUS_972.03 0x00221FE0..0x00222058: the retail camp Item submenu's tab row reads
+        // Use, Move and Sort (0x002E3390[1..3]), drawn at sixteen, sixty-four and one
+        // hundred and twenty-eight pixels across.
+        _campItemGrid.BuildTabs(font, ParchmentInk, _content.Executable?.CampItemMenuLabels is { } campLbls169 && campLbls169.Count >= 4
+            ? [campLbls169[1], campLbls169[2], campLbls169[3]]
+            : ["Use", "Move", "Sort"]);
         _campItemGrid.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         campItemGridHolder.AddChild(_campItemGrid);
         campVBox.AddChild(campItemGridHolder);
@@ -6244,6 +6250,13 @@ public partial class StageScene : Node3D
     /// <summary>What one row of the camp <c>Item</c> page's grid reads: the name and the count.</summary>
     public string CampItemGridRowText(int slot) => _campItemGrid?.RowText(slot) ?? string.Empty;
 
+    /// <summary>
+    /// The retail camp <c>Item</c> submenu's three tab labels -- <c>Use</c>, <c>Move</c> and
+    /// <c>Sort</c> (<c>SCUS_972.03 0x002E3390[1..3]</c>).
+    /// </summary>
+    public IReadOnlyList<string> CampItemMenuTabLabels => _content.Executable?.CampItemMenuLabels
+        is { } lbls169 && lbls169.Count >= 4 ? lbls169.Skip(1).Take(3).ToArray() : ["Use", "Move", "Sort"];
+
     /// <summary>Source slot grabbed for retail Camp Item <c>Move</c> (<c>0x002E3390[2]</c>), or <c>-1</c> when idle.</summary>
     public int CampItemMoveSource => _campItemMoveSource;
 
@@ -7886,6 +7899,8 @@ public partial class StageScene : Node3D
             if (_campItemGrid is not null)
             {
                 _campItemGrid.Visible = true;
+                // The active tab is Move while an item is grabbed, otherwise Use.
+                _campItemGrid.SetActiveTab(_campItemMoveSource >= 0 ? 1 : 0);
                 _campItemGrid.ClearRows();
                 for (int slot = 0; slot < CampItemGridCapacity && slot < held.Count; slot++)
                 {

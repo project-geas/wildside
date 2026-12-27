@@ -45,11 +45,53 @@ public sealed partial class CampItemGrid : Control
     private Font? _font;
     private Color _ink = Colors.Black;
 
+    /// <summary>The height the retail's tab row takes above the list, in the grid's own pixels.</summary>
+    private const float TabRowHeight = 26f;
+
     /// <summary>
     /// What one grid row reads: the item's name and its count, or an empty string when the
     /// row is blank.
     /// </summary>
     public string RowText(int slot) => slot >= 0 && slot < Capacity ? _rowText[slot] : string.Empty;
+
+    private readonly Label[] _tabLabels = new Label[3];
+
+    /// <summary>
+    /// The retail camp <c>Item</c> submenu's tab row: <c>Use</c>, <c>Move</c> and <c>Sort</c>
+    /// (<c>SCUS_972.03 0x00221FE0..0x00222058</c>: the labels come from
+    /// <c>0x002E3390[1..3]</c> and are drawn at sixteen, sixty-four and one hundred and
+    /// twenty-eight pixels across), with the active one boxed.
+    /// </summary>
+    public void BuildTabs(Font? font, Color ink, string[] labels)
+    {
+        for (int i = 0; i < _tabLabels.Length; i++)
+        {
+            var tab = new Label
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            ApplyFont(tab, font, 14);
+            tab.AddThemeColorOverride("font_color", ink);
+            tab.Text = i < labels.Length ? labels[i] : string.Empty;
+            AddChild(tab);
+            _tabLabels[i] = tab;
+            tab.SetMeta("camp_item_tab", i);
+        }
+    }
+
+    /// <summary>What one of the retail's three tabs reads.</summary>
+    public string TabLabel(int index) => index >= 0 && index < _tabLabels.Length ? _tabLabels[index].Text : string.Empty;
+
+    /// <summary>Marks which of the retail's three tabs is active: 0 <c>Use</c>, 1 <c>Move</c>, 2 <c>Sort</c>.</summary>
+    public void SetActiveTab(int active)
+    {
+        for (int i = 0; i < _tabLabels.Length; i++)
+        {
+            if (_tabLabels[i] is not { } tab) continue;
+            tab.AddThemeColorOverride("font_color", i == active ? new Color(1f, 0.92f, 0.62f) : _ink);
+        }
+    }
 
     /// <summary>Builds the grid's rows: three columns of fifteen, each an icon, a name and a count.</summary>
     public void Build(Font? font, Color ink)
@@ -111,14 +153,15 @@ public sealed partial class CampItemGrid : Control
         if (Size.X <= 0f || Size.Y <= 0f) return;
         if (_font is null) return;
         float columnWidth = Size.X / Columns;
-        float rowPitch = Size.Y / Rows;
+        float rowPitch = (Size.Y - TabRowHeight) / Rows;
         float scale = rowPitch / 20f;
         for (int i = 0; i < Capacity; i++)
         {
             if (_cells[i] is not { } cell) continue;
             int column = i / Rows;
             int row = i % Rows;
-            cell.Position = new Vector2(column * columnWidth, row * rowPitch);
+            // The tab row takes the top of the grid, so the list starts below it.
+            cell.Position = new Vector2(column * columnWidth, TabRowHeight + row * rowPitch);
             cell.Size = new Vector2(columnWidth, rowPitch);
             // The retail's icon is 24 by 20 in the game screen, then the name, then the
             // right-aligned count at the column's right edge.
@@ -149,6 +192,15 @@ public sealed partial class CampItemGrid : Control
                 highlight.Position = new Vector2(0f, 0f);
                 highlight.Size = new Vector2(columnWidth, iconHeight);
             }
+        }
+        // The retail's tab row sits above the list: Use at sixteen pixels, Move at
+        // sixty-four, Sort at one hundred and twenty-eight, in the 640 by 448 screen.
+        float tabPitch = 64f * scale;
+        for (int i = 0; i < _tabLabels.Length; i++)
+        {
+            if (_tabLabels[i] is not { } tab) continue;
+            tab.Position = new Vector2((16f + i * 64f) * scale, 0f);
+            tab.Size = new Vector2(tabPitch, 20f * scale);
         }
     }
 
