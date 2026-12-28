@@ -944,6 +944,12 @@ The stage scene says what it cannot show rather than showing a world the disc di
   page's cards show each member's own numbers with the label in green, and the whole bar
   is a row of six 32 by 32 command icons, and the sixth is the picture the disc's container
   holds.
+
+  The two macOS builds now run one after the other, the iOS build first.  They share one
+  small runner pool, and the iOS build needs thirteen minutes once it has a runner while the
+  Universal build needs three: with the two competing, whichever is second waits in the
+  queue and is cut off by the platform's fifteen minute ceiling before it can report.
+  Sequenced, each has the pool to itself.
 - **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
   **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
   x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --
