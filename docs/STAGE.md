@@ -920,7 +920,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   pixels beside the footage's and comparing them shape for shape.  The fifth, the dark
   blue constellation, is **not** in the executable's command icon table nor in its inline
   UI icon table: it is a picture in the disc's `/icon.sys` container, which the retail's own
-  installer does not copy, so the System tab keeps a placeholder.
+  installer does not copy, so the System tab keeps a placeholder.  The `SYS/SYS.BIN` blocks
+  and `SYS/J00.BIN` were checked for it as well and do not hold it either.
   The bar's geometry is measured from the same footage: the `Item` tab's dark icon cell
   sits at game x 188 to 220 and the four icon-only tabs' cells at game x 280, 328, 376 and
   424 -- a forty-eight pixel pitch -- with each icon 32 by 32.  The camp menu's window
