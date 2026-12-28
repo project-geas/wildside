@@ -5931,6 +5931,24 @@ public partial class StageSceneContracts : Node
                     }
                 }
 
+                // Wave 201: the retail disc's own folder table, read from the executable at
+                // 0x002B4820.  There is no picture folder among them: the retail's picture
+                // container is the disc's root SShd file, and /icon.sys and /wa3icon.ico are the
+                // retail's memory card save paths rather than disc files at all.
+                {
+                    IReadOnlyList<string> folders201 = rc.Executable?.DiscFolders ?? [];
+                    string[] want201 = ["/exe/", "/sys/", "/stg/", "/btl/", "/bgm/", "/str/"];
+                    if (folders201.Count != want201.Length)
+                        throw new InvalidOperationException(
+                            $"Wave 201: the retail disc must hold {want201.Length} folders, got {folders201.Count}.");
+                    for (int i201 = 0; i201 < want201.Length; i201++)
+                    {
+                        if (folders201[i201] != want201[i201])
+                            throw new InvalidOperationException(
+                                $"Wave 201: the retail disc's folder {i201} must be \"{want201[i201]}\", got \"{folders201[i201]}\".");
+                    }
+                }
+
                 // Wave 171: the retail camp Item page's geometry, cross-checked against the
                 // longplay.  SCUS_972.03 0x00221D50..0x00221F70: the list is three columns of
                 // fifteen rows with a twenty-pixel row pitch in the 640 by 448 game screen
