@@ -909,6 +909,16 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 190 (the world map's region records and their selection)**: the world map's regions live in the
+  **same twelve-byte record table** the camp item list uses, at `0x0067B9D0` -- the camp list reads
+  the count at `+2` and the name's index at `+0` (`lh s3,2(v0)` and `lh s1,0(v0)` at
+  `0x00221E58` and `0x00221E60`), and the world map's own draw walks the same table: at
+  `0x0029EE58` it reads the region panel's x from `84(s3)` and indexes the records at
+  `0x0067B9D8` by `x * 12` (`sll a1,a2,2` / `addu a1,a1,a2` / `sll a1,a1,1` at
+  `0x0029EE70`..`0x0029EE78`).  The world's own coordinates and the regions' flags therefore
+  share one table, and the world's region list is a view of it.  The region's own selection
+  state still needs decoding before the list's chosen box can be placed by the disc's rule
+  rather than by the repo's cursor.
 - **Wave 188 (the retail camp item list's column positions)**: the camp item list's three columns sit at
   **fixed game positions**, not at equal shares of the panel.  The longplay's camp page (WA3 part 2,
   t=3715 s) shows the three columns' icons starting at game x **36**, **216** and **396** -- a hundred and
