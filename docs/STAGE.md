@@ -909,6 +909,18 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 191 (the battle command cross's selected cell uses a second picture)**: the retail marks the cell the
+  cursor is on with a **different picture**, not with a scale.  The cross draw at `0x0012B8E4` reads the
+  picture descriptor's own `+34` halfword and tests its bits: **bit 0** picks the selected variant
+  (`andi v1,a0,0x1` then `bnez v1,0x0012B928`) and the draw then takes its picture from the
+  table at `0x0054C320 + (index + 1) * 16` (`addiu a1,t0,1` and `sll v0,v0,0x4` at
+  `0x0012B900` and `0x0012B918`), while the plain cells come from the table at `0x0054C320 +
+  index * 16` (`0x0012B928`..`0x0012B94C`).  The same pattern appears in the cross draw at
+  `0x0011D400` (`lh v1,34(v1)` and `andi v1,v1,0x1`), where the two tables are the ones at
+  `gp-29972` and `gp-29964`, set to `0x0054C390` and `0x00543730` at `0x0011D1B8` and
+  `0x0011D1A4`.  So the repo's swell -- which made the cursor's cell a quarter wider than the
+  rest -- stood in for a picture the retail simply draws instead.  The selected cell's own art
+  lives in the runtime picture table and still needs its loader.
 - **Wave 190 (the world map's region records and their selection)**: the world map's regions live in the
   **same twelve-byte record table** the camp item list uses, at `0x0067B9D0` -- the camp list reads
   the count at `+2` and the name's index at `+0` (`lh s3,2(v0)` and `lh s1,0(v0)` at
