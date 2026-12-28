@@ -909,6 +909,18 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 193 (where the world map's picture art lives)**: the world map's picture is entry 1728 + 57 of the
+  retail's global picture table, but its **texels** are not in the disc's plain data: they are inside the
+  compressed blocks of `STG/STGMAP.BIN`, the world map's own stage file.  The container's picture list is
+  built at boot from a table of 32-bit words -- the depth in byte 0, the flags in byte 1, the width in
+  byte 2 and the height in byte 3 -- but a search of `STGMAP.BIN` for that word with the width 400 and
+  the height 232 finds only the *compressed* copies of it (the byte pair `90 01` at offsets like
+  `0xF1EEA` and `0x58CDAA`), each sitting inside a block's payload rather than in a picture table,
+  so the width and height have to be recovered by expanding the block first.  The retail's loader at
+  `0x00160020` walks that expanded picture list, and `0x0015FE70` then de-swizzles each picture's
+  texels.  So drawing the world map's picture needs the STG map file's block expansion and the
+  de-swizzler; both are known in shape and neither is written yet, and the gap is recorded rather than
+  guessed.
 - **Wave 192 (the retail's global picture table's record format)**: every picture the retail draws -- the battle
   command cross's icons, the camp menu's tab icons and the world map's map picture alike -- lives in
   **one** table of sixteen-byte records, and the record's layout is now known from the loader at
