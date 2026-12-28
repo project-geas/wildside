@@ -940,6 +940,12 @@ The stage scene says what it cannot show rather than showing a world the disc di
   tablet, and the camp's own pages are numbered from it.  The bar's six icons are the
   command icons 17, 12, 13, 16 and 22 and the constellation from the picture container, and
   the tab bar's six cells sit at game x 187, 233, 283, 331, 378 and 427.
+
+  The macOS and iOS builds share one small runner pool and each needs over a quarter of an
+  hour, so a pull request's build is no longer cancelled when a newer push arrives: the
+  older run's checks are simply superseded, and the jobs' own `timeout-minutes` bound a run
+  instead.  Without that the two slow jobs were cancelled at the fifteen minute mark
+  without ever reporting their platform's result.
 - **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
   **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
   x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --
