@@ -906,8 +906,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   `0x002E339C` (`lw t0,13212(at)` at `0x002223BC`).  So the Use / Move / Sort row the longplay shows
   above the item list at t=3715 s is the **camp menu's** own row -- the labels `0x002E3390[1..3]`
   at the disc's game x 16, 64 and 128 -- while the camp Item page carries the Sort submenu's five
-  entries of its own.  The repo draws only the camp menu's row, so the Item page's own five
-  tabs are still missing here; that is recorded rather than guessed.
+  entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
+  carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
+  second label table and drawn in their own row under the camp menu's Use / Move / Sort.
 - **Wave 188 (the retail camp item list's column positions)**: the camp item list's three columns sit at
   **fixed game positions**, not at equal shares of the panel.  The longplay's camp page (WA3 part 2,
   t=3715 s) shows the three columns' icons starting at game x **36**, **216** and **396** -- a hundred and
