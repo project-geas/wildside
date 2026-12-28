@@ -937,6 +937,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
   `f2` and `f3` are the segment's parameter at its start and end.  So the track is a **quadratic
   Bézier** through each pair of points, its parameter running from 0 to 1 across the segment, and the
   retail writes the blended X, Y and Z into the actor's own record before the actor is drawn.
+
+  What is still missing is the **track points themselves**: they live in the retail's runtime actor
+  tables -- each actor's own block, past its own flags -- and not in a table the disc carries whole,
+  so they have to be recovered from the stage's own move records before the spline can be driven.
+  The repo's `TimedHookKind.ActorLinearMove` already moves an actor along a straight line with the
+  same shape of arithmetic (the timed-hook tick in `Wild3EventVm.cs`), so the spline's own blend is
+  the only new piece -- but it cannot be written until the points are read.
 - **Wave 193 (where the world map's picture art lives)**: the world map's picture is entry 1728 + 57 of the
   retail's global picture table, but its **texels** are not in the disc's plain data: they are inside the
   compressed blocks of `STG/STGMAP.BIN`, the world map's own stage file.  The container's picture list is
