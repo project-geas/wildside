@@ -31,42 +31,51 @@ public sealed partial class CampPageBar : Control
     {
         /// <summary>The item list and the party's status.</summary>
         Items = 0,
+        /// <summary>The party's own status: the levels, the health and the condition.</summary>
+        Status = 1,
         /// <summary>The ARM and the Guardian mediums.</summary>
-        Arms = 1,
+        Arms = 2,
         /// <summary>The secret garden and the side quests.</summary>
-        Garden = 2,
+        Garden = 3,
         /// <summary>The save, the system settings and the extras.</summary>
-        System = 3,
+        System = 4,
         /// <summary>The Filgaia world map.</summary>
-        WorldMap = 4,
+        WorldMap = 5,
     }
 
     /// <summary>How many pages the retail camp menu has.</summary>
-    public const int PageCount = 5;
+    /// <remarks>
+    /// The longplay's camp tab bar (WA3 part 2, t=5280 s) shows **six** tabs: the <c>Item</c> tab
+    /// with its flask and the word "Item", and then five icon-only tabs -- a grey tablet (the
+    /// party's status), the golden horn, the green swirl, the orange bird and the dark blue
+    /// constellation.  The repo had five, and had no status page at all.
+    /// </remarks>
+    public const int PageCount = 6;
 
     /// <summary>
     /// The command icon each page's tab carries, read out of the disc and matched against
-    /// the retail longplay's camp tab bar (WA3 part 2, t=3715 s).
+    /// the retail longplay's camp tab bar (WA3 part 2, t=5280 s).
     /// </summary>
     /// <remarks>
     /// <para>
     /// The camp menu's page tabs are **32 by 32 command icons** from the executable's command
     /// icon table at <c>0x00301690</c> (1024 bytes each, drawn in <c>SYS.BIN</c>'s command
     /// palette), not the 24 by 20 inline UI icons the repo used to draw.  The longplay's camp
-    /// bar (WA3 part 2, t=3715 s) shows the <c>Item</c> tab as a flask beside the word
-    /// "Item", and then four icon-only tabs: a golden horn, a green swirl, an orange bird and
-    /// a dark blue constellation.
+    /// bar (WA3 part 2, t=5280 s) shows the <c>Item</c> tab as a flask beside the word "Item",
+    /// and then five icon-only tabs: a grey tablet, a golden horn, a green swirl, an orange bird
+    /// and a dark blue constellation.
     /// </para>
     /// <para>
-    /// The first four are command icons <b>17</b> (the flask), <b>13</b> (the golden horn),
-    /// <b>16</b> (the green swirl) and <b>22</b> (the orange bird), each confirmed by rendering
-    /// the disc's own pixels beside the footage's.  The fifth, the dark blue constellation, is
-    /// **not** in the executable's command icon table nor in its inline UI icon table: it is a
-    /// picture in the disc's <c>/icon.sys</c> container, which the retail's own installer does
-    /// not copy, so the System tab keeps a placeholder until that file can be read.
+    /// The first five are command icons <b>17</b> (the flask), <b>12</b> (the grey tablet, the
+    /// party's status), <b>13</b> (the golden horn), <b>16</b> (the green swirl) and <b>22</b>
+    /// (the orange bird), each confirmed by rendering the disc's own pixels beside the
+    /// footage's.  The sixth, the dark blue constellation, is **not** in the executable's command
+    /// icon table nor in its inline UI icon table: it is a picture in the disc's
+    /// <c>/icon.sys</c> container, which the retail's own installer does not copy, so the System
+    /// tab keeps a placeholder until that file can be read.
     /// </para>
     /// </remarks>
-    public static readonly int[] TabCommandIcons = [17, 13, 16, 22];
+    public static readonly int[] TabCommandIcons = [17, 12, 13, 16, 22];
 
     /// <summary>
     /// The camp <c>Item</c> tab's own icon: command icon 17, the flask.
@@ -85,7 +94,7 @@ public sealed partial class CampPageBar : Control
     public static int[]? CaptureIconIndexes { get; set; }
 
     /// <summary>The page each tab belongs to, matching the retail's tab order.</summary>
-    private static readonly string[] TabIconNames = ["Item", "Arm", "Garden", "Mediums", "System"];
+    private static readonly string[] TabIconNames = ["Item", "Status", "Arm", "Garden", "Mediums", "System"];
 
 
     private readonly TextureRect[] _icons = new TextureRect[CaptureCapacity];
@@ -232,10 +241,11 @@ public sealed partial class CampPageBar : Control
     /// The camp page tab bar's first icon-only tab's x, in game pixels.
     /// </summary>
     /// <remarks>
-    /// The longplay (WA3 part 2, t=3715 s) shows the first icon-only tab's icon cell at game
-    /// x 280; the <c>Item</c> tab's flask and its label sit to its left.
+    /// The longplay (WA3 part 2, t=5280 s) shows the camp bar's six icons' dark cells at game
+    /// x 187, 233, 283, 331, 378 and 427 -- the <c>Item</c> tab first, then the status tab,
+    /// then the four icon-only tabs on a forty-eight pixel pitch.
     /// </remarks>
-    public const float FirstIconTabX = 280f;
+    public static readonly float[] TabGameX = [187f, 233f, 283f, 331f, 378f, 427f];
 
     /// <summary>
     /// The camp page tab bar's <c>Item</c> tab's x, in game pixels.
@@ -243,7 +253,7 @@ public sealed partial class CampPageBar : Control
     /// <remarks>
     /// The longplay (WA3 part 2, t=3715 s) shows the <c>Item</c> tab's dark icon cell at game
     /// x 188 to 220, so the tab's flask starts there; the word "Item" sits beside it and the
-    /// four icon-only tabs follow.
+    /// five icon-only tabs follow.
     /// </remarks>
     public const float ItemTabX = 188f;
 
@@ -296,9 +306,9 @@ public sealed partial class CampPageBar : Control
         {
             if (_frames[i] is { } frame)
             {
-                // The icon-only tabs sit on the retail's forty-eight pixel pitch; the Item tab
-                // carries its icon and its label and sits to their left.
-                float x = i == 0 ? ItemTabX : FirstIconTabX + (i - 1) * TabPitch;
+                // The retail's own tab positions: the Item tab first, with its label, then the
+                // status tab and the four icon-only tabs.
+                float x = i < TabGameX.Length ? TabGameX[i] : TabGameX[TabGameX.Length - 1] + (i - TabGameX.Length + 1) * TabPitch;
                 frame.Position = new Vector2((x - WindowLeftMargin) * scale, 0f);
                 frame.Size = new Vector2(TabIconSize * scale, MathF.Min(Size.Y, 40f * scale));
             }

@@ -909,6 +909,20 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 200 (the camp menu has SIX pages, and the sixth tab's place)**: the retail's camp
+  menu has **six** pages, not five.  The longplay's camp tab bar (WA3 part 2, t=5280 s,
+  the camp's own STATUS page) shows six tabs: the `Item` tab with its flask and the word
+  "Item", and then **five** icon-only tabs -- a **grey tablet** with a blue glow, the golden
+  horn, the green swirl, the orange bird and the dark blue constellation.  The grey tablet
+  is the **party's status** page, which the repo did not have at all: its four cards show
+  each member's LV, HP, FP, VIT, MTC and NXT and their CONDITION, one a line.
+  The six tabs' icons are command icons **17** (the flask), **12** (the grey tablet), **13**
+  (the horn), **16** (the swirl) and **22** (the bird), each confirmed by rendering the
+  disc's own pixels beside the footage's; the sixth, the constellation, is still the
+  `/icon.sys` picture.  Their dark icon cells sit at game x **187, 233, 283, 331, 378 and
+  427**, measured from the same frame, so the bar now places each tab at the retail's own
+  place.  The camp's pages are numbered from the new status page: Items 0, Status 1, ARM &
+  Mediums 2, Garden & Quests 3, System & Save 4 and the World Map 5.
 - **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
   **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
   x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --

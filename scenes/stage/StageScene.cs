@@ -3559,7 +3559,7 @@ public partial class StageScene : Node3D
     /// (Garden), a bird (Mediums) and a star field (System/Save) -- so the camp menu has five
     /// pages, not four.  The world map is the fifth, reached from the camp's Item page.
     /// </summary>
-    private static readonly string[] CampTabNames = ["1:STATUS", "2:ARM & MEDIUMS", "3:GARDEN & QUESTS", "4:SYSTEM & SAVE", "5:WORLD MAP"];
+    private static readonly string[] CampTabNames = ["1:ITEMS", "2:STATUS", "3:ARM & MEDIUMS", "4:GARDEN & QUESTS", "5:SYSTEM & SAVE", "6:WORLD MAP"];
     private static readonly string[] CompassDirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
     private static PanelContainer CreateWindowPanel(
@@ -5149,16 +5149,24 @@ public partial class StageScene : Node3D
         OpenRetailSubsystem(1, fromScript: false);
     }
 
-    /// <summary>Opens the Camp Menu directly on <paramref name="page"/> (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save).</summary>
+    /// <summary>Opens the Camp Menu directly on <paramref name="page"/> (0=Items, 1=Status, 2=ARM &amp; Mediums, 3=Garden &amp; Quests, 4=System &amp; Save, 5=World Map).</summary>
     public void OpenCampMenuOnPage(int page)
     {
-        _campPage = Math.Clamp(page, 0, 4);
+        _campPage = Math.Clamp(page, 0, CampPageBar.PageCount - 1);
         _campStatus = "";
         if (!CampMenuOpen) ToggleCampMenu();
         else RefreshCampMenu();
     }
 
-    /// <summary>Switches between the 5 Camp Menu pages (0=Status, 1=ARM &amp; Mediums, 2=Garden &amp; Quests, 3=System &amp; Save, 4=World Map).</summary>
+    /// <summary>
+    /// Switches between the six Camp Menu pages (0=Items, 1=Status, 2=ARM &amp; Mediums,
+    /// 3=Garden &amp; Quests, 4=System &amp; Save, 5=World Map).
+    /// </summary>
+    /// <remarks>
+    /// The longplay's camp tab bar (WA3 part 2, t=5280 s) shows **six** tabs: the <c>Item</c> tab
+    /// with its flask, then the status tab, the golden horn, the green swirl, the orange bird
+    /// and the dark blue constellation.
+    /// </remarks>
     public int CycleCampPage(int delta)
     {
         _campSystemSubMode = 0;
@@ -5171,7 +5179,8 @@ public partial class StageScene : Node3D
         _campItemMoveSource = -1;
         _campFormationOpen = false;
         _campForceToolsOpen = false;
-        _campPage = ((_campPage + delta) % 5 + 5) % 5;
+        int pages = CampPageBar.PageCount;
+        _campPage = ((_campPage + delta) % pages + pages) % pages;
         _campStatus = "";
         PlayRetailUiSfx(Wild3Executable.UiCursorSfxId);
         RefreshCampMenu();
@@ -6824,7 +6833,7 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>True while Camp Page 1's retail 3-Slot Guardian Medium Manager (<c>SCUS_972.03 0x002E3448 / 0x004DD5C0</c>) is open.</summary>
-    public bool CampMediumMenuOpen => CampMenuOpen && _campPage == 1 && _campMediumMenuOpen;
+    public bool CampMediumMenuOpen => CampMenuOpen && _campPage == 2 && _campMediumMenuOpen;
 
     /// <summary>Current highlighted Guardian Medium (<c>0..11</c>) in Camp Page 1's Medium Manager.</summary>
     public int CampMediumCursor => _campMediumCursor;
@@ -6868,8 +6877,8 @@ public partial class StageScene : Node3D
     /// <summary>Opens Camp Page 1's retail 3-Slot Guardian Medium Manager (<c>0x002E3448</c> Invoke/Release &amp; <c>0x004DD5C0</c> stat bonuses).</summary>
     public void OpenCampMediumManager()
     {
-        if (!CampMenuOpen) OpenCampMenuOnPage(1);
-        else _campPage = 1;
+        if (!CampMenuOpen) OpenCampMenuOnPage(2);
+        else _campPage = 2;
         _campManualPsOpen = false;
         _campMediumMenuOpen = true;
         _campMediumEditSlot = Math.Clamp(_campMediumEditSlot, 0, 2);
@@ -6949,7 +6958,7 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>True while Camp Page 1's interactive retail Medium Gear Installation sub-screen (<c>0x002E7A88</c>) is open.</summary>
-    public bool CampGearMenuOpen => CampMenuOpen && _campPage == 1 && _campGearMenuOpen;
+    public bool CampGearMenuOpen => CampMenuOpen && _campPage == 2 && _campGearMenuOpen;
 
     /// <summary>Current highlighted held Gear index in Camp Page 1's Medium Gear Installation sub-screen.</summary>
     public int CampGearCursor => _campGearCursor;
@@ -6960,8 +6969,8 @@ public partial class StageScene : Node3D
     /// <summary>Opens Camp Page 1's interactive retail Medium Gear Installation sub-screen (<c>SCUS_972.03 0x002E7A88</c>).</summary>
     public void OpenCampGearManager(int targetMediumId = -1)
     {
-        if (!CampMenuOpen) OpenCampMenuOnPage(1);
-        else _campPage = 1;
+        if (!CampMenuOpen) OpenCampMenuOnPage(2);
+        else _campPage = 2;
         _campManualPsOpen = false;
         _campMediumMenuOpen = false;
         _campGearMenuOpen = true;
@@ -7068,13 +7077,13 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>True while Camp Page 2's interactive 440-entry retail Monster Bestiary Browser is open.</summary>
-    public bool CampBestiaryOpen => CampMenuOpen && _campPage == 2 && _campBestiaryOpen;
+    public bool CampBestiaryOpen => CampMenuOpen && _campPage == 3 && _campBestiaryOpen;
 
     /// <summary>Opens Camp Page 2's interactive 440-entry retail Monster Bestiary Browser (<c>BTL/BTLMON.BIN</c>).</summary>
     public void OpenCampBestiaryBrowser()
     {
-        if (!CampMenuOpen) OpenCampMenuOnPage(2);
-        else _campPage = 2;
+        if (!CampMenuOpen) OpenCampMenuOnPage(3);
+        else _campPage = 3;
         _campBestiaryOpen = true;
         _campStatus = $"Monster Bestiary ({_content.World.DefeatedMonsterCount}/{Wild3MonsterArchive.EntryCount} recorded).";
         PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
@@ -7090,7 +7099,7 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>True while Camp Page 1's retail Manual Personal Skill allocation sub-screen (<c>SCUS_972.03 0x002E3578 / 0x004DDBF0</c>) is open.</summary>
-    public bool CampManualPsOpen => CampMenuOpen && _campPage == 1 && _campManualPsOpen;
+    public bool CampManualPsOpen => CampMenuOpen && _campPage == 2 && _campManualPsOpen;
 
     /// <summary>Current highlighted Personal Skill row in Camp Page 1 Manual Personal Skill allocation.</summary>
     public int CampManualPsCursor => _campManualPsCursor;
@@ -7098,8 +7107,8 @@ public partial class StageScene : Node3D
     /// <summary>Opens the retail Manual Personal Skill allocation sub-screen (<c>0x002E3578</c>) on Camp Page 1.</summary>
     public void OpenCampManualPersonalSkills()
     {
-        if (!CampMenuOpen) OpenCampMenuOnPage(1);
-        else _campPage = 1;
+        if (!CampMenuOpen) OpenCampMenuOnPage(2);
+        else _campPage = 2;
         _campManualPsOpen = true;
         _campManualPsCursor = 0;
         _campStatus = RetailMenuHelp(1, "Assign PS points to various skills associated with the medium.");
@@ -7427,13 +7436,13 @@ public partial class StageScene : Node3D
     }
 
     /// <summary>True when Camp Page 3's retail Controller Customize sub-screen (<c>SCUS_972.03 0x002E3624</c>) is open.</summary>
-    public bool CampControllerCustomizeOpen => CampMenuOpen && _campPage == 3 && _campSystemSubMode == 1;
+    public bool CampControllerCustomizeOpen => CampMenuOpen && _campPage == 4 && _campSystemSubMode == 1;
 
     /// <summary>True when Camp Page 3's retail Adjust Screen sub-screen (<c>SCUS_972.03 0x002E3664</c>) is open.</summary>
-    public bool CampAdjustScreenOpen => CampMenuOpen && _campPage == 3 && _campSystemSubMode == 2;
+    public bool CampAdjustScreenOpen => CampMenuOpen && _campPage == 4 && _campSystemSubMode == 2;
 
     /// <summary>True while Camp Page 3's interactive retail System Window (<c>SCUS_972.03 0x002E36BC / MenuHelps[43..51]</c>) is open.</summary>
-    public bool CampSystemMenuOpen => CampMenuOpen && _campPage == 3 && _campSystemSubMode == 3;
+    public bool CampSystemMenuOpen => CampMenuOpen && _campPage == 4 && _campSystemSubMode == 3;
 
     /// <summary>Current highlighted row (<c>0..9</c>) in Camp Page 3's interactive System Window.</summary>
     public int CampSystemMenuCursor => _campSystemMenuCursor;
@@ -7443,8 +7452,8 @@ public partial class StageScene : Node3D
     /// <summary>Opens the retail interactive System Window (<c>SCUS_972.03 0x002E36BC</c>) on Camp Page 3.</summary>
     public void OpenCampSystemMenu()
     {
-        if (!CampMenuOpen) OpenCampMenuOnPage(3);
-        else _campPage = 3;
+        if (!CampMenuOpen) OpenCampMenuOnPage(4);
+        else _campPage = 4;
         _campSystemReturnToMenu = false;
         _campSystemSubMode = 3;
         _campSystemMenuCursor = 0;
@@ -7645,8 +7654,8 @@ public partial class StageScene : Node3D
     /// <summary>Opens the retail Controller Customize sub-screen (<c>SCUS_972.03 0x002E3624</c>) on Camp Page 3.</summary>
     public void OpenCampControllerCustomize()
     {
-        if (!CampMenuOpen) OpenCampMenuOnPage(3);
-        else _campPage = 3;
+        if (!CampMenuOpen) OpenCampMenuOnPage(4);
+        else _campPage = 4;
         _draftControllerBindings = _content.World.SnapshotControllerBindings();
         _draftControllerCustomize = _content.World.ControllerCustomize;
         _campSystemSubMode = 1;
@@ -7659,8 +7668,8 @@ public partial class StageScene : Node3D
     /// <summary>Opens the retail Adjust Screen sub-screen (<c>SCUS_972.03 0x002E3664</c>) on Camp Page 3.</summary>
     public void OpenCampAdjustScreen()
     {
-        if (!CampMenuOpen) OpenCampMenuOnPage(3);
-        else _campPage = 3;
+        if (!CampMenuOpen) OpenCampMenuOnPage(4);
+        else _campPage = 4;
         _draftScreenOffsetX = _content.World.ScreenOffsetX;
         _draftScreenOffsetY = _content.World.ScreenOffsetY;
         _draftScreenCustomize = _content.World.ScreenCustomize;
@@ -8024,9 +8033,10 @@ public partial class StageScene : Node3D
         if (_campTabLabel is not null) _campTabLabel.Text = _campPage switch
         {
             0 => "Items & Status",
-            1 => "ARMs & Medium",
-            2 => "Garden & Quests",
-            3 => "System & Data",
+            1 => "Character Status",
+            2 => "ARMs & Medium",
+            3 => "Garden & Quests",
+            4 => "System & Data",
             _ => "World Map",
         };
         for (int i = 0; i < 4; i++)
@@ -8046,7 +8056,12 @@ public partial class StageScene : Node3D
                 _campCardPortraits[i].Texture = portrait;
             string pips = new string('*', Math.Clamp(pm.Bullets, 0, pm.MaxBullets)) + new string('-', Math.Max(0, pm.MaxBullets - pm.Bullets));
             string koTag = pm.Hp <= 0 ? " [KO]" : "";
-            _campCardLabels[i].Text = $"{(isLeader ? ">>" : "")}{pm.Name} Lv{pm.Level}{koTag}\nHP {pm.Hp}/{pm.MaxHp} [{pips}]";
+            // The camp menu's STATUS page shows each member's own numbers, one a line:
+            // LV, HP, FP, VIT, MTC and NXT, and the condition under them.  The longplay
+            // (WA3 part 2, t=5280 s) shows exactly that on the status page's four cards.
+            _campCardLabels[i].Text = _campPage == 1
+                ? $"{(isLeader ? ">>" : "")}{pm.Name}{koTag}\nLV  {pm.Level}\nHP  {pm.Hp}/{pm.MaxHp}\nFP  {pm.Fp}/100\nVIT {pm.MaxHp}/100\nMTC {pm.Bullets}/{pm.MaxBullets}\nNXT {pm.Experience}\nCONDITION {(pm.Hp <= 0 ? "DOWN!" : "GREEN!")}"
+                : $"{(isLeader ? ">>" : "")}{pm.Name} Lv{pm.Level}{koTag}\nHP {pm.Hp}/{pm.MaxHp} [{pips}]";
             _campCardHpBars[i].MaxValue = Math.Max(1, pm.MaxHp);
             _campCardHpBars[i].Value = pm.Hp;
             float hpPct = (float)pm.Hp / Math.Max(1, pm.MaxHp);
@@ -8426,7 +8441,7 @@ public partial class StageScene : Node3D
             lines.Add($"[O] Heal  [I] Bag  [F] Form  [A] Force/Tools  [R1] Boost  [Sel] Row  [L1] Swap  [L2] Reload  [R2] Tent  [S] Sort  [T] Tab  [V] Veh  [Sq] Inn({_content.World.RetailInnCost()}G)");
             }
         }
-        else if (_campPage == 1 && _campMediumMenuOpen && _content.World.Party.Count > 0) // INTERACTIVE 3-SLOT GUARDIAN MEDIUM MANAGER (0x002E3448 / 0x004DD5C0)
+        else if (_campPage == 2 && _campMediumMenuOpen && _content.World.Party.Count > 0) // INTERACTIVE 3-SLOT GUARDIAN MEDIUM MANAGER (0x002E3448 / 0x004DD5C0)
         {
             int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
             Wild3PartyMember m = _content.World.Party[li];
@@ -8481,7 +8496,7 @@ public partial class StageScene : Node3D
             string gearHint = _content.World.IsMediumPowerUnlocked ? "[G] Gears" : "[G] Gears(Locked)";
             lines.Add($"[U/D] Medium  [L/R] Slot  [O] {invLbl}  [Sq] {relLbl}  {gearHint}  [L1/R1] Drifter  [X] Back");
         }
-        else if (_campPage == 1 && _campGearMenuOpen && _content.Executable is { } exeGear) // INTERACTIVE MEDIUM GEAR INSTALLATION (0x002E7A88)
+        else if (_campPage == 2 && _campGearMenuOpen && _content.Executable is { } exeGear) // INTERACTIVE MEDIUM GEAR INSTALLATION (0x002E7A88)
         {
             string medName = _content.Catalog?.GuardianSummary(_campGearMediumId) ?? $"Medium #{_campGearMediumId}";
             IReadOnlyList<Wild3MediumGearEntry> attached = _content.World.GetMediumAttachedGears(_campGearMediumId);
@@ -8523,7 +8538,7 @@ public partial class StageScene : Node3D
             }
             lines.Add("[U/D] Select Gear  [L/R] Medium  [O] Attach  [Sq] Remove  [X] Back");
         }
-        else if (_campPage == 1 && _campManualPsOpen && _content.World.Party.Count > 0) // MANUAL PERSONAL SKILL ALLOCATION (0x002E3578 / 0x004DDBF0)
+        else if (_campPage == 2 && _campManualPsOpen && _content.World.Party.Count > 0) // MANUAL PERSONAL SKILL ALLOCATION (0x002E3578 / 0x004DDBF0)
         {
             int li = Math.Clamp(_content.World.ActiveLeaderIndex, 0, _content.World.Party.Count - 1);
             Wild3PartyMember m = _content.World.Party[li];
@@ -8553,7 +8568,7 @@ public partial class StageScene : Node3D
             }
             lines.Add($"[U/D] Select  [O] Allocate  [L1] {Ps(3, "Auto")}  [K] {Ps(4, "Reset")}  [X] Back");
         }
-        else if (_campPage == 1) // ARM & GUARDIAN MEDIUMS
+        else if (_campPage == 2) // ARM & GUARDIAN MEDIUMS
         {
             for (int i = 0; i < _content.World.Party.Count; i++)
             {
@@ -8605,7 +8620,7 @@ public partial class StageScene : Node3D
             lines.Add("------------------------------------------------------------------------");
             lines.Add("[U/D] Drifter  [O] Upgrade  [1-5] SHT/HIT/BLT/WGT/CRT  [R/R2] Refund  [M] Mediums  [P] Manual PS  [K] Reset PS  [L1] Auto PS");
         }
-        else if (_campPage == 2 && _campBestiaryOpen) // INTERACTIVE 440-ENTRY MONSTER BESTIARY BROWSER (BTL/BTLMON.BIN)
+        else if (_campPage == 3 && _campBestiaryOpen) // INTERACTIVE 440-ENTRY MONSTER BESTIARY BROWSER (BTL/BTLMON.BIN)
         {
             List<int> found = GetDefeatedBestiaryMonsters();
             lines.Add($"=== MONSTER BESTIARY ({found.Count}/{Wild3MonsterArchive.EntryCount} RECORDED) ===");
@@ -8646,7 +8661,7 @@ public partial class StageScene : Node3D
             lines.Add("------------------------------------------------------------------------");
             lines.Add("[U/D] Browse Monster  [O] Claim Bounty  [X] Back");
         }
-        else if (_campPage == 2) // SECRET GARDEN & SIDE-QUESTS
+        else if (_campPage == 3) // SECRET GARDEN & SIDE-QUESTS
         {
             static string Meter(int cur, int max, int width = 8)
             {
@@ -8707,7 +8722,7 @@ public partial class StageScene : Node3D
             lines.Add("------------------------------------------------------------------------");
             lines.Add("[O] Garden  [G] 8-Bed Garden  [L1] Tend  [R1] Bestiary  [B] Browse  [L2] Bounty  [R2] Seal  [Sq] Ride  [A] Abyss  [P] Puzzle");
         }
-        else if (_campPage == 3) // SYSTEM & SAVE (SCUS_972.03 0x002E35E4)
+        else if (_campPage == 4) // SYSTEM & SAVE (SCUS_972.03 0x002E35E4)
         {
         if (_campSystemSubMode == 1) // CONTROLLER CUSTOMIZE (SCUS_972.03 0x002E3624)
         {
@@ -8820,7 +8835,7 @@ public partial class StageScene : Node3D
             lines.Add($"[O] Save  [Y] System  [L1] AutoReload  [R1] Speed  {l2Tag}  [R2] Theater  [Sq] Shop  [Sel] Title");
         }
         }
-        else if (_campPage == 4) // WORLD MAP (the retail camp menu's fifth tab)
+        else if (_campPage == 5) // WORLD MAP (the retail camp menu's fifth tab)
         {
             // The longplay (WA3 part 2, t=3729 s) shows the camp's world map page: the map
             // itself on the left, and on the right the list of places, with the selected one
@@ -9899,7 +9914,7 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (_campPage == 1 && _campMediumMenuOpen)
+            if (_campPage == 2 && _campMediumMenuOpen)
             {
                 if (@event.IsActionPressed("ps_cross")) { CloseCampMediumManager(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_up")) { MoveCampMediumCursor(-1); GetViewport().SetInputAsHandled(); return; }
@@ -9919,7 +9934,7 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (_campPage == 1 && _campGearMenuOpen)
+            if (_campPage == 2 && _campGearMenuOpen)
             {
                 if (@event.IsActionPressed("ps_cross")) { CloseCampGearManager(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_up")) { MoveCampGearCursor(-1); GetViewport().SetInputAsHandled(); return; }
@@ -9931,7 +9946,7 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (_campPage == 2 && _campBestiaryOpen)
+            if (_campPage == 3 && _campBestiaryOpen)
             {
                 if (@event.IsActionPressed("ps_cross")) { CloseCampBestiaryBrowser(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_up")) { CycleCampBestiary(-1); GetViewport().SetInputAsHandled(); return; }
@@ -9940,7 +9955,7 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (_campPage == 1 && _campManualPsOpen)
+            if (_campPage == 2 && _campManualPsOpen)
             {
                 if (@event.IsActionPressed("ps_cross")) { CloseCampManualPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_up")) { MoveCampManualPsCursor(-1); GetViewport().SetInputAsHandled(); return; }
@@ -9951,7 +9966,7 @@ public partial class StageScene : Node3D
                 GetViewport().SetInputAsHandled();
                 return;
             }
-            if (_campPage == 3 && _campSystemSubMode != 0)
+            if (_campPage == 4 && _campSystemSubMode != 0)
             {
                 if (@event.IsActionPressed("ps_cross")) { CancelCampSystemSubScreen(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_circle"))
@@ -9993,7 +10008,7 @@ public partial class StageScene : Node3D
                 if (campKey.Keycode == Key.B) { UseCampTeleportOrb(1); GetViewport().SetInputAsHandled(); return; }
                 if (campKey.Keycode == Key.D) { UseCampDuplicator(); GetViewport().SetInputAsHandled(); return; }
             }
-            if (_campPage == 1 && @event is InputEventKey { Pressed: true } armKey)
+            if (_campPage == 2 && @event is InputEventKey { Pressed: true } armKey)
             {
                 if (armKey.Keycode == Key.Key1) { UpgradeActiveDrifterArm(Wild3ArmStat.Shot); GetViewport().SetInputAsHandled(); return; }
                 if (armKey.Keycode == Key.Key2) { UpgradeActiveDrifterArm(Wild3ArmStat.Hit); GetViewport().SetInputAsHandled(); return; }
@@ -10002,7 +10017,7 @@ public partial class StageScene : Node3D
                 if (armKey.Keycode == Key.Key5) { UpgradeActiveDrifterArm(Wild3ArmStat.Critical); GetViewport().SetInputAsHandled(); return; }
                 if (armKey.Keycode == Key.R) { RefundActiveDrifterArm(); GetViewport().SetInputAsHandled(); return; }
             }
-            if (_campPage == 2 && @event is InputEventKey { Pressed: true } questKey)
+            if (_campPage == 3 && @event is InputEventKey { Pressed: true } questKey)
             {
                 if (questKey.Keycode == Key.A)
                 {
@@ -10100,8 +10115,8 @@ public partial class StageScene : Node3D
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.F }) { OpenCampFormationManager(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.A }) { OpenCampForceToolsViewer(); GetViewport().SetInputAsHandled(); return; }
             if (_campPage == 0 && @event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.C }) { CycleCampSandcraftStation(); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage == 1 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage == 1 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
+            if (_campPage == 2 && @event.IsActionPressed("ps_select")) { CycleCampTertiaryMedium(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 2 && @event is InputEventKey { Pressed: true, Echo: false } p1Key)
             {
                 if (p1Key.Keycode == Key.A) { CycleCampPersonalSkillAutoCategory(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.E) { DeleteCampEnemyPowers(); GetViewport().SetInputAsHandled(); return; }
@@ -10112,12 +10127,12 @@ public partial class StageScene : Node3D
                 if (p1Key.Keycode == Key.P) { OpenCampManualPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
                 if (p1Key.Keycode == Key.K) { RespecCampPersonalSkills(); GetViewport().SetInputAsHandled(); return; }
             }
-            if (_campPage == 2 && @event.IsActionPressed("ps_select")) { CycleCampSandcraftWeapon(); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage == 2 && @event.IsActionPressed("ps_up")) { UpgradeCampTransport(); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage == 2 && @event.IsActionPressed("ps_down")) { UseCampRelicOrGrabBag(); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage == 3 && @event.IsActionPressed("ps_up")) { CycleCampSaveSlot(-1); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage == 3 && @event.IsActionPressed("ps_down")) { CycleCampSaveSlot(1); GetViewport().SetInputAsHandled(); return; }
-            if (_campPage == 3 && @event is InputEventKey { Pressed: true, Echo: false } sysKey)
+            if (_campPage == 3 && @event.IsActionPressed("ps_select")) { CycleCampSandcraftWeapon(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 3 && @event.IsActionPressed("ps_up")) { UpgradeCampTransport(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 3 && @event.IsActionPressed("ps_down")) { UseCampRelicOrGrabBag(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 4 && @event.IsActionPressed("ps_up")) { CycleCampSaveSlot(-1); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 4 && @event.IsActionPressed("ps_down")) { CycleCampSaveSlot(1); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 4 && @event is InputEventKey { Pressed: true, Echo: false } sysKey)
             {
                 if (sysKey.Keycode == Key.Key1) { ToggleCampSoundMono(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.Key2) { ToggleCampCompassOff(); GetViewport().SetInputAsHandled(); return; }
@@ -10133,13 +10148,13 @@ public partial class StageScene : Node3D
                 if (sysKey.Keycode == Key.C) { OpenCampControllerCustomize(); GetViewport().SetInputAsHandled(); return; }
                 if (sysKey.Keycode == Key.S) { OpenCampAdjustScreen(); GetViewport().SetInputAsHandled(); return; }
             }
-            if (_campPage == 3 && @event.IsActionPressed("ps_select")) { ReturnToTitle(); GetViewport().SetInputAsHandled(); return; }
+            if (_campPage == 4 && @event.IsActionPressed("ps_select")) { ReturnToTitle(); GetViewport().SetInputAsHandled(); return; }
             if (@event.IsActionPressed("ps_l1"))
             {
                 if (_campPage == 0) SwapCampLeader();
-                else if (_campPage == 1) AutoAllocateCampPersonalSkills();
-                else if (_campPage == 2) TendCampGarden();
-                else if (_campPage == 3) { _content.World.AutoReload = !_content.World.AutoReload; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
+                else if (_campPage == 2) AutoAllocateCampPersonalSkills();
+                else if (_campPage == 3) TendCampGarden();
+                else if (_campPage == 4) { _content.World.AutoReload = !_content.World.AutoReload; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
                 else UpgradeCampArm();
                 GetViewport().SetInputAsHandled();
                 return;
@@ -10147,8 +10162,8 @@ public partial class StageScene : Node3D
             if (@event.IsActionPressed("ps_r1"))
             {
                 if (_campPage == 0) { UseCampBoostItem(); }
-                else if (_campPage == 3) { _content.World.BattleSpeed = (_content.World.BattleSpeed % 3) + 1; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
-                else if (_campPage == 2) { CycleCampBestiary(1); }
+                else if (_campPage == 4) { _content.World.BattleSpeed = (_content.World.BattleSpeed % 3) + 1; PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId); RefreshCampMenu(); }
+                else if (_campPage == 3) { CycleCampBestiary(1); }
                 else CycleCampMedium();
                 GetViewport().SetInputAsHandled();
                 return;
@@ -10156,18 +10171,18 @@ public partial class StageScene : Node3D
             if (@event.IsActionPressed("ps_l2"))
             {
                 if (_campPage == 0) ReloadAllCampArms();
-                else if (_campPage == 1) CycleCampGear();
-                else if (_campPage == 2) ClaimSelectedBestiaryBounty();
-                else if (_campPage == 3) { if (_content.World.StoryBeat == Wild3StoryBeat.GameCleared) StartCampNewGamePlus(); else UnlockNextCampExExtra(); }
+                else if (_campPage == 2) CycleCampGear();
+                else if (_campPage == 3) ClaimSelectedBestiaryBounty();
+                else if (_campPage == 4) { if (_content.World.StoryBeat == Wild3StoryBeat.GameCleared) StartCampNewGamePlus(); else UnlockNextCampExExtra(); }
                 GetViewport().SetInputAsHandled();
                 return;
             }
             if (@event.IsActionPressed("ps_r2"))
             {
                 if (_campPage == 0) UseCampTentRest();
-                else if (_campPage == 1) RefundCampArm();
-                else if (_campPage == 2) UseCampMigrantSeal();
-                else if (_campPage == 3) { ToggleCampMenu(); PlayIntermissionMovie(_intermissionGalleryIndex++ % 4); }
+                else if (_campPage == 2) RefundCampArm();
+                else if (_campPage == 3) UseCampMigrantSeal();
+                else if (_campPage == 4) { ToggleCampMenu(); PlayIntermissionMovie(_intermissionGalleryIndex++ % 4); }
                 GetViewport().SetInputAsHandled();
                 return;
             }
