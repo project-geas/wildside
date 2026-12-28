@@ -927,6 +927,14 @@ The stage scene says what it cannot show rather than showing a world the disc di
   424 -- a forty-eight pixel pitch -- with each icon 32 by 32.  The camp menu's window
   carries a two pixel border and a fourteen pixel margin, so the bar's own left edge is
   sixteen game pixels inside the screen's edge.
+
+  The camp panel's own parchment already matches: the longplay's blank panel area reads
+  about (144, 125, 76) against our (142, 125, 77).  What the retail has and the repo does
+  not is a faint **dither** over that parchment, which comes from the window frame -- a
+  picture, so it is in the disc's `/icon.sys` container along with the camp tab bar's
+  fifth icon and the world map's map art.  `SYS/SYS.BIN` and `SYS/J00.BIN` were checked
+  for it: they hold the interface's text, symbols, grain and noise sheets, but not the
+  window frames.  So the dither is recorded as a gap rather than guessed at.
 - **Wave 195 (the actor path walked point to point, as the retail walks it)**: the retail's `act_path`
   handler does not move the actor as it reads the path -- it **appends each move's destination to
   the actor's own track**, and each point carries the **distance walked so far**, which is its
