@@ -909,6 +909,57 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 197 (the camp Item page's own row of five tabs belongs to the Sort submenu)**: the
+  camp Item page carries a **second** row of tabs of its own -- Sort, Consumables, Gear, Event
+  Items and Skill, from the second camp label table at `0x002E339C` -- and the repo drew
+  that row **always**, so it lay across the item list's first row.  The disc says otherwise:
+  `SCUS_972.03 0x00222370..0x002223D8` draws the row inside the camp Item page's own draw
+  routine (`0x002221D50..0x00222470`) but only in the submenu's state **3** -- `li v1,3` and
+  `bne a0,v1,0x00222460` at `0x00222370` and `0x00222374` skip the whole block -- and the row's
+  labels come from `0x002E339C` (`lw t0,13212(at)` at `0x002223BC`), drawn at x 8, 16, 34, 54
+  and 74.  The submenu's states are **1** (Use), **2** (Move), **3** (Sort) and **21** (the
+  Sort submenu's own list, drawn at `0x002222DC`).
+  The longplay agrees: the camp Item page at WA3 part 2, t=3711 s shows the camp menu's own
+  **Use / Move / Sort** row above the list and nothing else.  The repo now keeps the camp Item
+  submenu's tab and shows the five-tab row only while the Sort tab is the active one.
+- **Wave 196 (the camp page tab bar's icons are command icons, not inline UI icons)**: the
+  retail's camp menu page tabs are **32 by 32 command icons** from the executable's command
+  icon table at `0x00301690` (1024 bytes each, drawn in `SYS.BIN`'s command palette), and
+  not the 24 by 20 inline UI icons the repo used to draw.  The longplay's camp bar
+  (WA3 part 2, t=3715 s) shows the `Item` tab as a flask beside the word "Item", and then
+  four icon-only tabs: a golden horn, a green swirl, an orange bird and a dark blue
+  constellation.  The first four are **command icons 17** (the flask), **13** (the horn),
+  **16** (the swirl) and **22** (the bird), each confirmed by rendering the disc's own
+  pixels beside the footage's and comparing them shape for shape.  The fifth, the dark
+  blue constellation, is **not** in the executable's command icon table nor in its inline
+  UI icon table: it is a picture in the disc's `/icon.sys` container, which the retail's own
+  installer does not copy, so the System tab keeps a placeholder.  The `SYS/SYS.BIN` blocks
+  and `SYS/J00.BIN` were checked for it as well and do not hold it either.
+  The bar's geometry is measured from the same footage: the `Item` tab's dark icon cell
+  sits at game x 188 to 220 and the four icon-only tabs' cells at game x 280, 328, 376 and
+  424 -- a forty-eight pixel pitch -- with each icon 32 by 32.  The camp menu's window
+  carries a two pixel border and a fourteen pixel margin, so the bar's own left edge is
+  sixteen game pixels inside the screen's edge.
+
+  The camp panel's own parchment already matches: the longplay's blank panel area reads
+  about (144, 125, 76) against our (142, 125, 77).  What the retail has and the repo does
+  not is a faint **dither** over that parchment, which comes from the window frame -- a
+  picture, so it is in the disc's `/icon.sys` container along with the camp tab bar's
+  fifth icon and the world map's map art.  `SYS/SYS.BIN` and `SYS/J00.BIN` were checked
+  for it: they hold the interface's text, symbols, grain and noise sheets, but not the
+  window frames.  So the dither is recorded as a gap rather than guessed at.
+- **Wave 195 (the actor path walked point to point, as the retail walks it)**: the retail's `act_path`
+  handler does not move the actor as it reads the path -- it **appends each move's destination to
+  the actor's own track**, and each point carries the **distance walked so far**, which is its
+  time along the path (`add.s $f12,$f1,$f0` at `0x001227E4`, with the speed read from
+  `gp-29576` and the distance just walked from `gp-32748`).  The hook's tick then walks those
+  points **a segment at a time** (`0x001B95A0..0x001B95C4` takes the point's own position and
+  the previous point's, and their differences as the segment's spans).  The repo parsed the path
+  into waypoints but moved the actor **straight from wherever it stood to each waypoint**
+  (`node.Position = track.MoveStart.Lerp(track.MoveEnd, t)`), so an actor with a path of several
+  points cut the corners.  The camp and field actors now collect the path's points with the
+  times the retail gives them and walk them point to point, and the contract asserts both the
+  points and the timing.
 - **Wave 194 (hook 2136's per-actor track, decoded from the disc)**: the hook's `tick`
   (`0x001B9400..0x001BA344`) is a **spline** over the actor's own track points, and its pieces are now
   known.  The slot's `+2` and `+4` are the first two captured coordinates: when either reads zero

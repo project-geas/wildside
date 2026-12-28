@@ -7,6 +7,7 @@ using Godot;
 using Wol.Games.Wild3;
 using Wol.Games.Wild3.Scenes.Stage;
 using Wol.Games.Wild3.Scenes.Title;
+using Wol.Games.WildArms.Scripts;
 
 namespace Wol.Games.Wild3.Tests;
 
@@ -1000,6 +1001,37 @@ public partial class StageSceneContracts : Node
             }
             scene.ToggleCampMenu();
             if (!scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not open.");
+
+            // Wave 197: the camp Item page's own row of five tabs is the SORT SUBMENU's, and the
+            // retail shows it only in the submenu's state 3.  SCUS_972.03 0x00222370..0x002223D8:
+            // the whole block that draws the row is skipped unless the submenu's state is 3
+            // ('li v1,3' and 'bne a0,v1,0x00222460' at 0x00222370 and 0x00222374), and the
+            // longplay's camp Item page (WA3 part 2, t=3711 s) shows the page carrying only the
+            // camp menu's own Use / Move / Sort row above the item list.
+            {
+                scene.OpenCampItemInventory();
+                if (scene.CampItemTab != 0)
+                    throw new InvalidOperationException(
+                        $"Wave 197: the camp Item submenu must open on its Use tab, got {scene.CampItemTab}.");
+                if (scene.CampItemSortTabsVisible)
+                    throw new InvalidOperationException(
+                        "Wave 197: the camp Item page must not show the Sort submenu's own row of five tabs on its Use tab.");
+                scene.SetCampItemTab(2);
+                if (scene.CampItemTab != 2)
+                    throw new InvalidOperationException(
+                        $"Wave 197: the camp Item submenu's Sort tab must be tab two, got {scene.CampItemTab}.");
+                if (!scene.CampItemSortTabsVisible)
+                    throw new InvalidOperationException(
+                        "Wave 197: the camp Item page must show the Sort submenu's own row of five tabs on its Sort tab.");
+                scene.SetCampItemTab(0);
+                if (scene.CampItemTab != 0)
+                    throw new InvalidOperationException(
+                        $"Wave 197: the camp Item submenu's Use tab must be tab zero, got {scene.CampItemTab}.");
+                if (scene.CampItemSortTabsVisible)
+                    throw new InvalidOperationException(
+                        "Wave 197: the camp Item page must not show the Sort submenu's own row of five tabs on its Use tab.");
+                scene.CloseCampItemInventory();
+            }
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-camp=", StringComparison.Ordinal))
@@ -3062,6 +3094,35 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException(
                             $"Wave 182: the retail camp page leaves item {bright182} bright, so the camp rules must allow it.");
                 }
+            }
+
+            // Wave 195: the actor path's points, and the clock they are timed by.
+            // SCUS_972.03 0x00122700..0x00122860: the retail's act_path handler does not move the
+            // actor as it reads the path -- it appends each move's destination to the actor's own
+            // track, and each point carries the distance walked so far, which is its time along the
+            // path ('add.s $f12,$f1,$f0' at 0x001227E4).  The hook's tick then walks the points a
+            // segment at a time (0x001B95A0..0x001B95C4).
+            {
+                IReadOnlyList<WildArmsPathStep> path195 = [
+                    new(WildArmsPathStepKind.Waypoint, 100, 0, 200, 5),
+                    new(WildArmsPathStepKind.Waypoint, 200, 0, 200, 5),
+                    new(WildArmsPathStepKind.Waypoint, 200, 0, 300, 5),
+                ];
+                IReadOnlyList<(Godot.Vector3 Position, float Time)> points195 =
+                    Scenes.Stage.StageScene.CollectActorTrackPointsForTest(path195);
+                if (points195.Count != 3)
+                    throw new InvalidOperationException(
+                        $"Wave 195: the retail's act_path must append every move to the track, got {points195.Count} points.");
+                // The first point is reached at time zero and each later one at the distance walked.
+                if (MathF.Abs(points195[0].Time) > 1e-3f)
+                    throw new InvalidOperationException(
+                        $"Wave 195: the track's first point must be reached at time zero, got {points195[0].Time}.");
+                float first195 = points195[1].Position.DistanceTo(points195[0].Position);
+                float second195 = points195[2].Position.DistanceTo(points195[1].Position);
+                if (MathF.Abs(points195[1].Time - first195) > 1e-3f
+                    || MathF.Abs(points195[2].Time - (first195 + second195)) > 1e-3f)
+                    throw new InvalidOperationException(
+                        $"Wave 195: the track's points must be timed by the distance walked so far, got {points195[1].Time} and {points195[2].Time} for {first195} and {first195 + second195}.");
             }
 
             // Wave 189: the camp Item page carries a SECOND row of tabs of its own, the Sort
@@ -5803,26 +5864,32 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
-                // Wave 174: the retail camp menu's page tab bar.  The longplay (WA3 part 2,
-                // t=3715 s) shows the camp tab bar as the Item tab -- a flask -- beside four
-                // icon-only tabs: a golden wing, a green swirl, an orange bird and a blue field
-                // of stars.  The Item tab's icon is inline UI icon 36 (the retail reads it at a
-                // fixed offset, 'addiu s7,v0,17408' at 0x00226698) and the wing, the bird and the
-                // stars are icons 41, 149 and 277 by shape.
-                // The Item tab's own icon is command icon 17 (the flask the retail reads at
-                // 0x00301690 + 17408, 'addiu s7,v0,17408' at 0x00226698) and the longplay shows.
+                // Wave 196: the tabs are **32 by 32 command icons** from the executable's
+                // command icon table at 0x00301690, not the 24 by 20 inline UI icons the repo
+                // used to draw.  The first four are command icons 17 (the flask), 13 (the
+                // golden horn), 16 (the green swirl) and 22 (the orange bird), each confirmed
+                // by rendering the disc's own pixels beside the footage's.  The fifth, the dark
+                // blue constellation, is a picture in the disc's /icon.sys and so is not in
+                // the executable's tables at all.
                 if (CampPageBar.ItemTabCommandIcon != 17)
                     throw new InvalidOperationException(
                         $"Wave 174: the camp Item tab's icon must be command icon 17, got {CampPageBar.ItemTabCommandIcon}.");
-                // The four icon-only tabs come from the executable's inline UI icon table: a
-                // golden wing (41), an orange bird (149) and a blue field of stars (277), each
-                // matched to the longplay's camp tab bar by shape.
-                if (CampPageBar.TabIconIndexes.Length != 5
-                    || CampPageBar.TabIconIndexes[1] != 41
-                    || CampPageBar.TabIconIndexes[3] != 149
-                    || CampPageBar.TabIconIndexes[4] != 277)
+                if (CampPageBar.TabCommandIcons.Length != 4
+                    || CampPageBar.TabCommandIcons[0] != 17
+                    || CampPageBar.TabCommandIcons[1] != 13
+                    || CampPageBar.TabCommandIcons[2] != 16
+                    || CampPageBar.TabCommandIcons[3] != 22)
                     throw new InvalidOperationException(
-                        $"Wave 174: the camp page tab bar's icons must be 41, 149 and 277 for the wing, the bird and the stars, got [{string.Join(",", CampPageBar.TabIconIndexes)}].");
+                        $"Wave 196: the camp page tab bar's icons must be the command icons 17, 13, 16 and 22, got [{string.Join(",", CampPageBar.TabCommandIcons)}].");
+
+                // Wave 196: the tab bar's geometry.  The longplay (WA3 part 2, t=3715 s) shows
+                // the Item tab's dark icon cell at game x 188 to 220 and the four icon-only
+                // tabs' cells at game x 280, 328, 376 and 424 -- a forty-eight pixel pitch --
+                // and each icon is 32 by 32.
+                if (CampPageBar.TabIconSize != 32 || CampPageBar.TabPitch != 48f
+                    || CampPageBar.ItemTabX != 188f || CampPageBar.FirstIconTabX != 280f)
+                    throw new InvalidOperationException(
+                        $"Wave 196: the camp page tab bar must put the Item tab at game x 188 and the four icon tabs on a forty-eight pixel pitch from 280, with thirty-two pixel icons, got the size {CampPageBar.TabIconSize}, the pitch {CampPageBar.TabPitch}, the Item tab at {CampPageBar.ItemTabX} and the first icon tab at {CampPageBar.FirstIconTabX}.");
 
                 // Wave 171: the retail camp Item page's geometry, cross-checked against the
                 // longplay.  SCUS_972.03 0x00221D50..0x00221F70: the list is three columns of
