@@ -950,9 +950,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   the stage scene already runs the track in `AdvanceActorTrack`.  What that runner does differently
   from the retail is the shape of the motion: the repo moves the actor in a **straight line** between
   a waypoint and the position it started from (`node.Position = track.MoveStart.Lerp(track.MoveEnd, t)`,
-  the timed-hook tick in `StageScene.Cutscene.cs`), while the retail blends a **quadratic Bézier**
-  through the track's points.  So the two agree on where the actor goes and on how long it takes,
-  and differ only in the path it takes between them.
+  the timed-hook tick in `StageScene.Cutscene.cs`), while the retail walks the track **a point at a
+  time**, blending the two ends of each segment by the elapsed time and stopping on the point's own
+  time.  So the two agree on where the actor goes and differ in how they get there.
 - **Wave 193 (where the world map's picture art lives)**: the world map's picture is entry 1728 + 57 of the
   retail's global picture table, but its **texels** are not in the disc's plain data: they are inside the
   compressed blocks of `STG/STGMAP.BIN`, the world map's own stage file.  The container's picture list is
