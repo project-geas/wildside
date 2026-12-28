@@ -937,7 +937,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   does not draw yet.  The disc's own format strings go with them: `%3d` for the level, `%4d`
   and `%6d` for the health, `/100` for the force points, `%3d/%3d` for the material count
   and `%7d` for the experience.  The campaign's status page is the second tab, the grey
-  tablet, and the camp's own pages are numbered from it.
+  tablet, and the camp's own pages are numbered from it.  The bar's six icons are the
+  command icons 17, 12, 13, 16 and 22 and the constellation from the picture container.
 - **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
   **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
   x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --
