@@ -106,6 +106,18 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Restore the Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+
       - name: Fetch wol-engine-release SDK (linux-x64)
         run: |
           mkdir -p /tmp/wol-sdk addons/wol_engine
@@ -137,6 +149,18 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Restore the Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+
       - name: Fetch wol-engine-release SDK (linux-x64) & Godot export templates
         run: |
           mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
@@ -147,7 +171,9 @@ jobs:
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          if [ ! -f /tmp/templates.tpz ]; then
+            curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          fi
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
@@ -176,6 +202,18 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
+      - name: Restore the Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+
       - name: Fetch wol-engine-release SDKs (linux-x64 editor + windows-x64 native) & export templates
         run: |
           mkdir -p /tmp/wol-sdk /tmp/wol-win addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
@@ -190,7 +228,9 @@ jobs:
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          if [ ! -f /tmp/templates.tpz ]; then
+            curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          fi
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
@@ -211,13 +251,28 @@ jobs:
 
   build-macos:
     name: Build macOS (Universal)
-    needs: verify
+    # The iOS build comes first (see build-ios) and this one follows it, so the two macOS
+    # jobs never compete for the same small runner pool.
+    needs: [verify, build-ios]
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore the Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
 
       - name: Fetch wol-engine-release SDK (macos-universal) & Godot export templates
         run: |
@@ -229,7 +284,9 @@ jobs:
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          if [ ! -f /tmp/templates.tpz ]; then
+            curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          fi
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
@@ -273,6 +330,18 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Restore the Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+
       - name: Fetch wol-engine-release SDK (android-arm64) & Godot export templates
         run: |
           mkdir -p /tmp/wol-sdk addons/wol_engine "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}"
@@ -283,7 +352,9 @@ jobs:
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          if [ ! -f /tmp/templates.tpz ]; then
+            curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          fi
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
@@ -324,13 +395,30 @@ jobs:
 
   build-ios:
     name: Build iOS (arm64)
+    # The iOS build takes thirteen minutes once it has a runner and the macOS Universal build
+    # three, and both share the small macos-15 runner pool.  Running the iOS build FIRST means
+    # it has the pool to itself, and the shorter Universal build follows it: with the two
+    # competing, whichever is second waits in the queue and is cut off before it can report.
     needs: verify
     runs-on: macos-15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
+
+      - name: Restore the Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/templates.tpz
+          key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
 
       - name: Fetch wol-engine-release SDK (ios-arm64) & Godot export templates
         run: |
@@ -342,7 +430,14 @@ jobs:
           EDITOR_REL=$(python3 -c "import json; print(json.load(open('addons/wol_engine/RUNTIME.json'))['editor'])")
           chmod +x "addons/wol_engine/${EDITOR_REL}"
           echo "GODOT_BIN=${PWD}/addons/wol_engine/${EDITOR_REL}" >> "$GITHUB_ENV"
-          curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          # The export templates are a gigabyte and every platform downloads the same
+          # archive, so the downloaded one is cached: without the cache the iOS build
+          # spends most of its quarter of an hour fetching it.
+          if [ ! -f /tmp/templates.tpz ]; then
+            if [ ! -f /tmp/templates.tpz ]; then
+            curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
+          fi
+          fi
           unzip -q /tmp/templates.tpz -d /tmp/templates_raw
           mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 

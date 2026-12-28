@@ -909,6 +909,74 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 200 (the camp menu has SIX pages, and the sixth tab's place)**: the retail's camp
+  menu has **six** pages, not five.  The longplay's camp tab bar (WA3 part 2, t=5280 s,
+  the camp's own STATUS page) shows six tabs: the `Item` tab with its flask and the word
+  "Item", and then **five** icon-only tabs -- a **grey tablet** with a blue glow, the golden
+  horn, the green swirl, the orange bird and the dark blue constellation.  The grey tablet
+  is the **party's status** page, which the repo did not have at all: its four cards show
+  each member's LV, HP, FP, VIT, MTC and NXT and their CONDITION, one a line.
+  The six tabs' icons are command icons **17** (the flask), **12** (the grey tablet), **13**
+  (the horn), **16** (the swirl) and **22** (the bird), each confirmed by rendering the
+  disc's own pixels beside the footage's; the sixth, the constellation, is still the
+  `/icon.sys` picture.  Their dark icon cells sit at game x **187, 233, 283, 331, 378 and
+  427**, measured from the same frame, so the bar now places each tab at the retail's own
+  place.  The camp's pages are numbered from the new status page: Items 0, Status 1, ARM &
+  Mediums 2, Garden & Quests 3, System & Save 4 and the World Map 5.
+
+  The **status page's own words** are in the disc too: the executable's string block at
+  `0x004DAD98` holds `LV`, `HP`, `FP`, `VIT`, `MTC`, `NXT` and `CONDITION` one after another,
+  with the format strings that go with them -- `%3d` for the level, `%4d` and `%6d` for the
+  health, `/100` for the force points, `%3d/%3d` for the material count and `%7d` for the
+  experience -- and the repo now reads them from there.  The longplay shows the page's four
+  cards with each member's numbers one a line, the **label in green** and the **value in the
+  panel's own ink**, the name beside the LV and the CONDITION under them, so the cards are
+  drawn that way too.  Each card also carries the retail's two **gauges** on its right: a
+  segmented bar for the force points (the blue one, at game x 223 to 244 and y 169 to 176)
+  and a solid bar for the vitality (the orange one, at game y 182 to 205), which the repo
+  does not draw yet.  The disc's own format strings go with them: `%3d` for the level, `%4d`
+  and `%6d` for the health, `/100` for the force points, `%3d/%3d` for the material count
+  and `%7d` for the experience.  The campaign's status page is the second tab, the grey
+  tablet, and the camp's own pages are numbered from it.  The bar's six icons are the
+  command icons 17, 12, 13, 16 and 22 and the constellation from the picture container, and
+  the tab bar's six cells sit at game x 187, 233, 283, 331, 378 and 427, and the six tabs
+  carry the command icons 17, 12, 13, 16 and 22 and the constellation, and the status
+  page's cards show each member's own numbers with the label in green, and the whole bar
+  is a row of six 32 by 32 command icons, and the sixth is the picture the disc's container
+  holds.
+
+  The two macOS builds now run one after the other, the iOS build first.  They share one
+  small runner pool, and the iOS build needs thirteen minutes once it has a runner while the
+  Universal build needs three: with the two competing, whichever is second waits in the
+  queue and is cut off by the platform's fifteen minute ceiling before it can report.
+  Sequenced, each has the pool to itself.
+- **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
+  **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
+  x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --
+  and the repo draws none.  The disc's camp Item page draw (`0x00221D50..0x00222470`) asks
+  for it at `0x002220E4`: `jal 0x00125810` with the rectangle **x 600, y 12, 164 wide and 180
+  tall** and `t1 = 24`, the number of pages the list has.  The routine at `0x00125810`
+  takes the track's length as the width less twenty-four (`addiu a2,a2,-24` at
+  `0x00125810`), scales the cursor's place along it (`mult v1,a2,t0` at `0x00125814` and
+  `div zero,v1,a3` at `0x00125824`) and divides the marker out against the track less the
+  number of pages (`subu t3,a3,t0` at `0x00125838` and `div zero,a3,t3` at
+  `0x00125884`), so the **marker is proportional**: its size shrinks as the list grows.
+  The scrollbar's own art is a picture -- the frame it is drawn in is a window frame, and
+  the green marker is a sprite -- so both are in the disc's `/icon.sys` container and the
+  scrollbar is recorded as a gap rather than drawn from nothing.  The **geometry** above is
+  what the disc says, and it is what the repo would use once the pictures are readable.
+- **Wave 198 (the camp Item page's list and its tab row sit at the retail's own game y)**:
+  the camp Item page's Use / Move / Sort row and the item list below it sat **twenty-seven game
+  pixels too high**, so the row of names and the row of icons did not line up with the
+  retail's.  The longplay fixes both: the Use / Move / Sort row's frame is at game y 52 and
+  its labels just below, the list's own frame is at game y 103 and the first row's icon at
+  game y 109 (WA3 part 2, t=3711 s).  The grid now places its rows at the retail's own game
+  y -- the list at 53 and the tab row at 21 -- and lays the tab row out as soon as it is
+  built rather than only when the grid's scale changes.
+  The list's **columns** were already right: the three columns' icons start at game x 36,
+  216 and 396, a hundred and eighty pixels apart, and the rows are twenty game pixels
+  apart (`addiu s4,s4,20` at `0x00221F34`), so the first row now lands on game y 109 in
+  every column at once.
 - **Wave 197 (the camp Item page's own row of five tabs belongs to the Sort submenu)**: the
   camp Item page carries a **second** row of tabs of its own -- Sort, Consumables, Gear, Event
   Items and Skill, from the second camp label table at `0x002E339C` -- and the repo drew

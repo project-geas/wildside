@@ -1075,6 +1075,17 @@ public partial class StageSceneContracts : Node
                     SaveScreen(ciPath);
                     foreach (int id169 in ids169) world169.SetItemCount(id169, 0);
                 }
+                if (arg.StartsWith("--capture-camp-status=", StringComparison.Ordinal))
+                {
+                    // The camp menu's STATUS page: the four party cards, each with its own
+                    // LV, HP, FP, VIT, MTC and NXT and its condition.
+                    scene.CycleCampPage(1);
+                    await Frames(2);
+                    string csPath = arg["--capture-camp-status=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(csPath) ?? ".");
+                    SaveScreen(csPath);
+                    scene.CycleCampPage(-1);
+                }
                 if (arg.StartsWith("--capture-camp-arm=", StringComparison.Ordinal))
                 {
                     scene.CycleCampPage(1);
@@ -1247,10 +1258,12 @@ public partial class StageSceneContracts : Node
             scene.TendCampGarden();
             if (scene.HarvestCampGarden() != 1 || rc.World.GetItemCount(Wild3ItemIds.HealBerry) < 3)
                 throw new InvalidOperationException("Interactive Camp Secret Garden Plant -> Tend -> Harvest loop failed.");
-            // The retail camp menu has FIVE pages (the longplay's tab bar shows the Item tab
-            // plus four icon-only tabs), the fifth being the world map.
-            if (scene.CycleCampPage(1) != 2 || scene.CycleCampPage(1) != 3 || scene.CycleCampPage(1) != 4 || scene.CycleCampPage(1) != 0)
-                throw new InvalidOperationException("StageScene.CycleCampPage did not cycle cleanly across all 5 pages.");
+            // The retail camp menu has SIX pages (the longplay's camp tab bar at WA3 part 2,
+            // t=5280 s shows the Item tab, the status tab and four more), the sixth being the
+            // world map.
+            if (scene.CycleCampPage(1) != 2 || scene.CycleCampPage(1) != 3 || scene.CycleCampPage(1) != 4
+                || scene.CycleCampPage(1) != 5 || scene.CycleCampPage(1) != 0)
+                throw new InvalidOperationException("StageScene.CycleCampPage did not cycle cleanly across all 6 pages.");
             // Phase 227: Camp Page 0 BackRow toggle + LVL Apple / Tiny Flower quick-boost.
             bool toggledBack = scene.ToggleCampBackRow();
             if (!toggledBack || scene.ToggleCampBackRow())
@@ -3160,6 +3173,17 @@ public partial class StageSceneContracts : Node
                     || CampItemGrid.Columns != 3 || CampItemGrid.CountRightInset != 178f)
                     throw new InvalidOperationException(
                         $"Wave 188: the retail camp item list must put its three columns at game x 36, 216 and 396 with a twenty pixel row pitch and fifteen rows a column, got the inset {CampItemGrid.GameColumnInset}, the pitch {CampItemGrid.GameColumnPitch} and {CampItemGrid.Rows} rows.");
+            }
+
+            // Wave 198: the camp Item page's list and its Use / Move / Sort row sit at the
+            // retail's own game y.  The longplay (WA3 part 2, t=3711 s) shows the row's frame at
+            // game y 52, the list's own frame at game y 103 and the first row's icon at game
+            // y 109; the repo's list sat twenty-seven game pixels higher, so the row of names
+            // and the row of icons did not line up with the retail's.
+            {
+                if (CampItemGrid.GameTabRowTop != 21f || CampItemGrid.GameListTop != 53f)
+                    throw new InvalidOperationException(
+                        $"Wave 198: the camp Item page's Use / Move / Sort row must sit at game y 52 and the list must begin at game y 103, got the row at {CampItemGrid.GameTabRowTop} and the list at {CampItemGrid.GameListTop}.");
             }
 
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
@@ -5468,7 +5492,7 @@ public partial class StageSceneContracts : Node
                 rcVeh.World.EquipMediumSlot(0, 0, 0);
                 rcVeh.World.ActiveLeaderIndex = 0;
                 rcVeh.World.SetItemCount(60, 1); // Lion Shield -> #25 Defender
-                exScene.OpenCampMenuOnPage(1);
+                exScene.OpenCampMenuOnPage(2);
                 if (exScene.AttachHeldGearToLeaderMedium(60) != 25
                     || !exScene.CampMenuText.Contains("Lion Shield", StringComparison.Ordinal)
                     || rcVeh.World.GetPersonalSkillRank(0, Wild3PersonalSkill.Defender) < 1)
@@ -5640,7 +5664,7 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException($"Camp Page 0 ARM Specs tab missing retail 0x002E34D4 labels: {exScene.CampMenuText}");
                 exScene.CycleCampCharacterSubTab(); // 3 -> 0 Parameter
 
-                exScene.OpenCampMenuOnPage(3);
+                exScene.OpenCampMenuOnPage(4);
                 bool prevCtrl = rcVeh.World.ControllerCustomize;
                 bool prevScr = rcVeh.World.ScreenCustomize;
                 byte[] prevBindings = rcVeh.World.SnapshotControllerBindings();
@@ -5864,32 +5888,48 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
-                // Wave 196: the tabs are **32 by 32 command icons** from the executable's
-                // command icon table at 0x00301690, not the 24 by 20 inline UI icons the repo
-                // used to draw.  The first four are command icons 17 (the flask), 13 (the
-                // golden horn), 16 (the green swirl) and 22 (the orange bird), each confirmed
-                // by rendering the disc's own pixels beside the footage's.  The fifth, the dark
-                // blue constellation, is a picture in the disc's /icon.sys and so is not in
-                // the executable's tables at all.
+                // Wave 196/200: the camp page tab bar's icons and its geometry.  The longplay
+                // (WA3 part 2, t=5280 s) shows the camp bar with SIX tabs -- the Item tab, the
+                // status tab, the golden horn, the green swirl, the orange bird and the dark
+                // blue constellation -- and their dark icon cells at game x 187, 233, 283, 331,
+                // 378 and 427, with each icon 32 by 32.
                 if (CampPageBar.ItemTabCommandIcon != 17)
                     throw new InvalidOperationException(
                         $"Wave 174: the camp Item tab's icon must be command icon 17, got {CampPageBar.ItemTabCommandIcon}.");
-                if (CampPageBar.TabCommandIcons.Length != 4
+                if (CampPageBar.TabCommandIcons.Length != 5
                     || CampPageBar.TabCommandIcons[0] != 17
-                    || CampPageBar.TabCommandIcons[1] != 13
-                    || CampPageBar.TabCommandIcons[2] != 16
-                    || CampPageBar.TabCommandIcons[3] != 22)
+                    || CampPageBar.TabCommandIcons[1] != 12
+                    || CampPageBar.TabCommandIcons[2] != 13
+                    || CampPageBar.TabCommandIcons[3] != 16
+                    || CampPageBar.TabCommandIcons[4] != 22)
                     throw new InvalidOperationException(
-                        $"Wave 196: the camp page tab bar's icons must be the command icons 17, 13, 16 and 22, got [{string.Join(",", CampPageBar.TabCommandIcons)}].");
-
-                // Wave 196: the tab bar's geometry.  The longplay (WA3 part 2, t=3715 s) shows
-                // the Item tab's dark icon cell at game x 188 to 220 and the four icon-only
-                // tabs' cells at game x 280, 328, 376 and 424 -- a forty-eight pixel pitch --
-                // and each icon is 32 by 32.
+                        $"Wave 200: the camp page tab bar's icons must be the command icons 17, 12, 13, 16 and 22, got [{string.Join(",", CampPageBar.TabCommandIcons)}].");
+                if (CampPageBar.PageCount != 6)
+                    throw new InvalidOperationException(
+                        $"Wave 200: the retail camp menu must have six pages, got {CampPageBar.PageCount}.");
                 if (CampPageBar.TabIconSize != 32 || CampPageBar.TabPitch != 48f
-                    || CampPageBar.ItemTabX != 188f || CampPageBar.FirstIconTabX != 280f)
+                    || CampPageBar.ItemTabX != 188f || CampPageBar.TabGameX.Length != 6
+                    || CampPageBar.TabGameX[0] != 187f || CampPageBar.TabGameX[1] != 233f
+                    || CampPageBar.TabGameX[2] != 283f || CampPageBar.TabGameX[3] != 331f
+                    || CampPageBar.TabGameX[4] != 378f || CampPageBar.TabGameX[5] != 427f)
                     throw new InvalidOperationException(
-                        $"Wave 196: the camp page tab bar must put the Item tab at game x 188 and the four icon tabs on a forty-eight pixel pitch from 280, with thirty-two pixel icons, got the size {CampPageBar.TabIconSize}, the pitch {CampPageBar.TabPitch}, the Item tab at {CampPageBar.ItemTabX} and the first icon tab at {CampPageBar.FirstIconTabX}.");
+                        $"Wave 200: the camp page tab bar must put its six icons at game x 187, 233, 283, 331, 378 and 427, with thirty-two pixel icons, got the size {CampPageBar.TabIconSize}, the pitch {CampPageBar.TabPitch} and the positions [{string.Join(",", CampPageBar.TabGameX)}].");
+
+                // Wave 200: the camp STATUS page's own labels, read from the executable's string
+                // block at 0x004DAD98: LV, HP, FP, VIT, MTC, NXT and CONDITION.
+                {
+                    IReadOnlyList<string> status200 = rc.Executable?.CampStatusLabels ?? [];
+                    string[] want200 = ["LV", "HP", "FP", "VIT", "MTC", "NXT", "CONDITION"];
+                    if (status200.Count != want200.Length)
+                        throw new InvalidOperationException(
+                            $"Wave 200: the camp status page must hold {want200.Length} labels, got {status200.Count}.");
+                    for (int i200 = 0; i200 < want200.Length; i200++)
+                    {
+                        if (status200[i200] != want200[i200])
+                            throw new InvalidOperationException(
+                                $"Wave 200: the camp status page's label {i200} must be \"{want200[i200]}\", got \"{status200[i200]}\".");
+                    }
+                }
 
                 // Wave 171: the retail camp Item page's geometry, cross-checked against the
                 // longplay.  SCUS_972.03 0x00221D50..0x00221F70: the list is three columns of

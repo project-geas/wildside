@@ -76,6 +76,28 @@ public sealed partial class CampItemGrid : Control
     public const float GameTabRowHeight = 26f;
 
     /// <summary>
+    /// Where the retail's Use / Move / Sort row sits, in the 640 by 448 game screen.
+    /// </summary>
+    /// <remarks>
+    /// The longplay's camp Item page (WA3 part 2, t=3711 s) shows the row's frame at game
+    /// y 52 and its labels just below, so the row sits twenty-one pixels below the grid's own
+    /// top -- the grid starts where the camp panel's content does, and the panel's own title
+    /// and margin take the rest.
+    /// </remarks>
+    public const float GameTabRowTop = 21f;
+
+    /// <summary>
+    /// Where the retail's item list begins, in the 640 by 448 game screen.
+    /// </summary>
+    /// <remarks>
+    /// The longplay's camp Item page (WA3 part 2, t=3711 s) shows the list's own frame at game
+    /// y 103 and the first row's icon at game y 109, so the list begins twenty-nine pixels
+    /// below the camp menu's Use / Move / Sort row's frame at game y 52 -- and the grid, which
+    /// sits inside the camp panel, has to start its rows there.
+    /// </remarks>
+    public const float GameListTop = 53f;
+
+    /// <summary>
     /// Where the retail's item count is right-aligned, in the 640 by 448 game screen: the
     /// longplay shows the first column's count digits ending at x=178.
     /// </summary>
@@ -127,6 +149,8 @@ public sealed partial class CampItemGrid : Control
             _tabLabels[i] = tab;
             tab.SetMeta("camp_item_tab", i);
         }
+        // The row's place is the retail's own, so it is laid out as soon as it is built.
+        LayoutRows();
     }
 
     /// <summary>What one of the retail's three tabs reads.</summary>
@@ -294,8 +318,9 @@ public sealed partial class CampItemGrid : Control
             int column = i / Rows;
             int row = i % Rows;
 
-            // The tab row takes the top of the grid, so the list starts below it.
-            cell.Position = new Vector2(GameColumnInset + column * columnPitch, GameTabRowHeight * scale + row * rowPitch);
+            // The list begins at the retail's own game y, and the tab row takes the top of the
+            // grid above it.
+            cell.Position = new Vector2(GameColumnInset + column * columnPitch, GameListTop * scale + row * rowPitch);
             cell.Size = new Vector2(cellWidth, rowPitch);
             // The retail's icon is 24 by 20 in the game screen, then the name, then the
             // right-aligned count at the column's right edge.
@@ -338,7 +363,9 @@ public sealed partial class CampItemGrid : Control
         for (int i = 0; i < _tabLabels.Length; i++)
         {
             if (_tabLabels[i] is not { } tab) continue;
-            tab.Position = new Vector2((16f + i * 64f) * scale, 0f);
+            // The longplay's camp Item page (WA3 part 2, t=3711 s) shows the Use / Move / Sort
+            // row's frame at game y 52, so the row's labels sit just below it.
+            tab.Position = new Vector2((16f + i * 64f) * scale, GameTabRowTop * scale);
             tab.Size = new Vector2(tabPitch, 20f * scale);
         }
         // The camp Item page's own five tabs, the Sort submenu's entries, in their own row under

@@ -687,6 +687,34 @@ public sealed class Wild3Executable
     public const uint CampItemPageLabelAddress = 0x002E339C;
     public const int CampItemPageLabelCount = 5;
 
+    /// <summary>
+    /// Retail camp menu STATUS page's own labels, read from the executable's string block at
+    /// <c>0x004DAD98</c> (LV, HP, FP, VIT, MTC, NXT and CONDITION).
+    /// </summary>
+    /// <remarks>
+    /// The camp menu's **status** page -- the second tab, the grey tablet -- shows each member's
+    /// own numbers, one a line, with the label in green and the value in the panel's own ink.
+    /// The longplay (WA3 part 2, t=5280 s) shows the labels LV, HP, FP, VIT, MTC and NXT and the
+    /// word CONDITION under them, and the executable's own string block holds them with the
+    /// format strings that go with them: <c>%3d</c> for the level, <c>%4d</c> and <c>%6d</c> for
+    /// the health, <c>/100</c> for the force points, <c>%3d/%3d</c> for the material count and
+    /// <c>%7d</c> for the experience.
+    /// </remarks>
+    public const uint CampStatusLabelAddress = 0x004DAD98;
+    public const int CampStatusLabelCount = 7;
+
+    /// <summary>
+    /// The camp STATUS page's labels, each a fixed distance from
+    /// <see cref="CampStatusLabelAddress"/>: LV, HP, FP, VIT, MTC, NXT and CONDITION.
+    /// </summary>
+    /// <remarks>
+    /// The executable keeps the status page's words in one string block rather than in a table
+    /// of pointers, so each label's place is a fixed distance into it: LV at zero, HP at sixteen,
+    /// FP at forty-eight, VIT at sixty-four, MTC at ninety-six, NXT at one hundred and twenty
+    /// and CONDITION at one hundred and forty-four.
+    /// </remarks>
+    public static readonly int[] CampStatusLabelOffsets = [0x00, 0x10, 0x30, 0x40, 0x60, 0x80, 0x90];
+
     /// <summary>Retail Force Ability Menu labels (<c>SCUS_972.03 0x002E33B8</c>): 3 entries (Force Ability, FP Cost, All).</summary>
     public const uint ForceAbilityMenuLabelAddress = 0x002E33B8;
     public const int ForceAbilityMenuLabelCount = 3;
@@ -863,6 +891,9 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 5-entry camp Item page's own tab row labels from <see cref="CampItemPageLabelAddress"/>.</summary>
     public IReadOnlyList<string> CampItemPageLabels { get; }
+
+    /// <summary>Decoded the camp STATUS page's own labels from <see cref="CampStatusLabelAddress"/>.</summary>
+    public IReadOnlyList<string> CampStatusLabels { get; }
 
     /// <summary>Decoded 3-entry Force Ability Menu labels from <see cref="ForceAbilityMenuLabelAddress"/>.</summary>
     public IReadOnlyList<string> ForceAbilityMenuLabels { get; }
@@ -2218,6 +2249,7 @@ public sealed class Wild3Executable
         ResultsAndStatusLabels = ReadPointerStringTable(bytes, ResultsAndStatusLabelAddress, ResultsAndStatusLabelCount);
         CampItemMenuLabels = ReadPointerStringTable(bytes, CampItemMenuLabelAddress, CampItemMenuLabelCount);
         CampItemPageLabels = ReadPointerStringTable(bytes, CampItemPageLabelAddress, CampItemPageLabelCount);
+        CampStatusLabels = ReadSequentialStrings(bytes, CampStatusLabelAddress, CampStatusLabelOffsets);
         ForceAbilityMenuLabels = ReadPointerStringTable(bytes, ForceAbilityMenuLabelAddress, ForceAbilityMenuLabelCount);
         LombardiaAndTopMenuLabels = ReadPointerStringTable(bytes, LombardiaAndTopMenuLabelAddress, LombardiaAndTopMenuLabelCount);
         AnalyzeAndMediumLabels = ReadPointerStringTable(bytes, AnalyzeAndMediumLabelAddress, AnalyzeAndMediumLabelCount);
@@ -2490,6 +2522,29 @@ public sealed class Wild3Executable
         {
             uint ptr = BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(table + i * 4, 4));
             int off = OffsetOf(ptr);
+            if (off < 0 || off >= bytes.Length)
+            {
+                list[i] = "";
+                continue;
+            }
+            int end = off;
+            while (end < bytes.Length && bytes[end] != 0) end++;
+            list[i] = Encoding.ASCII.GetString(bytes, off, end - off);
+        }
+        return list;
+    }
+
+    /// <summary>
+    /// Reads a run of null-terminated strings held one after another at fixed distances from a
+    /// base address.
+    /// </summary>
+    private static string[] ReadSequentialStrings(byte[] bytes, uint baseAddress, int[] offsets)
+    {
+        int at = OffsetOf(baseAddress);
+        var list = new string[offsets.Length];
+        for (int i = 0; i < offsets.Length; i++)
+        {
+            int off = at < 0 ? -1 : at + offsets[i];
             if (off < 0 || off >= bytes.Length)
             {
                 list[i] = "";
