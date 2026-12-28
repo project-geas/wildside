@@ -334,12 +334,12 @@ jobs:
 
   build-ios:
     name: Build iOS (arm64)
-    needs: verify
-    # The iOS build takes thirteen minutes once it has a runner, so it is given its own
-    # runner family: sharing the macOS pool with the Universal build puts it behind that
-    # build in the queue, and a job that waits ten minutes and then builds for thirteen is
-    # cancelled before it can report.
-    runs-on: macos-14
+    # The iOS build takes thirteen minutes once it has a runner and the macOS Universal build
+    # three, and both share the small macos-15 runner pool.  Running them one after the
+    # other keeps either from waiting ten minutes in the queue behind the other and then
+    # being cancelled before it can report.
+    needs: [verify, build-macos]
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
