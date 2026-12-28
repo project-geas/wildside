@@ -1441,6 +1441,19 @@ public partial class StageScene : Node3D
     private bool _campItemMenuOpen;
     private int _campItemMenuCursor;
     private int _campItemMoveSource = -1;
+
+    /// <summary>
+    /// The camp Item submenu's active tab: 0 <c>Use</c>, 1 <c>Move</c>, 2 <c>Sort</c>.
+    /// </summary>
+    /// <remarks>
+    /// SCUS_972.03 <c>0x002221D50..0x00222470</c>: the retail's camp Item page draws its own row
+    /// of five tabs -- the Sort submenu's entries, from the second camp label table at
+    /// <c>0x002E339C</c> -- only in the submenu's state <b>3</b> (<c>li v1,3</c> and
+    /// <c>bne a0,v1,0x00222460</c> at <c>0x00222370</c> and <c>0x00222374</c> skip the whole
+    /// block), and the longplay's camp Item page (WA3 part 2, t=3711 s) shows the row is not
+    /// there: the page carries the camp menu's own Use / Move / Sort row and nothing else.
+    /// </remarks>
+    private int _campItemTab;
     private bool _campFormationOpen;
     private int _campFormationCursor;
     private bool _campForceToolsOpen;
@@ -5042,6 +5055,9 @@ public partial class StageScene : Node3D
     {
         Wild3ItemCategory next = _content.World.CycleItemSortPriority();
         _campItemMoveSource = -1;
+        // SCUS_972.03 0x00222370..0x002223D8: the Sort submenu's own row of five tabs is
+        // drawn only in the submenu's state 3, so cycling the sort shows the row.
+        _campItemTab = 2;
         int helpIdx = next switch { Wild3ItemCategory.Gear => 4, Wild3ItemCategory.EventItems => 5, _ => 3 };
         _campStatus = RetailCampItemHelp(helpIdx, $"Items sorted by {next}.");
         PlayRetailUiSfx(Wild3Executable.UiConfirmSfxId);
@@ -6384,6 +6400,7 @@ public partial class StageScene : Node3D
         _campItemMenuOpen = true;
         _campItemMenuCursor = 0;
         _campItemMoveSource = -1;
+        _campItemTab = 0;
         _campStatus = RetailCampItemHelp(0, "Apply the effects of the selected item.");
         PlayRetailUiSfx(Wild3Executable.UiWindowOpenSfxId);
         RefreshCampMenu();
@@ -6394,7 +6411,50 @@ public partial class StageScene : Node3D
     {
         _campItemMenuOpen = false;
         _campItemMoveSource = -1;
+        _campItemTab = 0;
         PlayRetailUiSfx(Wild3Executable.UiCancelSfxId);
+        RefreshCampMenu();
+    }
+
+    /// <summary>
+    /// The camp Item submenu's active tab: 0 <c>Use</c>, 1 <c>Move</c>, 2 <c>Sort</c>.
+    /// </summary>
+    /// <remarks>
+    /// SCUS_972.03 <c>0x002221D50..0x00222470</c>: the retail's camp Item page draws its own row
+    /// of five tabs -- the Sort submenu's entries, from the second camp label table at
+    /// <c>0x002E339C</c> -- only in the submenu's state <b>3</b> (<c>li v1,3</c> and
+    /// <c>bne a0,v1,0x00222460</c> at <c>0x00222370</c> and <c>0x00222374</c> skip the whole
+    /// block), and the longplay's camp Item page (WA3 part 2, t=3711 s) shows the row is not
+    /// there: the page carries the camp menu's own Use / Move / Sort row and nothing else.
+    /// </remarks>
+    public int CampItemTab => _campItemTab;
+
+    /// <summary>
+    /// Whether the camp Item page's own row of five tabs -- the Sort submenu's entries -- is
+    /// showing.
+    /// </summary>
+    /// <remarks>
+    /// SCUS_972.03 <c>0x00222370..0x002223D8</c>: the retail draws that row only in the Sort
+    /// submenu's state <b>3</b>, so the camp Item page's own Use / Move / Sort row is the only
+    /// row the longplay shows above the list.
+    /// </remarks>
+    public bool CampItemSortTabsVisible => _campItemGrid?.SortTabsVisible ?? false;
+
+    /// <summary>
+    /// Chooses the camp Item submenu's tab, and shows the Sort submenu's own row of five
+    /// tabs when the Sort tab is the active one.
+    /// </summary>
+    public void SetCampItemTab(int tab)
+    {
+        if (tab < 0 || tab > 2) return;
+        _campItemTab = tab;
+        if (tab != 2) _campItemMoveSource = -1;
+        _campStatus = tab switch
+        {
+            1 => "Move an item.",
+            2 => "Sort the items.",
+            _ => "Apply the effects of the selected item.",
+        };
         RefreshCampMenu();
     }
 
@@ -8032,8 +8092,14 @@ public partial class StageScene : Node3D
             if (_campItemGrid is not null)
             {
                 _campItemGrid.Visible = true;
-                // The active tab is Move while an item is grabbed, otherwise Use.
-                _campItemGrid.SetActiveTab(_campItemMoveSource >= 0 ? 1 : 0);
+                // The active tab is the camp Item submenu's own tab, and Move while an item is
+                // grabbed.
+                _campItemGrid.SetActiveTab(_campItemMoveSource >= 0 ? 1 : _campItemTab);
+                // SCUS_972.03 0x00222370..0x002223D8: the camp Item page's own row of five tabs
+                // -- the Sort submenu's entries -- is drawn only when the Sort tab is the
+                // active one.  The longplay's camp Item page (WA3 part 2, t=3711 s) shows the
+                // page with only the camp menu's own Use / Move / Sort row above the list.
+                _campItemGrid.SetSortTabsVisible(_campItemTab == 2);
                 _campItemGrid.ClearRows();
                 for (int slot = 0; slot < CampItemGridCapacity && slot < held.Count; slot++)
                 {
@@ -9829,7 +9895,7 @@ public partial class StageScene : Node3D
                 }
                 if (@event.IsActionPressed("ps_l1")) { _content.World.CycleLeader(-1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
                 if (@event.IsActionPressed("ps_r1")) { _content.World.CycleLeader(1); PlayRetailUiSfx(Wild3Executable.UiCursorSfxId); RefreshCampMenu(); GetViewport().SetInputAsHandled(); return; }
-                if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
+                if (@event is InputEventKey { Pressed: true, Echo: false, Keycode: Key.S }) { SetCampItemTab(2); CycleCampItemSort(); GetViewport().SetInputAsHandled(); return; }
                 GetViewport().SetInputAsHandled();
                 return;
             }

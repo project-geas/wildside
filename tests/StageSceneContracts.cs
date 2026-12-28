@@ -1001,6 +1001,37 @@ public partial class StageSceneContracts : Node
             }
             scene.ToggleCampMenu();
             if (!scene.CampMenuOpen) throw new InvalidOperationException("StageScene Camp Menu did not open.");
+
+            // Wave 197: the camp Item page's own row of five tabs is the SORT SUBMENU's, and the
+            // retail shows it only in the submenu's state 3.  SCUS_972.03 0x00222370..0x002223D8:
+            // the whole block that draws the row is skipped unless the submenu's state is 3
+            // ('li v1,3' and 'bne a0,v1,0x00222460' at 0x00222370 and 0x00222374), and the
+            // longplay's camp Item page (WA3 part 2, t=3711 s) shows the page carrying only the
+            // camp menu's own Use / Move / Sort row above the item list.
+            {
+                scene.OpenCampItemInventory();
+                if (scene.CampItemTab != 0)
+                    throw new InvalidOperationException(
+                        $"Wave 197: the camp Item submenu must open on its Use tab, got {scene.CampItemTab}.");
+                if (scene.CampItemSortTabsVisible)
+                    throw new InvalidOperationException(
+                        "Wave 197: the camp Item page must not show the Sort submenu's own row of five tabs on its Use tab.");
+                scene.SetCampItemTab(2);
+                if (scene.CampItemTab != 2)
+                    throw new InvalidOperationException(
+                        $"Wave 197: the camp Item submenu's Sort tab must be tab two, got {scene.CampItemTab}.");
+                if (!scene.CampItemSortTabsVisible)
+                    throw new InvalidOperationException(
+                        "Wave 197: the camp Item page must show the Sort submenu's own row of five tabs on its Sort tab.");
+                scene.SetCampItemTab(0);
+                if (scene.CampItemTab != 0)
+                    throw new InvalidOperationException(
+                        $"Wave 197: the camp Item submenu's Use tab must be tab zero, got {scene.CampItemTab}.");
+                if (scene.CampItemSortTabsVisible)
+                    throw new InvalidOperationException(
+                        "Wave 197: the camp Item page must not show the Sort submenu's own row of five tabs on its Use tab.");
+                scene.CloseCampItemInventory();
+            }
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--capture-camp=", StringComparison.Ordinal))

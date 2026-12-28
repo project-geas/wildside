@@ -163,6 +163,34 @@ public sealed partial class CampItemGrid : Control
     /// <summary>What one of the camp Item page's own five tabs reads.</summary>
     public string SortTabLabel(int index) => index >= 0 && index < _sortLabels.Length ? _sortLabels[index].Text : string.Empty;
 
+    /// <summary>
+    /// Shows or hides the camp Item page's own row of five tabs, the Sort submenu's entries.
+    /// </summary>
+    /// <remarks>
+    /// SCUS_972.03 <c>0x00222370..0x002223D8</c>: the retail's camp Item page draws that row
+    /// only in the submenu's state <b>3</b> -- <c>li v1,3</c> and
+    /// <c>bne a0,v1,0x00222460</c> at <c>0x00222370</c> and <c>0x00222374</c> skip the whole
+    /// block -- and it reads its five labels from the second camp label table at
+    /// <c>0x002E339C</c> (<c>lw t0,13212(at)</c> at <c>0x002223BC</c>).  The longplay's camp Item
+    /// page (WA3 part 2, t=3711 s) shows the row is **not** there: the page shows the camp
+    /// menu's own Use / Move / Sort row above the item list and nothing else.
+    /// </remarks>
+    public void SetSortTabsVisible(bool visible)
+    {
+        for (int i = 0; i < _sortLabels.Length; i++)
+            if (_sortLabels[i] is { } tab) tab.Visible = visible;
+    }
+
+    /// <summary>
+    /// Whether the camp Item page's own row of five tabs is showing.
+    /// </summary>
+    /// <remarks>
+    /// SCUS_972.03 <c>0x00222370..0x002223D8</c>: the retail draws that row only in the Sort
+    /// submenu's state <b>3</b>, so the camp Item page's own Use / Move / Sort row is the only
+    /// row the longplay shows above the list.
+    /// </remarks>
+    public bool SortTabsVisible => _sortLabels.Length > 0 && _sortLabels[0] is { } first && first.Visible;
+
     /// <summary>Marks which of the retail's three tabs is active: 0 <c>Use</c>, 1 <c>Move</c>, 2 <c>Sort</c>.</summary>
     public void SetActiveTab(int active)
     {
