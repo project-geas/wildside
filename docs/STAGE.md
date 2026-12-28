@@ -909,6 +909,21 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
+  **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
+  x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --
+  and the repo draws none.  The disc's camp Item page draw (`0x00221D50..0x00222470`) asks
+  for it at `0x002220E4`: `jal 0x00125810` with the rectangle **x 600, y 12, 164 wide and 180
+  tall** and `t1 = 24`, the number of pages the list has.  The routine at `0x00125810`
+  takes the track's length as the width less twenty-four (`addiu a2,a2,-24` at
+  `0x00125810`), scales the cursor's place along it (`mult v1,a2,t0` at `0x00125814` and
+  `div zero,v1,a3` at `0x00125824`) and divides the marker out against the track less the
+  number of pages (`subu t3,a3,t0` at `0x00125838` and `div zero,a3,t3` at
+  `0x00125884`), so the **marker is proportional**: its size shrinks as the list grows.
+  The scrollbar's own art is a picture -- the frame it is drawn in is a window frame, and
+  the green marker is a sprite -- so both are in the disc's `/icon.sys` container and the
+  scrollbar is recorded as a gap rather than drawn from nothing.  The **geometry** above is
+  what the disc says, and it is what the repo would use once the pictures are readable.
 - **Wave 198 (the camp Item page's list and its tab row sit at the retail's own game y)**:
   the camp Item page's Use / Move / Sort row and the item list below it sat **twenty-seven game
   pixels too high**, so the row of names and the row of icons did not line up with the
