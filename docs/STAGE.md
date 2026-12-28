@@ -920,7 +920,10 @@ The stage scene says what it cannot show rather than showing a world the disc di
   `0x00160020` walks that expanded picture list, and `0x0015FE70` then de-swizzles each picture's
   texels.  So drawing the world map's picture needs the STG map file's block expansion and the
   de-swizzler; both are known in shape and neither is written yet, and the gap is recorded rather than
-  guessed.
+  guessed.  The loader is not a one-off: `0x001651F0` -- which maps a picture type to one of three
+  containers -- is called from **more than a hundred** places across the executable, so the picture
+  resource loader is the last big piece of the retail's front end, and every picture the game shows
+  that is not already in the executable's own tables goes through it.
 - **Wave 192 (the retail's global picture table's record format)**: every picture the retail draws -- the battle
   command cross's icons, the camp menu's tab icons and the world map's map picture alike -- lives in
   **one** table of sixteen-byte records, and the record's layout is now known from the loader at
