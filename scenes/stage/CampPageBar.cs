@@ -71,7 +71,9 @@ public sealed partial class CampPageBar : Control
     /// (the orange bird), each confirmed by rendering the disc's own pixels beside the
     /// footage's.  The sixth, the dark blue constellation, is **not** in the executable's command
     /// icon table nor in its inline UI icon table: it is a picture in the disc's
-    /// <c>/icon.sys</c> container, which the retail's own installer does not copy, so the System
+    /// <c>SShd</c> file -- the PS2 disc's own system data file, five thousand seven hundred and
+    /// twenty bytes long with two hundred and fifty eight entries -- which the retail's own
+    /// installer does not copy, so the System
     /// tab keeps a placeholder until that file can be read.
     /// </para>
     /// </remarks>
@@ -167,9 +169,10 @@ public sealed partial class CampPageBar : Control
                 TooltipText = i < TabIconNames.Length ? TabIconNames[i] : $"Icon {i}",
             };
             // The retail's camp page tabs are the executable's 32 by 32 command icons
-            // (0x00301690), confirmed against the longplay's camp bar: the flask, the golden
-            // horn, the green swirl and the orange bird are command icons 17, 13, 16 and 22.
-            // The fifth, the dark blue constellation, is a picture in the disc's /icon.sys and
+            // (0x00301690), confirmed against the longplay's camp bar: the flask, the grey
+            // tablet, the golden horn, the green swirl and the orange bird are command icons
+            // 17, 12, 13, 16 and 22.
+            // The sixth, the dark blue constellation, is a picture in the disc's SShd file and
             // has no icon in the executable's tables, so that tab keeps its placeholder.
             int iconIndex = CaptureIconIndexes is { } cidx && i < cidx.Length
                 ? cidx[i]

@@ -909,6 +909,30 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 201 (the picture container is the disc's `SShd` file, not `/icon.sys`)**: the earlier
+  note that the container was the disc's `/icon.sys` was **wrong**, and the disc says
+  otherwise.  `/icon.sys` and `/wa3icon.ico` are the retail's **memory card save paths**,
+  sitting in the executable at `0x004DE549` beside `hdd0:PP.SCUS-97203.SCEA.WA3` and
+  `/BASCUS-97203WA0611??`, and they have nothing to do with the pictures.  The disc's own
+  directory table at `0x002B4820` names six folders -- `/exe/`, `/sys/`, `/stg/`, `/btl/`,
+  `/bgm/` and `/str/` -- with the extensions `.exe`, `.bin`, `.dat`, `.pss` and `.ovr` at
+  `0x002B485C`, and there is no `/icon.sys` among them.
+  The container is the disc's **`SShd` file**, and the boot code says so.  The
+  descriptor at `0x0044A360` holds the file's own header record: the magic **`dhSS`** at
+  `+28` (the `SShd` signature, the PS2 disc's own system data file), the header's size
+  **128** at `+36`, the file's whole size **5720** at `+40` and its number of entries
+  **258** at `+44`.  The file is opened at boot by `jal 0x0019D310` at `0x001605E4` with
+  that descriptor and the size 20736, and the reader at `0x0019D380` recognises the file
+  by comparing the entry's `+12` with `dhSS` (`lui v1,0x6468` and `ori v1,v1,0x5353` at
+  `0x0019D3A0` and `0x0019D3A8`).  Two hundred and fifty eight entries of sixteen bytes
+  leave 1592 bytes of header, and the retail's picture list is built from them.
+  The file sits in the disc's **root**, which is why the retail reads it straight from the
+  disc rather than from one of the folders -- and why the retail's own installer, which
+  copies only the six folders and the executable, leaves it behind.  So an installed retail
+  disc cannot show the world map's picture, the camp menu's own pictures or the battle
+  command cross's selected cell picture either, and our install has the same shape.  The
+  container's own SHA-256 is only in the disc image, so the install manifest cannot list
+  it yet.
 - **Wave 200 (the camp menu has SIX pages, and the sixth tab's place)**: the retail's camp
   menu has **six** pages, not five.  The longplay's camp tab bar (WA3 part 2, t=5280 s,
   the camp's own STATUS page) shows six tabs: the `Item` tab with its flask and the word
@@ -919,7 +943,7 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The six tabs' icons are command icons **17** (the flask), **12** (the grey tablet), **13**
   (the horn), **16** (the swirl) and **22** (the bird), each confirmed by rendering the
   disc's own pixels beside the footage's; the sixth, the constellation, is still the
-  `/icon.sys` picture.  Their dark icon cells sit at game x **187, 233, 283, 331, 378 and
+  `SShd` picture.  Their dark icon cells sit at game x **187, 233, 283, 331, 378 and
   427**, measured from the same frame, so the bar now places each tab at the retail's own
   place.  The camp's pages are numbered from the new status page: Items 0, Status 1, ARM &
   Mediums 2, Garden & Quests 3, System & Save 4 and the World Map 5.
@@ -962,7 +986,7 @@ The stage scene says what it cannot show rather than showing a world the disc di
   number of pages (`subu t3,a3,t0` at `0x00125838` and `div zero,a3,t3` at
   `0x00125884`), so the **marker is proportional**: its size shrinks as the list grows.
   The scrollbar's own art is a picture -- the frame it is drawn in is a window frame, and
-  the green marker is a sprite -- so both are in the disc's `/icon.sys` container and the
+  the green marker is a sprite -- so both are in the disc's `SShd` file and the
   scrollbar is recorded as a gap rather than drawn from nothing.  The **geometry** above is
   what the disc says, and it is what the repo would use once the pictures are readable.
 - **Wave 198 (the camp Item page's list and its tab row sit at the retail's own game y)**:
@@ -1000,7 +1024,7 @@ The stage scene says what it cannot show rather than showing a world the disc di
   **16** (the swirl) and **22** (the bird), each confirmed by rendering the disc's own
   pixels beside the footage's and comparing them shape for shape.  The fifth, the dark
   blue constellation, is **not** in the executable's command icon table nor in its inline
-  UI icon table: it is a picture in the disc's `/icon.sys` container, which the retail's own
+  UI icon table: it is a picture in the disc's `SShd` file, which the retail's own
   installer does not copy, so the System tab keeps a placeholder.  The `SYS/SYS.BIN` blocks
   and `SYS/J00.BIN` were checked for it as well and do not hold it either.
   The bar's geometry is measured from the same footage: the `Item` tab's dark icon cell
@@ -1012,7 +1036,7 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The camp panel's own parchment already matches: the longplay's blank panel area reads
   about (144, 125, 76) against our (142, 125, 77).  What the retail has and the repo does
   not is a faint **dither** over that parchment, which comes from the window frame -- a
-  picture, so it is in the disc's `/icon.sys` container along with the camp tab bar's
+  picture, so it is in the disc's `SShd` file along with the camp tab bar's
   fifth icon and the world map's map art.  `SYS/SYS.BIN` and `SYS/J00.BIN` were checked
   for it: they hold the interface's text, symbols, grain and noise sheets, but not the
   window frames.  So the dither is recorded as a gap rather than guessed at.
@@ -1095,18 +1119,33 @@ The stage scene says what it cannot show rather than showing a world the disc di
   resource loader is the last big piece of the retail's front end, and every picture the game shows
   that is not already in the executable's own tables goes through it.
 
-  The container itself is the disc's **`/icon.sys`**: the executable's directory table lists the
-  disc's folders (`/bgm/`, `/btl/`, `/exe/`, `/icon.sys`, `/stg/`, `/str/`, `/sys/`) next to the boot
-  path `hdd0:PP.SCUS-97203.SCEA.WA3` and the save file `SCUS-97203WA0611%02d`, so the pictures live
-  in one file of their own beside the stage and system data.  **The retail's own installer does not
-  copy it** -- the install manifest (`installation/retail_digests.json`) lists the BGM, BTL,
-  MODULES, STG and SYS trees and the executable, and `icon.sys` is in none of them -- so the container
-  is not on an installed disc at all.  That is the concrete reason the world map's picture, the camp
-  menu's own pictures and the battle command cross's *selected* cell picture are all missing here:
-  they are in `icon.sys`, not in the executable's own tables, and the retail's installer leaves that
-  file behind -- the retail reads it from the disc itself, which is why the installer has no reason
-  to copy it.  So an installed retail disc cannot show those pictures either, and our install has
-  the same shape: the container is simply not there.  Adding it would need the container's own
+  The container is the disc's **`SShd` file**, and that is now read out of the disc rather than
+  guessed at.  The boot code's descriptor at `0x0044A360` holds the file's own header record, and
+  the record says what the file is: the magic **`dhSS`** at `+28` (the `SShd` signature, the
+  PS2 disc's own system data file), the header's size **128** at `+36`, the file's whole size
+  **5720** at `+40` and its number of entries **258** at `+44`.  The file is opened at boot by
+  `jal 0x0019D310` at `0x001605E4` with that descriptor and the size 20736, and the reader at
+  `0x0019D380` compares the entry's `+12` with `dhSS` (`lui v1,0x6468` and `ori v1,v1,0x5353` at
+  `0x0019D3A0` and `0x0019D3A8`) to recognise it.  Two hundred and fifty eight entries of
+  sixteen bytes leave 1592 bytes of header, and the retail's picture list is built from them.
+
+  The earlier note that the container was the disc's `/icon.sys` was **wrong**: `/icon.sys` and
+  `/wa3icon.ico` are the retail's **memory card save paths**, sitting in the executable beside
+  `hdd0:PP.SCUS-97203.SCEA.WA3` and `/BASCUS-97203WA0611??`, and they have nothing to do with the
+  pictures.  The disc's own folders are six, and the executable's directory table names them at
+  `0x002B4820`: `/exe/`, `/sys/`, `/stg/`, `/btl/`, `/bgm/` and `/str/`, with the extensions
+  `.exe`, `.bin`, `.dat`, `.pss` and `.ovr` at `0x002B485C`.  There is no `/icon.sys` among them:
+  the `SShd` file sits in the disc's **root**, which is why the retail reads it straight from the
+  disc rather than from one of the folders.
+
+  **The retail's own installer does not copy the container** -- the install manifest
+  (`installation/retail_digests.json`) lists the BGM, BTL, MODULES, STG and SYS trees and the
+  executable, and the root's `SShd` file is in none of them -- so the container is not on an
+  installed disc at all.  That is the concrete reason the world map's picture, the camp menu's own
+  pictures and the battle command cross's *selected* cell picture are all missing here: they are
+  in the `SShd` file, not in the executable's own tables, and the retail's installer leaves that
+  file behind.  So an installed retail disc cannot show those pictures either, and our install has
+  the same shape: the container is simply not there.  Adding it would need the file's own
   SHA-256, which only the disc image carries, so the install manifest cannot list it yet.
 - **Wave 192 (the retail's global picture table's record format)**: every picture the retail draws -- the battle
   command cross's icons, the camp menu's tab icons and the world map's map picture alike -- lives in

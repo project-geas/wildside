@@ -1651,6 +1651,24 @@ public sealed class Wild3Executable
     public const uint WorldMapDirectoryAddress = 0x002F0860;
     public const int WorldMapDirectoryEntryBytes = 8;
 
+    /// <summary>
+    /// The retail disc's own folder table (<c>SCUS_972.03 0x002B4820</c>): the six folders the
+    /// disc holds, each a pointer to its name.
+    /// </summary>
+    /// <remarks>
+    /// The retail reads the disc's files through these folders and their extensions
+    /// (<c>0x002B485C</c>: <c>.exe</c>, <c>.bin</c>, <c>.dat</c>, <c>.pss</c> and <c>.ovr</c>).  There
+    /// is no picture folder among them: the retail's picture container is the disc's root
+    /// <c>SShd</c> file, which the retail reads straight from the disc.  The earlier note that
+    /// the container was the disc's <c>/icon.sys</c> was wrong -- <c>/icon.sys</c> and
+    /// <c>/wa3icon.ico</c> are the retail's memory card save paths.
+    /// </remarks>
+    public const uint DiscFolderTableAddress = 0x002B4820;
+    public const int DiscFolderCount = 6;
+
+    /// <summary>The retail disc's own folder table, decoded from <see cref="DiscFolderTableAddress"/>.</summary>
+    public IReadOnlyList<string> DiscFolders { get; }
+
     /// <summary>All 12 retail Field Tool names decoded from <c>SCUS_972.03 0x002D6478</c> (Virginia 0..2, Jet 3..5, Clive 6..8, Gallows 9..11).</summary>
     public IReadOnlyList<string> FieldToolNames { get; }
 
@@ -2250,6 +2268,7 @@ public sealed class Wild3Executable
         CampItemMenuLabels = ReadPointerStringTable(bytes, CampItemMenuLabelAddress, CampItemMenuLabelCount);
         CampItemPageLabels = ReadPointerStringTable(bytes, CampItemPageLabelAddress, CampItemPageLabelCount);
         CampStatusLabels = ReadSequentialStrings(bytes, CampStatusLabelAddress, CampStatusLabelOffsets);
+        DiscFolders = ReadPointerStringTable(bytes, DiscFolderTableAddress, DiscFolderCount);
         ForceAbilityMenuLabels = ReadPointerStringTable(bytes, ForceAbilityMenuLabelAddress, ForceAbilityMenuLabelCount);
         LombardiaAndTopMenuLabels = ReadPointerStringTable(bytes, LombardiaAndTopMenuLabelAddress, LombardiaAndTopMenuLabelCount);
         AnalyzeAndMediumLabels = ReadPointerStringTable(bytes, AnalyzeAndMediumLabelAddress, AnalyzeAndMediumLabelCount);
