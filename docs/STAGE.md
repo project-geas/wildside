@@ -942,7 +942,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   the tab bar's six cells sit at game x 187, 233, 283, 331, 378 and 427, and the six tabs
   carry the command icons 17, 12, 13, 16 and 22 and the constellation, and the status
   page's cards show each member's own numbers with the label in green, and the whole bar
-  is a row of six 32 by 32 command icons.
+  is a row of six 32 by 32 command icons, and the sixth is the picture the disc's container
+  holds.
 - **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
   **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
   x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --
