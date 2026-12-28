@@ -102,6 +102,9 @@ public sealed partial class CampItemGrid : Control
 
     private readonly Label[] _tabLabels = new Label[3];
 
+    /// <summary>The camp Item page's own five-tab row: the Sort submenu's entries.</summary>
+    private readonly Label[] _sortLabels = new Label[5];
+
     /// <summary>
     /// The retail camp <c>Item</c> submenu's tab row: <c>Use</c>, <c>Move</c> and <c>Sort</c>
     /// (<c>SCUS_972.03 0x00221FE0..0x00222058</c>: the labels come from
@@ -128,6 +131,37 @@ public sealed partial class CampItemGrid : Control
 
     /// <summary>What one of the retail's three tabs reads.</summary>
     public string TabLabel(int index) => index >= 0 && index < _tabLabels.Length ? _tabLabels[index].Text : string.Empty;
+
+    /// <summary>
+    /// The camp Item page's **own** five-tab row: the Sort submenu's entries.
+    ///
+    /// The disc holds two camp label tables -- <c>0x002E3390</c> with the camp menu's nine labels
+    /// (Item, Use, Move, Sort, Consumables, Gear, Event Items, Skill, FP Required) and
+    /// <c>0x002E339C</c> with a second table of five (Sort, Consumables, Gear, Event Items,
+    /// Skill).  The camp Item page draws its row from the second table: <c>0x002223C8</c> draws the
+    /// row's frame at x 8, y -18, nine wide and thirty-two tall and then reads its labels from
+    /// <c>0x002E339C</c> (<c>lw t0,13212(at)</c> at <c>0x002223BC</c>).
+    /// </summary>
+    public void BuildSortTabs(Font? font, Color ink, string[] labels)
+    {
+        for (int i = 0; i < _sortLabels.Length; i++)
+        {
+            var tab = new Label
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            ApplyFont(tab, font, 14);
+            tab.AddThemeColorOverride("font_color", ink);
+            tab.Text = i < labels.Length ? labels[i] : string.Empty;
+            AddChild(tab);
+            _sortLabels[i] = tab;
+            tab.SetMeta("camp_item_sort_tab", i);
+        }
+    }
+
+    /// <summary>What one of the camp Item page's own five tabs reads.</summary>
+    public string SortTabLabel(int index) => index >= 0 && index < _sortLabels.Length ? _sortLabels[index].Text : string.Empty;
 
     /// <summary>Marks which of the retail's three tabs is active: 0 <c>Use</c>, 1 <c>Move</c>, 2 <c>Sort</c>.</summary>
     public void SetActiveTab(int active)
@@ -278,6 +312,15 @@ public sealed partial class CampItemGrid : Control
             if (_tabLabels[i] is not { } tab) continue;
             tab.Position = new Vector2((16f + i * 64f) * scale, 0f);
             tab.Size = new Vector2(tabPitch, 20f * scale);
+        }
+        // The camp Item page's own five tabs, the Sort submenu's entries, in their own row under
+        // the camp menu's Use / Move / Sort row.
+        float sortPitch = 64f * scale;
+        for (int i = 0; i < _sortLabels.Length; i++)
+        {
+            if (_sortLabels[i] is not { } tab) continue;
+            tab.Position = new Vector2((8f + i * 64f) * scale, 20f * scale);
+            tab.Size = new Vector2(sortPitch, 20f * scale);
         }
     }
 

@@ -3064,6 +3064,28 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 189: the camp Item page carries a SECOND row of tabs of its own, the Sort
+            // submenu's entries, read from the second camp label table at 0x002E339C (the disc's
+            // first, 0x002E3390, holds the camp MENU's nine labels).
+            {
+                IReadOnlyList<string> campPage189 = rc.Executable?.CampItemPageLabels ?? [];
+                string[] want189 = ["Sort", "Consumables", "Gear", "Event Items", "Skill"];
+                if (campPage189.Count != want189.Length)
+                    throw new InvalidOperationException(
+                        $"Wave 189: the retail camp Item page's own tab row must hold {want189.Length} labels, got {campPage189.Count}.");
+                for (int i189 = 0; i189 < want189.Length; i189++)
+                {
+                    if (campPage189[i189] != want189[i189])
+                        throw new InvalidOperationException(
+                            $"Wave 189: the retail camp Item page's tab {i189} must be \"{want189[i189]}\", got \"{campPage189[i189]}\".");
+                }
+                // And the camp menu's own row still reads Use, Move and Sort from the first table.
+                IReadOnlyList<string> campMenu189 = rc.Executable?.CampItemMenuLabels ?? [];
+                if (campMenu189.Count < 4 || campMenu189[1] != "Use" || campMenu189[2] != "Move" || campMenu189[3] != "Sort")
+                    throw new InvalidOperationException(
+                        "Wave 189: the retail camp menu's own tab row must read Use, Move and Sort.");
+            }
+
             // Wave 188: the retail camp item list's column positions.  The three columns sit at fixed
             // game positions, not at equal shares of the panel: the longplay's camp page (WA3 part 2,
             // t=3715 s) shows the columns' icons starting at game x 36, 216 and 396 -- a hundred and

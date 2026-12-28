@@ -3354,6 +3354,12 @@ public partial class StageScene : Node3D
         _campItemGrid.BuildTabs(font, ParchmentInk, _content.Executable?.CampItemMenuLabels is { } campLbls169 && campLbls169.Count >= 4
             ? [campLbls169[1], campLbls169[2], campLbls169[3]]
             : ["Use", "Move", "Sort"]);
+        // SCUS_972.03 0x002223C8..0x002223BC: the camp Item page carries a SECOND row of tabs
+        // of its own, the Sort submenu's entries, read from the second camp label table at
+        // 0x002E339C (Sort, Consumables, Gear, Event Items, Skill).
+        _campItemGrid.BuildSortTabs(font, ParchmentInk, _content.Executable?.CampItemPageLabels is { } campPageLbls189 && campPageLbls189.Count >= 5
+            ? [.. campPageLbls189.Take(5)]
+            : ["Sort", "Consumables", "Gear", "Event Items", "Skill"]);
         _campItemGrid.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         campItemGridHolder.AddChild(_campItemGrid);
         campVBox.AddChild(campItemGridHolder);
