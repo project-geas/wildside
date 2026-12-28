@@ -934,7 +934,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   drawn that way too.  Each card also carries the retail's two **gauges** on its right: a
   segmented bar for the force points (the blue one, at game x 223 to 244 and y 169 to 176)
   and a solid bar for the vitality (the orange one, at game y 182 to 205), which the repo
-  does not draw yet.
+  does not draw yet.  The disc's own format strings go with them: `%3d` for the level, `%4d`
+  and `%6d` for the health, `/100` for the force points, `%3d/%3d` for the material count
+  and `%7d` for the experience.
 - **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
   **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
   x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --
