@@ -924,6 +924,17 @@ The stage scene says what it cannot show rather than showing a world the disc di
   containers -- is called from **more than a hundred** places across the executable, so the picture
   resource loader is the last big piece of the retail's front end, and every picture the game shows
   that is not already in the executable's own tables goes through it.
+
+  The container itself is the disc's **`/icon.sys`**: the executable's directory table lists the
+  disc's folders (`/bgm/`, `/btl/`, `/exe/`, `/icon.sys`, `/stg/`, `/str/`, `/sys/`) next to the boot
+  path `hdd0:PP.SCUS-97203.SCEA.WA3` and the save file `SCUS-97203WA0611%02d`, so the pictures live
+  in one file of their own beside the stage and system data.  **The retail's own installer does not
+  copy it** -- the install manifest (`installation/retail_digests.json`) lists the BGM, BTL,
+  MODULES, STG and SYS trees and the executable, and `icon.sys` is in none of them -- so the container
+  is not on an installed disc at all.  That is the concrete reason the world map's picture, the camp
+  menu's own pictures and the battle command cross's *selected* cell picture are all missing here:
+  they are in `icon.sys`, not in the executable's own tables, and the retail's installer leaves that
+  file behind.
 - **Wave 192 (the retail's global picture table's record format)**: every picture the retail draws -- the battle
   command cross's icons, the camp menu's tab icons and the world map's map picture alike -- lives in
   **one** table of sixteen-byte records, and the record's layout is now known from the loader at
