@@ -3463,8 +3463,11 @@ public partial class StageScene : Node3D
             (Wild3ButtonPrompt.R2, "Close")));
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
-        // The region list is drawn over the map, in the game screen's own coordinates.
-        _worldMapPanel.AddChild(_worldMapRegions!);
+        // The region list is drawn in the game screen's own coordinates, so it hangs off the screen
+        // rather than off the world map panel (which covers only the middle of it): the retail
+        // draws the names inside the world map window's fourth frame -- the right panel -- and that
+        // panel's border sits at game x 355 and game y 90.
+        AddChild(_worldMapRegions!);
 
         _chapterCard = CreateWindowPanel(0.24f, 0.020f, 0.76f, 0.125f, ignoreMouse: true);
         _chapterCard.AddThemeStyleboxOverride("panel", new StyleBoxFlat
@@ -5757,6 +5760,17 @@ public partial class StageScene : Node3D
         if (_content.Executable is { WorldMapRegionNames.Count: >= 58 } regionNames)
         {
             _worldMapRegions?.SetRegions(regionNames.WorldMapRegionNames, _worldMapRegionCursor);
+            // The list is drawn in the game screen's own coordinates: the 448 game pixels of height
+            // map to the viewport's height, and the right panel's border sits at game x 355 and y 90.
+            if (_worldMapRegions is { } wmRegions && GetViewport() is { } wmViewport)
+            {
+                float wmScale = wmViewport.GetVisibleRect().Size.Y / 448f;
+                wmRegions.GameScale = wmScale;
+                wmRegions.Position = new Vector2(
+                    (WorldMapRegionList.PanelX - (640f - wmViewport.GetVisibleRect().Size.X / wmScale) / 2f) * wmScale,
+                    WorldMapRegionList.PanelY * wmScale);
+                wmRegions.Size = new Vector2(640f * wmScale, 448f * wmScale);
+            }
             lines.Add("");
         }
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)

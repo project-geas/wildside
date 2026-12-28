@@ -56,14 +56,38 @@ public sealed partial class WorldMapRegionList : Control
 
     /// <summary>
     /// The retail world map's region list's left edge, in the **right panel's** own coordinates.
+    ///
     /// The disc's highlight box for the chosen region is 144 wide and 20 tall
     /// (<c>li a2,144</c> / <c>li a3,20</c> at <c>0x0029EE0C</c> / <c>0x0029EE10</c>), and the
-    /// name is drawn fourteen pixels inside it (<c>addiu a1,v1,14</c> at <c>0x0029EE24</c>).
+    /// name is drawn fourteen pixels inside it (<c>addiu a1,v1,14</c> at <c>0x0029EE24</c>).  The
+    /// longplay's world map (WA3 part 2, t=3729 s) measures the chosen box's left border at game
+    /// x 363 -- the right panel's own border being at 355 -- and the name's ink starting at 378,
+    /// which is the box's left plus the disc's fourteen.
     /// </summary>
-    public const float ListX = 0f;
+    public const float ListX = 8f;
 
     /// <summary>The retail world map's region list's width, in the 640 by 448 game screen.</summary>
     public const float ListWidth = 144f;
+
+    /// <summary>
+    /// How many of the retail's game pixels one of ours is worth.
+    ///
+    /// The region list is drawn in the game screen's own coordinates, so it needs the screen's
+    /// own scale: the 448 game pixels of height map to the viewport's height.
+    /// </summary>
+    public float GameScale
+    {
+        get => _gameScale;
+        set
+        {
+            float clamped = value > 0.05f && value < 8f ? value : _gameScale;
+            if (Mathf.IsEqualApprox(_gameScale, clamped)) return;
+            _gameScale = clamped;
+            LayoutRows();
+        }
+    }
+
+    private float _gameScale = 1f;
 
     /// <summary>The retail world map's region list's text inset, in the right panel's coordinates.</summary>
     public const float TextInset = 14f;
@@ -147,7 +171,7 @@ public sealed partial class WorldMapRegionList : Control
     private void LayoutRows()
     {
         if (Size.X <= 0f || Size.Y <= 0f) return;
-        float scale = Size.Y / 448f;
+        float scale = GameScale > 0f ? GameScale : Size.Y / 448f;
         for (int i = 0; i < ShownRegions; i++)
         {
             float y = (FirstRowY + i * RowPitch) * scale;
