@@ -909,6 +909,23 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 203 (the `SShd` container's own format, and a reader for it)**: the container's
+  **picture list** is a run of 32-bit words, one per picture, each holding the colour
+  depth in byte 0, the flags in byte 1, the width in byte 2 and the height in byte 3 --
+  the retail reads them at `0x00160050` (`srl v0,v0,0x8` and `andi v0,v0,0xff` for the
+  flags, `srl v0,v0,0x10` and `andi v0,v0,0xff` for the width and `srl v0,v0,0x18` for the
+  height) and the depth is the word's own low byte.  The loader at `0x00160020` walks
+  **256** of those words (`slti v1,s0,256` at `0x0016010C`) and builds each picture's
+  texel pointer from the depth and the width (`sll a3,s1,0x18` and `sll a2,a2,0x10` at
+  `0x001600EC` and `0x001600F4`), so the pictures' texels follow one another and each
+  begins where the last ended.
+  The repo now has a reader for the container -- `Wild3DiscPictureContainer` -- that
+  reads the header, the picture list and the texel data, recognises the file by its
+  `dhSS` magic and undoes the PS2's swizzle on a picture's texels the way the retail's
+  own de-swizzler at `0x0015FE70` does.  The file itself is still not in the install --
+  the retail's installer does not copy it -- so the reader stands ready for it while
+  the world map's art, the camp menu's own pictures and the cross's selected cell
+  remain the recorded gap.
 - **Wave 202 (the cross's own picture indices, and how the record is read)**: the retail's
   command cross draws each cell's picture from the **global picture table** at
   `0x00534360`, and the cross's own table says which: the draw at `0x0012B490` takes the

@@ -5949,6 +5949,50 @@ public partial class StageSceneContracts : Node
                     }
                 }
 
+                // Wave 203: the SShd container's own format.  The boot code's descriptor at
+                // 0x0044A360 holds the file's header record: the magic dhSS at +28, the
+                // header's size 128 at +36, the file's whole size 5720 at +40 and its number
+                // of entries 258 at +44.  The picture list is a run of 32-bit words, one per
+                // picture, each holding the depth in byte 0, the flags in byte 1, the width in
+                // byte 2 and the height in byte 3, and the retail's loader walks 256 of them.
+                {
+                    if (Wild3DiscPictureContainer.Magic != 0x64685353
+                        || Wild3DiscPictureContainer.HeaderSize != 128
+                        || Wild3DiscPictureContainer.FileSize != 5720
+                        || Wild3DiscPictureContainer.EntryCount != 258
+                        || Wild3DiscPictureContainer.ListCount != 256)
+                        throw new InvalidOperationException(
+                            "Wave 203: the retail disc's SShd container must be 5720 bytes with a 128 byte header and 258 entries, and the picture list 256 words.");
+
+                    // A synthetic container: the header, then the list, then the texels.
+                    int listAt = Wild3DiscPictureContainer.HeaderSize;
+                    var file = new byte[listAt + Wild3DiscPictureContainer.ListCount * 4 + 4 * 4];
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(12), Wild3DiscPictureContainer.Magic);
+                    // The first picture: eight bits deep, no flags, sixteen wide and eight tall.
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
+                        file.AsSpan(listAt), (8u) | (0u << 8) | (16u << 16) | (8u << 24));
+                    // The second: the same depth and flags, four wide and four tall.
+                    System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(
+                        file.AsSpan(listAt + 4), (8u) | (0u << 8) | (4u << 16) | (4u << 24));
+                    var container = new Wild3DiscPictureContainer(file);
+                    if (!Wild3DiscPictureContainer.IsContainer(file))
+                        throw new InvalidOperationException("Wave 203: the SShd container's magic was not recognised.");
+                    if (container.Pictures.Count != Wild3DiscPictureContainer.ListCount)
+                        throw new InvalidOperationException(
+                            $"Wave 203: the SShd container must hold {Wild3DiscPictureContainer.ListCount} picture words, got {container.Pictures.Count}.");
+                    Wild3DiscPicture first = container.Pictures[0];
+                    if (first.Depth != 8 || first.Flags != 0 || first.Width != 16 || first.Height != 8)
+                        throw new InvalidOperationException(
+                            $"Wave 203: the SShd container's first picture must be 8 deep with no flags, 16 wide and 8 tall, got {first.Depth} deep, the flags {first.Flags}, {first.Width} wide and {first.Height} tall.");
+                    // The second picture's texels begin where the first one's end is.
+                    if (container.Pictures[1].TexelOffset != first.Width * first.Height * 2)
+                        throw new InvalidOperationException(
+                            $"Wave 203: the SShd container's pictures must follow one another, got the second at {container.Pictures[1].TexelOffset}.");
+                    if (container.Deswizzle(first).Length != first.Width * first.Height * 2)
+                        throw new InvalidOperationException(
+                            "Wave 203: the SShd container's de-swizzler must give the picture's own bytes back.");
+                }
+
                 // Wave 171: the retail camp Item page's geometry, cross-checked against the
                 // longplay.  SCUS_972.03 0x00221D50..0x00221F70: the list is three columns of
                 // fifteen rows with a twenty-pixel row pitch in the 640 by 448 game screen
