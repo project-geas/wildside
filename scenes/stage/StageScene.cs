@@ -1513,6 +1513,18 @@ public partial class StageScene : Node3D
     private readonly Label[] _campCardLabels = new Label[4];
     private readonly ProgressBar[] _campCardHpBars = new ProgressBar[4];
 
+    /// <summary>The camp STATUS page's per-member values, one a label: LV, HP, FP, VIT, MTC and NXT.</summary>
+    private readonly Label[][] _campCardStatusValues = new Label[4][];
+
+    /// <summary>The camp STATUS page's per-member grid of labels and values.</summary>
+    private readonly GridContainer[] _campCardStatusGrid = new GridContainer[4];
+
+    /// <summary>The camp STATUS page's per-member name, beside its LV.</summary>
+    private readonly Label[] _campCardStatusName = new Label[4];
+
+    /// <summary>The camp STATUS page's per-member condition, under its numbers.</summary>
+    private readonly Label[] _campCardStatusCondition = new Label[4];
+
     /// <summary>
     /// The retail camp <c>Item</c> page's list, a three-column grid of fifteen rows
     /// (<c>SCUS_972.03 0x00221D50..0x00221F70</c>: the outer loop is the column and the
@@ -3297,6 +3309,41 @@ public partial class StageScene : Node3D
             var pLabel = new Label { HorizontalAlignment = HorizontalAlignment.Left };
             ApplyFont(pLabel, font, 14);
             pLabel.AddThemeColorOverride("font_color", ParchmentInk);
+            // The camp menu's STATUS page shows each of the member's own numbers, one a line,
+            // with the LABEL in green and the VALUE in the panel's own ink: LV, HP, FP, VIT, MTC
+            // and NXT, and the CONDITION under them (WA3 part 2, t=5280 s).
+            var statusGrid = new GridContainer { Columns = 2 };
+            statusGrid.AddThemeConstantOverride("h_separation", 8);
+            statusGrid.AddThemeConstantOverride("v_separation", 0);
+            var statusLabels = new Label[6];
+            var statusValues = new Label[6];
+            // The retail's own words, read from the executable's string block at 0x004DAD98:
+            // LV, HP, FP, VIT, MTC and NXT.
+            IReadOnlyList<string> statusKeys200 = _content.Executable?.CampStatusLabels ?? [];
+            string[] statusKeys = ["LV", "HP", "FP", "VIT", "MTC", "NXT"];
+            for (int k = 0; k < statusKeys.Length; k++)
+            {
+                var key = new Label { Text = k < statusKeys200.Count ? statusKeys200[k] : statusKeys[k] };
+                ApplyFont(key, font, 14);
+                key.AddThemeColorOverride("font_color", ParchmentGreen);
+                var value = new Label { Text = string.Empty };
+                ApplyFont(value, font, 14);
+                value.AddThemeColorOverride("font_color", ParchmentInk);
+                statusGrid.AddChild(key);
+                statusGrid.AddChild(value);
+                statusLabels[k] = key;
+                statusValues[k] = value;
+            }
+            var statusName = new Label { Text = string.Empty };
+            ApplyFont(statusName, font, 14);
+            statusName.AddThemeColorOverride("font_color", ParchmentInk);
+            var statusCondition = new Label { Text = string.Empty };
+            ApplyFont(statusCondition, font, 14);
+            statusCondition.AddThemeColorOverride("font_color", ParchmentGreen);
+            infoBox.AddChild(pLabel);
+            infoBox.AddChild(statusGrid);
+            infoBox.AddChild(statusName);
+            infoBox.AddChild(statusCondition);
             var hpBar = new ProgressBar
             {
                 MinValue = 0,
@@ -3318,6 +3365,10 @@ public partial class StageScene : Node3D
             _campCardPortraits[i] = pRect;
             _campCardLabels[i] = pLabel;
             _campCardHpBars[i] = hpBar;
+            _campCardStatusValues[i] = statusValues;
+            _campCardStatusGrid[i] = statusGrid;
+            _campCardStatusName[i] = statusName;
+            _campCardStatusCondition[i] = statusCondition;
         }
         HBoxContainer BuildRetailButtonStrip(params (Wild3ButtonPrompt Button, string Caption)[] hints)
         {
@@ -8056,11 +8107,28 @@ public partial class StageScene : Node3D
                 _campCardPortraits[i].Texture = portrait;
             string pips = new string('*', Math.Clamp(pm.Bullets, 0, pm.MaxBullets)) + new string('-', Math.Max(0, pm.MaxBullets - pm.Bullets));
             string koTag = pm.Hp <= 0 ? " [KO]" : "";
-            // The camp menu's STATUS page shows each member's own numbers, one a line:
-            // LV, HP, FP, VIT, MTC and NXT, and the condition under them.  The longplay
-            // (WA3 part 2, t=5280 s) shows exactly that on the status page's four cards.
-            _campCardLabels[i].Text = _campPage == 1
-                ? $"{(isLeader ? ">>" : "")}{pm.Name}{koTag}\nLV  {pm.Level}\nHP  {pm.Hp}/{pm.MaxHp}\nFP  {pm.Fp}/100\nVIT {pm.MaxHp}/100\nMTC {pm.Bullets}/{pm.MaxBullets}\nNXT {pm.Experience}\nCONDITION {(pm.Hp <= 0 ? "DOWN!" : "GREEN!")}"
+            // The camp menu's STATUS page shows each member's own numbers, one a line, with
+            // the LABEL in green and the VALUE in the panel's own ink: LV, HP, FP, VIT, MTC and
+            // NXT, the name beside the LV and the CONDITION under them.  The longplay (WA3 part
+            // 2, t=5280 s) shows exactly that on the status page's four cards.
+            bool statusPage200 = _campPage == 1;
+            if (_campCardStatusGrid[i] is { } statusGrid) statusGrid.Visible = statusPage200;
+            if (_campCardStatusName[i] is { } statusNameLabel) statusNameLabel.Visible = statusPage200;
+            if (_campCardStatusCondition[i] is { } statusConditionLabel) statusConditionLabel.Visible = statusPage200;
+            if (statusPage200 && _campCardStatusValues[i] is { } values)
+            {
+                values[0].Text = $"{pm.Level}  {pm.Name}";
+                values[1].Text = $"{pm.Hp}/{pm.MaxHp}";
+                values[2].Text = $"{pm.Fp}/100";
+                values[3].Text = $"{pm.MaxHp}/100";
+                values[4].Text = $"{pm.Bullets}/{pm.MaxBullets}";
+                values[5].Text = pm.Experience.ToString();
+                if (_campCardStatusName[i] is { } statusName) statusName.Text = string.Empty;
+                if (_campCardStatusCondition[i] is { } statusCondition)
+                    statusCondition.Text = pm.Hp <= 0 ? "CONDITION DOWN!" : "CONDITION GREEN!";
+            }
+            _campCardLabels[i].Text = statusPage200
+                ? string.Empty
                 : $"{(isLeader ? ">>" : "")}{pm.Name} Lv{pm.Level}{koTag}\nHP {pm.Hp}/{pm.MaxHp} [{pips}]";
             _campCardHpBars[i].MaxValue = Math.Max(1, pm.MaxHp);
             _campCardHpBars[i].Value = pm.Hp;

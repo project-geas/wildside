@@ -923,6 +923,15 @@ The stage scene says what it cannot show rather than showing a world the disc di
   427**, measured from the same frame, so the bar now places each tab at the retail's own
   place.  The camp's pages are numbered from the new status page: Items 0, Status 1, ARM &
   Mediums 2, Garden & Quests 3, System & Save 4 and the World Map 5.
+
+  The **status page's own words** are in the disc too: the executable's string block at
+  `0x004DAD98` holds `LV`, `HP`, `FP`, `VIT`, `MTC`, `NXT` and `CONDITION` one after another,
+  with the format strings that go with them -- `%3d` for the level, `%4d` and `%6d` for the
+  health, `/100` for the force points, `%3d/%3d` for the material count and `%7d` for the
+  experience -- and the repo now reads them from there.  The longplay shows the page's four
+  cards with each member's numbers one a line, the **label in green** and the **value in the
+  panel's own ink**, the name beside the LV and the CONDITION under them, so the cards are
+  drawn that way too.
 - **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
   **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
   x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --

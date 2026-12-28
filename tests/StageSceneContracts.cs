@@ -1075,6 +1075,17 @@ public partial class StageSceneContracts : Node
                     SaveScreen(ciPath);
                     foreach (int id169 in ids169) world169.SetItemCount(id169, 0);
                 }
+                if (arg.StartsWith("--capture-camp-status=", StringComparison.Ordinal))
+                {
+                    // The camp menu's STATUS page: the four party cards, each with its own
+                    // LV, HP, FP, VIT, MTC and NXT and its condition.
+                    scene.CycleCampPage(1);
+                    await Frames(2);
+                    string csPath = arg["--capture-camp-status=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(csPath) ?? ".");
+                    SaveScreen(csPath);
+                    scene.CycleCampPage(-1);
+                }
                 if (arg.StartsWith("--capture-camp-arm=", StringComparison.Ordinal))
                 {
                     scene.CycleCampPage(1);
@@ -5903,6 +5914,22 @@ public partial class StageSceneContracts : Node
                     || CampPageBar.TabGameX[4] != 378f || CampPageBar.TabGameX[5] != 427f)
                     throw new InvalidOperationException(
                         $"Wave 200: the camp page tab bar must put its six icons at game x 187, 233, 283, 331, 378 and 427, with thirty-two pixel icons, got the size {CampPageBar.TabIconSize}, the pitch {CampPageBar.TabPitch} and the positions [{string.Join(",", CampPageBar.TabGameX)}].");
+
+                // Wave 200: the camp STATUS page's own labels, read from the executable's string
+                // block at 0x004DAD98: LV, HP, FP, VIT, MTC, NXT and CONDITION.
+                {
+                    IReadOnlyList<string> status200 = rc.Executable?.CampStatusLabels ?? [];
+                    string[] want200 = ["LV", "HP", "FP", "VIT", "MTC", "NXT", "CONDITION"];
+                    if (status200.Count != want200.Length)
+                        throw new InvalidOperationException(
+                            $"Wave 200: the camp status page must hold {want200.Length} labels, got {status200.Count}.");
+                    for (int i200 = 0; i200 < want200.Length; i200++)
+                    {
+                        if (status200[i200] != want200[i200])
+                            throw new InvalidOperationException(
+                                $"Wave 200: the camp status page's label {i200} must be \"{want200[i200]}\", got \"{status200[i200]}\".");
+                    }
+                }
 
                 // Wave 171: the retail camp Item page's geometry, cross-checked against the
                 // longplay.  SCUS_972.03 0x00221D50..0x00221F70: the list is three columns of
