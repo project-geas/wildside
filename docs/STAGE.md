@@ -936,7 +936,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   they are in `icon.sys`, not in the executable's own tables, and the retail's installer leaves that
   file behind -- the retail reads it from the disc itself, which is why the installer has no reason
   to copy it.  So an installed retail disc cannot show those pictures either, and our install has
-  the same shape: the container is simply not there.
+  the same shape: the container is simply not there.  Adding it would need the container's own
+  SHA-256, which only the disc image carries, so the install manifest cannot list it yet.
 - **Wave 192 (the retail's global picture table's record format)**: every picture the retail draws -- the battle
   command cross's icons, the camp menu's tab icons and the world map's map picture alike -- lives in
   **one** table of sixteen-byte records, and the record's layout is now known from the loader at
