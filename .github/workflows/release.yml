@@ -15,12 +15,7 @@ on:
 
 concurrency:
   group: ${{ github.event_name == 'pull_request' && format('wildside-pr-{0}', github.event.pull_request.number) || format('wildside-{0}-{1}', github.ref, github.run_id) }}
-  # A pull request's build is NOT cancelled when a newer push arrives: the macOS jobs share
-  # one small runner pool and need over a quarter of an hour each, so a run that is cancelled
-  # half way through never reports the platform's result at all.  The jobs' own
-  # timeout-minutes bound a run instead, and the newest push still wins because the older
-  # run's checks are simply superseded.
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: write
@@ -218,11 +213,6 @@ jobs:
     name: Build macOS (Universal)
     needs: verify
     runs-on: macos-15
-    # The macOS runners are a small pool and the iOS build queues behind this one, so both
-    # jobs are given room to wait for a runner: without it a job that spends ten minutes
-    # queued and thirteen minutes building is cancelled by the workflow's concurrency
-    # group before it can report.
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
@@ -334,13 +324,8 @@ jobs:
 
   build-ios:
     name: Build iOS (arm64)
-    # The iOS build takes thirteen minutes once it has a runner and the macOS Universal build
-    # three, and both share the small macos-15 runner pool.  Running them one after the
-    # other keeps either from waiting ten minutes in the queue behind the other and then
-    # being cancelled before it can report.
-    needs: [verify, build-macos]
+    needs: verify
     runs-on: macos-15
-    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
