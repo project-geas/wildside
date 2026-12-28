@@ -909,6 +909,34 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 194 (hook 2136's per-actor track, decoded from the disc)**: the hook's `tick`
+  (`0x001B9400..0x001BA344`) is a **spline** over the actor's own track points, and its pieces are now
+  known.  The slot's `+2` and `+4` are the first two captured coordinates: when either reads zero
+  the slot is freed (`sh zero,2(s3)` and `sh zero,4(s3)` at `0x001B9474` and `0x001B9478`,
+  `sw zero,128(s3)` at `0x001B947C`), which is the rule the repo's Wave 172 recorded.  The actor's
+  own base pointer plus **3136** is where its track points live (`addiu v1,v1,3136` at
+  `0x001B94F0`), and a point is **288 bytes** on (`sll v1,s2,3` / `addu v1,v1,s2` / `sll a2,v1,0x5`
+  at `0x001B950C`..`0x001B9514`, that is `s2 * 288`).  Each point holds its position as **three
+  floats** -- X at `+0`, Y at `+4` and Z at `+8` -- read with `lwc1` from the table at
+  `0x006500D0 + 208` (`lui v1,0x65` / `addiu v1,v1,208` at `0x001B9518` and `0x001B951C`), and the
+  point's **time** beside them.  The segment between two points is interpolated by the elapsed
+  time clamped to the segment (`0x3FC90FDB` and `0xC0490FDB` at `0x001B95D4` and `0x001B9628` are the
+  clamp bounds), the X and Z spans divided out at `0x001B96F8` (`div.s $f4,$f0,$f1` and
+  `div.s $f5,$f21,$f1`), and the **four** control weights blended into the output buffer at
+  `0x001B9738`..`0x001B97CC` (`mul.s $f1,$f4,$f2` and the three that follow), so the track is a
+  cubic spline through its points rather than a straight lerp.  The repo captures V[1..8] and
+  zeroes them, exactly as the retail's `init` does, but it never runs the tick's interpolation,
+  so the actors it moves do not follow their tracks.  The table's layout is now known; the
+  interpolation still needs the weights' exact formula before it can be written.
+
+  The weights are now read too: the constants loaded at `0x001B9704`..`0x001B9714` are **1, 3, 4, 5
+  and 6** (`0x3F800000`, `0x40400000`, `0x40800000`, `0x40A00000`, `0x40C00000`), and the four blends
+  written into the output buffer at `0x001B9738`..`0x001B97CC` are `f4 * f2` and `f5 * f2` for the
+  first point and `f4 * f3` and `f5 * f3` for the second, where `f4` and `f5` are the **X and Z spans**
+  the segment's length divided out (`div.s $f4,$f0,$f1` and `div.s $f5,$f21,$f1` at `0x001B96F8`) and
+  `f2` and `f3` are the segment's parameter at its start and end.  So the track is a **quadratic
+  Bézier** through each pair of points, its parameter running from 0 to 1 across the segment, and the
+  retail writes the blended X, Y and Z into the actor's own record before the actor is drawn.
 - **Wave 193 (where the world map's picture art lives)**: the world map's picture is entry 1728 + 57 of the
   retail's global picture table, but its **texels** are not in the disc's plain data: they are inside the
   compressed blocks of `STG/STGMAP.BIN`, the world map's own stage file.  The container's picture list is
