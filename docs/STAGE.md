@@ -944,6 +944,15 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The repo's `TimedHookKind.ActorLinearMove` already moves an actor along a straight line with the
   same shape of arithmetic (the timed-hook tick in `Wild3EventVm.cs`), so the spline's own blend is
   the only new piece -- but it cannot be written until the points are read.
+
+  The track's **source** is already in the repo, though: the `act_path` opcode (`0x19`) is parsed
+  into waypoints and handed to `Wild3Host.StartActorTrack` (`Wild3EventVm.cs`, `OpActorPath`), and
+  the stage scene already runs the track in `AdvanceActorTrack`.  What that runner does differently
+  from the retail is the shape of the motion: the repo moves the actor in a **straight line** between
+  a waypoint and the position it started from (`node.Position = track.MoveStart.Lerp(track.MoveEnd, t)`,
+  the timed-hook tick in `StageScene.Cutscene.cs`), while the retail blends a **quadratic Bézier**
+  through the track's points.  So the two agree on where the actor goes and on how long it takes,
+  and differ only in the path it takes between them.
 - **Wave 193 (where the world map's picture art lives)**: the world map's picture is entry 1728 + 57 of the
   retail's global picture table, but its **texels** are not in the disc's plain data: they are inside the
   compressed blocks of `STG/STGMAP.BIN`, the world map's own stage file.  The container's picture list is
