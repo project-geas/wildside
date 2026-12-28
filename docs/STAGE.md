@@ -909,6 +909,23 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 196 (the camp page tab bar's icons are command icons, not inline UI icons)**: the
+  retail's camp menu page tabs are **32 by 32 command icons** from the executable's command
+  icon table at `0x00301690` (1024 bytes each, drawn in `SYS.BIN`'s command palette), and
+  not the 24 by 20 inline UI icons the repo used to draw.  The longplay's camp bar
+  (WA3 part 2, t=3715 s) shows the `Item` tab as a flask beside the word "Item", and then
+  four icon-only tabs: a golden horn, a green swirl, an orange bird and a dark blue
+  constellation.  The first four are **command icons 17** (the flask), **13** (the horn),
+  **16** (the swirl) and **22** (the bird), each confirmed by rendering the disc's own
+  pixels beside the footage's and comparing them shape for shape.  The fifth, the dark
+  blue constellation, is **not** in the executable's command icon table nor in its inline
+  UI icon table: it is a picture in the disc's `/icon.sys` container, which the retail's own
+  installer does not copy, so the System tab keeps a placeholder.
+  The bar's geometry is measured from the same footage: the `Item` tab's dark icon cell
+  sits at game x 188 to 220 and the four icon-only tabs' cells at game x 280, 328, 376 and
+  424 -- a forty-eight pixel pitch -- with each icon 32 by 32.  The camp menu's window
+  carries a two pixel border and a fourteen pixel margin, so the bar's own left edge is
+  sixteen game pixels inside the screen's edge.
 - **Wave 195 (the actor path walked point to point, as the retail walks it)**: the retail's `act_path`
   handler does not move the actor as it reads the path -- it **appends each move's destination to
   the actor's own track**, and each point carries the **distance walked so far**, which is its

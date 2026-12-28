@@ -45,39 +45,46 @@ public sealed partial class CampPageBar : Control
     public const int PageCount = 5;
 
     /// <summary>
-    /// The inline UI icon each page's tab carries, read out of the disc and matched against
+    /// The command icon each page's tab carries, read out of the disc and matched against
     /// the retail longplay's camp tab bar (WA3 part 2, t=3715 s).
     /// </summary>
     /// <remarks>
-    /// The <c>Item</c> tab's icon is inline UI icon <b>36</b> -- the retail reads it at a fixed
-    /// offset (\`addiu s7,v0,17408\` at <c>0x00226698</c>) -- and the longplay shows it as the
-    /// flask.  The other four tabs are icon-only, and the longplay shows them as a golden wing,
-    /// a green swirl, an orange bird and a blue field of stars; the wing, the bird and the stars
-    /// are inline UI icons <b>41</b>, <b>149</b> and <b>277</b> by shape.  The green swirl's
-    /// index is still open, so the Garden tab keeps a placeholder.
+    /// <para>
+    /// The camp menu's page tabs are **32 by 32 command icons** from the executable's command
+    /// icon table at <c>0x00301690</c> (1024 bytes each, drawn in <c>SYS.BIN</c>'s command
+    /// palette), not the 24 by 20 inline UI icons the repo used to draw.  The longplay's camp
+    /// bar (WA3 part 2, t=3715 s) shows the <c>Item</c> tab as a flask beside the word
+    /// "Item", and then four icon-only tabs: a golden horn, a green swirl, an orange bird and
+    /// a dark blue constellation.
+    /// </para>
+    /// <para>
+    /// The first four are command icons <b>17</b> (the flask), <b>13</b> (the golden horn),
+    /// <b>16</b> (the green swirl) and <b>22</b> (the orange bird), each confirmed by rendering
+    /// the disc's own pixels beside the footage's.  The fifth, the dark blue constellation, is
+    /// **not** in the executable's command icon table nor in its inline UI icon table: it is a
+    /// picture in the disc's <c>/icon.sys</c> container, which the retail's own installer does
+    /// not copy, so the System tab keeps a placeholder until that file can be read.
+    /// </para>
     /// </remarks>
-    /// <summary>The inline UI icon each page's tab carries, in the retail's tab order.</summary>
-    /// <remarks>
-    /// The <c>Item</c> tab's own icon is a 32 by 32 **command** icon instead -- the retail reads
-    /// it at <c>0x00301690 + 17408</c> (<c>addiu s7,v0,17408</c> at <c>0x00226698</c>), which is
-    /// command icon 17, the flask the longplay shows.  The four icon-only tabs come from the
-    /// executable's inline UI icon table at <c>0x0030B690</c> (the draw at <c>0x00228254</c> reads
-    /// <c>0x0030B690 + n*480</c>), and the longplay shows them as a golden wing, a green swirl,
-    /// an orange bird and a blue field of stars.
-    /// </remarks>
-    public static readonly int[] TabIconIndexes = [36, 41, 38, 149, 277];
+    public static readonly int[] TabCommandIcons = [17, 13, 16, 22];
 
-    /// <summary>The camp <c>Item</c> tab's own icon: command icon 17, the flask.</summary>
+    /// <summary>
+    /// The camp <c>Item</c> tab's own icon: command icon 17, the flask.
+    /// </summary>
+    /// <remarks>
+    /// The retail reads it at a fixed offset from the command icon table
+    /// (<c>addiu s7,v0,17408</c> at <c>0x00226698</c>), which is command icon 17.
+    /// </remarks>
     public const int ItemTabCommandIcon = 17;
 
     /// <summary>
     /// The inline UI icon indexes to show, for the capture harness; the retail's own tabs use
-    /// <see cref="TabIconIndexes"/>, and the harness widens this so every candidate icon can
+    /// <see cref="TabCommandIcons"/>, and the harness widens this so every candidate icon can
     /// be compared against the footage.
     /// </summary>
     public static int[]? CaptureIconIndexes { get; set; }
 
-    /// <summary>The page each inline UI icon belongs to, matching the retail's tab order.</summary>
+    /// <summary>The page each tab belongs to, matching the retail's tab order.</summary>
     private static readonly string[] TabIconNames = ["Item", "Arm", "Garden", "Mediums", "System"];
 
 
@@ -150,19 +157,22 @@ public sealed partial class CampPageBar : Control
                 MouseFilter = MouseFilterEnum.Ignore,
                 TooltipText = i < TabIconNames.Length ? TabIconNames[i] : $"Icon {i}",
             };
-            // The retail's camp tab icons are the executable's inline UI icons.
+            // The retail's camp page tabs are the executable's 32 by 32 command icons
+            // (0x00301690), confirmed against the longplay's camp bar: the flask, the golden
+            // horn, the green swirl and the orange bird are command icons 17, 13, 16 and 22.
+            // The fifth, the dark blue constellation, is a picture in the disc's /icon.sys and
+            // has no icon in the executable's tables, so that tab keeps its placeholder.
             int iconIndex = CaptureIconIndexes is { } cidx && i < cidx.Length
                 ? cidx[i]
-                : (i < TabIconIndexes.Length ? TabIconIndexes[i] : 0);
+                : (i < TabCommandIcons.Length ? TabCommandIcons[i] : 0);
             if (CaptureCommandIcons)
             {
-                // The camp Item tab's own icon is a 32 by 32 command icon (0x00301690).
+                // The capture harness shows the 32 by 32 command icons (0x00301690).
                 if (content.LoadCommandIcon(iconIndex) is { } texCmd) icon.Texture = texCmd;
             }
-            else if (i == 0 && content.LoadCommandIcon(ItemTabCommandIcon) is { } texItem)
+            else if (i < TabCommandIcons.Length && content.LoadCommandIcon(iconIndex) is { } texTab)
             {
-                // The Item tab carries the command icon 17, the flask the longplay shows.
-                icon.Texture = texItem;
+                icon.Texture = texTab;
             }
             else if (content.LoadInterfaceIcon(iconIndex) is { } tex) icon.Texture = tex;
             frame.AddChild(icon);
@@ -206,42 +216,106 @@ public sealed partial class CampPageBar : Control
         }
     }
 
+    /// <summary>The camp page tab bar's icon cell: the retail draws each tab's icon 32 by 32.</summary>
+    public const int TabIconSize = 32;
+
+    /// <summary>
+    /// The camp page tab bar's tab pitch, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3715 s) shows the retail's four icon-only tabs' dark icon
+    /// cells at game x 280, 328, 376 and 424, so the tabs sit on a forty-eight pixel pitch.
+    /// </remarks>
+    public const float TabPitch = 48f;
+
+    /// <summary>
+    /// The camp page tab bar's first icon-only tab's x, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3715 s) shows the first icon-only tab's icon cell at game
+    /// x 280; the <c>Item</c> tab's flask and its label sit to its left.
+    /// </remarks>
+    public const float FirstIconTabX = 280f;
+
+    /// <summary>
+    /// The camp page tab bar's <c>Item</c> tab's x, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3715 s) shows the <c>Item</c> tab's dark icon cell at game
+    /// x 188 to 220, so the tab's flask starts there; the word "Item" sits beside it and the
+    /// four icon-only tabs follow.
+    /// </remarks>
+    public const float ItemTabX = 188f;
+
+    /// <summary>
+    /// The scale from the retail's 640 by 448 game screen to the bar's own pixels.
+    /// </summary>
+    /// <remarks>
+    /// The camp menu's window is drawn in the viewport's own pixels, so the bar's game
+    /// coordinates have to be scaled by the panel's own scale, the same way the camp item
+    /// grid scales its rows.
+    /// </remarks>
+    public float GameScale
+    {
+        get => _gameScale;
+        set
+        {
+            float clamped = value > 0.05f && value < 8f ? value : _gameScale;
+            if (Mathf.IsEqualApprox(_gameScale, clamped)) return;
+            _gameScale = clamped;
+            LayoutTabs();
+        }
+    }
+
+    private float _gameScale = 1f;
+
+    /// <summary>
+    /// The camp menu window's own left margin, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The retail's camp menu window carries a two pixel border and a fourteen pixel margin on
+    /// its left edge, so the tab bar does not start at the game screen's left edge: the
+    /// <c>Item</c> tab's icon cell at game x 188 sits sixteen pixels inside the screen's edge.
+    /// </remarks>
+    public const float WindowLeftMargin = 16f;
+
     /// <summary>
     /// Lays the five tabs out in a row, each 32 by 32 as the retail draws them.
     ///
-    /// The retail's tab bar (SCUS_972.03 0x00228168..0x00228278) draws each tab's **icon and then its
-    /// label**: the icon 24 by 20 at the tab's own x plus fourteen and the label at that x plus sixteen in
-    /// a 32-wide box.  The longplay's camp bar (WA3 part 2, t=3715 s) shows the <c>Item</c> tab as a
-    /// flask with the word "Item" beside it, its ink measured at game x 185 to 214, and then the four
-    /// icon-only tabs.  So the <c>Item</c> tab's icon is drawn at the tab's left plus fourteen and its
-    /// label beside it, while the other tabs keep a bare centred icon.
+    /// The retail's tab bar draws each tab's **icon and then its label**: the <c>Item</c> tab
+    /// carries the flask and the word "Item" beside it at game x 188, and the four icon-only
+    /// tabs follow on a forty-eight pixel pitch, their icons 32 by 32 at game x 280, 328, 376
+    /// and 424 (WA3 part 2, t=3715 s).
     /// </summary>
     private void LayoutTabs()
     {
         if (Size.X <= 0f) return;
         int tabs = CaptureIconIndexes is { } ci ? ci.Length : PageCount;
-        float slot = Size.X / tabs;
+        float scale = _gameScale;
         for (int i = 0; i < tabs; i++)
         {
             if (_frames[i] is { } frame)
             {
-                frame.Position = new Vector2(i * slot, 0f);
-                frame.Size = new Vector2(slot, MathF.Min(Size.Y, 40f));
+                // The icon-only tabs sit on the retail's forty-eight pixel pitch; the Item tab
+                // carries its icon and its label and sits to their left.
+                float x = i == 0 ? ItemTabX : FirstIconTabX + (i - 1) * TabPitch;
+                frame.Position = new Vector2((x - WindowLeftMargin) * scale, 0f);
+                frame.Size = new Vector2(TabIconSize * scale, MathF.Min(Size.Y, 40f * scale));
             }
             if (_icons[i] is { } ic)
             {
                 if (i == 0 && _labels[0] is { } lab)
                 {
-                    // The Item tab: the icon at the tab's left plus fourteen, the label beside it.
-                    ic.Position = new Vector2(14f, 4f);
-                    ic.Size = new Vector2(24f, 20f);
-                    lab.Position = new Vector2(30f, 2f);
-                    lab.Size = new Vector2(32f, 24f);
+                    // The Item tab: the flask at the tab's own left, the word "Item" beside it.
+                    ic.Position = new Vector2(0f, 4f * scale);
+                    ic.Size = new Vector2(TabIconSize * scale, TabIconSize * scale);
+                    lab.Position = new Vector2(34f * scale, 6f * scale);
+                    lab.Size = new Vector2(40f * scale, 24f * scale);
                 }
                 else
                 {
-                    ic.Position = new Vector2((slot - 32f) / 2f, 4f);
-                    ic.Size = new Vector2(32f, 32f);
+                    ic.Position = new Vector2(0f, 4f * scale);
+                    ic.Size = new Vector2(TabIconSize * scale, TabIconSize * scale);
                 }
             }
         }

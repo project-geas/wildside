@@ -3251,10 +3251,11 @@ public partial class StageScene : Node3D
         var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         campVBox.AddThemeConstantOverride("separation", 6);
         campVBox.AddChild(BuildRetailWindowTab("RetailCampTab", "Camp - Items", out _campTabLabel));
-        // SCUS_972.03 0x00228188..0x00228348: the retail camp menu's page tab bar is a row of
-        // tabs, each a 32 by 32 icon (the inline UI icon table at 0x0030B690) with the active one
-        // boxed.  The longplay (WA3 part 2, t=3715 s) shows the Item tab -- a flask -- beside
-        // four icon-only tabs: a horn, a green swirl, a bird and a star field.
+        // The retail camp menu's page tab bar is a row of tabs, each a 32 by 32 command icon
+        // (the executable's command icon table at 0x00301690) with the active one boxed.  The
+        // longplay (WA3 part 2, t=3715 s) shows the Item tab -- a flask -- beside four
+        // icon-only tabs: a golden horn, a green swirl, an orange bird and a dark blue
+        // constellation.
         _campPageBar = new CampPageBar { CustomMinimumSize = new Vector2(0, 40), MouseFilter = Control.MouseFilterEnum.Ignore };
         _campPageBar.Build(_content, ParchmentGreen, ParchmentInk, font);
         CampPageBarRebuild = () => _campPageBar?.RebuildForCapture();
@@ -7949,6 +7950,10 @@ public partial class StageScene : Node3D
             _campItemGrid.GameScale = _campPanel.Size.Y / 448f;
 
         }
+        // The camp page tab bar's tabs sit at game x 188, 280, 328, 376 and 424, so the bar
+        // needs the panel's own scale to place them.
+        if (_campPageBar is not null && _campPanel is not null && _campPanel.Size.Y > 0f)
+            _campPageBar.GameScale = _campPanel.Size.Y / 448f;
         // The retail's camp Item page is the list alone: no party cards and no button strip
         // (the longplay's camp Item page at WA3 part 2, t=3715 s, shows only the tab bar and
         // the three columns of items).
