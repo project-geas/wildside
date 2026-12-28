@@ -931,7 +931,10 @@ The stage scene says what it cannot show rather than showing a world the disc di
   experience -- and the repo now reads them from there.  The longplay shows the page's four
   cards with each member's numbers one a line, the **label in green** and the **value in the
   panel's own ink**, the name beside the LV and the CONDITION under them, so the cards are
-  drawn that way too.
+  drawn that way too.  Each card also carries the retail's two **gauges** on its right: a
+  segmented bar for the force points (the blue one, at game x 223 to 244 and y 169 to 176)
+  and a solid bar for the vitality (the orange one, at game y 182 to 205), which the repo
+  does not draw yet.
 - **Wave 199 (the camp Item page's scrollbar)**: the retail's camp Item page carries a
   **scrollbar** on its right -- the longplay (WA3 part 2, t=3711 s) shows a narrow strip at game
   x 608 to 617 with a green marker at the top and the track running from game y 100 to 474 --
