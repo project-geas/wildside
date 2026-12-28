@@ -909,6 +909,100 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 194 (hook 2136's per-actor track, decoded from the disc)**: the hook's `tick`
+  (`0x001B9400..0x001BA344`) is a **spline** over the actor's own track points, and its pieces are now
+  known.  The slot's `+2` and `+4` are the first two captured coordinates: when either reads zero
+  the slot is freed (`sh zero,2(s3)` and `sh zero,4(s3)` at `0x001B9474` and `0x001B9478`,
+  `sw zero,128(s3)` at `0x001B947C`), which is the rule the repo's Wave 172 recorded.  The actor's
+  own base pointer plus **3136** is where its track points live (`addiu v1,v1,3136` at
+  `0x001B94F0`), and a point is **288 bytes** on (`sll v1,s2,3` / `addu v1,v1,s2` / `sll a2,v1,0x5`
+  at `0x001B950C`..`0x001B9514`, that is `s2 * 288`).  Each point holds its position as **three
+  floats** -- X at `+0`, Y at `+4` and Z at `+8` -- read with `lwc1` from the table at
+  `0x006500D0 + 208` (`lui v1,0x65` / `addiu v1,v1,208` at `0x001B9518` and `0x001B951C`), and the
+  point's **time** beside them.  The segment between two points is interpolated by the elapsed
+  time clamped to the segment (`0x3FC90FDB` and `0xC0490FDB` at `0x001B95D4` and `0x001B9628` are the
+  clamp bounds), the X and Z spans divided out at `0x001B96F8` (`div.s $f4,$f0,$f1` and
+  `div.s $f5,$f21,$f1`), and the **four** control weights blended into the output buffer at
+  `0x001B9738`..`0x001B97CC` (`mul.s $f1,$f4,$f2` and the three that follow), so the track is a
+  cubic spline through its points rather than a straight lerp.  The repo captures V[1..8] and
+  zeroes them, exactly as the retail's `init` does, but it never runs the tick's interpolation,
+  so the actors it moves do not follow their tracks.  The table's layout is now known; the
+  interpolation still needs the weights' exact formula before it can be written.
+
+  The weights are now read too: the constants loaded at `0x001B9704`..`0x001B9714` are **1, 3, 4, 5
+  and 6** (`0x3F800000`, `0x40400000`, `0x40800000`, `0x40A00000`, `0x40C00000`), and the four blends
+  written into the output buffer at `0x001B9738`..`0x001B97CC` are `f4 * f2` and `f5 * f2` for the
+  first point and `f4 * f3` and `f5 * f3` for the second, where `f4` and `f5` are the **X and Z spans**
+  the segment's length divided out (`div.s $f4,$f0,$f1` and `div.s $f5,$f21,$f1` at `0x001B96F8`) and
+  `f2` and `f3` are the segment's parameter at its start and end.  So the track is a **quadratic
+  Bézier** through each pair of points, its parameter running from 0 to 1 across the segment, and the
+  retail writes the blended X, Y and Z into the actor's own record before the actor is drawn.
+
+  What is still missing is the **track points themselves**: they live in the retail's runtime actor
+  tables -- each actor's own block, past its own flags -- and not in a table the disc carries whole,
+  so they have to be recovered from the stage's own move records before the spline can be driven.
+  The repo's `TimedHookKind.ActorLinearMove` already moves an actor along a straight line with the
+  same shape of arithmetic (the timed-hook tick in `Wild3EventVm.cs`), so the spline's own blend is
+  the only new piece -- but it cannot be written until the points are read.
+
+  The track's **source** is already in the repo, though: the `act_path` opcode (`0x19`) is parsed
+  into waypoints and handed to `Wild3Host.StartActorTrack` (`Wild3EventVm.cs`, `OpActorPath`), and
+  the stage scene already runs the track in `AdvanceActorTrack`.  What that runner does differently
+  from the retail is the shape of the motion: the repo moves the actor in a **straight line** between
+  a waypoint and the position it started from (`node.Position = track.MoveStart.Lerp(track.MoveEnd, t)`,
+  the timed-hook tick in `StageScene.Cutscene.cs`), while the retail walks the track **a point at a
+  time**, blending the two ends of each segment by the elapsed time and stopping on the point's own
+  time.  So the two agree on where the actor goes and differ in how they get there.
+
+  The **time** each point carries is the distance walked so far: the `act_path` handler accumulates
+  the actor's speed (`lwc1 $f1,-29576(gp)` at `0x001227DC`) and the distance just walked
+  (`lwc1 $f0,-32748(gp)` at `0x001227E0`), adds them (`add.s $f12,$f1,$f0` at `0x001227E4`),
+  rounds the sum through `jal 0x0018FD50` and writes it back as the running time
+  (`swc1 $f12,-29576(gp)` at `0x001227EC`).  So the track's points are timed by the path's length,
+  and hook 2136's tick walks them by that clock.
+- **Wave 193 (where the world map's picture art lives)**: the world map's picture is entry 1728 + 57 of the
+  retail's global picture table, but its **texels** are not in the disc's plain data: they are inside the
+  compressed blocks of `STG/STGMAP.BIN`, the world map's own stage file.  The container's picture list is
+  built at boot from a table of 32-bit words -- the depth in byte 0, the flags in byte 1, the width in
+  byte 2 and the height in byte 3 -- but a search of `STGMAP.BIN` for that word with the width 400 and
+  the height 232 finds only the *compressed* copies of it (the byte pair `90 01` at offsets like
+  `0xF1EEA` and `0x58CDAA`), each sitting inside a block's payload rather than in a picture table,
+  so the width and height have to be recovered by expanding the block first.  The retail's loader at
+  `0x00160020` walks that expanded picture list, and `0x0015FE70` then de-swizzles each picture's
+  texels.  So drawing the world map's picture needs the STG map file's block expansion and the
+  de-swizzler; both are known in shape and neither is written yet, and the gap is recorded rather than
+  guessed.  The loader is not a one-off: `0x001651F0` -- which maps a picture type to one of three
+  containers -- is called from **more than a hundred** places across the executable, so the picture
+  resource loader is the last big piece of the retail's front end, and every picture the game shows
+  that is not already in the executable's own tables goes through it.
+
+  The container itself is the disc's **`/icon.sys`**: the executable's directory table lists the
+  disc's folders (`/bgm/`, `/btl/`, `/exe/`, `/icon.sys`, `/stg/`, `/str/`, `/sys/`) next to the boot
+  path `hdd0:PP.SCUS-97203.SCEA.WA3` and the save file `SCUS-97203WA0611%02d`, so the pictures live
+  in one file of their own beside the stage and system data.  **The retail's own installer does not
+  copy it** -- the install manifest (`installation/retail_digests.json`) lists the BGM, BTL,
+  MODULES, STG and SYS trees and the executable, and `icon.sys` is in none of them -- so the container
+  is not on an installed disc at all.  That is the concrete reason the world map's picture, the camp
+  menu's own pictures and the battle command cross's *selected* cell picture are all missing here:
+  they are in `icon.sys`, not in the executable's own tables, and the retail's installer leaves that
+  file behind -- the retail reads it from the disc itself, which is why the installer has no reason
+  to copy it.  So an installed retail disc cannot show those pictures either, and our install has
+  the same shape: the container is simply not there.  Adding it would need the container's own
+  SHA-256, which only the disc image carries, so the install manifest cannot list it yet.
+- **Wave 192 (the retail's global picture table's record format)**: every picture the retail draws -- the battle
+  command cross's icons, the camp menu's tab icons and the world map's map picture alike -- lives in
+  **one** table of sixteen-byte records, and the record's layout is now known from the loader at
+  `0x00160420`: the texture's GS format at `+16` (`li a2,4` and `ori a1,a1,0x6` at `0x00160438`
+  and `0x00160440`), the texel size 14 at `+24`, the **texel pointer** at `+32` (a 64-bit
+  address, `dsll32 a2,a2,0x0` and `or a2,a3,a2` at `0x00160450` and `0x00160458`), the clut pointer
+  at `+64`, and the palette and sprite ids 80, 81, 82 and 83 at `+40`, `+56`, `+72` and `+88`.  The
+  picture's own width, height and colour depth come from a **32-bit word per picture** in the
+  container, read at `0x00160050` as the depth in byte 0, the flags in byte 1, the width in byte 2
+  and the height in byte 3 (`srl v0,v0,0x8`, `andi v0,v0,0xff` and `srl v0,v0,0x10` at
+  `0x0016006C`, `0x00160070` and `0x00160080`).  The texels themselves are **swizzled** by
+  `0x0015FE70`, which computes the standard PS2 page pitch from the width and the depth.  The
+  world map's picture is entry 1728 + 57 of this table, so drawing it needs the container's
+  loader and its de-swizzler; that remains the recorded gap.
 - **Wave 191 (the battle command cross's selected cell uses a second picture)**: the retail marks the cell the
   cursor is on with a **different picture**, not with a scale.  The cross draw at `0x0012B8E4` reads the
   picture descriptor's own `+34` halfword and tests its bits: **bit 0** picks the selected variant
