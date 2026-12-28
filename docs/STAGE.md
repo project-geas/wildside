@@ -953,6 +953,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
   the timed-hook tick in `StageScene.Cutscene.cs`), while the retail walks the track **a point at a
   time**, blending the two ends of each segment by the elapsed time and stopping on the point's own
   time.  So the two agree on where the actor goes and differ in how they get there.
+
+  The **time** each point carries is the distance walked so far: the `act_path` handler accumulates
+  the actor's speed (`lwc1 $f1,-29576(gp)` at `0x001227DC`) and the distance just walked
+  (`lwc1 $f0,-32748(gp)` at `0x001227E0`), adds them (`add.s $f12,$f1,$f0` at `0x001227E4`),
+  rounds the sum through `jal 0x0018FD50` and writes it back as the running time
+  (`swc1 $f12,-29576(gp)` at `0x001227EC`).  So the track's points are timed by the path's length,
+  and hook 2136's tick walks them by that clock.
 - **Wave 193 (where the world map's picture art lives)**: the world map's picture is entry 1728 + 57 of the
   retail's global picture table, but its **texels** are not in the disc's plain data: they are inside the
   compressed blocks of `STG/STGMAP.BIN`, the world map's own stage file.  The container's picture list is
