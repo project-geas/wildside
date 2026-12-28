@@ -909,6 +909,18 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 202 (the cross's own picture indices, and how the record is read)**: the retail's
+  command cross draws each cell's picture from the **global picture table** at
+  `0x00534360`, and the cross's own table says which: the draw at `0x0012B490` takes the
+  picture's index from its descriptor (`lh t3,8(v1)` at `0x0012B4A8`), adds the table's
+  base of **1728** (`addiu t3,t3,1728` at `0x0012B4B0`) and reads the record.  The cross's
+  table at `0x002E9C90` holds each cell's own picture index in the **low halfword of its
+  third word**, with the flags in the high halfword -- twelve, thirteen, fourteen,
+  fifteen, sixteen, seventeen, twenty, nineteen, eighteen and twenty-one for the ten
+  cells.  Those indices fall exactly on the executable's **command icon** table at
+  `0x00301690`, which is what the cross draws, and the repo's `Wild3CommandCrossCell`
+  already reads the record that way.  The flags' **0x400** bit is the one the cross draw
+  tests at `0x0012B8F0` to decide whether the cell takes its selected variant.
 - **Wave 201 (the picture container is the disc's `SShd` file, not `/icon.sys`)**: the earlier
   note that the container was the disc's `/icon.sys` was **wrong**, and the disc says
   otherwise.  `/icon.sys` and `/wa3icon.ico` are the retail's **memory card save paths**,
