@@ -896,6 +896,116 @@ The stage scene says what it cannot show rather than showing a world the disc di
 - **Wave 175 (the camp menu's `Item` tab icon is a 32 by 32 command icon)**: the `Item` tab's own icon is **command icon 17** -- the executable's 32 by 32 command icon table at `0x00301690`, which the retail reads at `0x00301690 + 17408` (`addiu s7,v0,17408` at `0x00226698`) -- and the longplay shows it as the flask.  The four icon-only tabs come from the executable's **24 by 20 inline UI icon table** at `0x0030B690` (the draw at `0x00228254` reads `0x0030B690 + n*480`), and the longplay shows them as a golden wing (**41**), a green swirl, an orange bird (**149**) and a blue field of stars (**277**).  The green swirl's index is still open: every inline UI icon and every 32 by 32 command icon in the disc was checked for the footage's green ring shape (a bright green circle outline with a dark centre), and none of them matches -- the closest are inline UI 64 to 66 (the berry cluster) and command icon 2.  The swirl's tab keeps a placeholder and the gap is recorded rather than guessed.
 - **Wave 174 (the retail camp menu's page tab bar, drawn)**: the camp menu's page tab bar is now a row of five **icons**, as the longplay shows (WA3 part 2, t=3715 s): the `Item` tab -- a flask, inline UI icon **36**, the one the retail reads at a fixed offset (`addiu s7,v0,17408` at `0x00226698`) -- followed by four icon-only tabs, a golden wing (**41**), a green swirl, an orange bird (**149**) and a blue field of stars (**277**).  The three icons were matched to the footage's by shape, from the executable's own 328-entry inline UI icon table rendered through the repo's loader.  The camp menu also grew the retail's **fifth** page, the world map, which the footage shows at t=3729 s reached with the `Item` tab still active.
 - **Wave 173 (the retail camp menu's own page tab bar)**: `SCUS_972.03 0x00228188..0x00228348` draws the camp menu's page tab bar: a loop of **up to ten tabs** (`slti at,s0,10` at `0x00228288`), each tab's label coming from the camp item menu's label table `0x002E3390` and each tab's icon from a per-tab byte at `0x0066B968 + n` -- zero meaning no icon, otherwise the inline UI icon at `0x0030B690 + n*480` (`v0 = v1*15; v0 *= 32` at `0x002282BC`), drawn 32 by 32.  The `Item` tab's own icon is inline UI icon **36** (`addiu s7,v0,17408` at `0x00226698`) with the `Item` label at x=212.  The longplay's camp tab bar (WA3 part 2, t=3715 s) shows the `Item` tab plus four icon-only tabs -- a horn, a green swirl, a bird and a star field -- which is where the fifth camp page comes from.
+- **Wave 189 (the camp Item page has its own five-tab row, the Sort submenu)**: the disc holds **two** camp
+  label tables and the repo only had one.  `0x002E3390` holds the camp menu's nine labels -- Item,
+  Use, Move, Sort, Consumables, Gear, Event Items, Skill, FP Required -- and `0x002E339C` holds a
+  **second** table of five: **Sort, Consumables, Gear, Event Items, Skill**.  The camp Item page draws
+  its own row from that second table: `0x002223C8` draws the row's frame at x 8, y -18, nine wide
+  and thirty-two tall (`li a0,8` / `li a1,-18` / `li a2,9` / `li a3,32` at `0x002223C8`,
+  `0x002223CC`, `0x002223D0` and `0x002223D4`) and then reads its labels from
+  `0x002E339C` (`lw t0,13212(at)` at `0x002223BC`).  So the Use / Move / Sort row the longplay shows
+  above the item list at t=3715 s is the **camp menu's** own row -- the labels `0x002E3390[1..3]`
+  at the disc's game x 16, 64 and 128 -- while the camp Item page carries the Sort submenu's five
+  entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
+  carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
+  second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 191 (the battle command cross's selected cell uses a second picture)**: the retail marks the cell the
+  cursor is on with a **different picture**, not with a scale.  The cross draw at `0x0012B8E4` reads the
+  picture descriptor's own `+34` halfword and tests its bits: **bit 0** picks the selected variant
+  (`andi v1,a0,0x1` then `bnez v1,0x0012B928`) and the draw then takes its picture from the
+  table at `0x0054C320 + (index + 1) * 16` (`addiu a1,t0,1` and `sll v0,v0,0x4` at
+  `0x0012B900` and `0x0012B918`), while the plain cells come from the table at `0x0054C320 +
+  index * 16` (`0x0012B928`..`0x0012B94C`).  The same pattern appears in the cross draw at
+  `0x0011D400` (`lh v1,34(v1)` and `andi v1,v1,0x1`), where the two tables are the ones at
+  `gp-29972` and `gp-29964`, set to `0x0054C390` and `0x00543730` at `0x0011D1B8` and
+  `0x0011D1A4`.  So the repo's swell -- which made the cursor's cell a quarter wider than the
+  rest -- stood in for a picture the retail simply draws instead.  The selected cell's own art
+  lives in the runtime picture table and still needs its loader.
+- **Wave 190 (the world map's region records and their selection)**: the world map's regions live in the
+  **same twelve-byte record table** the camp item list uses, at `0x0067B9D0` -- the camp list reads
+  the count at `+2` and the name's index at `+0` (`lh s3,2(v0)` and `lh s1,0(v0)` at
+  `0x00221E58` and `0x00221E60`), and the world map's own draw walks the same table: at
+  `0x0029EE58` it reads the region panel's x from `84(s3)` and indexes the records at
+  `0x0067B9D8` by `x * 12` (`sll a1,a2,2` / `addu a1,a1,a2` / `sll a1,a1,1` at
+  `0x0029EE70`..`0x0029EE78`).  The world's own coordinates and the regions' flags therefore
+  share one table, and the world's region list is a view of it.  The region's own selection
+  state still needs decoding before the list's chosen box can be placed by the disc's rule
+  rather than by the repo's cursor.
+- **Wave 188 (the retail camp item list's column positions)**: the camp item list's three columns sit at
+  **fixed game positions**, not at equal shares of the panel.  The longplay's camp page (WA3 part 2,
+  t=3715 s) shows the three columns' icons starting at game x **36**, **216** and **396** -- a hundred and
+  eighty pixels apart -- with each row's count right-aligned at its own column's right edge, the
+  first column's count digits ending at game x 178 with the second column's icon at 184.  The disc
+  agrees on the row count and the pitch: `slti v0,s0,15` at `0x00221F2C` gives **fifteen rows** to a
+  column and `addiu s4,s4,20` at `0x00221F34` the **twenty** game pixel row pitch, and after the
+  fifteen rows the retail draws the column's own band as a **192 by 20** box in colour **12**
+  (`li a2,192` / `li a3,20` / `li a0,12` at `0x00221F44`, `0x00221F48` and `0x00221F40`), at
+  `x = (the panel's x - the column's x) * 80 + 14` (`addiu a1,v0,14` at `0x00221F64`).  The repo split
+  the grid into three equal shares of the panel's width, which put the third column's count at the
+  screen's right edge and the columns' icons nowhere near the retail's; the grid now lays its
+  columns out at the retail's own game positions and pitch.
+- **Wave 187 (the retail world map's region list, drawn in the right panel's own coordinates)**: the retail's world map
+  window is four 64-byte windows -- the frame at `+0`, the map's base picture slot at `+64`, the overlay slot
+  at `+128` and the **right panel** at `+192` (the `jal 0x11D370` calls at `0x0029EBC0`,
+  `0x0029EB6C`, `0x0029EB78` and `0x0029EE34`) -- and the region names are drawn inside that panel's own
+  frame, not over the map in the screen's coordinates.  The longplay's world map (WA3 part 2, t=3729 s)
+  measures the panel: its frame border at game x **355** and its top border at game y **90**, with the chosen
+  region's lighter box from game x 363 to 552 and its top edge at game y 93, so the box's left edge is the
+  panel's border plus eight game pixels and the first name's top is the panel's border plus four.  The repo
+  drew the list over the map in the screen's coordinates at x 366, y 16, which put it on the map's top left
+  instead of in the panel; the list now draws at the panel's origin with the box at the panel's own x and
+  the name fourteen pixels inside it, as the disc's `addiu a1,v1,14` at `0x0029EE24` has it.  The panel's
+  own contents -- the map picture and the panel's frame -- are still the recorded gap.
+- **Wave 186 (the retail camp tab bar's second icon table)**: the camp tab bar reads its icons from a
+  **second** inline UI icon table, not the one the repo uses.  The draw at `0x002282B8..0x002282CC` and
+  `0x0028300..0x002831C` takes the tab's icon index and addresses
+  `0x0031B690 + index * 480` -- `(index * 16 - index) * 32` at `0x002282BC` -- while the repo's camp tab
+  icons are read from `0x0030B690`.  The two tables are 65536 bytes apart, that is **136 icons**
+  further on, and the one at `0x0031B690` is not blank where the one at `0x0030B690` is (its first
+  bytes are `18 0b 05 00 ...` against `00 00 00 00 ...`), so they are different pictures.  The per-tab
+  index itself comes from a byte at `0x0066B950 + tab + 24` (`lbu v1,24(v0)` at `0x0028299C`, with
+  `v0 = 0x0066B950 + tab`), which the retail fills at run time, and a tab whose byte is zero draws
+  no icon at all.  The four icon-only tabs the longplay shows as a golden wing, a green swirl, an orange
+  bird and a field of stars therefore have their indexes in that second table, and the repo's
+  `TabIconIndexes` (36, 41, 38, 149, 277) are read from the wrong one.  The tab's index byte
+  selects the entry: the draw takes the entry `14` when the tab has no icon of its own and `15`
+  when it has one (`movz a3,v0,v1` with `v0 = 15` at `0x002282B8` and `0x002830C`), so the two
+  entries live at `0x0031D0D0` and `0x0031D2B0`, and the picture within an entry is picked by its
+  id -- **204** for the inline UI icon and **348** for the command icon (`li a0,204` at
+  `0x002282AC` and `li a0,348` at `0x0028304`).  An entry is not a bare image but a **container**
+  of pictures: the entry 15's bytes run `96 93 03 00 00 00 00 00 04 d2 ac aa ...`, a header
+  followed by picture data, so the second table needs the retail's picture-resource loader before
+  the four icons can be drawn.  The camp tab bar's per-tab positions come from the table at
+  `0x002F07E0` and the labels from `0x002E3390`; both still need wiring in, and the icons with them.
+- **Wave 185 (the retail camp menu's page tab bar's structure, decoded from the disc)**: the retail's camp tab bar is
+  a row of up to **ten** tabs (`slti v0,s0,10` at `0x00228288`), and each tab is an **icon followed by its label**, not a
+  bare icon in a box.  The draw at `0x00228168..0x00228278` reads the tab's own **x** from the table at
+  `0x002F07E0` (`addiu v0,v0,-2016` then `addu v0,v0,s7` and `lh v1,0(v0)` at `0x0022821C`..`0x00228224`), draws the
+  icon **24 by 20** at `x + 14` (`addiu a1,s2,14` at `0x00228228`, `li a2,24` / `li a3,20` at `0x00228230` /
+  `0x00228234`) and the **label** at `x + 16` in a 32-wide box (`addiu a1,s2,16` at `0x0022826C`), with the label's
+  text coming from the camp menu's label table at `0x002E3390` (`lw t0,800(s5)` at `0x00228268`).  The `Item` tab's
+  own icon is the command icon 17 read from `0x0030B690 + 15360` (`addiu t0,v0,15360` at `0x00228174`), drawn
+  32 by 32, and the four icon-only tabs take their icon from the inline UI table with the index
+  `0x0066B968 + n` (zero meaning no icon).  The longplay's camp bar (WA3 part 2, t=3715 s) shows the `Item` tab
+  as a **flask icon with the word "Item" beside it**, its ink measured at game x 185 to 214, so the icon sits
+  at the tab's own x plus fourteen and the label follows it -- the repo centred a bare icon in an equal
+  slot across the whole bar instead, with no label at all.  The camp tab bar now draws the `Item` tab
+  that way -- the flask at the tab's left plus fourteen and the label beside it in the panel's own ink
+  (the longplay measures the label's ink at `(10, 0, 0)`) -- while the four icon-only tabs keep their
+  bare centred icon.  The per-tab positions the disc's table holds are the next thing to wire in.
+- **Wave 184 (the retail world map picture's place in the retail's global picture table)**: the world map's picture is
+  not a separate resource but an entry in the **one global picture table** the battle command cross uses too:
+  the cross draw at `0x00121D390` and the world map's base blit at `0x00120FB0` compute their picture's record
+  the same way -- `lh a2,8(v1)` for the table's picture index, `addiu a2,a2,1728` for the table's base offset
+  and the cursor's own term -- so the world map's pictures are entries **1728 + 37 to 1728 + 60** of the
+  table at `0x00534360`, whose records are sixteen bytes each (the texture's format at `+16`, the picture's
+  tint at `+44` and `+48` and its texel pointer at `+32`).  The table is filled at boot by
+  `0x00160180..0x001601E0`, which writes each record's width, height and colour depth together with its
+  texel pointer, and the texels themselves come from the retail's own picture container, swizzled by
+  `0x0015FE70`.  Which world map is drawn is chosen by the hook's `V[1]` (`0x0066B274`) through a **jump
+  table of six entries at `0x004EE9D0`** (`sltiu at,v0,6` at `0x0029EBCC`, `addiu v1,v1,-5680` at
+  `0x0029EBE0` and `jr v0` at `0x0029EBEC`), so the six world maps each have their own draw routine.  The
+  picture's art still needs the container's loader before it can be drawn, and that is recorded as a gap.
 - **Wave 183 (the retail camp Item page's panel background)**: the longplay's camp `Item` page (WA3 part 2,
   t=3715 s) shows the panel's parchment **dithered** -- a fine light-and-dark texture over the whole
   list area, measured at the panel's right margin as alternating bands about twenty game pixels

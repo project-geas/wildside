@@ -678,6 +678,15 @@ public sealed class Wild3Executable
     public const uint CampItemMenuLabelAddress = 0x002E3390;
     public const int CampItemMenuLabelCount = 9;
 
+    /// <summary>
+    /// Retail camp Item page's own tab row labels (<c>SCUS_972.03 0x002E339C</c>): 5 entries
+    /// (Sort, Consumables, Gear, Event Items, Skill).  The camp Item page draws its row from this
+    /// second table -- <c>lw t0,13212(at)</c> at <c>0x002223BC</c> -- while the camp menu's row
+    /// above it comes from <see cref="CampItemMenuLabelAddress"/>.
+    /// </summary>
+    public const uint CampItemPageLabelAddress = 0x002E339C;
+    public const int CampItemPageLabelCount = 5;
+
     /// <summary>Retail Force Ability Menu labels (<c>SCUS_972.03 0x002E33B8</c>): 3 entries (Force Ability, FP Cost, All).</summary>
     public const uint ForceAbilityMenuLabelAddress = 0x002E33B8;
     public const int ForceAbilityMenuLabelCount = 3;
@@ -851,6 +860,9 @@ public sealed class Wild3Executable
 
     /// <summary>Decoded 9-entry Camp Item &amp; Skill Menu labels from <see cref="CampItemMenuLabelAddress"/>.</summary>
     public IReadOnlyList<string> CampItemMenuLabels { get; }
+
+    /// <summary>Decoded 5-entry camp Item page's own tab row labels from <see cref="CampItemPageLabelAddress"/>.</summary>
+    public IReadOnlyList<string> CampItemPageLabels { get; }
 
     /// <summary>Decoded 3-entry Force Ability Menu labels from <see cref="ForceAbilityMenuLabelAddress"/>.</summary>
     public IReadOnlyList<string> ForceAbilityMenuLabels { get; }
@@ -2205,6 +2217,7 @@ public sealed class Wild3Executable
         AdjustScreenLabels = ReadPointerStringTable(bytes, AdjustScreenLabelAddress, AdjustScreenLabelCount);
         ResultsAndStatusLabels = ReadPointerStringTable(bytes, ResultsAndStatusLabelAddress, ResultsAndStatusLabelCount);
         CampItemMenuLabels = ReadPointerStringTable(bytes, CampItemMenuLabelAddress, CampItemMenuLabelCount);
+        CampItemPageLabels = ReadPointerStringTable(bytes, CampItemPageLabelAddress, CampItemPageLabelCount);
         ForceAbilityMenuLabels = ReadPointerStringTable(bytes, ForceAbilityMenuLabelAddress, ForceAbilityMenuLabelCount);
         LombardiaAndTopMenuLabels = ReadPointerStringTable(bytes, LombardiaAndTopMenuLabelAddress, LombardiaAndTopMenuLabelCount);
         AnalyzeAndMediumLabels = ReadPointerStringTable(bytes, AnalyzeAndMediumLabelAddress, AnalyzeAndMediumLabelCount);

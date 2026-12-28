@@ -3256,7 +3256,7 @@ public partial class StageScene : Node3D
         // boxed.  The longplay (WA3 part 2, t=3715 s) shows the Item tab -- a flask -- beside
         // four icon-only tabs: a horn, a green swirl, a bird and a star field.
         _campPageBar = new CampPageBar { CustomMinimumSize = new Vector2(0, 40), MouseFilter = Control.MouseFilterEnum.Ignore };
-        _campPageBar.Build(_content, ParchmentGreen, ParchmentInk);
+        _campPageBar.Build(_content, ParchmentGreen, ParchmentInk, font);
         CampPageBarRebuild = () => _campPageBar?.RebuildForCapture();
         campVBox.AddChild(_campPageBar);
         var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
@@ -3354,6 +3354,12 @@ public partial class StageScene : Node3D
         _campItemGrid.BuildTabs(font, ParchmentInk, _content.Executable?.CampItemMenuLabels is { } campLbls169 && campLbls169.Count >= 4
             ? [campLbls169[1], campLbls169[2], campLbls169[3]]
             : ["Use", "Move", "Sort"]);
+        // SCUS_972.03 0x002223C8..0x002223BC: the camp Item page carries a SECOND row of tabs
+        // of its own, the Sort submenu's entries, read from the second camp label table at
+        // 0x002E339C (Sort, Consumables, Gear, Event Items, Skill).
+        _campItemGrid.BuildSortTabs(font, ParchmentInk, _content.Executable?.CampItemPageLabels is { } campPageLbls189 && campPageLbls189.Count >= 5
+            ? [.. campPageLbls189.Take(5)]
+            : ["Sort", "Consumables", "Gear", "Event Items", "Skill"]);
         _campItemGrid.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         campItemGridHolder.AddChild(_campItemGrid);
         campVBox.AddChild(campItemGridHolder);
@@ -3428,12 +3434,22 @@ public partial class StageScene : Node3D
         wmVBox.AddChild(wmBarRow);
         _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
-        // The retail world map's region list, on the right of the map (SCUS_972.03
-        // 0x0029ED60..0x0029EDEC): the names twenty pixels apart, the chosen one in a lighter box.
-        // It is drawn over the map itself, in the game screen's own coordinates.
+        // The retail world map's region list (SCUS_972.03 0x0029ED60..0x0029EDEC): the names twenty
+        // pixels apart in the RIGHT PANEL's own coordinates, the chosen one in a lighter box.
+        //
+        // The retail's world map window is four 64-byte windows -- the frame at +0, the map's base
+        // picture slot at +64, the overlay slot at +128 and this region panel at +192 (the
+        // 'jal 0x11D370' calls at 0x0029EBC0, 0x0029EB6C, 0x0029EB78 and 0x0029EE34) -- and the
+        // names are drawn inside the panel's own frame, not the screen's.
+        //
+        // The longplay's world map (WA3 part 2, t=3729 s) measures that panel: its frame border at
+        // game x 355 to 356 and its top border at game y 90 to 94, with the chosen region's
+        // lighter box from game x 363 to 552 and its top edge at game y 93, so the box's left edge
+        // is the panel's border plus eight game pixels and the first name's top is the panel's
+        // border plus four.
         _worldMapRegions = new WorldMapRegionList
         {
-            Position = new Vector2(0, 0),
+            Position = new Vector2(WorldMapRegionList.PanelX, WorldMapRegionList.PanelY),
             Size = new Vector2(640, 448),
             MouseFilter = Control.MouseFilterEnum.Ignore,
             ZIndex = 2,
@@ -3447,8 +3463,11 @@ public partial class StageScene : Node3D
             (Wild3ButtonPrompt.R2, "Close")));
         _worldMapPanel.AddChild(wmVBox);
         AddChild(_worldMapPanel);
-        // The region list is drawn over the map, in the game screen's own coordinates.
-        _worldMapPanel.AddChild(_worldMapRegions!);
+        // The region list is drawn in the game screen's own coordinates, so it hangs off the screen
+        // rather than off the world map panel (which covers only the middle of it): the retail
+        // draws the names inside the world map window's fourth frame -- the right panel -- and that
+        // panel's border sits at game x 355 and game y 90.
+        AddChild(_worldMapRegions!);
 
         _chapterCard = CreateWindowPanel(0.24f, 0.020f, 0.76f, 0.125f, ignoreMouse: true);
         _chapterCard.AddThemeStyleboxOverride("panel", new StyleBoxFlat
@@ -5741,6 +5760,17 @@ public partial class StageScene : Node3D
         if (_content.Executable is { WorldMapRegionNames.Count: >= 58 } regionNames)
         {
             _worldMapRegions?.SetRegions(regionNames.WorldMapRegionNames, _worldMapRegionCursor);
+            // The list is drawn in the game screen's own coordinates: the 448 game pixels of height
+            // map to the viewport's height, and the right panel's border sits at game x 355 and y 90.
+            if (_worldMapRegions is { } wmRegions && GetViewport() is { } wmViewport)
+            {
+                float wmScale = wmViewport.GetVisibleRect().Size.Y / 448f;
+                wmRegions.GameScale = wmScale;
+                wmRegions.Position = new Vector2(
+                    (WorldMapRegionList.PanelX - (640f - wmViewport.GetVisibleRect().Size.X / wmScale) / 2f) * wmScale,
+                    WorldMapRegionList.PanelY * wmScale);
+                wmRegions.Size = new Vector2(640f * wmScale, 448f * wmScale);
+            }
             lines.Add("");
         }
         for (int i = 0; i < FilgaiaLandmarks.Length; i++)

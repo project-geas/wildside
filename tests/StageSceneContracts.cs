@@ -2971,9 +2971,10 @@ public partial class StageSceneContracts : Node
             // centre and right cells are bright.
             {
                 // The dimmed tint the retail draws an unoffered cell at.
-                if (Scenes.Battle.BattleScene.CommandCrossDimmedTint is not (>= 0.35f and <= 0.45f))
+                float dim179 = Scenes.Battle.BattleScene.CommandCrossDimmedTint;
+                if (dim179 < 0.35f || dim179 > 0.45f)
                     throw new InvalidOperationException(
-                        $"Wave 179: the retail command cross must dim an unoffered cell to about 0.4 of the art, got {Scenes.Battle.BattleScene.CommandCrossDimmedTint}.");
+                        $"Wave 179: the retail command cross must dim an unoffered cell to about 0.4 of the art, got {dim179}.");
                 // The retail draws every cell the same size -- no swell on the cursor's cell.
                 for (int c179 = 0; c179 < 5; c179++)
                 {
@@ -3017,6 +3018,22 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 185: the retail camp menu's page tab bar draws each tab's ICON and then its
+            // LABEL (SCUS_972.03 0x00228168..0x00228278): the icon 24 by 20 at the tab's own x plus
+            // fourteen and the label at that x plus sixteen in a 32-wide box, the label's text from
+            // the camp menu's label table at 0x002E3390.  Only the Item tab carries a label; the four
+            // icon-only tabs have none, which the longplay's camp bar (WA3 part 2, t=3715 s) shows as
+            // the flask with the word "Item" beside it and then four bare icons.
+            {
+                if (CampPageBar.ItemTabLabel != "Item")
+                    throw new InvalidOperationException(
+                        $"Wave 185: the retail camp Item tab's label must be \"Item\", got \"{CampPageBar.ItemTabLabel}\".");
+                // The Item tab's own icon is the command icon 17, the flask.
+                if (CampPageBar.ItemTabCommandIcon != 17)
+                    throw new InvalidOperationException(
+                        $"Wave 185: the retail camp Item tab's icon must be command icon 17, got {CampPageBar.ItemTabCommandIcon}.");
+            }
+
             // Wave 182: the retail camp item list's dimmed names.  The disc's camp item list
             // (SCUS_972.03 0x00221E30..0x00221F00) draws each item's name in colour 1 normally
             // and in the dimmer colour 7 when the item cannot be used where the player stands:
@@ -3047,6 +3064,43 @@ public partial class StageSceneContracts : Node
                 }
             }
 
+            // Wave 189: the camp Item page carries a SECOND row of tabs of its own, the Sort
+            // submenu's entries, read from the second camp label table at 0x002E339C (the disc's
+            // first, 0x002E3390, holds the camp MENU's nine labels).
+            {
+                IReadOnlyList<string> campPage189 = rc.Executable?.CampItemPageLabels ?? [];
+                string[] want189 = ["Sort", "Consumables", "Gear", "Event Items", "Skill"];
+                if (campPage189.Count != want189.Length)
+                    throw new InvalidOperationException(
+                        $"Wave 189: the retail camp Item page's own tab row must hold {want189.Length} labels, got {campPage189.Count}.");
+                for (int i189 = 0; i189 < want189.Length; i189++)
+                {
+                    if (campPage189[i189] != want189[i189])
+                        throw new InvalidOperationException(
+                            $"Wave 189: the retail camp Item page's tab {i189} must be \"{want189[i189]}\", got \"{campPage189[i189]}\".");
+                }
+                // And the camp menu's own row still reads Use, Move and Sort from the first table.
+                IReadOnlyList<string> campMenu189 = rc.Executable?.CampItemMenuLabels ?? [];
+                if (campMenu189.Count < 4 || campMenu189[1] != "Use" || campMenu189[2] != "Move" || campMenu189[3] != "Sort")
+                    throw new InvalidOperationException(
+                        "Wave 189: the retail camp menu's own tab row must read Use, Move and Sort.");
+            }
+
+            // Wave 188: the retail camp item list's column positions.  The three columns sit at fixed
+            // game positions, not at equal shares of the panel: the longplay's camp page (WA3 part 2,
+            // t=3715 s) shows the columns' icons starting at game x 36, 216 and 396 -- a hundred and
+            // eighty pixels apart -- with each row's count right-aligned at its own column's right
+            // edge, the first column's count digits ending at game x 178.  The disc agrees: fifteen
+            // rows to a column ('slti v0,s0,15' at 0x00221F2C) and a twenty game pixel row pitch
+            // ('addiu s4,s4,20' at 0x00221F34).
+            {
+                if (CampItemGrid.GameColumnInset != 36f || CampItemGrid.GameColumnPitch != 180f
+                    || CampItemGrid.GameRowPitch != 20f || CampItemGrid.Rows != 15
+                    || CampItemGrid.Columns != 3 || CampItemGrid.CountRightInset != 178f)
+                    throw new InvalidOperationException(
+                        $"Wave 188: the retail camp item list must put its three columns at game x 36, 216 and 396 with a twenty pixel row pitch and fifteen rows a column, got the inset {CampItemGrid.GameColumnInset}, the pitch {CampItemGrid.GameColumnPitch} and {CampItemGrid.Rows} rows.");
+            }
+
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
             // 0x002D7158 holds the landmarks first and then the regions: the longplay's world map
             // (WA3 part 2, t=3729 s) lists Midland Station, Westwood, East Highlands, Dune Canyon
@@ -3067,12 +3121,17 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException(
                         $"Wave 178: the retail world map table must start with the landmarks, got {regions178[0]} / {regions178[3]}.");
                 // The retail draws the list twenty pixels a row (SCUS_972.03 0x0029ED60..0x0029EDEC:
-                // 'addiu s2,s2,20' at 0x0029EDE4) with the chosen region in a 144 by 20 box.
+                // 'addiu s2,s2,20' at 0x0029EDE4) with the chosen region in a 144 by 20 box, and it
+                // draws the names in the RIGHT PANEL's own coordinates -- the world map window's
+                // fourth frame -- not the screen's.  The longplay's world map (WA3 part 2, t=3729 s)
+                // measures that panel's border at game x 355 and its top at game y 90.
                 if (WorldMapRegionList.RowPitch != 20f || WorldMapRegionList.ListWidth != 144f
                     || WorldMapRegionList.FirstRowY != 16f || WorldMapRegionList.FirstRegionIndex != 53
-                    || WorldMapRegionList.ShownRegions != 5)
+                    || WorldMapRegionList.ShownRegions != 5
+                    || WorldMapRegionList.ListX != 8f || WorldMapRegionList.TextInset != 14f
+                    || WorldMapRegionList.PanelX != 355f || WorldMapRegionList.PanelY != 90f)
                     throw new InvalidOperationException(
-                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart at x=366 y=16, got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
+                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart in the right panel's own coordinates (the panel at x=355 y=90, the list at x=8 y=16, the box 144 wide with the text fourteen in), got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
             }
 
             // Wave 176: the retail battle status window's per-member layout, read off the
