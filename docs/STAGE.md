@@ -909,6 +909,20 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 192 (the retail's global picture table's record format)**: every picture the retail draws -- the battle
+  command cross's icons, the camp menu's tab icons and the world map's map picture alike -- lives in
+  **one** table of sixteen-byte records, and the record's layout is now known from the loader at
+  `0x00160420`: the texture's GS format at `+16` (`li a2,4` and `ori a1,a1,0x6` at `0x00160438`
+  and `0x00160440`), the texel size 14 at `+24`, the **texel pointer** at `+32` (a 64-bit
+  address, `dsll32 a2,a2,0x0` and `or a2,a3,a2` at `0x00160450` and `0x00160458`), the clut pointer
+  at `+64`, and the palette and sprite ids 80, 81, 82 and 83 at `+40`, `+56`, `+72` and `+88`.  The
+  picture's own width, height and colour depth come from a **32-bit word per picture** in the
+  container, read at `0x00160050` as the depth in byte 0, the flags in byte 1, the width in byte 2
+  and the height in byte 3 (`srl v0,v0,0x8`, `andi v0,v0,0xff` and `srl v0,v0,0x10` at
+  `0x0016006C`, `0x00160070` and `0x00160080`).  The texels themselves are **swizzled** by
+  `0x0015FE70`, which computes the standard PS2 page pitch from the width and the depth.  The
+  world map's picture is entry 1728 + 57 of this table, so drawing it needs the container's
+  loader and its de-swizzler; that remains the recorded gap.
 - **Wave 191 (the battle command cross's selected cell uses a second picture)**: the retail marks the cell the
   cursor is on with a **different picture**, not with a scale.  The cross draw at `0x0012B8E4` reads the
   picture descriptor's own `+34` halfword and tests its bits: **bit 0** picks the selected variant
