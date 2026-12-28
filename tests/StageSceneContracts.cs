@@ -3162,6 +3162,17 @@ public partial class StageSceneContracts : Node
                         $"Wave 188: the retail camp item list must put its three columns at game x 36, 216 and 396 with a twenty pixel row pitch and fifteen rows a column, got the inset {CampItemGrid.GameColumnInset}, the pitch {CampItemGrid.GameColumnPitch} and {CampItemGrid.Rows} rows.");
             }
 
+            // Wave 198: the camp Item page's list and its Use / Move / Sort row sit at the
+            // retail's own game y.  The longplay (WA3 part 2, t=3711 s) shows the row's frame at
+            // game y 52, the list's own frame at game y 103 and the first row's icon at game
+            // y 109; the repo's list sat twenty-seven game pixels higher, so the row of names
+            // and the row of icons did not line up with the retail's.
+            {
+                if (CampItemGrid.GameTabRowTop != 21f || CampItemGrid.GameListTop != 53f)
+                    throw new InvalidOperationException(
+                        $"Wave 198: the camp Item page's Use / Move / Sort row must sit at game y 52 and the list must begin at game y 103, got the row at {CampItemGrid.GameTabRowTop} and the list at {CampItemGrid.GameListTop}.");
+            }
+
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
             // 0x002D7158 holds the landmarks first and then the regions: the longplay's world map
             // (WA3 part 2, t=3729 s) lists Midland Station, Westwood, East Highlands, Dune Canyon

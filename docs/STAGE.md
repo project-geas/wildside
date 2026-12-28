@@ -909,6 +909,18 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 198 (the camp Item page's list and its tab row sit at the retail's own game y)**:
+  the camp Item page's Use / Move / Sort row and the item list below it sat **twenty-seven game
+  pixels too high**, so the row of names and the row of icons did not line up with the
+  retail's.  The longplay fixes both: the Use / Move / Sort row's frame is at game y 52 and
+  its labels just below, the list's own frame is at game y 103 and the first row's icon at
+  game y 109 (WA3 part 2, t=3711 s).  The grid now places its rows at the retail's own game
+  y -- the list at 53 and the tab row at 21 -- and lays the tab row out as soon as it is
+  built rather than only when the grid's scale changes.
+  The list's **columns** were already right: the three columns' icons start at game x 36,
+  216 and 396, a hundred and eighty pixels apart, and the rows are twenty game pixels
+  apart (`addiu s4,s4,20` at `0x00221F34`), so the first row now lands on game y 109 in
+  every column at once.
 - **Wave 197 (the camp Item page's own row of five tabs belongs to the Sort submenu)**: the
   camp Item page carries a **second** row of tabs of its own -- Sort, Consumables, Gear, Event
   Items and Skill, from the second camp label table at `0x002E339C` -- and the repo drew
