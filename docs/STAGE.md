@@ -909,6 +909,18 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 195 (the actor path walked point to point, as the retail walks it)**: the retail's `act_path`
+  handler does not move the actor as it reads the path -- it **appends each move's destination to
+  the actor's own track**, and each point carries the **distance walked so far**, which is its
+  time along the path (`add.s $f12,$f1,$f0` at `0x001227E4`, with the speed read from
+  `gp-29576` and the distance just walked from `gp-32748`).  The hook's tick then walks those
+  points **a segment at a time** (`0x001B95A0..0x001B95C4` takes the point's own position and
+  the previous point's, and their differences as the segment's spans).  The repo parsed the path
+  into waypoints but moved the actor **straight from wherever it stood to each waypoint**
+  (`node.Position = track.MoveStart.Lerp(track.MoveEnd, t)`), so an actor with a path of several
+  points cut the corners.  The camp and field actors now collect the path's points with the
+  times the retail gives them and walk them point to point, and the contract asserts both the
+  points and the timing.
 - **Wave 194 (hook 2136's per-actor track, decoded from the disc)**: the hook's `tick`
   (`0x001B9400..0x001BA344`) is a **spline** over the actor's own track points, and its pieces are now
   known.  The slot's `+2` and `+4` are the first two captured coordinates: when either reads zero

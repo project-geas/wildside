@@ -35,6 +35,43 @@ public partial class StageScene
         public float DelayTimer;
         public float SpeedScale = 1f;
         public bool Finished;
+
+        /// <summary>
+        /// The points the path walks through, each with the time it is reached.
+        ///
+        /// SCUS_972.03 <c>0x00122700..0x00122860</c>: the retail's <c>act_path</c> handler does not
+        /// move the actor as it reads the path -- it **appends a point** to the actor's own track
+        /// (the point's pointer is stored at `gp-29980` and the count at `gp-29984` grows by nine
+        /// points a path), and each point carries the time it is reached, which is the distance
+        /// walked so far (`add.s $f12,$f1,$f0` at <c>0x001227E4</c>).  The actor is then walked along
+        /// those points by the hook's tick, a segment at a time.
+        /// </summary>
+        public List<ActorTrackPoint> Points = [];
+
+        /// <summary>The point the track is walking towards, and the one it came from.</summary>
+        public int PointIndex;
+
+        /// <summary>The time along the path the track has reached.</summary>
+        public float TrackTime;
+    }
+
+    /// <summary>One point of an actor's path, with the time along the path it is reached.</summary>
+    private readonly record struct ActorTrackPoint(Vector3 Position, float Time);
+
+    /// <summary>
+    /// The points an actor's path walks through, with the time along the path each is reached.
+    ///
+    /// SCUS_972.03 <c>0x00122700..0x00122860</c>: the retail's <c>act_path</c> handler appends the
+    /// path's points to the actor's own track rather than moving the actor as it reads them, and
+    /// each point carries the distance walked so far, which is its time along the path.
+    /// </summary>
+    public static IReadOnlyList<(Vector3 Position, float Time)> CollectActorTrackPointsForTest(
+        IReadOnlyList<WildArmsPathStep> steps)
+    {
+        List<ActorTrackPoint> points = CollectActorTrackPoints(steps);
+        var result = new List<(Vector3 Position, float Time)>(points.Count);
+        foreach (ActorTrackPoint point in points) result.Add((point.Position, point.Time));
+        return result;
     }
 
     private sealed class ActiveCameraTrack
@@ -1011,15 +1048,73 @@ public partial class StageScene
     private void HandleScriptActorTrack(WildArmsActorTrack track)
     {
         if (!_scriptCutsceneMode && (track.Actor == 0 || track.Actor == -100)) return;
-        _ = ResolveOrSpawnScriptActor(track.Actor);
+        Node3D? node = ResolveOrSpawnScriptActor(track.Actor);
         var active = new ActiveActorTrack
         {
             ActorId = track.Actor,
             Steps = track.Steps,
             Index = 0,
         };
+        // SCUS_972.03 0x00122700..0x00122860: the retail's act_path handler appends the path's
+        // points to the actor's own track rather than moving the actor as it reads them, and each
+        // point carries the time it is reached -- the distance walked so far.  The points are
+        // collected here so the track can be walked a segment at a time, as the retail's hook
+        // 2136 tick does.
+        active.Points = CollectActorTrackPoints(track.Steps);
         _actorTracks[track.Actor] = active;
         AdvanceActorTrack(active, 0f);
+    }
+
+    /// <summary>
+    /// The points an actor's path walks through, each with the time along the path it is reached.
+    /// </summary>
+    /// <remarks>
+    /// The retail's <c>act_path</c> handler (<c>SCUS_972.03 0x00122700..0x00122860</c>) reads the
+    /// path's steps and appends each move's destination to the actor's own track, with the running
+    /// time being the distance walked so far.  The points are collected here in the same order so
+    /// that the track can be walked point to point.
+    /// </remarks>
+    private static List<ActorTrackPoint> CollectActorTrackPoints(IReadOnlyList<WildArmsPathStep> steps)
+    {
+        var points = new List<ActorTrackPoint>();
+        float time = 0f;
+        Vector3 previous = Vector3.Zero;
+        bool havePrevious = false;
+        foreach (WildArmsPathStep step in steps)
+        {
+            Vector3 destination;
+            float duration;
+            switch (step.Kind)
+            {
+                case WildArmsPathStepKind.Move:
+                    destination = new(step.A, step.B, step.C);
+                    duration = Math.Abs(step.D) * Ps2FrameSeconds;
+                    break;
+                case WildArmsPathStepKind.MoveAtSpeed:
+                    destination = new(step.A, step.B, step.C);
+                    duration = 0f;
+                    break;
+                case WildArmsPathStepKind.Waypoint:
+                    destination = new(step.A, step.B, step.C);
+                    duration = 0f;
+                    break;
+                default:
+                    continue;
+            }
+            if (!havePrevious)
+            {
+                previous = destination;
+                havePrevious = true;
+                time = 0f;
+                points.Add(new ActorTrackPoint(destination, time));
+                continue;
+            }
+            // The retail times each point by the distance walked so far.
+            time += (destination - previous).Length();
+            previous = destination;
+            points.Add(new ActorTrackPoint(destination, time));
+        }
+        return points;
     }
 
     private void HandleScriptActorFace(int actorId, int direction)
@@ -1432,8 +1527,42 @@ public partial class StageScene
         if (track.AnimTimer > 0f)
             track.AnimTimer = MathF.Max(0f, track.AnimTimer - dt);
 
-        // Advance active interpolation.
-        if (track.Moving)
+        // Walk the path's points, as the retail's hook 2136 tick does: SCUS_972.03
+        // 0x001B95A0..0x001B95C4 reads the point's own position and the previous point's, takes
+        // their differences as the segment's spans, and blends the two ends of the segment by the
+        // time along the path -- which the act_path handler measured as the distance walked so far.
+        if (track.Points.Count > 1 && !track.Moving)
+        {
+            ActorTrackPoint from = track.Points[track.PointIndex];
+            ActorTrackPoint to = track.Points[Math.Min(track.PointIndex + 1, track.Points.Count - 1)];
+            float span = to.Time - from.Time;
+            float t = span > 1e-4f ? Math.Clamp((track.TrackTime - from.Time) / span, 0f, 1f) : 1f;
+            Vector3 blended = from.Position.Lerp(to.Position, t);
+            if (blended.DistanceSquaredTo(node.Position) > 1e-4f)
+            {
+                node.Visible = true;
+                node.Position = blended;
+                Vector3 d = to.Position - from.Position;
+                d.Y = 0f;
+                if (d.LengthSquared() > 1e-3f)
+                    node.Rotation = new Vector3(node.Rotation.X, Mathf.Atan2(d.X, d.Z), node.Rotation.Z);
+                UpdateScriptActorMeshAnimation(track.ActorId, node, walking: true);
+            }
+            if (track.TrackTime >= to.Time && track.PointIndex + 1 < track.Points.Count)
+            {
+                track.PointIndex++;
+                track.TrackTime = to.Time;
+            }
+            else if (track.PointIndex + 1 >= track.Points.Count)
+            {
+                node.Position = to.Position;
+                UpdateScriptActorMeshAnimation(track.ActorId, node, walking: false);
+            }
+        }
+
+        // Advance active interpolation.  When the path has a point list the walk above drives the
+        // actor, so the straight move only stands in for the paths without one.
+        if (track.Moving && track.Points.Count <= 1)
         {
             track.MoveElapsed = MathF.Min(track.MoveDuration, track.MoveElapsed + dt);
             float t = track.MoveDuration > 0f ? track.MoveElapsed / track.MoveDuration : 1f;
@@ -1449,7 +1578,7 @@ public partial class StageScene
             if (track.MoveElapsed >= track.MoveDuration)
                 track.Moving = false;
         }
-        else
+        else if (!track.Moving)
         {
             UpdateScriptActorMeshAnimation(track.ActorId, node, walking: false);
         }
@@ -1547,12 +1676,30 @@ public partial class StageScene
                     float dist = node.Position.DistanceTo(dest);
                     float spd = Math.Max(20f, Math.Abs(step.D) * 4f);
                     node.Visible = true;
-                    track.MoveStart = node.Position;
-                    track.MoveEnd = dest;
-                    track.MoveElapsed = 0f;
-                    track.MoveDuration = Math.Max(Ps2FrameSeconds, dist / spd);
-                    track.FaceOnMove = true;
-                    track.Moving = true;
+                    // The retail's act_path handler does not move the actor here: it appends the
+                    // waypoint to the actor's own track and lets the hook's tick walk the points.
+                    // The track's clock runs on the distance walked so far, so the waypoint is
+                    // reached after its own length at the waypoint's speed.
+                    if (track.Points.Count > 1)
+                    {
+                        float remaining = MathF.Max(0f, dist);
+                        track.TrackTime += remaining / spd;
+                        track.Moving = true;
+                        track.MoveStart = node.Position;
+                        track.MoveEnd = dest;
+                        track.MoveElapsed = 0f;
+                        track.MoveDuration = Math.Max(Ps2FrameSeconds, remaining / spd);
+                        track.FaceOnMove = true;
+                    }
+                    else
+                    {
+                        track.MoveStart = node.Position;
+                        track.MoveEnd = dest;
+                        track.MoveElapsed = 0f;
+                        track.MoveDuration = Math.Max(Ps2FrameSeconds, dist / spd);
+                        track.FaceOnMove = true;
+                        track.Moving = true;
+                    }
                     track.Index++;
                     return;
                 }

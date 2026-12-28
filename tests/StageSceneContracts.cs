@@ -7,6 +7,7 @@ using Godot;
 using Wol.Games.Wild3;
 using Wol.Games.Wild3.Scenes.Stage;
 using Wol.Games.Wild3.Scenes.Title;
+using Wol.Games.WildArms.Scripts;
 
 namespace Wol.Games.Wild3.Tests;
 
@@ -3062,6 +3063,35 @@ public partial class StageSceneContracts : Node
                         throw new InvalidOperationException(
                             $"Wave 182: the retail camp page leaves item {bright182} bright, so the camp rules must allow it.");
                 }
+            }
+
+            // Wave 195: the actor path's points, and the clock they are timed by.
+            // SCUS_972.03 0x00122700..0x00122860: the retail's act_path handler does not move the
+            // actor as it reads the path -- it appends each move's destination to the actor's own
+            // track, and each point carries the distance walked so far, which is its time along the
+            // path ('add.s $f12,$f1,$f0' at 0x001227E4).  The hook's tick then walks the points a
+            // segment at a time (0x001B95A0..0x001B95C4).
+            {
+                IReadOnlyList<WildArmsPathStep> path195 = [
+                    new(WildArmsPathStepKind.Waypoint, 100, 0, 200, 5),
+                    new(WildArmsPathStepKind.Waypoint, 200, 0, 200, 5),
+                    new(WildArmsPathStepKind.Waypoint, 200, 0, 300, 5),
+                ];
+                IReadOnlyList<(Godot.Vector3 Position, float Time)> points195 =
+                    Scenes.Stage.StageScene.CollectActorTrackPointsForTest(path195);
+                if (points195.Count != 3)
+                    throw new InvalidOperationException(
+                        $"Wave 195: the retail's act_path must append every move to the track, got {points195.Count} points.");
+                // The first point is reached at time zero and each later one at the distance walked.
+                if (MathF.Abs(points195[0].Time) > 1e-3f)
+                    throw new InvalidOperationException(
+                        $"Wave 195: the track's first point must be reached at time zero, got {points195[0].Time}.");
+                float first195 = points195[1].Position.DistanceTo(points195[0].Position);
+                float second195 = points195[2].Position.DistanceTo(points195[1].Position);
+                if (MathF.Abs(points195[1].Time - first195) > 1e-3f
+                    || MathF.Abs(points195[2].Time - (first195 + second195)) > 1e-3f)
+                    throw new InvalidOperationException(
+                        $"Wave 195: the track's points must be timed by the distance walked so far, got {points195[1].Time} and {points195[2].Time} for {first195} and {first195 + second195}.");
             }
 
             // Wave 189: the camp Item page carries a SECOND row of tabs of its own, the Sort
