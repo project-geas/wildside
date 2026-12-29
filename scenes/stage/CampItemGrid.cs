@@ -70,6 +70,24 @@ public sealed partial class CampItemGrid : Control
     private float _gameScale = 1f;
 
     /// <summary>
+    /// The camp menu window's own top margin, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The window carries a two pixel border and an eight pixel margin above its content, so the
+    /// grid's own origin is ten pixels below the screen's top, while the rows are measured from
+    /// the screen's edge.
+    /// </remarks>
+    /// <summary>
+    /// The distance from the screen's top to the grid's own origin, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The grid sits inside the camp menu's window, below the window's tab bar, so its own
+    /// origin is already some way down the screen, while the rows are placed from the screen's
+    /// edge.  The rows are therefore lifted by this much.
+    /// </remarks>
+    public const float WindowTopMargin = 18f;
+
+    /// <summary>
     /// The camp menu's own left edge within the viewport, in game pixels.
     /// </summary>
     /// <remarks>
@@ -98,13 +116,44 @@ public sealed partial class CampItemGrid : Control
     /// The screen's own width at the grid's scale is the viewport's width divided by the scale,
     /// and the screen is centred in the viewport, so the offset is half of what is left over.
     /// </remarks>
+    /// <summary>
+    /// The game screen's left edge in the grid's own coordinates.
+    /// </summary>
+    /// <remarks>
+    /// The screen is centred in the viewport, and the grid sits inside the camp menu's window,
+    /// whose own border and margin take sixteen pixels on its left.
+    /// </remarks>
     private float MeasuredGameLeft()
     {
         if (_gameScale <= 0.05f) return 0f;
         if (GetViewport() is not { } viewport) return 0f;
         float screenWidth = viewport.GetVisibleRect().Size.X / _gameScale;
-        return (screenWidth - 640f) / 2f;
+        float centred = (screenWidth - 640f) / 2f;
+        // The grid is a child of the camp menu's window, so the screen's edge is the viewport's
+        // centre less half the screen's width, less the grid's own distance from the viewport's
+        // left edge -- which the window's border and margin account for.
+        float gridLeft = GetGlobalRect().Position.X / _gameScale;
+        return centred - gridLeft;
     }
+
+    /// <summary>
+    /// The distance from the screen's top to the grid's own origin, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The grid sits inside the camp menu's window, below the window's tab bar, so its own
+    /// origin is already some way down the screen, while the rows are placed from the screen's
+    /// edge.  The rows are therefore lifted by this much.
+    /// </remarks>
+    private float GridTopOffset()
+    {
+        if (_gameScale <= 0.05f) return 0f;
+        return GetGlobalRect().Position.Y / _gameScale;
+    }
+
+    /// <summary>
+    /// The camp menu window's own left margin, in game pixels.
+    /// </summary>
+    public const float WindowLeftMargin = 16f;
 
     /// <summary>The retail camp item list's row pitch in the 640 by 448 game screen.</summary>
     public const float GameRowPitch = 20f;
@@ -121,7 +170,13 @@ public sealed partial class CampItemGrid : Control
     /// top -- the grid starts where the camp panel's content does, and the panel's own title
     /// and margin take the rest.
     /// </remarks>
-    public const float GameTabRowTop = 21f;
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3711 s) shows the row's frame at game y 52 and its labels just
+    /// below, and the list's own frame at game y 103 with the first row's icon at game y 109.
+    /// The grid sits inside the camp menu's window, whose own border and margin take sixteen
+    /// pixels, so these are measured from the screen's edge.
+    /// </remarks>
+    public const float GameTabRowTop = 53.4f;
 
     /// <summary>
     /// Where the retail's item list begins, in the 640 by 448 game screen.
@@ -132,7 +187,7 @@ public sealed partial class CampItemGrid : Control
     /// below the camp menu's Use / Move / Sort row's frame at game y 52 -- and the grid, which
     /// sits inside the camp panel, has to start its rows there.
     /// </remarks>
-    public const float GameListTop = 53f;
+    public const float GameListTop = 107.5f;
 
     /// <summary>
     /// Where the retail's item count is right-aligned, in the 640 by 448 game screen: the
@@ -252,16 +307,60 @@ public sealed partial class CampItemGrid : Control
     /// </remarks>
     public bool SortTabsVisible => _sortLabels.Length > 0 && _sortLabels[0] is { } first && first.Visible;
 
-    /// <summary>Marks which of the retail's three tabs is active: 0 <c>Use</c>, 1 <c>Move</c>, 2 <c>Sort</c>.</summary>
+    /// <summary>
+    /// Marks which of the retail's three tabs is active: 0 <c>Use</c>, 1 <c>Move</c>, 2 <c>Sort</c>.
+    /// </summary>
+    /// <remarks>
+    /// SCUS_972.03 <c>0x00222088..0x002220A0</c>: the retail draws the **active** tab in a
+    /// raised box -- ten or thirty-two wide at the tab's own x, which is sixteen, sixty-four or
+    /// one hundred and twenty-eight -- and the longplay (WA3 part 2, t=3711 s) shows it that way:
+    /// "Use" sits in a box at the row's left with "Move" and "Sort" beside it in the panel's own
+    /// ink.  So the active tab is drawn in the panel's ink inside a light frame, and the tabs
+    /// that are not active are the panel's ink on their own.
+    /// </remarks>
     public void SetActiveTab(int active)
     {
+        _activeTab = active;
         for (int i = 0; i < _tabLabels.Length; i++)
         {
             if (_tabLabels[i] is not { } tab) continue;
-            tab.AddThemeColorOverride("font_color", i == active ? new Color(1f, 0.92f, 0.62f) : _ink);
+            // The retail draws the active tab in the panel's own ink inside a raised frame, and
+            // the tabs that are not active in the panel's ink on their own.
+            tab.AddThemeColorOverride("font_color", _ink);
+            bool on = i == active;
+            tab.AddThemeStyleboxOverride("normal", on ? ActiveTabFrame() : new StyleBoxEmpty());
+            tab.AddThemeStyleboxOverride("focus", on ? ActiveTabFrame() : new StyleBoxEmpty());
+            tab.AddThemeStyleboxOverride("hover", on ? ActiveTabFrame() : new StyleBoxEmpty());
+            tab.AddThemeStyleboxOverride("pressed", on ? ActiveTabFrame() : new StyleBoxEmpty());
         }
     }
 
+    /// <summary>
+    /// The retail's frame round the camp Item submenu's active tab.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3711 s) shows "Use" inside a light frame on the row's
+    /// parchment, and the disc draws the active tab in the panel's own ink.
+    /// </remarks>
+    private static StyleBoxFlat ActiveTabFrame() => new()
+    {
+        BgColor = new Color(0f, 0f, 0f, 0f),
+        BorderColor = new Color(0.85f, 0.80f, 0.60f),
+        BorderWidthLeft = 1,
+        BorderWidthRight = 1,
+        BorderWidthTop = 1,
+        BorderWidthBottom = 1,
+        ContentMarginLeft = 3,
+        ContentMarginRight = 3,
+        ContentMarginTop = 1,
+        ContentMarginBottom = 1,
+    };
+
+    /// <summary>The camp Item submenu's three tabs, at their own game pixels.</summary>
+    private static readonly float[] TabGameX = [16f, 64f, 128f];
+
+    /// <summary>Which of the camp Item submenu's three tabs is the active one.</summary>
+    private int _activeTab = -1;
     /// <summary>Builds the grid's rows: three columns of fifteen, each an icon, a name and a count.</summary>
     public void Build(Font? font, Color ink)
     {
@@ -324,6 +423,18 @@ public sealed partial class CampItemGrid : Control
     }
 
     /// <summary>
+    /// Places the grid's rows again, which the scene asks for once the panel has its size.
+    /// </summary>
+    public void Relayout()
+    {
+        LayoutRows();
+        // The grid's own size is only known once the window has laid out, and the rows are
+        // placed against it, so the rows are placed again when the grid is resized.
+        Resized -= LayoutRows;
+        Resized += LayoutRows;
+    }
+
+    /// <summary>
     /// Places the grid's rows: the retail's three columns of fifteen, the column pitch
     /// twenty pixels and the row pitch twenty pixels in the 640 by 448 game screen, scaled
     /// to the panel.
@@ -332,6 +443,8 @@ public sealed partial class CampItemGrid : Control
     {
         if (Size.X <= 0f || Size.Y <= 0f) return;
         if (_font is null) return;
+        // The grid's own place in the window is not known until the window has laid out, so
+        // the rows are placed against the grid's own origin plus the window's top margin.
         
         float columnWidth = Size.X / Columns;
         // The retail's camp item list is laid out in the 640 by 448 game screen: the rows are
@@ -356,8 +469,11 @@ public sealed partial class CampItemGrid : Control
             int row = i % Rows;
 
             // The list begins at the retail's own game y, and the tab row takes the top of the
-            // grid above it.
-            cell.Position = new Vector2((MeasuredGameLeft() + GameColumnInset) + column * columnPitch, GameListTop * scale + row * rowPitch);
+            // grid above it.  Every term here is in game pixels and is scaled once, so the
+            // column's own inset and the screen's left edge are scaled with the pitches.
+            cell.Position = new Vector2(
+                (MeasuredGameLeft() + GameColumnInset) * scale + column * columnPitch,
+                (GameListTop - GridTopOffset()) * scale + row * rowPitch);
             cell.Size = new Vector2(cellWidth, rowPitch);
             // The retail's icon is 24 by 20 in the game screen, then the name, then the
             // right-aligned count at the column's right edge.
@@ -381,7 +497,7 @@ public sealed partial class CampItemGrid : Control
                 // inside the column so the next column's icon does not collide with it: in the
                 // 640 by 448 game screen the longplay (WA3 part 2, t=3715 s) shows the first
                 // column's count digits ending at x=178, with the second column's icon at x=184.
-                count.Position = new Vector2((MeasuredGameLeft() + GameColumnInset + CountRightInset + column * columnPitch) * scale - countWidth, 0f);
+                count.Position = new Vector2((MeasuredGameLeft() + GameColumnInset + CountRightInset + column * GameColumnPitch) * scale - countWidth, 0f);
                 count.Size = new Vector2(countWidth, iconHeight);
                 count.AddThemeFontSizeOverride("font_size", Math.Max(9, (int)MathF.Round(13f * scale)));
             }
@@ -397,13 +513,18 @@ public sealed partial class CampItemGrid : Control
         // has its own row of five, the Sort submenu's entries, from the second label table at
         // 0x002E339C (Sort, Consumables, Gear, Event Items, Skill).
         float tabPitch = 64f * scale;
+        // The disc draws each tab's label with its own width -- nine for Use, twelve for Move and
+        // thirty-two for Sort ('li a2,9' / 'li a1,12' / 'li a3,32' at 0x00221FF4 / 0x00222014 /
+        // 0x0022203C) -- so the active tab's frame wraps the word and not the whole slot.
+        float[] tabWidths = [9f, 12f, 32f];
         for (int i = 0; i < _tabLabels.Length; i++)
         {
             if (_tabLabels[i] is not { } tab) continue;
             // The longplay's camp Item page (WA3 part 2, t=3711 s) shows the Use / Move / Sort
             // row's frame at game y 52, so the row's labels sit just below it.
-            tab.Position = new Vector2((16f + i * 64f) * scale, GameTabRowTop * scale);
-            tab.Size = new Vector2(tabPitch, 20f * scale);
+            float w = i < tabWidths.Length ? tabWidths[i] : 32f;
+            tab.Position = new Vector2((MeasuredGameLeft() + 16f + i * 64f) * scale, (GameTabRowTop - GridTopOffset()) * scale);
+            tab.Size = new Vector2(w * scale, 20f * scale);
         }
         // The camp Item page's own five tabs, the Sort submenu's entries, in their own row under
         // the camp menu's Use / Move / Sort row.

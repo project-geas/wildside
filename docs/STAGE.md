@@ -909,6 +909,29 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 208 (the camp Item page's own tab row and its box, from the disc)**: the disc draws
+  the camp Item page's Use / Move / Sort row from the label table at `0x002E3390`, with each
+  label at the row's own x and width -- **Use at sixteen** wide nine, **Move at sixty-four**
+  wide twelve and **Sort at one hundred and twenty-eight** wide thirty-two
+  (`li a0,36` / `li a2,9` at `0x00221FEC` / `0x00221FF4`, `li a0,16` / `li a1,12` at
+  `0x00222010` / `0x00222014` and `li a0,128` / `li a3,32` at `0x00222048` /
+  `0x0022204C`) -- and it draws the **active** tab's frame around the word
+  (`li a1,10` and `li a2,32` at `0x00222088` and `0x0022208C`).
+  The longplay (WA3 part 2, t=3711 s) shows it that way: "Use" sits inside a light frame
+  at the row's left with "Move" and "Sort" beside it in the panel's own ink, where the repo
+  had them all in a pale yellow with no frame.  The row and the list are now placed at the
+  retail's own game y -- the row at **52** and the list's first row's icon at **109** -- and
+  the grid's own origin is measured from where the grid actually sits, so the rows land
+  where the retail puts them rather than where the window's content happens to begin.  The
+  list's own columns are placed the same way, so the three columns begin at game x 36, 216 and
+  396 as the retail draws them.
+- **Wave 207 (the world map's own row: the star and the warp star count)**: the retail's
+  world map carries a row of its own under the camp tab bar: a gold **five pointed star**
+  and the word "Warp Star" with the number of warp stars the player holds.  The longplay
+  (WA3 part 2, t=3729 s) shows the star's ink at game x 225 to 237 and y 64 to 80, and the
+  star is the inline UI icon **155** at `0x0030B690` -- the gold five pointed outline in
+  that table.  The repo's row was its own, a RADAR bar and a FILGAIA bar, so the star and
+  the count now stand where the retail puts them.
 - **Wave 206 (the world map's region list's own box, from the disc)**: the chosen region's
   highlight box is drawn at the right panel's own x **sixteen** and y **twelve**, 144 wide
   and 20 tall, and the name is drawn fourteen pixels inside it -- `li a0,16` at

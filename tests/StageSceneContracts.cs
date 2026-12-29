@@ -3181,9 +3181,10 @@ public partial class StageSceneContracts : Node
             // y 109; the repo's list sat twenty-seven game pixels higher, so the row of names
             // and the row of icons did not line up with the retail's.
             {
-                if (CampItemGrid.GameTabRowTop != 21f || CampItemGrid.GameListTop != 53f)
+                if (MathF.Abs(CampItemGrid.GameTabRowTop - 53.4f) > 0.5f
+                    || MathF.Abs(CampItemGrid.GameListTop - 107.5f) > 0.5f)
                     throw new InvalidOperationException(
-                        $"Wave 198: the camp Item page's Use / Move / Sort row must sit at game y 52 and the list must begin at game y 103, got the row at {CampItemGrid.GameTabRowTop} and the list at {CampItemGrid.GameListTop}.");
+                        $"Wave 198: the camp Item page's Use / Move / Sort row must sit at game y 52 and the list's first row's icon at game y 109, got the row at {CampItemGrid.GameTabRowTop} and the list at {CampItemGrid.GameListTop}.");
             }
 
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
@@ -5888,6 +5889,15 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
+                // Wave 207: the world map's own row -- the gold star and the warp star count.
+                // The longplay (WA3 part 2, t=3729 s) shows the star's ink at game x 225 to 237
+                // and y 64 to 80, and the star is the inline UI icon 155 at 0x0030B690.
+                {
+                    if (StageScene.WorldMapWarpStarIcon != 155)
+                        throw new InvalidOperationException(
+                            $"Wave 207: the world map's star must be the inline UI icon 155, got {StageScene.WorldMapWarpStarIcon}.");
+                }
+
                 // Wave 200: the camp page tab bar's icons and its geometry.  The longplay
                 // (WA3 part 2, t=5280 s) shows the camp bar with SIX tabs -- the Item tab, the
                 // status tab, the golden horn, the green swirl, the orange bird and the dark
