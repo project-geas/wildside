@@ -111,12 +111,23 @@ jobs:
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Restore the unpacked Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
         if: always()
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the unpacked Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
 
       - name: Fetch wol-engine-release SDK (linux-x64)
         run: |
@@ -154,12 +165,23 @@ jobs:
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Restore the unpacked Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
         if: always()
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the unpacked Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
 
       - name: Fetch wol-engine-release SDK (linux-x64) & Godot export templates
         run: |
@@ -174,8 +196,12 @@ jobs:
           if [ ! -f /tmp/templates.tpz ]; then
             curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           fi
-          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
-          mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          if [ ! -d /tmp/godot-templates/templates ]; then
+            mkdir -p /tmp/godot-templates
+            unzip -q /tmp/templates.tpz -d /tmp/godot-templates
+          fi
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          cp -R /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Export Linux x86_64 release
         run: |
@@ -207,12 +233,23 @@ jobs:
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Restore the unpacked Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
         if: always()
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the unpacked Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
 
       - name: Fetch wol-engine-release SDKs (linux-x64 editor + windows-x64 native) & export templates
         run: |
@@ -231,8 +268,12 @@ jobs:
           if [ ! -f /tmp/templates.tpz ]; then
             curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           fi
-          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
-          mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          if [ ! -d /tmp/godot-templates/templates ]; then
+            mkdir -p /tmp/godot-templates
+            unzip -q /tmp/templates.tpz -d /tmp/godot-templates
+          fi
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          cp -R /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Export Windows x86_64 release
         run: |
@@ -267,12 +308,23 @@ jobs:
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Restore the unpacked Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
         if: always()
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the unpacked Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
 
       - name: Fetch wol-engine-release SDK (macos-universal) & Godot export templates
         run: |
@@ -287,8 +339,12 @@ jobs:
           if [ ! -f /tmp/templates.tpz ]; then
             curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           fi
-          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
-          mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          if [ ! -d /tmp/godot-templates/templates ]; then
+            mkdir -p /tmp/godot-templates
+            unzip -q /tmp/templates.tpz -d /tmp/godot-templates
+          fi
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          cp -R /tmp/godot-templates/templates/. "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Export macOS Universal release
         env:
@@ -335,12 +391,23 @@ jobs:
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Restore the unpacked Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
         if: always()
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the unpacked Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
 
       - name: Fetch wol-engine-release SDK (android-arm64) & Godot export templates
         run: |
@@ -355,8 +422,12 @@ jobs:
           if [ ! -f /tmp/templates.tpz ]; then
             curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           fi
-          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
-          mv /tmp/templates_raw/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          if [ ! -d /tmp/godot-templates/templates ]; then
+            mkdir -p /tmp/godot-templates
+            unzip -q /tmp/templates.tpz -d /tmp/godot-templates
+          fi
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          cp -R /tmp/godot-templates/templates/. "$HOME/.local/share/godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Configure Android debug keystore & export APK
         env:
@@ -413,12 +484,23 @@ jobs:
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Restore the unpacked Godot export templates
+        uses: actions/cache@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
         if: always()
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Save the unpacked Godot export templates
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/godot-templates
+          key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
 
       - name: Fetch wol-engine-release SDK (ios-arm64) & Godot export templates
         run: |
@@ -434,12 +516,14 @@ jobs:
           # archive, so the downloaded one is cached: without the cache the iOS build
           # spends most of its quarter of an hour fetching it.
           if [ ! -f /tmp/templates.tpz ]; then
-            if [ ! -f /tmp/templates.tpz ]; then
             curl --fail --location --retry 4 --retry-delay 5 --retry-all-errors "https://downloads.godotengine.org/?version=${GODOT_VERSION}&flavor=stable&slug=mono_export_templates.tpz&platform=templates" -o /tmp/templates.tpz
           fi
+          if [ ! -d /tmp/godot-templates/templates ]; then
+            mkdir -p /tmp/godot-templates
+            unzip -q /tmp/templates.tpz -d /tmp/godot-templates
           fi
-          unzip -q /tmp/templates.tpz -d /tmp/templates_raw
-          mv /tmp/templates_raw/templates/* "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          mkdir -p "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
+          cp -R /tmp/godot-templates/templates/. "$HOME/Library/Application Support/Godot/export_templates/${GODOT_TEMPLATE_DIR}/"
 
       - name: Export iOS Xcode project & build unsigned IPA
         env:
