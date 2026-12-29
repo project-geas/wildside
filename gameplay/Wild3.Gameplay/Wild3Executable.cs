@@ -740,6 +740,8 @@ public sealed class Wild3Executable
     /// </remarks>
     public static readonly int[] CampStatusFormatOffsets = [0x08, 0x18, 0x28, 0x38, 0x68, 0x78, 0x88];
 
+
+
     /// <summary>The camp STATUS page's card format strings, read from the disc.</summary>
     public IReadOnlyList<string> CampStatusFormats { get; }
 
