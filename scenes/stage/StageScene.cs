@@ -200,6 +200,9 @@ public partial class StageScene : Node3D
     /// <summary>The world map's row's star icon: the inline UI icon 155, the gold five pointed star.</summary>
     private TextureRect? _worldMapWarpStarIcon;
 
+    /// <summary>The world map's row's words: "Warp Star".</summary>
+    private Label? _worldMapWarpStarTag;
+
     /// <summary>
     /// The camp STATUS page's cards' three gauges: the force points', the material count's
     /// and the vitality's.
@@ -3631,24 +3634,38 @@ public partial class StageScene : Node3D
         // two bars, the radar's and the completion's, are the repo's own, so they go.
         // The row is placed by hand in the game's own coordinates: the star at game x 208
         // and y 44, the words at 225 and the count at 402.
-        var wmBarRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
-        wmBarRow.AddThemeConstantOverride("separation", 8);
+        var wmBarRow = new Control
+        {
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            AnchorLeft = 0f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 1f,
+            OffsetLeft = 0f,
+            OffsetRight = 0f,
+            OffsetTop = 0f,
+            OffsetBottom = 0f,
+        };
         _worldMapWarpStarIcon = new TextureRect
         {
             TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
             ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
             StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
-            CustomMinimumSize = new Vector2(24, 20),
             MouseFilter = Control.MouseFilterEnum.Ignore,
         };
         wmBarRow.AddChild(_worldMapWarpStarIcon);
         var warpTag = new Label { Text = "Warp Star", Modulate = ParchmentInk };
+        _worldMapWarpStarTag = warpTag;
         ApplyFont(warpTag, font, 14);
+        warpTag.MouseFilter = Control.MouseFilterEnum.Ignore;
         _worldMapWarpStarCount = new Label { Text = "0", Modulate = ParchmentInk };
         ApplyFont(_worldMapWarpStarCount, font, 14);
+        _worldMapWarpStarCount.MouseFilter = Control.MouseFilterEnum.Ignore;
         wmBarRow.AddChild(warpTag);
         wmBarRow.AddChild(_worldMapWarpStarCount);
         wmVBox.AddChild(wmBarRow);
+        // The row is placed in the game's own coordinates, so it is drawn on its own.
+        wmBarRow.SetAsTopLevel(true);
         _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
         // The retail world map's region list (SCUS_972.03 0x0029ED60..0x0029EDEC): the names twenty
@@ -3775,6 +3792,46 @@ public partial class StageScene : Node3D
     /// <c>0x0030B690</c> holds it at 155.
     /// </remarks>
     public const int WorldMapWarpStarIcon = 155;
+
+    /// <summary>
+    /// Places the retail world map's own top row in the game's own coordinates.
+    /// </summary>
+    private void LayoutWorldMapBarRow()
+    {
+        if (_worldMapWarpStarIcon is null) return;
+        if (GetViewport() is not { } viewport) return;
+        float scale = viewport.GetVisibleRect().Size.Y / 448f;
+        if (scale <= 0.05f) return;
+        float screenLeft = (viewport.GetVisibleRect().Size.X / scale - 640f) / 2f;
+        if (_worldMapWarpStarIcon.GetParent() is not Control row) return;
+        Vector2 origin = row.GetGlobalRect().Position;
+        // The row is a child of the world map window's own column, so its places are
+        // measured from the window's top, which the panel's own origin gives.
+        // The row is a child of the world map window's own column, which puts it below the
+        // window's own tab, so the places inside it are measured from there.
+        float windowTop = 0f;
+        if (_worldMapPanel is { } wmPanel && wmPanel.GetChild(0) is Control wmBox)
+            windowTop = wmBox.Position.Y / scale;
+        if (_worldMapWarpStarIcon is { } star)
+        {
+            star.Position = new Vector2(
+                (screenLeft + WorldMapBarStarX) * scale,
+                WorldMapBarStarY * scale);
+            star.Size = new Vector2(16f * scale, 16f * scale);
+        }
+        if (_worldMapWarpStarTag is { } tag)
+        {
+            tag.Position = new Vector2(
+                (screenLeft + WorldMapBarTextX) * scale,
+                (WorldMapBarStarY + 3f) * scale);
+        }
+        if (_worldMapWarpStarCount is { } count)
+        {
+            count.Position = new Vector2(
+                (screenLeft + WorldMapBarCountX) * scale,
+                (WorldMapBarStarY + 2f) * scale);
+        }
+    }
 
     /// <summary>
     /// The retail world map's own top row, in game pixels.
@@ -6010,6 +6067,9 @@ public partial class StageScene : Node3D
             starIcon.Texture = starTex;
         if (_worldMapWarpStarCount is not null)
             _worldMapWarpStarCount.Text = _content.World.GetItemCount(Wild3ItemIds.WarpStar).ToString();
+        // The row is placed in the game's own coordinates: the star at game x 208 and y 44,
+        // the words at 225 and the count at 402.
+        LayoutWorldMapBarRow();
         string locLbl = RetailLocationName.Length > 0 ? RetailLocationName : (StageTitle.Length > 0 ? StageTitle : "Filgaia");
         var lines = new List<string>
         {

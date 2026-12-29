@@ -921,6 +921,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   and y 98 as the retail draws them.
   What the world map still does not have is the **map's art**: the picture is in the
   disc's `SShd` file, which the retail's own installer does not copy.
+  The row itself is now placed at the retail's own places -- the star at game x 208 to
+  219 and y 47 to 57, the words at 228 and the count at 403 -- and the star is the retail's
+  own gold five pointed outline.
 - **Wave 213 (the camp menu's tab bar is a window, with the active page's tab
   expanded)**: the retail's camp bar is not a row of bare icons but a **window**: a
   dark band with a light frame from game x 38 to 607 and from game y 0 to 40, with the
