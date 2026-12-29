@@ -292,9 +292,7 @@ jobs:
 
   build-macos:
     name: Build macOS (Universal)
-    # The iOS build comes first (see build-ios) and this one follows it, so the two macOS
-    # jobs never compete for the same small runner pool.
-    needs: [verify, build-ios]
+    needs: verify
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -466,11 +464,11 @@ jobs:
 
   build-ios:
     name: Build iOS (arm64)
-    # The iOS build takes thirteen minutes once it has a runner and the macOS Universal build
-    # three, and both share the small macos-15 runner pool.  Running the iOS build FIRST means
-    # it has the pool to itself, and the shorter Universal build follows it: with the two
-    # competing, whichever is second waits in the queue and is cut off before it can report.
-    needs: verify
+    # The macOS Universal build takes three minutes and the iOS build fourteen, and both
+    # share the small macos-15 runner pool.  This one runs second so that the long build
+    # never waits behind the short one: with the two competing, whichever is second waits in
+    # the queue and is cut off by the platform's fifteen minute ceiling before it can report.
+    needs: [verify, build-macos]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
