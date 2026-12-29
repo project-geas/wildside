@@ -5875,12 +5875,18 @@ public partial class StageScene : Node3D
             // map to the viewport's height, and the right panel's border sits at game x 355 and y 90.
             if (_worldMapRegions is { } wmRegions && GetViewport() is { } wmViewport)
             {
+                // The region list is drawn in the GAME SCREEN's own coordinates: the screen is
+                // scaled to the viewport and centred in it, and the right panel's border is at
+                // game x 355.  The list hangs off the screen rather than off the world map's
+                // window, which the repo places in the middle of the viewport.
                 float wmScale = wmViewport.GetVisibleRect().Size.Y / 448f;
                 wmRegions.GameScale = wmScale;
+                float wmScreenLeft = (wmViewport.GetVisibleRect().Size.X / wmScale - 640f) / 2f;
                 wmRegions.Position = new Vector2(
-                    (WorldMapRegionList.PanelX - (640f - wmViewport.GetVisibleRect().Size.X / wmScale) / 2f) * wmScale,
+                    (wmScreenLeft + WorldMapRegionList.PanelX) * wmScale,
                     WorldMapRegionList.PanelY * wmScale);
                 wmRegions.Size = new Vector2(640f * wmScale, 448f * wmScale);
+                wmRegions.SetAsTopLevel(true);
             }
             lines.Add("");
         }

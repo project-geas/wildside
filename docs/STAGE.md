@@ -909,6 +909,14 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 210 (the world map's region list hangs off the game screen)**: the retail's world
+  map is a **full screen** window, so its region list is drawn in the game screen's own
+  coordinates: the screen is scaled to the viewport and centred in it, and the right
+  panel's border is at game x 355.  The repo's list was a child of a world map panel
+  placed in the middle of the viewport, so the names came out about seventy game pixels
+  to the left of where the longplay shows them.  The list now hangs off the screen
+  rather than off the window, and the names begin at game x 369 as the retail draws
+  them.
 - **Wave 209 (the camp Item page's scrollbar, from the disc)**: the retail's camp Item page
   carries a **scrollbar** on its right, which the repo did not draw.  The disc's camp Item
   page draw asks for it at `0x002220E4`: `jal 0x00125810` with the rectangle **x 600,
