@@ -909,6 +909,21 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 213 (the camp menu's tab bar is a window, with the active page's tab
+  expanded)**: the retail's camp bar is not a row of bare icons but a **window**: a
+  dark band with a light frame from game x 38 to 607 and from game y 0 to 40, with the
+  **active** page's tab standing proud of it on the left and carrying the page's name in
+  its tail.  The longplay (WA3 part 2, t=3711 s) shows the camp's Item page with the
+  flask's tab at game x 169, the word "Item" from 211 to 256 and the tab's tail running
+  to 283, and then the four icon-only tabs -- the horn, the swirl, the bird and the dark
+  blue constellation -- at game x 281, 331, 379 and 428.  The camp's Status page
+  (t=5280 s) shows a different bar: six equal cells at game x 169, 203, 257, 307, 360 and
+  413, with no name at all.
+  The repo had a bare row of six icons with the word "Item" drawn over the second one,
+  so the bar is now a window with the active page's tab expanded over it, and the tabs
+  sit at the retail's own places.
+  What the bar does not yet have is the retail's **sloping shoulder**: the active tab's
+  tail slopes down to the bar's own top edge, which the repo draws as a square corner.
 - **Wave 212 (the camp STATUS page's card grid, its numbers and its gauges, from the
   disc and the longplay)**: the retail's status page shows the four members' cards in a
   **two by two grid**, each card two hundred and seventy-five game pixels wide and one

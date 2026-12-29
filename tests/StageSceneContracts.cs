@@ -5930,12 +5930,12 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException(
                         $"Wave 200: the retail camp menu must have six pages, got {CampPageBar.PageCount}.");
                 if (CampPageBar.TabIconSize != 32 || CampPageBar.TabPitch != 48f
-                    || CampPageBar.ItemTabX != 188f || CampPageBar.TabGameX.Length != 6
-                    || CampPageBar.TabGameX[0] != 187f || CampPageBar.TabGameX[1] != 233f
-                    || CampPageBar.TabGameX[2] != 283f || CampPageBar.TabGameX[3] != 331f
-                    || CampPageBar.TabGameX[4] != 378f || CampPageBar.TabGameX[5] != 427f)
+                    || CampPageBar.ItemTabX != 169f || CampPageBar.TabGameX.Length != 6
+                    || CampPageBar.TabGameX[0] != 169f || CampPageBar.TabGameX[1] != 203f
+                    || CampPageBar.TabGameX[2] != 257f || CampPageBar.TabGameX[3] != 307f
+                    || CampPageBar.TabGameX[4] != 360f || CampPageBar.TabGameX[5] != 413f)
                     throw new InvalidOperationException(
-                        $"Wave 200: the camp page tab bar must put its six icons at game x 187, 233, 283, 331, 378 and 427, with thirty-two pixel icons, got the size {CampPageBar.TabIconSize}, the pitch {CampPageBar.TabPitch} and the positions [{string.Join(",", CampPageBar.TabGameX)}].");
+                        $"Wave 200: the camp page tab bar must put its six icons at game x 169, 203, 257, 307, 360 and 413, with thirty-two pixel icons, got the size {CampPageBar.TabIconSize}, the pitch {CampPageBar.TabPitch} and the positions [{string.Join(",", CampPageBar.TabGameX)}].");
 
                 // Wave 200: the camp STATUS page's own labels, read from the executable's string
                 // block at 0x004DAD98: LV, HP, FP, VIT, MTC, NXT and CONDITION.
@@ -5971,6 +5971,19 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException(
                                 $"Wave 212: the camp status page's format {i212} must be \"{want212[i212]}\", got \"{fmt212[i212]}\".");
                     }
+                }
+
+                // Wave 213: the camp menu's tab bar's own window and its active page's tab.
+                // The longplay (WA3 part 2, t=3711 s) shows the bar as a window from game
+                // x 38 to 607 and y 0 to 40, with the active page's tab standing proud of it
+                // on the left and running from game x 169 to 283.
+                {
+                    if (CampPageBar.BarWindowLeft != 38f || CampPageBar.BarWindowRight != 607f
+                        || CampPageBar.BarWindowTop != 0f || CampPageBar.BarWindowBottom != 40f
+                        || CampPageBar.ActiveTabLeft != 169f || CampPageBar.ActiveTabRight != 283f
+                        || CampPageBar.ActiveCellLeft != 169f || CampPageBar.ActiveTitleLeft != 211f)
+                        throw new InvalidOperationException(
+                            $"Wave 213: the camp bar's window must be at game x 38 to 607 and y 0 to 40 with the active tab from 169 to 283 and the title at 211, got the window {CampPageBar.BarWindowLeft}..{CampPageBar.BarWindowRight} by {CampPageBar.BarWindowTop}..{CampPageBar.BarWindowBottom}, the tab {CampPageBar.ActiveTabLeft}..{CampPageBar.ActiveTabRight} and the title {CampPageBar.ActiveTitleLeft}.");
                 }
 
                 // Wave 212: the camp STATUS page's card grid and its three gauges, read off
