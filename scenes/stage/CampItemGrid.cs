@@ -69,6 +69,43 @@ public sealed partial class CampItemGrid : Control
 
     private float _gameScale = 1f;
 
+    /// <summary>
+    /// The camp menu's own left edge within the viewport, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The game's 640 by 448 screen is scaled to the viewport and **centred** in it, so the
+    /// screen's left edge is not the viewport's.  The retail's world map draws its region list
+    /// at <c>(PanelX - (640 - viewportWidth / scale) / 2) * scale</c>, and the camp menu's item
+    /// list and tab bar use the same origin.
+    /// </remarks>
+    public float GameLeft
+    {
+        get => _gameLeft;
+        set
+        {
+            if (Mathf.IsEqualApprox(_gameLeft, value)) return;
+            _gameLeft = value;
+            LayoutRows();
+        }
+    }
+
+    private float _gameLeft;
+
+    /// <summary>
+    /// The camp menu's own left edge, worked out from the viewport the grid sits in.
+    /// </summary>
+    /// <remarks>
+    /// The screen's own width at the grid's scale is the viewport's width divided by the scale,
+    /// and the screen is centred in the viewport, so the offset is half of what is left over.
+    /// </remarks>
+    private float MeasuredGameLeft()
+    {
+        if (_gameScale <= 0.05f) return 0f;
+        if (GetViewport() is not { } viewport) return 0f;
+        float screenWidth = viewport.GetVisibleRect().Size.X / _gameScale;
+        return (screenWidth - 640f) / 2f;
+    }
+
     /// <summary>The retail camp item list's row pitch in the 640 by 448 game screen.</summary>
     public const float GameRowPitch = 20f;
 
@@ -320,7 +357,7 @@ public sealed partial class CampItemGrid : Control
 
             // The list begins at the retail's own game y, and the tab row takes the top of the
             // grid above it.
-            cell.Position = new Vector2(GameColumnInset + column * columnPitch, GameListTop * scale + row * rowPitch);
+            cell.Position = new Vector2((MeasuredGameLeft() + GameColumnInset) + column * columnPitch, GameListTop * scale + row * rowPitch);
             cell.Size = new Vector2(cellWidth, rowPitch);
             // The retail's icon is 24 by 20 in the game screen, then the name, then the
             // right-aligned count at the column's right edge.
@@ -344,7 +381,7 @@ public sealed partial class CampItemGrid : Control
                 // inside the column so the next column's icon does not collide with it: in the
                 // 640 by 448 game screen the longplay (WA3 part 2, t=3715 s) shows the first
                 // column's count digits ending at x=178, with the second column's icon at x=184.
-                count.Position = new Vector2((GameColumnInset + CountRightInset + column * columnPitch) * scale - countWidth, 0f);
+                count.Position = new Vector2((MeasuredGameLeft() + GameColumnInset + CountRightInset + column * columnPitch) * scale - countWidth, 0f);
                 count.Size = new Vector2(countWidth, iconHeight);
                 count.AddThemeFontSizeOverride("font_size", Math.Max(9, (int)MathF.Round(13f * scale)));
             }

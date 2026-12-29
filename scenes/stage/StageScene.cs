@@ -3275,7 +3275,16 @@ public partial class StageScene : Node3D
         _campPanel = CreateWindowPanel(0.0f, 0.0f, 1.0f, 1.0f);
         var campVBox = new VBoxContainer { SizeFlagsVertical = Control.SizeFlags.ExpandFill, SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         campVBox.AddThemeConstantOverride("separation", 6);
+        // The retail's camp window carries NO title: the longplay (WA3 part 2, t=3711 s and
+        // t=5280 s) shows the tab bar across the very top of the screen, with the item list's
+        // own Use / Move / Sort row under it.  So the window's title is left out and the tab
+        // bar takes the top.
         campVBox.AddChild(BuildRetailWindowTab("RetailCampTab", "Camp - Items", out _campTabLabel));
+        // The retail's camp window carries NO title of its own: the longplay (WA3 part 2,
+        // t=3711 s and t=5280 s) shows the tab bar across the very top of the screen with the
+        // item list's own Use / Move / Sort row under it.  So the window's title is hidden and
+        // the tab bar takes the top.
+        if (campVBox.GetChild(0) is Control campTitleHolder) campTitleHolder.Visible = false;
         // The retail camp menu's page tab bar is a row of tabs, each a 32 by 32 command icon
         // (the executable's command icon table at 0x00301690) with the active one boxed.  The
         // longplay (WA3 part 2, t=3715 s) shows the Item tab -- a flask -- beside four
@@ -8068,12 +8077,30 @@ public partial class StageScene : Node3D
         if (_campItemGrid is not null && _campPanel is not null && _campPanel.Size.Y > 0f)
         {
             _campItemGrid.GameScale = _campPanel.Size.Y / 448f;
-
+            // The game's 640 by 448 screen is scaled to the viewport and CENTRED in it, so the
+            // screen's left edge is not the viewport's.  The retail's world map draws its region
+            // list at (PanelX - (640 - viewportWidth / scale) / 2) * scale, and the camp menu's
+            // list and tab bar use the same origin.
+            if (GetViewport() is { } campViewport && campViewport.GetVisibleRect().Size.X > 0f)
+            {
+                float campScale = _campPanel.Size.Y / 448f;
+                // The game's 640 by 448 screen is scaled to the viewport and CENTRED in it, so
+                // the screen's left edge is not the viewport's: the offset is half of what is
+                // left over.  The retail's world map draws its region list at the same origin.
+                _campItemGrid.GameLeft = (campViewport.GetVisibleRect().Size.X / campScale - 640f) / 2f;
+            }
         }
-        // The camp page tab bar's tabs sit at game x 188, 280, 328, 376 and 424, so the bar
+        // The camp page tab bar's tabs sit at game x 187, 233, 283, 331, 378 and 427, so the bar
         // needs the panel's own scale to place them.
         if (_campPageBar is not null && _campPanel is not null && _campPanel.Size.Y > 0f)
+        {
             _campPageBar.GameScale = _campPanel.Size.Y / 448f;
+            if (GetViewport() is { } campViewport && campViewport.GetVisibleRect().Size.X > 0f)
+            {
+                float campScale = _campPanel.Size.Y / 448f;
+                _campPageBar.GameLeft = (campViewport.GetVisibleRect().Size.X / campScale - 640f) / 2f;
+            }
+        }
         // The retail's camp Item page is the list alone: no party cards and no button strip
         // (the longplay's camp Item page at WA3 part 2, t=3715 s, shows only the tab bar and
         // the three columns of items).
