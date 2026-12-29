@@ -3617,7 +3617,10 @@ public partial class StageScene : Node3D
         _subsystemPanel.AddChild(subVBox);
         AddChild(_subsystemPanel);
 
-        _worldMapPanel = CreateWindowPanel(0.08f, 0.10f, 0.92f, 0.84f);
+        // The retail's world map is a FULL SCREEN window: the longplay (WA3 part 2, t=3729 s)
+        // shows the map's art filling the screen with the region list on the right and its
+        // own row across the top.
+        _worldMapPanel = CreateWindowPanel(0.0f, 0.0f, 1.0f, 1.0f);
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 6);
         wmVBox.AddChild(BuildRetailWindowTab("RetailWorldMapTab", "World Map", out _));
@@ -3626,6 +3629,8 @@ public partial class StageScene : Node3D
         // t=3729 s) shows it as a gold five pointed star -- the inline UI icon 155 -- with its
         // ink at game x 225 to 237 and y 64 to 80, and the count beside it.  The retail's other
         // two bars, the radar's and the completion's, are the repo's own, so they go.
+        // The row is placed by hand in the game's own coordinates: the star at game x 208
+        // and y 44, the words at 225 and the count at 402.
         var wmBarRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         wmBarRow.AddThemeConstantOverride("separation", 8);
         _worldMapWarpStarIcon = new TextureRect
@@ -3770,6 +3775,22 @@ public partial class StageScene : Node3D
     /// <c>0x0030B690</c> holds it at 155.
     /// </remarks>
     public const int WorldMapWarpStarIcon = 155;
+
+    /// <summary>
+    /// The retail world map's own top row, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3729 s) shows the world map as a full screen window with
+    /// a row of its own across the top: the **gold five pointed star** at game x 208 to 222
+    /// and y 44 to 64, the words **"Warp Star"** at game x 225 to 316 and y 47 to 62, and
+    /// the number the player holds at game x 402 to 425 and y 46 to 62.
+    /// </remarks>
+    public const float WorldMapBarStarX = 208f;
+    public const float WorldMapBarStarY = 44f;
+    public const float WorldMapBarTextX = 225f;
+    public const float WorldMapBarCountX = 402f;
+    public const float WorldMapBarTop = 38f;
+    public const float WorldMapBarBottom = 71f;
 
     private static PanelContainer CreateWindowPanel(
         float left, float top, float right, float bottom,
@@ -6073,6 +6094,10 @@ public partial class StageScene : Node3D
         if (_campStatus.Length > 0) lines.Add($"Status: {_campStatus}");
         lines.Add("[U/D] Select  [O] Teleport  [L1] Ride  [Sq] 3D Overworld  [L2] Radar  [R2] Close");
         _worldMapLabel.Text = string.Join("\n", lines);
+        // The retail's world map is a window of its own: it shows the map's art, its own row
+        // and the region list, and none of the repo's debug text.  The longplay (WA3 part 2,
+        // t=3729 s) shows no text beyond the region's names.
+        if (_worldMapLabel is not null) _worldMapLabel.Visible = false;
     }
 
     /// <summary>Loads STG/STGMAP.BIN slice 0 (the 372-cell, 39-mesh 3D Filgaia Overworld) with Radar pop-up landmarks.</summary>

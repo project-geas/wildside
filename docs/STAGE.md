@@ -909,6 +909,18 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 214 (the world map is a full screen window with a row of its own)**: the
+  retail's world map is not a panel in the middle of the field: it is a **full screen
+  window** with the map's art filling the left, the region list on the right and a row
+  of its own across the top -- the **gold five pointed star** at game x 208 and y 44,
+  the words **"Warp Star"** at game x 225 to 316 and y 47 to 62, and the number the
+  player holds at game x 402 to 425 and y 46 to 62, in a row from game y 38 to 71 (the
+  longplay at WA3 part 2, t=3729 s).  The repo had the world map in a window in the
+  middle of the viewport with the debug text over it, so the window is now full
+  screen and the debug text is gone, and the region list's names begin at game x 386
+  and y 98 as the retail draws them.
+  What the world map still does not have is the **map's art**: the picture is in the
+  disc's `SShd` file, which the retail's own installer does not copy.
 - **Wave 213 (the camp menu's tab bar is a window, with the active page's tab
   expanded)**: the retail's camp bar is not a row of bare icons but a **window**: a
   dark band with a light frame from game x 38 to 607 and from game y 0 to 40, with the

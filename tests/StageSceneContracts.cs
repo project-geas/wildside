@@ -3215,9 +3215,9 @@ public partial class StageSceneContracts : Node
                     || WorldMapRegionList.FirstRowY != 16f || WorldMapRegionList.FirstRegionIndex != 53
                     || WorldMapRegionList.ShownRegions != 5
                     || WorldMapRegionList.ListX != 16f || WorldMapRegionList.TextInset != 14f
-                    || WorldMapRegionList.PanelX != 355f || WorldMapRegionList.PanelY != 90f)
+                    || WorldMapRegionList.PanelX != 355f || WorldMapRegionList.PanelY != 82f)
                     throw new InvalidOperationException(
-                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart in the right panel's own coordinates (the panel at x=355 y=90, the list at x=16 y=16, the box 144 wide with the text fourteen in), got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
+                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart in the right panel's own coordinates (the panel at x=355 y=82, the list at x=16 y=16, the box 144 wide with the text fourteen in), got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
             }
 
             // Wave 176: the retail battle status window's per-member layout, read off the
@@ -5984,6 +5984,18 @@ public partial class StageSceneContracts : Node
                         || CampPageBar.ActiveCellLeft != 169f || CampPageBar.ActiveTitleLeft != 211f)
                         throw new InvalidOperationException(
                             $"Wave 213: the camp bar's window must be at game x 38 to 607 and y 0 to 40 with the active tab from 169 to 283 and the title at 211, got the window {CampPageBar.BarWindowLeft}..{CampPageBar.BarWindowRight} by {CampPageBar.BarWindowTop}..{CampPageBar.BarWindowBottom}, the tab {CampPageBar.ActiveTabLeft}..{CampPageBar.ActiveTabRight} and the title {CampPageBar.ActiveTitleLeft}.");
+                }
+
+                // Wave 214: the retail world map's own top row, read off the longplay (WA3
+                // part 2, t=3729 s): the gold five pointed star at game x 208 and y 44, the
+                // words "Warp Star" at 225 and the count at 402, in a row across the top of
+                // the window from game y 38 to 71.
+                {
+                    if (StageScene.WorldMapBarStarX != 208f || StageScene.WorldMapBarStarY != 44f
+                        || StageScene.WorldMapBarTextX != 225f || StageScene.WorldMapBarCountX != 402f
+                        || StageScene.WorldMapBarTop != 38f || StageScene.WorldMapBarBottom != 71f)
+                        throw new InvalidOperationException(
+                            $"Wave 214: the world map's own row must be the star at game x 208 and y 44, the words at 225 and the count at 402 in a row from 38 to 71, got {StageScene.WorldMapBarStarX}, {StageScene.WorldMapBarStarY}, {StageScene.WorldMapBarTextX}, {StageScene.WorldMapBarCountX}, {StageScene.WorldMapBarTop} and {StageScene.WorldMapBarBottom}.");
                 }
 
                 // Wave 212: the camp STATUS page's card grid and its three gauges, read off
