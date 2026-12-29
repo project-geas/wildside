@@ -715,6 +715,34 @@ public sealed class Wild3Executable
     /// </remarks>
     public static readonly int[] CampStatusLabelOffsets = [0x00, 0x10, 0x30, 0x40, 0x60, 0x80, 0x90];
 
+    /// <summary>
+    /// The camp STATUS page's card **format strings**, each a fixed distance from
+    /// <see cref="CampStatusLabelAddress"/>.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The retail draws each member's numbers with a printf format rather than by hand, and the
+    /// executable keeps those formats in the same string block as the labels
+    /// (<c>SCUS_972.03 0x004DAD98</c>).  Read out of the disc they are:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description><c>%3d</c> at <c>+0x08</c> -- the level, in three columns;</description></item>
+    /// <item><description><c>%4d</c> at <c>+0x18</c>, a slash at <c>+0x20</c> and <c>%6d</c> at
+    /// <c>+0x28</c> -- the health, as the current over the maximum;</description></item>
+    /// <item><description><c>/100</c> at <c>+0x38</c> -- the force points, over a hundred;</description></item>
+    /// <item><description><c>%3d/%3d</c> at <c>+0x68</c> -- the material count and the
+    /// material's own count;</description></item>
+    /// <item><description><c>%7d</c> at <c>+0x78</c> -- the experience, in seven columns;
+    /// </description></item>
+    /// <item><description><c>------</c> at <c>+0x88</c> -- the placeholder for a member with
+    /// no next level;</description></item>
+    /// </list>
+    /// </remarks>
+    public static readonly int[] CampStatusFormatOffsets = [0x08, 0x18, 0x28, 0x38, 0x68, 0x78, 0x88];
+
+    /// <summary>The camp STATUS page's card format strings, read from the disc.</summary>
+    public IReadOnlyList<string> CampStatusFormats { get; }
+
     /// <summary>Retail Force Ability Menu labels (<c>SCUS_972.03 0x002E33B8</c>): 3 entries (Force Ability, FP Cost, All).</summary>
     public const uint ForceAbilityMenuLabelAddress = 0x002E33B8;
     public const int ForceAbilityMenuLabelCount = 3;
@@ -2268,6 +2296,7 @@ public sealed class Wild3Executable
         CampItemMenuLabels = ReadPointerStringTable(bytes, CampItemMenuLabelAddress, CampItemMenuLabelCount);
         CampItemPageLabels = ReadPointerStringTable(bytes, CampItemPageLabelAddress, CampItemPageLabelCount);
         CampStatusLabels = ReadSequentialStrings(bytes, CampStatusLabelAddress, CampStatusLabelOffsets);
+        CampStatusFormats = ReadSequentialStrings(bytes, CampStatusLabelAddress, CampStatusFormatOffsets);
         DiscFolders = ReadPointerStringTable(bytes, DiscFolderTableAddress, DiscFolderCount);
         ForceAbilityMenuLabels = ReadPointerStringTable(bytes, ForceAbilityMenuLabelAddress, ForceAbilityMenuLabelCount);
         LombardiaAndTopMenuLabels = ReadPointerStringTable(bytes, LombardiaAndTopMenuLabelAddress, LombardiaAndTopMenuLabelCount);

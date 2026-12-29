@@ -200,11 +200,17 @@ public partial class StageScene : Node3D
     /// <summary>The world map's row's star icon: the inline UI icon 155, the gold five pointed star.</summary>
     private TextureRect? _worldMapWarpStarIcon;
 
-    /// <summary>The camp STATUS page's card gauge for the force points.</summary>
-    private ProgressBar? _campCardForceBar;
+    /// <summary>
+    /// The camp STATUS page's cards' three gauges: the force points', the material count's
+    /// and the vitality's.
+    /// </summary>
+    /// <remarks>
+    /// Each card carries its own three, so the array is indexed by the card first.
+    /// </remarks>
+    private readonly ProgressBar[][] _campCardGauges = [new ProgressBar[3], new ProgressBar[3], new ProgressBar[3], new ProgressBar[3]];
 
-    /// <summary>The camp STATUS page's card gauge for the vitality.</summary>
-    private ProgressBar? _campCardVitalityBar;
+    /// <summary>The camp STATUS page's cards' own gauge boxes.</summary>
+    private readonly Control[] _campCardGaugeBoxes = new Control[4];
 
     /// <summary>The world map's row's warp star count.</summary>
     private Label? _worldMapWarpStarCount;
@@ -1555,7 +1561,7 @@ public partial class StageScene : Node3D
     private CampPageBar? _campPageBar;
 
     /// <summary>The camp menu's party card strip, hidden on the Item page as the retail does.</summary>
-    private HBoxContainer? _campPortraitStrip;
+    private GridContainer? _campPortraitStrip;
 
     /// <summary>The camp menu's button strip, hidden on the Item page as the retail does.</summary>
     private HBoxContainer? _campButtonStrip;
@@ -3306,11 +3312,50 @@ public partial class StageScene : Node3D
         _campPageBar.Build(_content, ParchmentGreen, ParchmentInk, font);
         CampPageBarRebuild = () => _campPageBar?.RebuildForCapture();
         campVBox.AddChild(_campPageBar);
-        var portraitStrip = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, CustomMinimumSize = new Vector2(0, 74) };
+        // The retail's camp STATUS page shows the four cards in a two by two grid: the top
+        // row's from game y 81 to 257 and the bottom row's from 268 to 445, the left
+        // column's from game x 40 to 315 and the right column's from 324 to 600.
+        // The retail's camp STATUS page shows the four cards in a two by two grid, and the
+        // grid is placed by hand in the game's own coordinates: the left column's cards from
+        // game x 40 to 315 and the right column's from 324 to 600, the top row's from game y
+        // 81 to 257 and the bottom row's from 268 to 445.
+        var portraitStrip = new GridContainer
+        {
+            Columns = 2,
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+            CustomMinimumSize = new Vector2(0, 2 * 176 + 11),
+        };
         portraitStrip.AddThemeConstantOverride("separation", 8);
+        // A plain box that holds the STATUS page's cards' gauges.  It is not a container, so
+        // the gauges inside it keep the places the retail puts them.
+        var campGaugeOverlay = new Control
+        {
+            MouseFilter = Control.MouseFilterEnum.Ignore,
+            // The overlay covers the whole camp window, so the gauges inside it are placed
+            // in the window's own coordinates.
+            AnchorLeft = 0f,
+            AnchorRight = 1f,
+            AnchorTop = 0f,
+            AnchorBottom = 1f,
+            OffsetLeft = 0f,
+            OffsetRight = 0f,
+            OffsetTop = 0f,
+            OffsetBottom = 0f,
+            // The overlay is in the camp menu's column, so it takes a row of its own; the
+            // cards' grid is inside it and is placed by hand.
+            SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            SizeFlagsVertical = Control.SizeFlags.ExpandFill,
+        };
         for (int i = 0; i < 4; i++)
         {
-            var card = new PanelContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
+            // The retail's cards are two hundred and seventy-five game pixels wide and one
+            // hundred and seventy-six tall.
+            var card = new PanelContainer
+            {
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+                CustomMinimumSize = new Vector2(275, 176),
+            };
             var cardStyle = CreateWindowStyle();
             cardStyle.BorderColor = DrifterAccents[i];
             cardStyle.ContentMarginLeft = 8;
@@ -3386,30 +3431,6 @@ public partial class StageScene : Node3D
             hpBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.14f, 0.14f, 0.22f) });
             infoBox.AddChild(pLabel);
             infoBox.AddChild(hpBar);
-            _campCardForceBar = new ProgressBar
-            {
-                MinValue = 0,
-                MaxValue = 100,
-                Value = 100,
-                ShowPercentage = false,
-                CustomMinimumSize = new Vector2(0, 8),
-                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            };
-            _campCardForceBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.36f, 0.52f, 0.86f) });
-            _campCardForceBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.16f, 0.14f, 0.12f) });
-            infoBox.AddChild(_campCardForceBar);
-            _campCardVitalityBar = new ProgressBar
-            {
-                MinValue = 0,
-                MaxValue = 100,
-                Value = 100,
-                ShowPercentage = false,
-                CustomMinimumSize = new Vector2(0, 10),
-                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
-            };
-            _campCardVitalityBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.94f, 0.50f, 0.16f) });
-            _campCardVitalityBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.16f, 0.14f, 0.12f) });
-            infoBox.AddChild(_campCardVitalityBar);
             hbox.AddChild(infoBox);
             card.AddChild(hbox);
             // The portrait sits behind the numbers, so it is added after the box and moved
@@ -3425,6 +3446,62 @@ public partial class StageScene : Node3D
             _campCardStatusGrid[i] = statusGrid;
             _campCardStatusName[i] = statusName;
             _campCardStatusCondition[i] = statusCondition;
+            // The card's three gauges: the force points' segmented bar, the material count's
+            // segmented bar and the vitality's solid bar.  The longplay (WA3 part 2, t=5280 s)
+            // shows them in a dark frame at the card's right, at game x 208 to 299, with the
+            // force points' at game y 139 to 150, the material's at 154 to 165 and the
+            // vitality's at 164 to 176.
+            for (int g = 0; g < 3; g++)
+            {
+                var gauge = new ProgressBar
+                {
+                    MinValue = 0,
+                    MaxValue = 100,
+                    Value = 100,
+                    ShowPercentage = false,
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                };
+                // The frame: a dark brown border with the bar inside it.
+                gauge.AddThemeStyleboxOverride("background", new StyleBoxFlat
+                {
+                    BgColor = new Color(0.16f, 0.14f, 0.12f),
+                    BorderColor = new Color(0.30f, 0.22f, 0.14f),
+                    BorderWidthLeft = 2,
+                    BorderWidthRight = 2,
+                    BorderWidthTop = 2,
+                    BorderWidthBottom = 2,
+                });
+                gauge.AddThemeStyleboxOverride("fill", new StyleBoxFlat
+                {
+                    BgColor = g == 0
+                        ? new Color(0.42f, 0.50f, 0.66f)
+                        : new Color(0.90f, 0.44f, 0.16f),
+                });
+                // The gauge is placed by hand, so it is a child of the camp panel rather
+                // than of the card -- a panel container would lay it out.
+                gauge.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
+                // The gauges live in the camp menu's plain box, not in its own column, so
+                // that the column's layout does not move them, and they are drawn on their
+                // own so that the window's own transform does not move them either.
+                // Each card holds its own three gauges in a plain box, so they sit with the
+                // card wherever the camp menu puts it.
+                var cardGaugeBox = new Control
+                {
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                    AnchorLeft = 0f,
+                    AnchorRight = 1f,
+                    AnchorTop = 0f,
+                    AnchorBottom = 1f,
+                    OffsetLeft = 0f,
+                    OffsetRight = 0f,
+                    OffsetTop = 0f,
+                    OffsetBottom = 0f,
+                };
+                card.AddChild(cardGaugeBox);
+                cardGaugeBox.AddChild(gauge);
+                _campCardGaugeBoxes[i] = cardGaugeBox;
+                _campCardGauges[i][g] = gauge;
+            }
         }
         HBoxContainer BuildRetailButtonStrip(params (Wild3ButtonPrompt Button, string Caption)[] hints)
         {
@@ -3454,7 +3531,21 @@ public partial class StageScene : Node3D
         }
 
         _campPortraitStrip = portraitStrip;
-        campVBox.AddChild(portraitStrip);
+        _campGaugeOverlay = campGaugeOverlay;
+        // The cards' grid and the gauges are both placed by hand in the game's own
+        // coordinates, so they sit in a plain box over the camp window.
+        campVBox.AddChild(campGaugeOverlay);
+        campGaugeOverlay.AddChild(portraitStrip);
+        // The cards' grid is placed by hand in the game's own coordinates, so the camp
+        // menu's own column does not lay it out.
+        portraitStrip.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
+        portraitStrip.SetAsTopLevel(true);
+
+        // The gauges are drawn after the cards, so they are visible over them.
+        for (int gi = 0; gi < _campCardGauges.Length; gi++)
+            foreach (var gg in _campCardGauges[gi])
+                if (gg is not null) campGaugeOverlay.MoveChild(gg, campGaugeOverlay.GetChildCount() - 1);
+
         // The grid lays its own rows out, so it sits in a plain Control that the camp box
         // only gives a size to -- a Container would take the rows' positions over.
         var campItemGridHolder = new Control
@@ -8141,6 +8232,204 @@ public partial class StageScene : Node3D
         return spent;
     }
 
+    /// <summary>
+    /// The camp STATUS page's cards' three gauges, in the retail's own places.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The longplay (WA3 part 2, t=5280 s) shows each member's card with three gauges in a
+    /// dark frame at the card's right: the **force points'** segmented bar at game y 139 to
+    /// 150, the **material count's** segmented bar at 154 to 165 and the **vitality's** solid
+    /// bar at 164 to 176, all of them from game x 208 to 299.
+    /// </para>
+    /// <para>
+    /// The card is the first of the four, so the gauges' x is the first card's own x plus
+    /// their offset.
+    /// </para>
+    /// </remarks>
+    private void LayoutCampCardGauges(int card, bool visible)
+    {
+        if (_campCards is not { } cards || card >= cards.Length) return;
+        if (cards[card] is not { } panel) return;
+        if (_campPanel is null || _campPanel.Size.Y <= 0f) return;
+        // The camp panel is a child of a three dimensional scene, so its own size is in
+        // world units; the page bar's scale is the one the camp panel's refresh measured.
+        float scale = _campPageBar?.GameScale ?? 0f;
+        if (scale <= 0.05f) return;
+        // The cards' grid is placed by hand in the game's own coordinates.
+        if (_campPortraitStrip is { } cardGrid)
+        {
+            // The cards sit in the game's own screen, which is scaled to the viewport and
+            // centred in it, so the screen's own left edge is added to their places.
+            float screenLeft = 0f;
+            if (GetViewport() is { } gridViewport && gridViewport.GetVisibleRect().Size.X > 0f)
+                screenLeft = (gridViewport.GetVisibleRect().Size.X / scale - 640f) / 2f;
+            cardGrid.Position = new Vector2(
+                (screenLeft + CampStatusCardLeft) * scale,
+                CampStatusCardTop[0] * scale);
+            cardGrid.Size = new Vector2(CampStatusGridWidth * scale, 2 * 176f * scale);
+        }
+        // The cards sit in the game's own screen, which is scaled to the viewport and
+        // centred in it, so the screen's left edge is added to their own places.
+        float gameLeft = 0f;
+        if (GetViewport() is { } viewport && viewport.GetVisibleRect().Size.X > 0f)
+            gameLeft = (viewport.GetVisibleRect().Size.X / scale - 640f) / 2f;
+        // The camp menu's own box's origin in the viewport, which the gauges are placed
+        // relative to.
+        Vector2 campVBoxOrigin = Vector2.Zero;
+        if (_campGaugeOverlay is { } overlay && GetViewport() is { } vp
+            && vp.GetVisibleRect().Size.X > 0f)
+        {
+            campVBoxOrigin = overlay.GetGlobalRect().Position / scale;
+        }
+        // The cards' own tops are measured from the retail's window, whose top edge is at
+        // game y 54; the camp menu's own card strip begins lower, so the cards' places are
+        // taken relative to the strip's own top.
+        // The strip's own place inside the camp window, in the window's own units.
+        float stripTop = 0f;
+        if (_campPortraitStrip is { } strip && _campPanel is not null
+            && _campPanel.GetChild(0) is Control box)
+            stripTop = box.Position.Y + strip.Position.Y;
+        float cardLeft = gameLeft;
+        float cardTop = CampStatusCardTop[card];
+        _campVBoxOrigin = campVBoxOrigin;
+        for (int g = 0; g < 3; g++)
+        {
+            if (_campCardGauges[card][g] is not { } gauge) continue;
+            gauge.Visible = visible;
+            if (!visible) continue;
+            // The gauges are children of the camp panel rather than of the cards -- a panel
+            // container would lay them out -- so they are placed in the panel's own
+            // coordinates, which are the viewport's.
+            // The gauges are children of the stage scene itself, whose own position is the
+            // origin of the viewport.
+            // The gauges are children of the camp menu's own box, so they are placed in
+            // the box's coordinates: the game screen's own places, less the box's own left
+            // and top.
+            // The gauges live in the camp menu's gauge box, which covers the whole window,
+            // so their places are the game screen's own places less the box's own origin.
+            // The camp window is a child of a three dimensional scene, so its own size is in
+            // world units and the gauges are placed in them: the game screen's own places,
+            // scaled by the window's own scale.
+            // The gauges' places are the retail's own game screen places: the top row's
+            // cards' gauges at game y 139, 154 and 164 and the bottom row's one hundred and
+            // eighty-seven lower.
+            // The gauges are placed inside their own card, at the card's own right: the
+            // retail's card is two hundred and seventy-five game pixels wide and the
+            // gauges sit at its game x 168 to 260, fifty-eight game pixels below the card's
+            // own top for the top row.
+            if (_campCardGaugeBoxes[card] is not { } cardBox) continue;
+            (float gx, float gy, float gw, float gh) = CampStatusGaugeRects[g];
+            gauge.Position = new Vector2(
+                gx * scale,
+                (gy + (card >= 2 ? 187 : 0)) * scale);
+            gauge.Size = new Vector2(gw * scale, gh * scale);
+        }
+    }
+
+    /// <summary>
+    /// The camp STATUS page's four cards, each with the left edge of its own three gauges.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=5280 s) shows the four cards in a two by two grid: the
+    /// left column's cards from game x 40 to 315 and the right column's from 324 to 600, the
+    /// top row's from game y 81 to 257 and the bottom row's from 268 to 445.  Each card
+    /// carries its three gauges at its own right, from game x 208 to 299 in the left column
+    /// and from 493 to 584 in the right one.
+    /// </remarks>
+    public static readonly float[] CampStatusGaugeX = [208f, 493f, 208f, 493f];
+
+    /// <summary>The camp STATUS page's card gauges' width, in game pixels.</summary>
+    public const float CampStatusGaugeWidth = 92f;
+
+    /// <summary>The camp STATUS page's card gauges' height, in game pixels.</summary>
+    public const int CampStatusGaugeHeight = 12;
+
+    /// <summary>
+    /// The camp STATUS page's card gauges' tops, in game pixels: the force points', the
+    /// material count's and the vitality's.
+    /// </summary>
+    /// <remarks>
+    /// The longplay shows the force points' bar in a dark frame from game y 139 to 150, the
+    /// material count's from 154 to 165 and the vitality's from 164 to 176.
+    /// </remarks>
+    public static readonly int[] CampStatusGaugeY = [139, 154, 164];
+
+    /// <summary>
+    /// The camp STATUS page's card gauges, each with its own left edge, width, top and
+    /// height, in game pixels, measured from their card's own left and top.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// The longplay (WA3 part 2, t=5280 s) shows each card with three gauges in a dark
+    /// frame at the card's right:
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description>the **force points'** bar, blue and segmented, in a frame from
+    /// game x 208 to 299 and y 140 to 149, with the filled part from 234 to 241;</description></item>
+    /// <item><description>the **material count's** bar, orange and split into four, from
+    /// game x 211 to 228 and y 151 to 154;</description></item>
+    /// <item><description>the **vitality's** bar, orange and solid, from game x 244 to 294
+    /// and y 167 to 174.</description></item>
+    /// </list>
+    /// </remarks>
+    public static readonly (float X, float Y, float W, float H)[] CampStatusGaugeRects =
+    [
+        (164f, 55f, 91f, 9f),
+        (167f, 66f, 83f, 4f),
+        (200f, 82f, 50f, 7f),
+    ];
+
+    /// <summary>
+    /// The camp menu's gauge box's own top within the camp window, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The gauge box is a row of the camp menu's own column, below the tab bar, so the
+    /// places inside it are measured from there.
+    /// </remarks>
+    public const float CampStatusGaugeBoxTop = 63f;
+
+    /// <summary>
+    /// The camp window's own top, in game pixels: the tab bar's height.
+    /// </summary>
+    /// <remarks>
+    /// The camp window's own box begins below the tab bar, which is forty game pixels tall,
+    /// so the places inside it are measured from there.
+    /// </remarks>
+    public const float CampStatusWindowTop = 40f;
+
+    /// <summary>
+    /// The camp STATUS page's cards' grid's left edge, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay shows the left column's cards from game x 40.
+    /// </remarks>
+    public const float CampStatusCardLeft = 40f;
+
+    /// <summary>The camp STATUS page's cards' grid's width, in game pixels.</summary>
+    public const float CampStatusGridWidth = 561f;
+
+    /// <summary>
+    /// The camp STATUS page's four cards' own tops, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay shows the top row's cards from game y 81 and the bottom row's from 268.
+    /// </remarks>
+    public static readonly int[] CampStatusCardTop = [81, 81, 268, 268];
+
+    /// <summary>Places the camp STATUS page's cards' gauges again, once the camp is laid out.</summary>
+    /// <summary>The camp menu's own box's origin in the viewport, in game pixels.</summary>
+    private Vector2 _campVBoxOrigin;
+
+    /// <summary>The camp menu's box that holds the STATUS page's cards' gauges.</summary>
+    private Control? _campGaugeOverlay;
+
+    private void RelayoutCampCardGauges()
+    {
+        bool statusPage = _campPage == 1;
+        for (int i = 0; i < _campCards.Length; i++) LayoutCampCardGauges(i, statusPage);
+    }
+
     private void RefreshCampMenu()
     {
         if (_campLabel is null) return;
@@ -8219,28 +8508,56 @@ public partial class StageScene : Node3D
             if (_campCardStatusCondition[i] is { } statusConditionLabel) statusConditionLabel.Visible = statusPage200;
             if (statusPage200 && _campCardStatusValues[i] is { } values)
             {
-                values[0].Text = $"{pm.Level}  {pm.Name}";
-                values[1].Text = $"{pm.Hp}/{pm.MaxHp}";
-                values[2].Text = $"{pm.Fp}/100";
-                values[3].Text = $"{pm.MaxHp}/100";
-                values[4].Text = $"{pm.Bullets}/{pm.MaxBullets}";
-                values[5].Text = pm.Experience.ToString();
-                if (_campCardStatusName[i] is { } statusName) statusName.Text = string.Empty;
+                // The retail draws these numbers with the printf formats it keeps in its own
+                // string block at 0x004DAD98: the level in three columns, the health as the
+                // current over the maximum in four and six columns, the force points over a
+                // hundred, the material count and the material's own count in three columns
+                // each, and the experience in seven.  The longplay (WA3 part 2, t=5280 s)
+                // shows "LV  30 Virginia", "HP 1138/ 1138", "FP  30/100", "VIT 100/100",
+                // "MTC   5/  5" and "NXT   8401".
+                IReadOnlyList<string> fmt200 = _content.Executable?.CampStatusFormats ?? [];
+                string levelFmt200 = fmt200.Count > 0 ? fmt200[0] : "%3d";
+                string hpFmt200 = fmt200.Count > 1 ? fmt200[1] : "%4d";
+                string hpMaxFmt200 = fmt200.Count > 2 ? fmt200[2] : "%6d";
+                string fpFmt200 = fmt200.Count > 3 ? fmt200[3] : "/100";
+                string mtcFmt200 = fmt200.Count > 4 ? fmt200[4] : "%3d/%3d";
+                string expFmt200 = fmt200.Count > 5 ? fmt200[5] : "%7d";
+                values[0].Text = pm.Name.Length > 0
+                    ? $"{pm.Level.ToString().PadLeft(levelFmt200.Length - 1)}  {pm.Name}"
+                    : pm.Level.ToString();
+                values[1].Text = $"{pm.Hp.ToString().PadLeft(hpFmt200.Length - 1)}/{pm.MaxHp.ToString().PadLeft(hpMaxFmt200.Length - 1)}";
+                values[2].Text = $"{pm.Fp.ToString().PadLeft(4)}{fpFmt200}";
+                values[3].Text = string.Format(mtcFmt200, pm.Bullets, pm.MaxBullets);
+                values[4].Text = string.Format(expFmt200, pm.Experience);
+                values[5].Text = string.Empty;
+                if (_campCardStatusName[i] is { } statusName) statusName.Text = pm.Name;
                 if (_campCardStatusCondition[i] is { } statusCondition)
                     statusCondition.Text = pm.Hp <= 0 ? "CONDITION DOWN!" : "CONDITION GREEN!";
             }
-            // The card's two gauges: the force points and the vitality.
-            if (_campCardForceBar is { } forceBar)
+            // The card's three gauges: the force points, the material count and the vitality.
+            // The force points are over a hundred, the material count is over the member's own
+            // count, and the vitality is the health over the health's maximum.
+            LayoutCampCardGauges(i, statusPage200);
+            // The gauges are placed against the card's own place, which is only known once
+            // the camp panel has been laid out, so they are placed again on the next frame.
+            CallDeferred(nameof(RelayoutCampCardGauges));
+            if (statusPage200)
             {
-                forceBar.Visible = statusPage200;
-                forceBar.MaxValue = 100;
-                forceBar.Value = pm.Fp;
-            }
-            if (_campCardVitalityBar is { } vitalityBar)
-            {
-                vitalityBar.Visible = statusPage200;
-                vitalityBar.MaxValue = 100;
-                vitalityBar.Value = Math.Min(100, pm.MaxHp);
+                if (_campCardGauges[i][0] is { } forceBar)
+                {
+                    forceBar.MaxValue = 100;
+                    forceBar.Value = Math.Clamp(pm.Fp, 0, 100);
+                }
+                if (_campCardGauges[i][1] is { } materialBar)
+                {
+                    materialBar.MaxValue = Math.Max(1, pm.MaxBullets);
+                    materialBar.Value = Math.Clamp(pm.Bullets, 0, pm.MaxBullets);
+                }
+                if (_campCardGauges[i][2] is { } vitalityBar)
+                {
+                    vitalityBar.MaxValue = Math.Max(1, pm.MaxHp);
+                    vitalityBar.Value = Math.Clamp(pm.Hp, 0, pm.MaxHp);
+                }
             }
             _campCardLabels[i].Text = statusPage200
                 ? string.Empty

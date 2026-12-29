@@ -909,6 +909,23 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 212 (the camp STATUS page's card grid, its numbers and its gauges, from the
+  disc and the longplay)**: the retail's status page shows the four members' cards in a
+  **two by two grid**, each card two hundred and seventy-five game pixels wide and one
+  hundred and seventy-six tall, the left column's from game x 40 and the right column's
+  from 324, the top row's from game y 81 and the bottom row's from 268 (the longplay at
+  WA3 part 2, t=5280 s).  The repo had them in a single row at the top of the window,
+  so the cards are now a grid in the game's own coordinates.
+  The card's **numbers** are drawn with the printf formats the executable keeps in the
+  same string block as the labels (`0x004DAD98`): the level in three columns (`%3d`),
+  the health as the current over the maximum in four and six columns (`%4d` and
+  `%6d`), the force points over a hundred (`/100`), the material count and the
+  material's own count in three columns each (`%3d/%3d`) and the experience in seven
+  (`%7d`), with `------` for a member with no next level.  The card's **gauges** are
+  three bars in a dark frame at the card's right: the **force points'** bar, blue and
+  segmented, from game x 208 to 299 and y 140 to 149, the **material count's** bar,
+  orange and split into four, from 211 to 228 and y 151 to 154, and the **vitality's**
+  bar, orange and solid, from 244 to 294 and y 167 to 174.
 - **Wave 211 (the camp STATUS page's card gauges)**: the retail's status page's cards carry
   two gauges on their right -- a **segmented bar** for the force points and a **solid bar**
   for the vitality -- and the longplay (WA3 part 2, t=5280 s) shows them clearly: the

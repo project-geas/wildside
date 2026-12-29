@@ -5953,6 +5953,39 @@ public partial class StageSceneContracts : Node
                     }
                 }
 
+                // Wave 212: the camp STATUS page's card FORMAT STRINGS, read from the same
+                // string block as the labels.  The retail draws each member's numbers with a
+                // printf format: the level in three columns, the health as the current over
+                // the maximum in four and six columns, the force points over a hundred, the
+                // material count and the material's own count in three columns each, and the
+                // experience in seven.
+                {
+                    IReadOnlyList<string> fmt212 = rc.Executable?.CampStatusFormats ?? [];
+                    string[] want212 = ["%3d", "%4d", "%6d", "/100", "%3d/%3d", "%7d", "------"];
+                    if (fmt212.Count != want212.Length)
+                        throw new InvalidOperationException(
+                            $"Wave 212: the camp status page must hold {want212.Length} format strings, got {fmt212.Count}.");
+                    for (int i212 = 0; i212 < want212.Length; i212++)
+                    {
+                        if (fmt212[i212] != want212[i212])
+                            throw new InvalidOperationException(
+                                $"Wave 212: the camp status page's format {i212} must be \"{want212[i212]}\", got \"{fmt212[i212]}\".");
+                    }
+                }
+
+                // Wave 212: the camp STATUS page's card grid and its three gauges, read off
+                // the longplay (WA3 part 2, t=5280 s).  The cards are two hundred and
+                // seventy-five game pixels wide and one hundred and seventy-six tall, in a
+                // two by two grid from game x 40 and y 81, and each carries three gauges at
+                // its own right.
+                {
+                    if (StageScene.CampStatusCardLeft != 40f
+                        || StageScene.CampStatusCardTop is not [81, 81, 268, 268]
+                        || StageScene.CampStatusGaugeRects is not [(164f, 55f, 91f, 9f), (167f, 66f, 83f, 4f), (200f, 82f, 50f, 7f)])
+                        throw new InvalidOperationException(
+                            $"Wave 212: the camp status page's cards must be a two by two grid from game x 40 and y 81 with the retail's three gauges, got the left {StageScene.CampStatusCardLeft}, the tops [{string.Join(",", StageScene.CampStatusCardTop)}] and the gauges [{string.Join(",", StageScene.CampStatusGaugeRects.Select(r => $"({r.X},{r.Y},{r.W},{r.H})"))}].");
+                }
+
                 // Wave 201: the retail disc's own folder table, read from the executable at
                 // 0x002B4820.  There is no picture folder among them: the retail's picture
                 // container is the disc's root SShd file, and /icon.sys and /wa3icon.ico are the
