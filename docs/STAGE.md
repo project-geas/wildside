@@ -916,6 +916,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   game x 186 with the rule just after it and the second column's icon at 216.  The
   repo's counts sat right after the item's name, so the list is now ruled and the
   counts are right-aligned where the retail puts them.
+  The list's own first row also moved: the retail's frame around the selected row
+  begins at game y 92 and its icon at 95, where the repo's began at 108 and 109.
 - **Wave 214 (the world map is a full screen window with a row of its own)**: the
   retail's world map is not a panel in the middle of the field: it is a **full screen
   window** with the map's art filling the left, the region list on the right and a row

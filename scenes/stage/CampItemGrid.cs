@@ -199,12 +199,12 @@ public sealed partial class CampItemGrid : Control
     /// Where the retail's item list begins, in the 640 by 448 game screen.
     /// </summary>
     /// <remarks>
-    /// The longplay's camp Item page (WA3 part 2, t=3711 s) shows the list's own frame at game
-    /// y 103 and the first row's icon at game y 109, so the list begins twenty-nine pixels
+    /// The longplay's camp Item page (WA3 part 2, t=3711 s) shows the list's own frame at
+    /// game y 92 and the first row's icon at game y 95, so the list begins forty pixels
     /// below the camp menu's Use / Move / Sort row's frame at game y 52 -- and the grid, which
     /// sits inside the camp panel, has to start its rows there.
     /// </remarks>
-    public const float GameListTop = 107.5f;
+    public const float GameListTop = 93.5f;
 
     /// <summary>
     /// Where the retail's item count is right-aligned, in the 640 by 448 game screen: the
