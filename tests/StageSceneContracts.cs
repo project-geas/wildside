@@ -5888,6 +5888,15 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
+                // Wave 207: the world map's own row -- the gold star and the warp star count.
+                // The longplay (WA3 part 2, t=3729 s) shows the star's ink at game x 225 to 237
+                // and y 64 to 80, and the star is the inline UI icon 155 at 0x0030B690.
+                {
+                    if (StageScene.WorldMapWarpStarIcon != 155)
+                        throw new InvalidOperationException(
+                            $"Wave 207: the world map's star must be the inline UI icon 155, got {StageScene.WorldMapWarpStarIcon}.");
+                }
+
                 // Wave 200: the camp page tab bar's icons and its geometry.  The longplay
                 // (WA3 part 2, t=5280 s) shows the camp bar with SIX tabs -- the Item tab, the
                 // status tab, the golden horn, the green swirl, the orange bird and the dark
