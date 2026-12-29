@@ -923,6 +923,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The **Use / Move / Sort** row's own labels now sit where the disc draws them, at game
   x 16, 64 and 128 on a forty-eight pixel pitch (`li a0,16` / `li a0,64` / `li a0,128` at
   `0x00221FEC` / `0x00222010` / `0x00222048`), where the repo's had them sixty-four apart.
+  The retail's camp bar is a **window** with the active page's tab expanded over it, which
+  the longplay shows at game x 38 to 607 and y 0 to 40, with the active tab's own cell at 169
+  and the page's name in its tail at 211.
 - **Wave 214 (the world map is a full screen window with a row of its own)**: the
   retail's world map is not a panel in the middle of the field: it is a **full screen
   window** with the map's art filling the left, the region list on the right and a row
