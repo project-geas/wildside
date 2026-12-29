@@ -922,7 +922,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   had them all in a pale yellow with no frame.  The row and the list are now placed at the
   retail's own game y -- the row at **52** and the list's first row's icon at **109** -- and
   the grid's own origin is measured from where the grid actually sits, so the rows land
-  where the retail puts them rather than where the window's content happens to begin.
+  where the retail puts them rather than where the window's content happens to begin.  The
+  list's own columns are placed the same way, so the three columns begin at game x 36, 216 and
+  396 as the retail draws them.
 - **Wave 207 (the world map's own row: the star and the warp star count)**: the retail's
   world map carries a row of its own under the camp tab bar: a gold **five pointed star**
   and the word "Warp Star" with the number of warp stars the player holds.  The longplay
