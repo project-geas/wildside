@@ -909,6 +909,26 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 210 (the world map's region list hangs off the game screen)**: the retail's world
+  map is a **full screen** window, so its region list is drawn in the game screen's own
+  coordinates: the screen is scaled to the viewport and centred in it, and the right
+  panel's border is at game x 355.  The repo's list was a child of a world map panel
+  placed in the middle of the viewport, so the names came out about seventy game pixels
+  to the left of where the longplay shows them.  The list now hangs off the screen
+  rather than off the window, and the names begin at game x 369 as the retail draws
+  them.
+- **Wave 209 (the camp Item page's scrollbar, from the disc)**: the retail's camp Item page
+  carries a **scrollbar** on its right, which the repo did not draw.  The disc's camp Item
+  page draw asks for it at `0x002220E4`: `jal 0x00125810` with the rectangle **x 600,
+  y 12, 164 wide and 180 tall** and `t1 = 24`, the number of pages the list holds
+  (`li a0,600` / `li a1,12` / `li a2,164` / `li a3,180` at `0x002220E4` to
+  `0x002220F0` and `li t1,24` at `0x002220F8`).  The longplay (WA3 part 2, t=3711 s)
+  shows the track itself as a narrow strip at game x 608 to 617 with a green marker at
+  the top and the track running from game y 100 to 474.
+  The routine at `0x00125810` makes the **marker proportional**: it takes the track's
+  length as the width less twenty-four, scales it by the cursor's place along the track
+  and divides the result by the height less the number of pages, so the marker's size
+  shrinks as the list grows.
 - **Wave 208 (the camp Item page's own tab row and its box, from the disc)**: the disc draws
   the camp Item page's Use / Move / Sort row from the label table at `0x002E3390`, with each
   label at the row's own x and width -- **Use at sixteen** wide nine, **Move at sixty-four**

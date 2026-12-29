@@ -179,6 +179,23 @@ public sealed partial class CampItemGrid : Control
     public const float GameTabRowTop = 53.4f;
 
     /// <summary>
+    /// The retail camp Item page's scrollbar, in the 640 by 448 game screen.
+    /// </summary>
+    /// <remarks>
+    /// SCUS_972.03 <c>0x002220E4</c>: the page draws its scrollbar at **x 600, y 12**, 164 wide
+    /// and 180 tall, with the number of pages it holds as the last argument -- twenty-four for
+    /// the item list (<c>li a0,600</c> / <c>li a1,12</c> / <c>li a2,164</c> / <c>li a3,180</c> at
+    /// <c>0x002220E4</c> to <c>0x002220F0</c> and <c>li t1,24</c> at <c>0x002220F8</c>).  The
+    /// longplay (WA3 part 2, t=3711 s) shows the narrow strip at game x 608 to 617 with a green
+    /// marker at the top and the track running from game y 100 to 474.
+    /// </remarks>
+    public const float ScrollbarX = 600f;
+    public const float ScrollbarY = 12f;
+    public const float ScrollbarWidth = 164f;
+    public const float ScrollbarHeight = 180f;
+    public const int ScrollbarPages = 24;
+
+    /// <summary>
     /// Where the retail's item list begins, in the 640 by 448 game screen.
     /// </summary>
     /// <remarks>
@@ -361,6 +378,12 @@ public sealed partial class CampItemGrid : Control
 
     /// <summary>Which of the camp Item submenu's three tabs is the active one.</summary>
     private int _activeTab = -1;
+
+    /// <summary>The camp Item page's scrollbar's track.</summary>
+    private Panel? _scrollTrack;
+
+    /// <summary>The camp Item page's scrollbar's marker.</summary>
+    private Panel? _scrollMarker;
     /// <summary>Builds the grid's rows: three columns of fifteen, each an icon, a name and a count.</summary>
     public void Build(Font? font, Color ink)
     {
@@ -419,6 +442,31 @@ public sealed partial class CampItemGrid : Control
             cell.SetMeta("camp_item_column", i / Rows);
             cell.SetMeta("camp_item_row", i % Rows);
         }
+        // The camp Item page's scrollbar: SCUS_972.03 0x002220E4 draws it at x 600, y 12,
+        // 164 wide and 180 tall.  The track is the narrow strip the longplay shows at game x 608
+        // to 617, and the marker is the green block on it.
+        _scrollTrack = new Panel { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _scrollTrack.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.16f, 0.15f, 0.11f),
+            BorderColor = new Color(0.40f, 0.36f, 0.22f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+        });
+        AddChild(_scrollTrack);
+        _scrollMarker = new Panel { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _scrollMarker.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.20f, 0.52f, 0.20f),
+            BorderColor = new Color(0.36f, 0.66f, 0.30f),
+            BorderWidthLeft = 1,
+            BorderWidthRight = 1,
+            BorderWidthTop = 1,
+            BorderWidthBottom = 1,
+        });
+        AddChild(_scrollMarker);
         Resized += LayoutRows;
     }
 
@@ -525,6 +573,26 @@ public sealed partial class CampItemGrid : Control
             float w = i < tabWidths.Length ? tabWidths[i] : 32f;
             tab.Position = new Vector2((MeasuredGameLeft() + 16f + i * 64f) * scale, (GameTabRowTop - GridTopOffset()) * scale);
             tab.Size = new Vector2(w * scale, 20f * scale);
+        }
+        // The camp Item page's scrollbar, at the disc's own place.
+        if (_scrollTrack is { } track && _scrollMarker is { } marker)
+        {
+            // The disc's rectangle is the frame the scrollbar sits in; the longplay shows the
+            // track itself as a narrow strip at game x 608 to 617.
+            float x = (MeasuredGameLeft() + ScrollbarX) * scale;
+            float y = (ScrollbarY - GridTopOffset()) * scale;
+            float w = 10f * scale;
+            float h = ScrollbarHeight * scale;
+            track.Position = new Vector2(x, y);
+            track.Size = new Vector2(w, h);
+            // The marker is proportional: SCUS_972.03 0x00125810 takes the track's length
+            // less twenty-four, scales it by the cursor's place along the track and divides
+            // the result by the height less the number of pages, so the marker's size shrinks
+            // as the list grows.
+            float pages = Math.Max(1f, ScrollbarPages);
+            float markerSize = Math.Max(6f * scale, pages * (ScrollbarHeight - 24f) * scale / (ScrollbarHeight - pages));
+            marker.Position = new Vector2(x, y);
+            marker.Size = new Vector2(w, markerSize);
         }
         // The camp Item page's own five tabs, the Sort submenu's entries, in their own row under
         // the camp menu's Use / Move / Sort row.

@@ -5889,6 +5889,18 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
+                // Wave 209: the camp Item page's scrollbar, from the disc.  SCUS_972.03
+                // 0x002220E4: the page draws its scrollbar at x 600, y 12, 164 wide and 180
+                // tall, with the number of pages it holds as the last argument -- twenty-four
+                // for the item list.
+                {
+                    if (CampItemGrid.ScrollbarX != 600f || CampItemGrid.ScrollbarY != 12f
+                        || CampItemGrid.ScrollbarWidth != 164f || CampItemGrid.ScrollbarHeight != 180f
+                        || CampItemGrid.ScrollbarPages != 24)
+                        throw new InvalidOperationException(
+                            $"Wave 209: the camp Item page's scrollbar must be at x 600, y 12, 164 wide and 180 tall with twenty-four pages, got {CampItemGrid.ScrollbarX}, {CampItemGrid.ScrollbarY}, {CampItemGrid.ScrollbarWidth}, {CampItemGrid.ScrollbarHeight} and {CampItemGrid.ScrollbarPages}.");
+                }
+
                 // Wave 207: the world map's own row -- the gold star and the warp star count.
                 // The longplay (WA3 part 2, t=3729 s) shows the star's ink at game x 225 to 237
                 // and y 64 to 80, and the star is the inline UI icon 155 at 0x0030B690.
