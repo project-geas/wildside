@@ -103,6 +103,12 @@ public sealed partial class CampPageBar : Control
     private readonly Panel[] _frames = new Panel[CaptureCapacity];
     private readonly Label[] _labels = new Label[CaptureCapacity];
 
+    /// <summary>The camp bar's own window: the dark band the tabs stand in.</summary>
+    private Panel? _barWindow;
+
+    /// <summary>The camp bar's active page's tab, the one that stands proud of the window.</summary>
+    private Panel? _activeTab;
+
     /// <summary>The camp <c>Item</c> tab's own label, the one the longplay shows beside its flask.</summary>
     public const string ItemTabLabel = "Item";
 
@@ -209,11 +215,43 @@ public sealed partial class CampPageBar : Control
                 }
                 label.AddThemeColorOverride("font_color", inactive);
                 frame.AddChild(label);
+                // The page's name is drawn over the tabs that follow it, so it is moved to
+                // the front of the bar.
+                AddChild(label);
                 if (i < CaptureCapacity) _labels[i] = label;
             }
             AddChild(frame);
             if (i < CaptureCapacity) { _frames[i] = frame; _icons[i] = icon; }
         }
+        // The camp bar's own window: a dark band with a light frame, and the active page's
+        // tab standing proud of it on the left.  The longplay (WA3 part 2, t=3711 s) shows
+        // the bar as a window from game x 38 to 607 and y 0 to 40, with the active tab at
+        // game x 169 and its tail, which carries the page's name, running to 283.
+        _barWindow = new Panel { MouseFilter = MouseFilterEnum.Ignore };
+        _barWindow.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.13f, 0.12f, 0.09f),
+            BorderColor = new Color(0.80f, 0.74f, 0.56f),
+            BorderWidthLeft = 2,
+            BorderWidthRight = 2,
+            BorderWidthTop = 2,
+            BorderWidthBottom = 2,
+        });
+        AddChild(_barWindow);
+        _activeTab = new Panel { MouseFilter = MouseFilterEnum.Ignore };
+        _activeTab.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.29f, 0.24f, 0.13f),
+            BorderColor = new Color(0.92f, 0.80f, 0.42f),
+            BorderWidthLeft = 2,
+            BorderWidthRight = 2,
+            BorderWidthTop = 2,
+            BorderWidthBottom = 2,
+        });
+        AddChild(_activeTab);
+        // The tabs are drawn over the bar's own window, so the window is moved behind them.
+        MoveChild(_barWindow, 0);
+        MoveChild(_activeTab, 1);
         Resized += LayoutTabs;
     }
 
@@ -244,11 +282,20 @@ public sealed partial class CampPageBar : Control
     /// The camp page tab bar's first icon-only tab's x, in game pixels.
     /// </summary>
     /// <remarks>
-    /// The longplay (WA3 part 2, t=5280 s) shows the camp bar's six icons' dark cells at game
-    /// x 187, 233, 283, 331, 378 and 427 -- the <c>Item</c> tab first, then the status tab,
-    /// then the four icon-only tabs on a forty-eight pixel pitch.
+    /// <para>
+    /// The retail's camp bar draws the **active** page's tab expanded, carrying the page's
+    /// name in its tail, and the pages that follow start after that tail.  The longplay
+    /// (WA3 part 2, t=3711 s) shows the camp's Item page with the flask's tab at game x 169
+    /// and its tail, which carries the word "Item", running to 283, and then the four
+    /// icon-only tabs -- the horn, the swirl, the bird and the constellation -- at game x
+    /// 281, 331, 379 and 428.
+    /// </para>
+    /// <para>
+    /// The longplay's camp Status page (t=5280 s) shows a different bar: six equal cells at
+    /// game x 169, 203, 257, 307, 360 and 413, with no name at all.
+    /// </para>
     /// </remarks>
-    public static readonly float[] TabGameX = [187f, 233f, 283f, 331f, 378f, 427f];
+    public static readonly float[] TabGameX = [169f, 203f, 257f, 307f, 360f, 413f];
 
     /// <summary>
     /// The camp page tab bar's <c>Item</c> tab's x, in game pixels.
@@ -258,7 +305,48 @@ public sealed partial class CampPageBar : Control
     /// x 188 to 220, so the tab's flask starts there; the word "Item" sits beside it and the
     /// five icon-only tabs follow.
     /// </remarks>
-    public const float ItemTabX = 188f;
+    public const float ItemTabX = 169f;
+
+    /// <summary>
+    /// The retail camp menu's tab bar's own window, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3711 s) shows the camp bar as a **window**: a dark band
+    /// with a light frame from game x 38 to 607 and from game y 0 to 40, with the active
+    /// page's tab standing proud of it on the left and the page's name in the tab's tail.
+    /// </remarks>
+    public const float BarWindowLeft = 38f;
+    public const float BarWindowRight = 607f;
+    public const float BarWindowTop = 0f;
+    public const float BarWindowBottom = 40f;
+
+    /// <summary>
+    /// The retail camp menu's tab bar's active page's tab, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay shows the active tab's cell at game x 169 to 202 and the page's name in
+    /// its tail from game x 202 to 283, with the tab's shoulder sloping down to the bar.
+    /// </remarks>
+    public const float ActiveTabLeft = 169f;
+    public const float ActiveTabRight = 283f;
+
+    /// <summary>
+    /// The retail camp menu's tab bar's active page's tab's cell, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay shows the active tab's icon cell -- the flask -- at game x 169 to 202,
+    /// with the page's name in the tab's tail from 202 to 283.
+    /// </remarks>
+    public const float ActiveCellLeft = 169f;
+    public const float ActiveCellWidth = 33f;
+
+    /// <summary>
+    /// The retail camp menu's tab bar's active page's name, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The longplay shows the word "Item" in the active tab's tail, from game x 211 to 256.
+    /// </remarks>
+    public const float ActiveTitleLeft = 211f;
 
     /// <summary>
     /// The scale from the retail's 640 by 448 game screen to the bar's own pixels.
@@ -319,7 +407,7 @@ public sealed partial class CampPageBar : Control
     /// The retail's camp menu window carries a two pixel border and a fourteen pixel margin on
     /// its left edge.
     /// </remarks>
-    public const float WindowLeftMargin = 16f;
+    public const float WindowLeftMargin = 11f;
 
     /// <summary>
     /// The game screen's left edge in the bar's own coordinates.
@@ -334,7 +422,7 @@ public sealed partial class CampPageBar : Control
         if (_gameScale <= 0.05f) return 0f;
         if (GetViewport() is not { } viewport) return 0f;
         float screenWidth = viewport.GetVisibleRect().Size.X / _gameScale;
-        return (screenWidth - 640f) / 2f - WindowLeftMargin;
+        return (screenWidth - 640f) / 2f;
     }
 
     /// <summary>
@@ -369,13 +457,29 @@ public sealed partial class CampPageBar : Control
         if (Size.X <= 0f) return;
         int tabs = CaptureIconIndexes is { } ci ? ci.Length : PageCount;
         float scale = _gameScale;
+        // The bar's own window, in the game's own coordinates: the game screen is scaled to
+        // the viewport and centred in it, so the screen's own left edge is added.
+        float windowLeft = GameScreenLeft();
+        if (_barWindow is { } window)
+        {
+            window.Position = new Vector2((windowLeft + BarWindowLeft) * scale, BarWindowTop * scale);
+            window.Size = new Vector2((BarWindowRight - BarWindowLeft) * scale, (BarWindowBottom - BarWindowTop) * scale);
+        }
+        // The active page's tab, which stands proud of the window on the left.
+        if (_activeTab is { } active)
+        {
+            float tabLeft = ActiveTabLeft;
+            active.Position = new Vector2((windowLeft + tabLeft) * scale, BarWindowTop * scale);
+            active.Size = new Vector2((ActiveTabRight - ActiveTabLeft) * scale, (BarWindowBottom - BarWindowTop) * scale);
+            active.Visible = CaptureIconIndexes is null;
+        }
         for (int i = 0; i < tabs; i++)
         {
             if (_frames[i] is { } frame)
             {
                 // The tab bar's coordinates are the game's own, and the game's screen is
                 // centred in the viewport, so the screen's left edge is added.
-                float left = GameScreenLeftFromPlace();
+                float left = GameScreenLeft() + WindowLeftMargin;
                 float x = i < TabGameX.Length ? TabGameX[i] : TabGameX[TabGameX.Length - 1] + (i - TabGameX.Length + 1) * TabPitch;
                 frame.Position = new Vector2((x + left) * scale, 0f);
                 frame.Size = new Vector2(TabIconSize * scale, MathF.Min(Size.Y, 40f * scale));
@@ -387,16 +491,18 @@ public sealed partial class CampPageBar : Control
                     // The Item tab: the flask at the tab's own left, the word "Item" beside it.
                     // The icon is a child of the frame, so the frame's own two pixel border
                     // pushes it in: the offset takes that back out.
-                    ic.Position = new Vector2(-2f * scale, 4f * scale);
+                    ic.Position = new Vector2(-4f * scale, 4f * scale);
                     ic.Size = new Vector2(TabIconSize * scale, TabIconSize * scale);
-                    lab.Position = new Vector2(34f * scale, 6f * scale);
-                    lab.Size = new Vector2(40f * scale, 24f * scale);
+                    // The page's name sits in the active tab's tail, at the retail's own
+                    // place: game x 211 to 256.
+                    lab.Position = new Vector2((ActiveTitleLeft - (ActiveCellLeft - 4f)) * scale, 6f * scale);
+                    lab.Size = new Vector2(46f * scale, 24f * scale);
                 }
                 else
                 {
                     // The frame's border would push the icon two pixels in, so the offset
                     // takes it back out and the icon sits where the retail draws it.
-                    ic.Position = new Vector2(-2f * scale, 4f * scale);
+                    ic.Position = new Vector2(-4f * scale, 4f * scale);
                     ic.Size = new Vector2(TabIconSize * scale, TabIconSize * scale);
                 }
             }

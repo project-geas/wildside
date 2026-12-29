@@ -105,7 +105,7 @@ public sealed partial class WorldMapRegionList : Control
     public const float PanelX = 355f;
 
     /// <summary>The right panel's top in the 640 by 448 game screen, measured off the longplay.</summary>
-    public const float PanelY = 90f;
+    public const float PanelY = 82f;
 
     private readonly Label[] _labels = new Label[8];
     private readonly Panel[] _boxes = new Panel[8];

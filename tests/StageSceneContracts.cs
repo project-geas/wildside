@@ -3170,9 +3170,10 @@ public partial class StageSceneContracts : Node
             {
                 if (CampItemGrid.GameColumnInset != 36f || CampItemGrid.GameColumnPitch != 180f
                     || CampItemGrid.GameRowPitch != 20f || CampItemGrid.Rows != 15
-                    || CampItemGrid.Columns != 3 || CampItemGrid.CountRightInset != 178f)
+                    || CampItemGrid.Columns != 3 || CampItemGrid.CountRightInset != 186f
+                    || CampItemGrid.ColumnRuleX != 205f)
                     throw new InvalidOperationException(
-                        $"Wave 188: the retail camp item list must put its three columns at game x 36, 216 and 396 with a twenty pixel row pitch and fifteen rows a column, got the inset {CampItemGrid.GameColumnInset}, the pitch {CampItemGrid.GameColumnPitch} and {CampItemGrid.Rows} rows.");
+                        $"Wave 188: the retail camp item list must put its three columns at game x 36, 216 and 396 with a twenty pixel row pitch, fifteen rows a column, the count right-aligned at 186 and a column rule at 205, got the inset {CampItemGrid.GameColumnInset}, the pitch {CampItemGrid.GameColumnPitch}, {CampItemGrid.Rows} rows, the count at {CampItemGrid.CountRightInset} and the rule at {CampItemGrid.ColumnRuleX}.");
             }
 
             // Wave 198: the camp Item page's list and its Use / Move / Sort row sit at the
@@ -3181,10 +3182,10 @@ public partial class StageSceneContracts : Node
             // y 109; the repo's list sat twenty-seven game pixels higher, so the row of names
             // and the row of icons did not line up with the retail's.
             {
-                if (MathF.Abs(CampItemGrid.GameTabRowTop - 53.4f) > 0.5f
-                    || MathF.Abs(CampItemGrid.GameListTop - 107.5f) > 0.5f)
+                if (MathF.Abs(CampItemGrid.GameTabRowTop - 59.4f) > 0.5f
+                    || MathF.Abs(CampItemGrid.GameListTop - 93.5f) > 0.5f)
                     throw new InvalidOperationException(
-                        $"Wave 198: the camp Item page's Use / Move / Sort row must sit at game y 52 and the list's first row's icon at game y 109, got the row at {CampItemGrid.GameTabRowTop} and the list at {CampItemGrid.GameListTop}.");
+                        $"Wave 198: the camp Item page's Use / Move / Sort row must sit at game y 52 and the list's first row's icon at game y 95, got the row at {CampItemGrid.GameTabRowTop} and the list at {CampItemGrid.GameListTop}.");
             }
 
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at
@@ -3215,9 +3216,9 @@ public partial class StageSceneContracts : Node
                     || WorldMapRegionList.FirstRowY != 16f || WorldMapRegionList.FirstRegionIndex != 53
                     || WorldMapRegionList.ShownRegions != 5
                     || WorldMapRegionList.ListX != 16f || WorldMapRegionList.TextInset != 14f
-                    || WorldMapRegionList.PanelX != 355f || WorldMapRegionList.PanelY != 90f)
+                    || WorldMapRegionList.PanelX != 355f || WorldMapRegionList.PanelY != 82f)
                     throw new InvalidOperationException(
-                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart in the right panel's own coordinates (the panel at x=355 y=90, the list at x=16 y=16, the box 144 wide with the text fourteen in), got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
+                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart in the right panel's own coordinates (the panel at x=355 y=82, the list at x=16 y=16, the box 144 wide with the text fourteen in), got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
             }
 
             // Wave 176: the retail battle status window's per-member layout, read off the
@@ -5894,11 +5895,11 @@ public partial class StageSceneContracts : Node
                 // tall, with the number of pages it holds as the last argument -- twenty-four
                 // for the item list.
                 {
-                    if (CampItemGrid.ScrollbarX != 600f || CampItemGrid.ScrollbarY != 12f
+                    if (CampItemGrid.ScrollbarX != 608f || CampItemGrid.ScrollbarY != 71f
                         || CampItemGrid.ScrollbarWidth != 164f || CampItemGrid.ScrollbarHeight != 180f
                         || CampItemGrid.ScrollbarPages != 24)
                         throw new InvalidOperationException(
-                            $"Wave 209: the camp Item page's scrollbar must be at x 600, y 12, 164 wide and 180 tall with twenty-four pages, got {CampItemGrid.ScrollbarX}, {CampItemGrid.ScrollbarY}, {CampItemGrid.ScrollbarWidth}, {CampItemGrid.ScrollbarHeight} and {CampItemGrid.ScrollbarPages}.");
+                            $"Wave 209: the camp Item page's scrollbar must be at x 608, y 71, 164 wide and 180 tall with twenty-four pages, got {CampItemGrid.ScrollbarX}, {CampItemGrid.ScrollbarY}, {CampItemGrid.ScrollbarWidth}, {CampItemGrid.ScrollbarHeight} and {CampItemGrid.ScrollbarPages}.");
                 }
 
                 // Wave 207: the world map's own row -- the gold star and the warp star count.
@@ -5930,12 +5931,12 @@ public partial class StageSceneContracts : Node
                     throw new InvalidOperationException(
                         $"Wave 200: the retail camp menu must have six pages, got {CampPageBar.PageCount}.");
                 if (CampPageBar.TabIconSize != 32 || CampPageBar.TabPitch != 48f
-                    || CampPageBar.ItemTabX != 188f || CampPageBar.TabGameX.Length != 6
-                    || CampPageBar.TabGameX[0] != 187f || CampPageBar.TabGameX[1] != 233f
-                    || CampPageBar.TabGameX[2] != 283f || CampPageBar.TabGameX[3] != 331f
-                    || CampPageBar.TabGameX[4] != 378f || CampPageBar.TabGameX[5] != 427f)
+                    || CampPageBar.ItemTabX != 169f || CampPageBar.TabGameX.Length != 6
+                    || CampPageBar.TabGameX[0] != 169f || CampPageBar.TabGameX[1] != 203f
+                    || CampPageBar.TabGameX[2] != 257f || CampPageBar.TabGameX[3] != 307f
+                    || CampPageBar.TabGameX[4] != 360f || CampPageBar.TabGameX[5] != 413f)
                     throw new InvalidOperationException(
-                        $"Wave 200: the camp page tab bar must put its six icons at game x 187, 233, 283, 331, 378 and 427, with thirty-two pixel icons, got the size {CampPageBar.TabIconSize}, the pitch {CampPageBar.TabPitch} and the positions [{string.Join(",", CampPageBar.TabGameX)}].");
+                        $"Wave 200: the camp page tab bar must put its six icons at game x 169, 203, 257, 307, 360 and 413, with thirty-two pixel icons, got the size {CampPageBar.TabIconSize}, the pitch {CampPageBar.TabPitch} and the positions [{string.Join(",", CampPageBar.TabGameX)}].");
 
                 // Wave 200: the camp STATUS page's own labels, read from the executable's string
                 // block at 0x004DAD98: LV, HP, FP, VIT, MTC, NXT and CONDITION.
@@ -5951,6 +5952,64 @@ public partial class StageSceneContracts : Node
                             throw new InvalidOperationException(
                                 $"Wave 200: the camp status page's label {i200} must be \"{want200[i200]}\", got \"{status200[i200]}\".");
                     }
+                }
+
+                // Wave 212: the camp STATUS page's card FORMAT STRINGS, read from the same
+                // string block as the labels.  The retail draws each member's numbers with a
+                // printf format: the level in three columns, the health as the current over
+                // the maximum in four and six columns, the force points over a hundred, the
+                // material count and the material's own count in three columns each, and the
+                // experience in seven.
+                {
+                    IReadOnlyList<string> fmt212 = rc.Executable?.CampStatusFormats ?? [];
+                    string[] want212 = ["%3d", "%4d", "%6d", "/100", "%3d/%3d", "%7d", "------"];
+                    if (fmt212.Count != want212.Length)
+                        throw new InvalidOperationException(
+                            $"Wave 212: the camp status page must hold {want212.Length} format strings, got {fmt212.Count}.");
+                    for (int i212 = 0; i212 < want212.Length; i212++)
+                    {
+                        if (fmt212[i212] != want212[i212])
+                            throw new InvalidOperationException(
+                                $"Wave 212: the camp status page's format {i212} must be \"{want212[i212]}\", got \"{fmt212[i212]}\".");
+                    }
+                }
+
+                // Wave 213: the camp menu's tab bar's own window and its active page's tab.
+                // The longplay (WA3 part 2, t=3711 s) shows the bar as a window from game
+                // x 38 to 607 and y 0 to 40, with the active page's tab standing proud of it
+                // on the left and running from game x 169 to 283.
+                {
+                    if (CampPageBar.BarWindowLeft != 38f || CampPageBar.BarWindowRight != 607f
+                        || CampPageBar.BarWindowTop != 0f || CampPageBar.BarWindowBottom != 40f
+                        || CampPageBar.ActiveTabLeft != 169f || CampPageBar.ActiveTabRight != 283f
+                        || CampPageBar.ActiveCellLeft != 169f || CampPageBar.ActiveTitleLeft != 211f)
+                        throw new InvalidOperationException(
+                            $"Wave 213: the camp bar's window must be at game x 38 to 607 and y 0 to 40 with the active tab from 169 to 283 and the title at 211, got the window {CampPageBar.BarWindowLeft}..{CampPageBar.BarWindowRight} by {CampPageBar.BarWindowTop}..{CampPageBar.BarWindowBottom}, the tab {CampPageBar.ActiveTabLeft}..{CampPageBar.ActiveTabRight} and the title {CampPageBar.ActiveTitleLeft}.");
+                }
+
+                // Wave 214: the retail world map's own top row, read off the longplay (WA3
+                // part 2, t=3729 s): the gold five pointed star at game x 208 and y 44, the
+                // words "Warp Star" at 225 and the count at 402, in a row across the top of
+                // the window from game y 38 to 71.
+                {
+                    if (StageScene.WorldMapBarStarX != 208f || StageScene.WorldMapBarStarY != 44f
+                        || StageScene.WorldMapBarTextX != 225f || StageScene.WorldMapBarCountX != 402f
+                        || StageScene.WorldMapBarTop != 40f || StageScene.WorldMapBarBottom != 71f)
+                        throw new InvalidOperationException(
+                            $"Wave 214: the world map's own row must be the star at game x 208 and y 44, the words at 225 and the count at 402 in a row from 38 to 71, got {StageScene.WorldMapBarStarX}, {StageScene.WorldMapBarStarY}, {StageScene.WorldMapBarTextX}, {StageScene.WorldMapBarCountX}, {StageScene.WorldMapBarTop} and {StageScene.WorldMapBarBottom}.");
+                }
+
+                // Wave 212: the camp STATUS page's card grid and its three gauges, read off
+                // the longplay (WA3 part 2, t=5280 s).  The cards are two hundred and
+                // seventy-five game pixels wide and one hundred and seventy-six tall, in a
+                // two by two grid from game x 40 and y 81, and each carries three gauges at
+                // its own right.
+                {
+                    if (StageScene.CampStatusCardLeft != 40f
+                        || StageScene.CampStatusCardTop is not [81, 81, 268, 268]
+                        || StageScene.CampStatusGaugeRects is not [(164f, 55f, 91f, 9f), (167f, 66f, 83f, 4f), (200f, 82f, 50f, 7f)])
+                        throw new InvalidOperationException(
+                            $"Wave 212: the camp status page's cards must be a two by two grid from game x 40 and y 81 with the retail's three gauges, got the left {StageScene.CampStatusCardLeft}, the tops [{string.Join(",", StageScene.CampStatusCardTop)}] and the gauges [{string.Join(",", StageScene.CampStatusGaugeRects.Select(r => $"({r.X},{r.Y},{r.W},{r.H})"))}].");
                 }
 
                 // Wave 201: the retail disc's own folder table, read from the executable at
@@ -6020,12 +6079,12 @@ public partial class StageSceneContracts : Node
                 // fifteen rows with a twenty-pixel row pitch in the 640 by 448 game screen
                 // ('addiu s4,s4,20' at 0x00221F34), and the item's count is right-aligned at
                 // the column's own right edge -- the longplay (WA3 part 2, t=3715 s) shows the
-                // first column's count digits ending at x=178, with the second column's icon at
-                // x=184.
+                // first column's count digits ending at x=186, with the column's own rule at
+                // x=205 and the second column's icon at x=216.
                 if (CampItemGrid.GameRowPitch != 20f || CampItemGrid.GameScreenHeight != 448f
-                    || CampItemGrid.CountRightInset != 178f)
+                    || CampItemGrid.CountRightInset != 186f)
                     throw new InvalidOperationException(
-                        $"Wave 171: the camp item grid's retail geometry must be 20px rows on a 448px screen with the count at 178, got {CampItemGrid.GameRowPitch}/{CampItemGrid.GameScreenHeight}/{CampItemGrid.CountRightInset}.");
+                        $"Wave 171: the camp item grid's retail geometry must be 20px rows on a 448px screen with the count at 186, got {CampItemGrid.GameRowPitch}/{CampItemGrid.GameScreenHeight}/{CampItemGrid.CountRightInset}.");
                 // The grid's three columns must each be a third of the width, so the counts of
                 // adjacent columns do not collide.
                 if (CampItemGrid.Columns != 3 || CampItemGrid.Rows != 15)

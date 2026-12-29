@@ -909,6 +909,91 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 215 (the camp Item list's column rules and its right-aligned counts)**: the
+  retail's camp Item list is ruled into its three columns: the longplay (WA3 part 2,
+  t=3711 s) shows a thin rule at game x 205 and another at 385, and each row's count
+  is **right-aligned** just inside its own column, the first column's digits ending at
+  game x 186 with the rule just after it and the second column's icon at 216.  The
+  repo's counts sat right after the item's name, so the list is now ruled and the
+  counts are right-aligned where the retail puts them.
+  The list's own **scrollbar** is where the retail puts it too: the track at game x 608 to
+  623 from game y 71 down the screen, with the green marker at its top.
+  The **chosen row** is a light band across the whole row -- the name and the count on a pale
+  ground with a light rule above and below -- where the repo drew only a thin outline round
+  the cell.
+  An item the party has **none** of is now **greyed** -- its name, its count and its icon --
+  as the retail does: the longplay shows "Mini Carrot" in the dim colour with a dim icon
+  while "Heal Berry" and "Holy Root" are in the panel's own ink.
+  The camp menu's **tab bar** is a window with the active page's tab expanded over it, which
+  the longplay shows at game x 38 to 607 and y 0 to 40, with the active tab's own cell at
+  169 and the page's name in its tail at 211.
+  The list's own first row also moved: the retail's frame around the selected row
+  begins at game y 92 and its icon at 95, where the repo's began at 108 and 109.
+  The **Use / Move / Sort** row's own labels now sit where the disc draws them, at game
+  x 16, 64 and 128 on a forty-eight pixel pitch (`li a0,16` / `li a0,64` / `li a0,128` at
+  `0x00221FEC` / `0x00222010` / `0x00222048`), where the repo's had them sixty-four apart.
+  The retail's camp bar is a **window** with the active page's tab expanded over it, which
+  the longplay shows at game x 38 to 607 and y 0 to 40, with the active tab's own cell at 169
+  and the page's name in its tail at 211.
+- **Wave 214 (the world map is a full screen window with a row of its own)**: the
+  retail's world map is not a panel in the middle of the field: it is a **full screen
+  window** with the map's art filling the left, the region list on the right and a row
+  of its own across the top -- the **gold five pointed star** at game x 208 and y 44,
+  the words **"Warp Star"** at game x 225 to 316 and y 47 to 62, and the number the
+  player holds at game x 402 to 425 and y 46 to 62, in a row from game y 38 to 71 (the
+  longplay at WA3 part 2, t=3729 s).  The repo had the world map in a window in the
+  middle of the viewport with the debug text over it, so the window is now full
+  screen and the debug text is gone, and the region list's names begin at game x 386
+  and y 98 as the retail draws them.
+  What the world map still does not have is the **map's art**: the picture is in the
+  disc's `SShd` file, which the retail's own installer does not copy.
+  The row itself is now placed at the retail's own places -- the star at game x 208 to
+  219 and y 47 to 57, the words at 228 and the count at 403 -- and the star is the retail's
+  own gold five pointed outline.
+  The world map's **region list** now also sits where the retail draws it: the names begin
+  at game x 386 and y 98, twenty pixels apart, with the chosen one in a lighter box.
+  The row is a **tan band with a dark line under it**, from game y 40 to 71, which is how
+  the retail draws it.
+  The **camp tab bar** stays at the top of the world map too: the retail opens the world map
+  from the camp menu, so the camp's own bar is still there with its flask at the top right
+  and the map's row under it.
+- **Wave 213 (the camp menu's tab bar is a window, with the active page's tab
+  expanded)**: the retail's camp bar is not a row of bare icons but a **window**: a
+  dark band with a light frame from game x 38 to 607 and from game y 0 to 40, with the
+  **active** page's tab standing proud of it on the left and carrying the page's name in
+  its tail.  The longplay (WA3 part 2, t=3711 s) shows the camp's Item page with the
+  flask's tab at game x 169, the word "Item" from 211 to 256 and the tab's tail running
+  to 283, and then the four icon-only tabs -- the horn, the swirl, the bird and the dark
+  blue constellation -- at game x 281, 331, 379 and 428.  The camp's Status page
+  (t=5280 s) shows a different bar: six equal cells at game x 169, 203, 257, 307, 360 and
+  413, with no name at all.
+  The repo had a bare row of six icons with the word "Item" drawn over the second one,
+  so the bar is now a window with the active page's tab expanded over it, and the tabs
+  sit at the retail's own places.
+  What the bar does not yet have is the retail's **sloping shoulder**: the active tab's
+  tail slopes down to the bar's own top edge, which the repo draws as a square corner.
+- **Wave 212 (the camp STATUS page's card grid, its numbers and its gauges, from the
+  disc and the longplay)**: the retail's status page shows the four members' cards in a
+  **two by two grid**, each card two hundred and seventy-five game pixels wide and one
+  hundred and seventy-six tall, the left column's from game x 40 and the right column's
+  from 324, the top row's from game y 81 and the bottom row's from 268 (the longplay at
+  WA3 part 2, t=5280 s).  The repo had them in a single row at the top of the window,
+  so the cards are now a grid in the game's own coordinates.
+  The card's **numbers** are drawn with the printf formats the executable keeps in the
+  same string block as the labels (`0x004DAD98`): the level in three columns (`%3d`),
+  the health as the current over the maximum in four and six columns (`%4d` and
+  `%6d`), the force points over a hundred (`/100`), the material count and the
+  material's own count in three columns each (`%3d/%3d`) and the experience in seven
+  (`%7d`), with `------` for a member with no next level.  The card's **gauges** are
+  three bars in a dark frame at the card's right: the **force points'** bar, blue and
+  segmented, from game x 208 to 299 and y 140 to 149, the **material count's** bar,
+  orange and split into four, from 211 to 228 and y 151 to 154, and the **vitality's**
+  bar, orange and solid, from 244 to 294 and y 167 to 174.
+  The card's numbers now carry the retail's own widths -- the level in three columns,
+  the health as the current over the maximum in four and six, the force points over a
+  hundred, the vitality over a hundred, the material count and the material's own count
+  in three columns each and the experience in seven -- and the member's name appears
+  once, on the level's own line, where the longplay shows it.
 - **Wave 211 (the camp STATUS page's card gauges)**: the retail's status page's cards carry
   two gauges on their right -- a **segmented bar** for the force points and a **solid bar**
   for the vitality -- and the longplay (WA3 part 2, t=5280 s) shows them clearly: the
@@ -916,7 +1001,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   repo's cards had one bar, the health's, so the cards now carry all three: the health's
   green, the force points' blue and the vitality's orange.
   The cards also carry the retail's **portrait watermark**: the longplay shows the member's
-  portrait large and pale behind the numbers, and the cards do the same.
+  portrait large and pale behind the numbers, and the cards do the same.  The watermark is
+  the member's own **bust**, taken from the stage's own event image and faded over the whole
+  card, so it fills the card the way the retail's does rather than sitting in a little box.
 - **Wave 210 (the world map's region list hangs off the game screen)**: the retail's world
   map is a **full screen** window, so its region list is drawn in the game screen's own
   coordinates: the screen is scaled to the viewport and centred in it, and the right

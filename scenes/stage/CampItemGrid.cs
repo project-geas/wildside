@@ -176,7 +176,7 @@ public sealed partial class CampItemGrid : Control
     /// The grid sits inside the camp menu's window, whose own border and margin take sixteen
     /// pixels, so these are measured from the screen's edge.
     /// </remarks>
-    public const float GameTabRowTop = 53.4f;
+    public const float GameTabRowTop = 59.4f;
 
     /// <summary>
     /// The retail camp Item page's scrollbar, in the 640 by 448 game screen.
@@ -186,11 +186,11 @@ public sealed partial class CampItemGrid : Control
     /// and 180 tall, with the number of pages it holds as the last argument -- twenty-four for
     /// the item list (<c>li a0,600</c> / <c>li a1,12</c> / <c>li a2,164</c> / <c>li a3,180</c> at
     /// <c>0x002220E4</c> to <c>0x002220F0</c> and <c>li t1,24</c> at <c>0x002220F8</c>).  The
-    /// longplay (WA3 part 2, t=3711 s) shows the narrow strip at game x 608 to 617 with a green
-    /// marker at the top and the track running from game y 100 to 474.
+    /// longplay (WA3 part 2, t=3711 s) shows the narrow strip at game x 608 to 623 with a
+    /// green marker at the top and the track running from game y 71 down the screen.
     /// </remarks>
-    public const float ScrollbarX = 600f;
-    public const float ScrollbarY = 12f;
+    public const float ScrollbarX = 608f;
+    public const float ScrollbarY = 71f;
     public const float ScrollbarWidth = 164f;
     public const float ScrollbarHeight = 180f;
     public const int ScrollbarPages = 24;
@@ -199,18 +199,27 @@ public sealed partial class CampItemGrid : Control
     /// Where the retail's item list begins, in the 640 by 448 game screen.
     /// </summary>
     /// <remarks>
-    /// The longplay's camp Item page (WA3 part 2, t=3711 s) shows the list's own frame at game
-    /// y 103 and the first row's icon at game y 109, so the list begins twenty-nine pixels
+    /// The longplay's camp Item page (WA3 part 2, t=3711 s) shows the list's own frame at
+    /// game y 92 and the first row's icon at game y 95, so the list begins forty pixels
     /// below the camp menu's Use / Move / Sort row's frame at game y 52 -- and the grid, which
     /// sits inside the camp panel, has to start its rows there.
     /// </remarks>
-    public const float GameListTop = 107.5f;
+    public const float GameListTop = 93.5f;
 
     /// <summary>
     /// Where the retail's item count is right-aligned, in the 640 by 448 game screen: the
     /// longplay shows the first column's count digits ending at x=178.
     /// </summary>
-    public const float CountRightInset = 178f;
+    public const float CountRightInset = 186f;
+
+    /// <summary>
+    /// Where the retail's item list's column rule is, in the 640 by 448 game screen.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3715 s) shows a thin rule between the first and second
+    /// columns at game x 205 and another between the second and third at 385.
+    /// </remarks>
+    public const float ColumnRuleX = 205f;
 
     /// <summary>
     /// The retail camp item list's first column's left edge, in the 640 by 448 game screen.
@@ -235,6 +244,9 @@ public sealed partial class CampItemGrid : Control
 
     /// <summary>The camp Item page's own five-tab row: the Sort submenu's entries.</summary>
     private readonly Label[] _sortLabels = new Label[5];
+
+    /// <summary>The camp Item list's column rules, the thin lines between the columns.</summary>
+    private readonly ColorRect[] _columnRules = new ColorRect[2];
 
     /// <summary>
     /// The retail camp <c>Item</c> submenu's tab row: <c>Use</c>, <c>Move</c> and <c>Sort</c>
@@ -275,6 +287,21 @@ public sealed partial class CampItemGrid : Control
     /// row's frame at x 8, y -18, nine wide and thirty-two tall and then reads its labels from
     /// <c>0x002E339C</c> (<c>lw t0,13212(at)</c> at <c>0x002223BC</c>).
     /// </summary>
+    /// <summary>Builds the camp Item list's column rules.</summary>
+    public void BuildColumnRules()
+    {
+        for (int i = 0; i < _columnRules.Length; i++)
+        {
+            var rule = new ColorRect
+            {
+                Color = new Color(0.42f, 0.34f, 0.20f),
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            AddChild(rule);
+            _columnRules[i] = rule;
+        }
+    }
+
     public void BuildSortTabs(Font? font, Color ink, string[] labels)
     {
         for (int i = 0; i < _sortLabels.Length; i++)
@@ -394,19 +421,20 @@ public sealed partial class CampItemGrid : Control
             // A plain Control, not a Container: the grid places every row itself, so the
             // children are positioned by hand below.
             var cell = new Control { MouseFilter = MouseFilterEnum.Ignore };
-            // The retail's cursor is a light BOX around the whole row -- the longplay shows a
-            // border round the icon, the name and the count, not a fill behind them.
+            // The retail's cursor is a light BAND across the whole row: the longplay (WA3
+            // part 2, t=3711 s) shows the chosen row's name and count on a pale ground with a
+            // light rule above and below it, and the unchosen rows on the plain panel.
             var highlight = new Panel
             {
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             var highlightStyle = new StyleBoxFlat
             {
-                BgColor = new Color(0f, 0f, 0f, 0f),
+                BgColor = new Color(1f, 0.96f, 0.80f, 0.42f),
                 BorderColor = new Color(1f, 0.94f, 0.72f, 0.85f),
-                BorderWidthLeft = 2,
+                BorderWidthLeft = 0,
                 BorderWidthTop = 2,
-                BorderWidthRight = 2,
+                BorderWidthRight = 0,
                 BorderWidthBottom = 2,
             };
             highlight.AddThemeStyleboxOverride("panel", highlightStyle);
@@ -508,6 +536,16 @@ public sealed partial class CampItemGrid : Control
         // camp page (WA3 part 2, t=3715 s) shows the three columns' icons starting at game x 36,
         // 216 and 396 -- a hundred and eighty pixels apart -- with each row's count right-aligned
         // at the column's own right edge, at 178 for the first column and so on.
+        // The retail's camp item list has a thin rule between its columns: the longplay
+        // (WA3 part 2, t=3715 s) shows it at game x 205 and 385.
+        for (int r = 0; r < _columnRules.Length; r++)
+        {
+            if (_columnRules[r] is not { } rule) continue;
+            rule.Position = new Vector2(
+                (MeasuredGameLeft() + ColumnRuleX + r * GameColumnPitch) * scale,
+                (GameListTop - GridTopOffset()) * scale);
+            rule.Size = new Vector2(1f * scale, (Capacity * GameRowPitch) * scale);
+        }
         float columnPitch = GameColumnPitch * scale;
         // Each row's cell spans the column, from the column's left edge to its right edge.
         float cellWidth = columnPitch;        for (int i = 0; i < Capacity; i++)
@@ -544,7 +582,8 @@ public sealed partial class CampItemGrid : Control
                 // The retail's count is right-aligned at the column's own right edge, well
                 // inside the column so the next column's icon does not collide with it: in the
                 // 640 by 448 game screen the longplay (WA3 part 2, t=3715 s) shows the first
-                // column's count digits ending at x=178, with the second column's icon at x=184.
+                // column's count digits ending at x=186, with the column's own rule at x=205
+                // and the second column's icon at x=216.
                 count.Position = new Vector2((MeasuredGameLeft() + GameColumnInset + CountRightInset + column * GameColumnPitch) * scale - countWidth, 0f);
                 count.Size = new Vector2(countWidth, iconHeight);
                 count.AddThemeFontSizeOverride("font_size", Math.Max(9, (int)MathF.Round(13f * scale)));
@@ -571,7 +610,10 @@ public sealed partial class CampItemGrid : Control
             // The longplay's camp Item page (WA3 part 2, t=3711 s) shows the Use / Move / Sort
             // row's frame at game y 52, so the row's labels sit just below it.
             float w = i < tabWidths.Length ? tabWidths[i] : 32f;
-            tab.Position = new Vector2((MeasuredGameLeft() + 16f + i * 64f) * scale, (GameTabRowTop - GridTopOffset()) * scale);
+            // The disc draws the three labels at game x 16, 64 and 128 (li a0,16 / li a0,64 /
+            // li a0,128 at 0x00221FEC / 0x00222010 / 0x00222048), so they sit on a
+            // forty-eight pixel pitch.
+            tab.Position = new Vector2((MeasuredGameLeft() + 16f + i * 48f) * scale, (GameTabRowTop - GridTopOffset()) * scale);
             tab.Size = new Vector2(w * scale, 20f * scale);
         }
         // The camp Item page's scrollbar, at the disc's own place.
@@ -646,7 +688,12 @@ public sealed partial class CampItemGrid : Control
         if (slot < 0 || slot >= Capacity) return;
         LayoutRows();
         _rowText[slot] = $"{name} {count}";
-        if (_icons[slot] is { } ic) ic.Texture = icon;
+        if (_icons[slot] is { } ic)
+        {
+            ic.Texture = icon;
+            // The retail greys an item's icon with its name when the party has none of it.
+            ic.Modulate = usable ? Colors.White : new Color(0.62f, 0.58f, 0.42f);
+        }
         if (_names[slot] is { } n) n.Text = name;
         if (_counts[slot] is { } c) c.Text = count.ToString();
         if (_highlights[slot] is { } h) h.Visible = highlighted;
