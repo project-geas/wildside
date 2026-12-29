@@ -909,6 +909,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 207 (the world map's own row: the star and the warp star count)**: the retail's
+  world map carries a row of its own under the camp tab bar: a gold **five pointed star**
+  and the word "Warp Star" with the number of warp stars the player holds.  The longplay
+  (WA3 part 2, t=3729 s) shows the star's ink at game x 225 to 237 and y 64 to 80, and the
+  star is the inline UI icon **155** at `0x0030B690` -- the gold five pointed outline in
+  that table.  The repo's row was its own, a RADAR bar and a FILGAIA bar, so the star and
+  the count now stand where the retail puts them.
 - **Wave 206 (the world map's region list's own box, from the disc)**: the chosen region's
   highlight box is drawn at the right panel's own x **sixteen** and y **twelve**, 144 wide
   and 20 tall, and the name is drawn fourteen pixels inside it -- `li a0,16` at

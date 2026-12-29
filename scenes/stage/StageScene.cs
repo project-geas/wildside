@@ -196,6 +196,12 @@ public partial class StageScene : Node3D
     private WorldMapRegionList? _worldMapRegions;
     private ProgressBar? _worldMapDiscoveryBar;
     private ProgressBar? _worldMapCompletionBar;
+
+    /// <summary>The world map's row's star icon: the inline UI icon 155, the gold five pointed star.</summary>
+    private TextureRect? _worldMapWarpStarIcon;
+
+    /// <summary>The world map's row's warp star count.</summary>
+    private Label? _worldMapWarpStarCount;
     private int _worldMapSelection;
 
     /// <summary>The retail world map's selected region (Midland Station, Westwood, ...).</summary>
@@ -3483,28 +3489,28 @@ public partial class StageScene : Node3D
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 6);
         wmVBox.AddChild(BuildRetailWindowTab("RetailWorldMapTab", "World Map", out _));
+        // The retail's world map carries a row of its own under the camp tab bar: the **star icon**
+        // and the word "Warp Star" with the number the player holds.  The longplay (WA3 part 2,
+        // t=3729 s) shows it as a gold five pointed star -- the inline UI icon 155 -- with its
+        // ink at game x 225 to 237 and y 64 to 80, and the count beside it.  The retail's other
+        // two bars, the radar's and the completion's, are the repo's own, so they go.
         var wmBarRow = new HBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
         wmBarRow.AddThemeConstantOverride("separation", 8);
-        static StyleBoxFlat MakeWmBarBg() => new()
+        _worldMapWarpStarIcon = new TextureRect
         {
-            BgColor = new Color(0.10f, 0.11f, 0.18f),
-            BorderColor = new Color(0.56f, 0.48f, 0.28f),
-            BorderWidthLeft = 1, BorderWidthRight = 1, BorderWidthTop = 1, BorderWidthBottom = 1,
+            TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+            ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+            CustomMinimumSize = new Vector2(24, 20),
+            MouseFilter = Control.MouseFilterEnum.Ignore,
         };
-        var discTag = new Label { Text = "RADAR", Modulate = ParchmentGreen };
-        ApplyFont(discTag, font, 14);
-        _worldMapDiscoveryBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = FilgaiaLandmarks.Length, Value = 0, ShowPercentage = false };
-        _worldMapDiscoveryBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
-        _worldMapDiscoveryBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = Color.Color8(212, 138, 22) });
-        var compTag = new Label { Text = "FILGAIA", Modulate = ParchmentGreen };
-        ApplyFont(compTag, font, 14);
-        _worldMapCompletionBar = new ProgressBar { CustomMinimumSize = new Vector2(120, 14), SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ShrinkCenter, MaxValue = 100, Value = 0, ShowPercentage = false };
-        _worldMapCompletionBar.AddThemeStyleboxOverride("background", MakeWmBarBg());
-        _worldMapCompletionBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = Color.Color8(46, 132, 42) });
-        wmBarRow.AddChild(discTag);
-        wmBarRow.AddChild(_worldMapDiscoveryBar);
-        wmBarRow.AddChild(compTag);
-        wmBarRow.AddChild(_worldMapCompletionBar);
+        wmBarRow.AddChild(_worldMapWarpStarIcon);
+        var warpTag = new Label { Text = "Warp Star", Modulate = ParchmentInk };
+        ApplyFont(warpTag, font, 14);
+        _worldMapWarpStarCount = new Label { Text = "0", Modulate = ParchmentInk };
+        ApplyFont(_worldMapWarpStarCount, font, 14);
+        wmBarRow.AddChild(warpTag);
+        wmBarRow.AddChild(_worldMapWarpStarCount);
         wmVBox.AddChild(wmBarRow);
         _worldMapLabel = CreateOverlayLabel(font, 16);
         wmVBox.AddChild(_worldMapLabel);
@@ -3621,6 +3627,17 @@ public partial class StageScene : Node3D
     /// </summary>
     private static readonly string[] CampTabNames = ["1:ITEMS", "2:STATUS", "3:ARM & MEDIUMS", "4:GARDEN & QUESTS", "5:SYSTEM & SAVE", "6:WORLD MAP"];
     private static readonly string[] CompassDirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
+
+    /// <summary>
+    /// The world map's row's star icon: the inline UI icon **155**, the gold five pointed star.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3729 s) shows the retail's world map carrying a row of its own
+    /// under the camp tab bar: the star and the word "Warp Star" with the number the player holds.
+    /// The star is a gold five pointed outline, and the inline UI icon table at
+    /// <c>0x0030B690</c> holds it at 155.
+    /// </remarks>
+    public const int WorldMapWarpStarIcon = 155;
 
     private static PanelContainer CreateWindowPanel(
         float left, float top, float right, float bottom,
@@ -5832,6 +5849,14 @@ public partial class StageScene : Node3D
         int discovered = _content.World.DiscoveredLandmarkCount;
         if (_worldMapDiscoveryBar is not null) _worldMapDiscoveryBar.Value = discovered;
         if (_worldMapCompletionBar is not null) _worldMapCompletionBar.Value = _content.World.CompletionPercent;
+        // The retail's world map's own row: the gold star and the number of warp stars the
+        // player holds.  The star is the inline UI icon 155 (the longplay at WA3 part 2, t=3729 s
+        // shows it as a gold five pointed star).
+        if (_worldMapWarpStarIcon is { } starIcon && starIcon.Texture is null
+            && _content.LoadInterfaceIcon(WorldMapWarpStarIcon) is { } starTex)
+            starIcon.Texture = starTex;
+        if (_worldMapWarpStarCount is not null)
+            _worldMapWarpStarCount.Text = _content.World.GetItemCount(Wild3ItemIds.WarpStar).ToString();
         string locLbl = RetailLocationName.Length > 0 ? RetailLocationName : (StageTitle.Length > 0 ? StageTitle : "Filgaia");
         var lines = new List<string>
         {
