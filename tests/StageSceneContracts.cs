@@ -6011,10 +6011,10 @@ public partial class StageSceneContracts : Node
                 // its own right.
                 {
                     if (StageScene.CampStatusCardLeft != 40f
-                        || StageScene.CampStatusCardTop is not [81, 81, 268, 268]
+                        || StageScene.CampStatusCardTop is not [81, 81, 268, 268, 455]
                         || StageScene.CampStatusGaugeRects is not [(164f, 55f, 91f, 9f), (167f, 66f, 83f, 4f), (200f, 82f, 50f, 7f)])
                         throw new InvalidOperationException(
-                            $"Wave 212: the camp status page's cards must be a two by two grid from game x 40 and y 81 with the retail's three gauges, got the left {StageScene.CampStatusCardLeft}, the tops [{string.Join(",", StageScene.CampStatusCardTop)}] and the gauges [{string.Join(",", StageScene.CampStatusGaugeRects.Select(r => $"({r.X},{r.Y},{r.W},{r.H})"))}].");
+                            $"Wave 212: the camp status page's cards must be a grid from game x 40 and y 81 with the retail's three gauges, got the left {StageScene.CampStatusCardLeft}, the tops [{string.Join(",", StageScene.CampStatusCardTop)}] and the gauges [{string.Join(",", StageScene.CampStatusGaugeRects.Select(r => $"({r.X},{r.Y},{r.W},{r.H})"))}].");
                 }
 
                 // Wave 201: the retail disc's own folder table, read from the executable at

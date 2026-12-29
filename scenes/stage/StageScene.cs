@@ -213,10 +213,18 @@ public partial class StageScene : Node3D
     /// <remarks>
     /// Each card carries its own three, so the array is indexed by the card first.
     /// </remarks>
-    private readonly ProgressBar[][] _campCardGauges = [new ProgressBar[3], new ProgressBar[3], new ProgressBar[3], new ProgressBar[3]];
+    private readonly ProgressBar[][] _campCardGauges = [new ProgressBar[3], new ProgressBar[3], new ProgressBar[3], new ProgressBar[3], new ProgressBar[3]];
+
+    /// <summary>How many party cards the camp menu shows at most.</summary>
+    /// <remarks>
+    /// The disc's ARM page draws five windows -- one for each member of the party -- at the
+    /// camp window's offsets 192, 256, 320, 384 and 448 (<c>0x00226B9C</c>..<c>0x00226BD0</c>),
+    /// so the camp's cards follow the party's size up to five.
+    /// </remarks>
+    public const int CampCardCapacity = 5;
 
     /// <summary>The camp STATUS page's cards' own gauge boxes.</summary>
-    private readonly Control[] _campCardGaugeBoxes = new Control[4];
+    private readonly Control[] _campCardGaugeBoxes = new Control[5];
 
     /// <summary>The world map's row's warp star count.</summary>
     private Label? _worldMapWarpStarCount;
@@ -1532,22 +1540,22 @@ public partial class StageScene : Node3D
     private Label? _shopTabLabel;
     private Label? _subsystemTabLabel;
     private Label? _campLabel;
-    private readonly PanelContainer[] _campCards = new PanelContainer[4];
-    private readonly TextureRect[] _campCardPortraits = new TextureRect[4];
-    private readonly Label[] _campCardLabels = new Label[4];
-    private readonly ProgressBar[] _campCardHpBars = new ProgressBar[4];
+    private readonly PanelContainer[] _campCards = new PanelContainer[5];
+    private readonly TextureRect[] _campCardPortraits = new TextureRect[5];
+    private readonly Label[] _campCardLabels = new Label[5];
+    private readonly ProgressBar[] _campCardHpBars = new ProgressBar[5];
 
     /// <summary>The camp STATUS page's per-member values, one a label: LV, HP, FP, VIT, MTC and NXT.</summary>
-    private readonly Label[][] _campCardStatusValues = new Label[4][];
+    private readonly Label[][] _campCardStatusValues = new Label[5][];
 
     /// <summary>The camp STATUS page's per-member grid of labels and values.</summary>
-    private readonly GridContainer[] _campCardStatusGrid = new GridContainer[4];
+    private readonly GridContainer[] _campCardStatusGrid = new GridContainer[5];
 
     /// <summary>The camp STATUS page's per-member name, beside its LV.</summary>
-    private readonly Label[] _campCardStatusName = new Label[4];
+    private readonly Label[] _campCardStatusName = new Label[5];
 
     /// <summary>The camp STATUS page's per-member condition, under its numbers.</summary>
-    private readonly Label[] _campCardStatusCondition = new Label[4];
+    private readonly Label[] _campCardStatusCondition = new Label[5];
 
     /// <summary>
     /// The retail camp <c>Item</c> page's list, a three-column grid of fifteen rows
@@ -3353,7 +3361,10 @@ public partial class StageScene : Node3D
             SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
             SizeFlagsVertical = Control.SizeFlags.ExpandFill,
         };
-        for (int i = 0; i < 4; i++)
+        // The disc's ARM page draws five windows -- one for each member of the party -- at
+        // the camp window's offsets 192, 256, 320, 384 and 448 (0x00226B9C..0x00226BD0), so
+        // the camp's cards follow the party's size up to five.
+        for (int i = 0; i < CampCardCapacity; i++)
         {
             // The retail's cards are two hundred and seventy-five game pixels wide and one
             // hundred and seventy-six tall.
@@ -3363,7 +3374,7 @@ public partial class StageScene : Node3D
                 CustomMinimumSize = new Vector2(275, 176),
             };
             var cardStyle = CreateWindowStyle();
-            cardStyle.BorderColor = DrifterAccents[i];
+            cardStyle.BorderColor = DrifterAccents[i % DrifterAccents.Length];
             cardStyle.ContentMarginLeft = 8;
             cardStyle.ContentMarginRight = 8;
             cardStyle.ContentMarginTop = 6;
@@ -3437,7 +3448,6 @@ public partial class StageScene : Node3D
             };
             hpBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.24f, 0.84f, 0.36f) });
             hpBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.14f, 0.14f, 0.22f) });
-            infoBox.AddChild(pLabel);
             infoBox.AddChild(hpBar);
             hbox.AddChild(infoBox);
             card.AddChild(hbox);
@@ -8468,7 +8478,7 @@ public partial class StageScene : Node3D
     /// carries its three gauges at its own right, from game x 208 to 299 in the left column
     /// and from 493 to 584 in the right one.
     /// </remarks>
-    public static readonly float[] CampStatusGaugeX = [208f, 493f, 208f, 493f];
+    public static readonly float[] CampStatusGaugeX = [208f, 493f, 208f, 493f, 208f];
 
     /// <summary>The camp STATUS page's card gauges' width, in game pixels.</summary>
     public const float CampStatusGaugeWidth = 92f;
@@ -8546,7 +8556,7 @@ public partial class StageScene : Node3D
     /// <remarks>
     /// The longplay shows the top row's cards from game y 81 and the bottom row's from 268.
     /// </remarks>
-    public static readonly int[] CampStatusCardTop = [81, 81, 268, 268];
+    public static readonly int[] CampStatusCardTop = [81, 81, 268, 268, 455];
 
     /// <summary>Places the camp STATUS page's cards' gauges again, once the camp is laid out.</summary>
     /// <summary>The camp menu's own box's origin in the viewport, in game pixels.</summary>
@@ -8612,7 +8622,7 @@ public partial class StageScene : Node3D
             4 => "System & Data",
             _ => "World Map",
         };
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < CampCardCapacity; i++)
         {
             if (_campCards[i] is null) continue;
             bool hasMember = i < _content.World.Party.Count;

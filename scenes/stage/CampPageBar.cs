@@ -214,9 +214,8 @@ public sealed partial class CampPageBar : Control
                     label.AddThemeFontSizeOverride("font_size", 16);
                 }
                 label.AddThemeColorOverride("font_color", inactive);
-                frame.AddChild(label);
-                // The page's name is drawn over the tabs that follow it, so it is moved to
-                // the front of the bar.
+                // The page's name is drawn over the tabs that follow it, so it is a child of
+                // the bar itself rather than of the tab.
                 AddChild(label);
                 if (i < CaptureCapacity) _labels[i] = label;
             }
@@ -473,13 +472,13 @@ public sealed partial class CampPageBar : Control
             active.Size = new Vector2((ActiveTabRight - ActiveTabLeft) * scale, (BarWindowBottom - BarWindowTop) * scale);
             active.Visible = CaptureIconIndexes is null;
         }
+        // The tab bar's coordinates are the game's own, and the game's screen is
+        // centred in the viewport, so the screen's left edge is added.
+        float left = GameScreenLeft() + WindowLeftMargin;
         for (int i = 0; i < tabs; i++)
         {
             if (_frames[i] is { } frame)
             {
-                // The tab bar's coordinates are the game's own, and the game's screen is
-                // centred in the viewport, so the screen's left edge is added.
-                float left = GameScreenLeft() + WindowLeftMargin;
                 float x = i < TabGameX.Length ? TabGameX[i] : TabGameX[TabGameX.Length - 1] + (i - TabGameX.Length + 1) * TabPitch;
                 frame.Position = new Vector2((x + left) * scale, 0f);
                 frame.Size = new Vector2(TabIconSize * scale, MathF.Min(Size.Y, 40f * scale));
@@ -494,8 +493,11 @@ public sealed partial class CampPageBar : Control
                     ic.Position = new Vector2(-4f * scale, 4f * scale);
                     ic.Size = new Vector2(TabIconSize * scale, TabIconSize * scale);
                     // The page's name sits in the active tab's tail, at the retail's own
-                    // place: game x 211 to 256.
-                    lab.Position = new Vector2((ActiveTitleLeft - (ActiveCellLeft - 4f)) * scale, 6f * scale);
+                    // place: game x 211 to 256.  It is a child of the bar, so its place is
+                    // measured from the bar's own left.
+                    lab.Position = new Vector2(
+                        (left + ActiveTitleLeft) * scale,
+                        6f * scale);
                     lab.Size = new Vector2(46f * scale, 24f * scale);
                 }
                 else
