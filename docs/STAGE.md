@@ -924,6 +924,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   An item the party has **none** of is now **greyed** -- its name, its count and its icon --
   as the retail does: the longplay shows "Mini Carrot" in the dim colour with a dim icon
   while "Heal Berry" and "Holy Root" are in the panel's own ink.
+  The camp menu's **tab bar** is a window with the active page's tab expanded over it, which
+  the longplay shows at game x 38 to 607 and y 0 to 40, with the active tab's own cell at
+  169 and the page's name in its tail at 211.
   The list's own first row also moved: the retail's frame around the selected row
   begins at game y 92 and its icon at 95, where the repo's began at 108 and 109.
   The **Use / Move / Sort** row's own labels now sit where the disc draws them, at game
