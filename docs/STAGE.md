@@ -960,6 +960,11 @@ The stage scene says what it cannot show rather than showing a world the disc di
   segmented, from game x 208 to 299 and y 140 to 149, the **material count's** bar,
   orange and split into four, from 211 to 228 and y 151 to 154, and the **vitality's**
   bar, orange and solid, from 244 to 294 and y 167 to 174.
+  The card's numbers now carry the retail's own widths -- the level in three columns,
+  the health as the current over the maximum in four and six, the force points over a
+  hundred, the vitality over a hundred, the material count and the material's own count
+  in three columns each and the experience in seven -- and the member's name appears
+  once, on the level's own line, where the longplay shows it.
 - **Wave 211 (the camp STATUS page's card gauges)**: the retail's status page's cards carry
   two gauges on their right -- a **segmented bar** for the force points and a **solid bar**
   for the vitality -- and the longplay (WA3 part 2, t=5280 s) shows them clearly: the
