@@ -3170,9 +3170,10 @@ public partial class StageSceneContracts : Node
             {
                 if (CampItemGrid.GameColumnInset != 36f || CampItemGrid.GameColumnPitch != 180f
                     || CampItemGrid.GameRowPitch != 20f || CampItemGrid.Rows != 15
-                    || CampItemGrid.Columns != 3 || CampItemGrid.CountRightInset != 178f)
+                    || CampItemGrid.Columns != 3 || CampItemGrid.CountRightInset != 186f
+                    || CampItemGrid.ColumnRuleX != 205f)
                     throw new InvalidOperationException(
-                        $"Wave 188: the retail camp item list must put its three columns at game x 36, 216 and 396 with a twenty pixel row pitch and fifteen rows a column, got the inset {CampItemGrid.GameColumnInset}, the pitch {CampItemGrid.GameColumnPitch} and {CampItemGrid.Rows} rows.");
+                        $"Wave 188: the retail camp item list must put its three columns at game x 36, 216 and 396 with a twenty pixel row pitch, fifteen rows a column, the count right-aligned at 186 and a column rule at 205, got the inset {CampItemGrid.GameColumnInset}, the pitch {CampItemGrid.GameColumnPitch}, {CampItemGrid.Rows} rows, the count at {CampItemGrid.CountRightInset} and the rule at {CampItemGrid.ColumnRuleX}.");
             }
 
             // Wave 198: the camp Item page's list and its Use / Move / Sort row sit at the
@@ -6078,12 +6079,12 @@ public partial class StageSceneContracts : Node
                 // fifteen rows with a twenty-pixel row pitch in the 640 by 448 game screen
                 // ('addiu s4,s4,20' at 0x00221F34), and the item's count is right-aligned at
                 // the column's own right edge -- the longplay (WA3 part 2, t=3715 s) shows the
-                // first column's count digits ending at x=178, with the second column's icon at
-                // x=184.
+                // first column's count digits ending at x=186, with the column's own rule at
+                // x=205 and the second column's icon at x=216.
                 if (CampItemGrid.GameRowPitch != 20f || CampItemGrid.GameScreenHeight != 448f
-                    || CampItemGrid.CountRightInset != 178f)
+                    || CampItemGrid.CountRightInset != 186f)
                     throw new InvalidOperationException(
-                        $"Wave 171: the camp item grid's retail geometry must be 20px rows on a 448px screen with the count at 178, got {CampItemGrid.GameRowPitch}/{CampItemGrid.GameScreenHeight}/{CampItemGrid.CountRightInset}.");
+                        $"Wave 171: the camp item grid's retail geometry must be 20px rows on a 448px screen with the count at 186, got {CampItemGrid.GameRowPitch}/{CampItemGrid.GameScreenHeight}/{CampItemGrid.CountRightInset}.");
                 // The grid's three columns must each be a third of the width, so the counts of
                 // adjacent columns do not collide.
                 if (CampItemGrid.Columns != 3 || CampItemGrid.Rows != 15)

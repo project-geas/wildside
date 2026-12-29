@@ -909,6 +909,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 215 (the camp Item list's column rules and its right-aligned counts)**: the
+  retail's camp Item list is ruled into its three columns: the longplay (WA3 part 2,
+  t=3711 s) shows a thin rule at game x 205 and another at 385, and each row's count
+  is **right-aligned** just inside its own column, the first column's digits ending at
+  game x 186 with the rule just after it and the second column's icon at 216.  The
+  repo's counts sat right after the item's name, so the list is now ruled and the
+  counts are right-aligned where the retail puts them.
 - **Wave 214 (the world map is a full screen window with a row of its own)**: the
   retail's world map is not a panel in the middle of the field: it is a **full screen
   window** with the map's art filling the left, the region list on the right and a row

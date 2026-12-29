@@ -3583,6 +3583,8 @@ public partial class StageScene : Node3D
         _campItemGrid.BuildSortTabs(font, ParchmentInk, _content.Executable?.CampItemPageLabels is { } campPageLbls189 && campPageLbls189.Count >= 5
             ? [.. campPageLbls189.Take(5)]
             : ["Sort", "Consumables", "Gear", "Event Items", "Skill"]);
+        // The retail's camp Item list has a thin rule between its columns.
+        _campItemGrid.BuildColumnRules();
         _campItemGrid.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         campItemGridHolder.AddChild(_campItemGrid);
         campVBox.AddChild(campItemGridHolder);

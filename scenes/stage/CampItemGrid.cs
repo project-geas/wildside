@@ -210,7 +210,16 @@ public sealed partial class CampItemGrid : Control
     /// Where the retail's item count is right-aligned, in the 640 by 448 game screen: the
     /// longplay shows the first column's count digits ending at x=178.
     /// </summary>
-    public const float CountRightInset = 178f;
+    public const float CountRightInset = 186f;
+
+    /// <summary>
+    /// Where the retail's item list's column rule is, in the 640 by 448 game screen.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3715 s) shows a thin rule between the first and second
+    /// columns at game x 205 and another between the second and third at 385.
+    /// </remarks>
+    public const float ColumnRuleX = 205f;
 
     /// <summary>
     /// The retail camp item list's first column's left edge, in the 640 by 448 game screen.
@@ -235,6 +244,9 @@ public sealed partial class CampItemGrid : Control
 
     /// <summary>The camp Item page's own five-tab row: the Sort submenu's entries.</summary>
     private readonly Label[] _sortLabels = new Label[5];
+
+    /// <summary>The camp Item list's column rules, the thin lines between the columns.</summary>
+    private readonly ColorRect[] _columnRules = new ColorRect[2];
 
     /// <summary>
     /// The retail camp <c>Item</c> submenu's tab row: <c>Use</c>, <c>Move</c> and <c>Sort</c>
@@ -275,6 +287,21 @@ public sealed partial class CampItemGrid : Control
     /// row's frame at x 8, y -18, nine wide and thirty-two tall and then reads its labels from
     /// <c>0x002E339C</c> (<c>lw t0,13212(at)</c> at <c>0x002223BC</c>).
     /// </summary>
+    /// <summary>Builds the camp Item list's column rules.</summary>
+    public void BuildColumnRules()
+    {
+        for (int i = 0; i < _columnRules.Length; i++)
+        {
+            var rule = new ColorRect
+            {
+                Color = new Color(0.42f, 0.34f, 0.20f),
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
+            AddChild(rule);
+            _columnRules[i] = rule;
+        }
+    }
+
     public void BuildSortTabs(Font? font, Color ink, string[] labels)
     {
         for (int i = 0; i < _sortLabels.Length; i++)
@@ -508,6 +535,16 @@ public sealed partial class CampItemGrid : Control
         // camp page (WA3 part 2, t=3715 s) shows the three columns' icons starting at game x 36,
         // 216 and 396 -- a hundred and eighty pixels apart -- with each row's count right-aligned
         // at the column's own right edge, at 178 for the first column and so on.
+        // The retail's camp item list has a thin rule between its columns: the longplay
+        // (WA3 part 2, t=3715 s) shows it at game x 205 and 385.
+        for (int r = 0; r < _columnRules.Length; r++)
+        {
+            if (_columnRules[r] is not { } rule) continue;
+            rule.Position = new Vector2(
+                (MeasuredGameLeft() + ColumnRuleX + r * GameColumnPitch) * scale,
+                (GameListTop - GridTopOffset()) * scale);
+            rule.Size = new Vector2(1f * scale, (Capacity * GameRowPitch) * scale);
+        }
         float columnPitch = GameColumnPitch * scale;
         // Each row's cell spans the column, from the column's left edge to its right edge.
         float cellWidth = columnPitch;        for (int i = 0; i < Capacity; i++)
@@ -544,7 +581,8 @@ public sealed partial class CampItemGrid : Control
                 // The retail's count is right-aligned at the column's own right edge, well
                 // inside the column so the next column's icon does not collide with it: in the
                 // 640 by 448 game screen the longplay (WA3 part 2, t=3715 s) shows the first
-                // column's count digits ending at x=178, with the second column's icon at x=184.
+                // column's count digits ending at x=186, with the column's own rule at x=205
+                // and the second column's icon at x=216.
                 count.Position = new Vector2((MeasuredGameLeft() + GameColumnInset + CountRightInset + column * GameColumnPitch) * scale - countWidth, 0f);
                 count.Size = new Vector2(countWidth, iconHeight);
                 count.AddThemeFontSizeOverride("font_size", Math.Max(9, (int)MathF.Round(13f * scale)));
