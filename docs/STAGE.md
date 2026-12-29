@@ -909,6 +909,12 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 216 (the capture harness's camp pages were off by one)**: the harness's
+  `--capture-camp-arm` and `--capture-camp-garden` flags turned the camp to page **one**
+  and page **two**, which are the STATUS and the ARM pages, so the captures never showed
+  the page they were named for.  The camp's pages are Items 0, Status 1, Arms 2,
+  Garden 3, System 4 and World Map 5, so the ARM capture now turns to page two and the
+  Garden capture to page three.
 - **Wave 215 (the camp Item list's column rules and its right-aligned counts)**: the
   retail's camp Item list is ruled into its three columns: the longplay (WA3 part 2,
   t=3711 s) shows a thin rule at game x 205 and another at 385, and each row's count
