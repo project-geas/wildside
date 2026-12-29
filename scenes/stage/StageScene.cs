@@ -8766,7 +8766,12 @@ public partial class StageScene : Node3D
                     // colour 7 instead of the panel's own colour 1 when the item cannot be used
                     // where the player is standing.
                     bool usable = _content.World.IsCampItemUsable(id, InOverworld);
-                    _campItemGrid.SetRow(slot, icon, nm, _content.World.GetItemCount(id), slot == _campItemMenuCursor, usable);
+                    // The retail also greys an item the party has none of: the longplay (WA3
+                    // part 2, t=3711 s) shows "Mini Carrot" in the dim colour with a dim icon
+                    // while "Heal Berry" and "Holy Root" are in the panel's own ink.
+                    int campHeld = _content.World.GetItemCount(id);
+                    if (campHeld <= 0) usable = false;
+                    _campItemGrid.SetRow(slot, icon, nm, campHeld, slot == _campItemMenuCursor, usable);
                 }
             }
             if (held.Count == 0)

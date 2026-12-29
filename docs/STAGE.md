@@ -921,6 +921,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The **chosen row** is a light band across the whole row -- the name and the count on a pale
   ground with a light rule above and below -- where the repo drew only a thin outline round
   the cell.
+  An item the party has **none** of is now **greyed** -- its name, its count and its icon --
+  as the retail does: the longplay shows "Mini Carrot" in the dim colour with a dim icon
+  while "Heal Berry" and "Holy Root" are in the panel's own ink.
   The list's own first row also moved: the retail's frame around the selected row
   begins at game y 92 and its icon at 95, where the repo's began at 108 and 109.
   The **Use / Move / Sort** row's own labels now sit where the disc draws them, at game

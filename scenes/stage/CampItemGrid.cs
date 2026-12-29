@@ -688,7 +688,12 @@ public sealed partial class CampItemGrid : Control
         if (slot < 0 || slot >= Capacity) return;
         LayoutRows();
         _rowText[slot] = $"{name} {count}";
-        if (_icons[slot] is { } ic) ic.Texture = icon;
+        if (_icons[slot] is { } ic)
+        {
+            ic.Texture = icon;
+            // The retail greys an item's icon with its name when the party has none of it.
+            ic.Modulate = usable ? Colors.White : new Color(0.62f, 0.58f, 0.42f);
+        }
         if (_names[slot] is { } n) n.Text = name;
         if (_counts[slot] is { } c) c.Text = count.ToString();
         if (_highlights[slot] is { } h) h.Visible = highlighted;
