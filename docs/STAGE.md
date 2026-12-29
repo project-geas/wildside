@@ -909,6 +909,15 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 206 (the world map's region list's own box, from the disc)**: the chosen region's
+  highlight box is drawn at the right panel's own x **sixteen** and y **twelve**, 144 wide
+  and 20 tall, and the name is drawn fourteen pixels inside it -- `li a0,16` at
+  `0x0029EE08`, `li a1,12` and `li a3,20` at `0x0029EE04` and `0x0029EE10`, `li a2,144`
+  at `0x0029EE0C` and `addiu a1,v1,14` at `0x0029EE24`.  The repo had the list at the
+  panel's x eight, so the whole list sat eight pixels left of where the retail draws it,
+  and the box shared the first name's row instead of sitting four pixels above it.  The
+  longplay agrees: the right panel's own border is at game x 355 and the chosen box's
+  left at 371, which is the panel's sixteen.
 - **Wave 205 (the camp menu's own origin: the screen is centred, and the window has no
   title)**: two things put the camp menu's contents in the wrong place, and both are now
   fixed.  The first is the **origin**: the game's 640 by 448 screen is scaled to the
