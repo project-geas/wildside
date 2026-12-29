@@ -909,6 +909,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 217 (the camp GARDEN page is a menu of its own, over the garden's grid)**: the
+  retail's Garden page is not the party's cards: it is a **"Gardening" menu** with the
+  four options Sow, Breeding, Harvest and Arcana -- the executable's own words, at
+  `0x002E408C` entries ten to seventeen -- over the garden's **four by four grid** of
+  plots, which the disc draws with its columns sixty-four pixels apart and four rows
+  (the loop at `0x00226C9C`..`0x00226DD4`) inside a window from game x 8 and 240
+  wide and 152 tall (`0x00226DF0`..`0x00226E00`).
 - **Wave 216 (the capture harness's camp pages were off by one)**: the harness's
   `--capture-camp-arm` and `--capture-camp-garden` flags turned the camp to page **one**
   and page **two**, which are the STATUS and the ARM pages, so the captures never showed

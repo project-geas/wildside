@@ -9342,6 +9342,44 @@ public partial class StageScene : Node3D
             lines.Add($"Bestiary {Meter(_content.World.DefeatedMonsterCount, 440)} {_content.World.DefeatedMonsterCount}/440   Chests {Meter(_content.World.OpenedChestCount, 318)} {_content.World.OpenedChestCount}/318  Radar:{_content.World.DiscoveredLandmarkCount}/8  Doors:{_content.World.OpenedDoorCount}");
             lines.Add($"Abyss    {Meter(_content.World.AbyssFloorsCleared, 100)} F{_content.World.AbyssFloorsCleared}/100  Towers {Meter(towers, 10)} {towers}/10  Bounties:{bounties}  Puzzles:{puzzles}/20");
             lines.Add("");
+            // The retail's GARDEN page is a **menu** of its own: "Gardening" with the four
+            // options Sow, Breeding, Harvest and Arcana, and a **four by four grid** of the
+            // garden's plots below it.  The disc draws the grid with its columns sixty-four
+            // pixels apart and four rows (the loop at 0x00226C9C..0x00226DD4), in a window from
+            // game x 8 and 240 wide and 152 tall (0x00226DF0..0x002226E00).
+            IReadOnlyList<string> gardenLabels = _content.Executable?.NameEntryAndGardenLabels ?? [];
+            string GardenLbl(int i, string fallback) =>
+                i < gardenLabels.Count && gardenLabels[i].Length > 0 ? gardenLabels[i] : fallback;
+            lines.Add($"=== {GardenLbl(10, "Gardening").ToUpperInvariant()} ===");
+            lines.Add($"  {GardenLbl(11, "Sow"),-18} [O] Plant a crop in an empty bed");
+            lines.Add($"  {GardenLbl(12, "Breeding"),-18} [O] Breed the garden's crops");
+            lines.Add($"  {GardenLbl(13, "Harvest"),-18} [O] Harvest the mature beds");
+            lines.Add($"  {GardenLbl(16, "Arcana"),-18} [O] {GardenLbl(17, "Enter Arcana")}");
+            lines.Add("");
+            lines.Add("Secret Garden (the retail's four by four grid of plots):");
+            for (int grow = 0; grow < 4; grow++)
+            {
+                var rowText = new List<string>();
+                for (int gcol = 0; gcol < 4; gcol++)
+                {
+                    int plotIndex = gcol * 4 + grow;
+                    if (plotIndex >= Wild3World.RetailGardenPlotCount)
+                    {
+                        rowText.Add(" . ");
+                        continue;
+                    }
+                    Wild3GardenPlotState plotState = _content.World.GetRetailGardenPlot(plotIndex);
+                    string plotCrop = plotState.CropIndex < 0
+                        ? "."
+                        : (_content.Catalog is { } gcat && plotState.CropIndex < gcat.ItemNames.Count
+                            ? gcat.ItemNames[plotState.CropIndex]
+                            : "#");
+                    int plotStage = _content.World.GetRetailGardenPlotStage(plotIndex, _content.Executable);
+                    rowText.Add(plotCrop.Length >= 3 ? plotCrop[..3].PadRight(3) : plotCrop.PadRight(3));
+                }
+                lines.Add("  " + string.Join(' ', rowText));
+            }
+            lines.Add("");
             lines.Add($"Secret Garden (Yield: x{_content.World.GardenHarvestYield}/plot):");
             for (int p = 0; p < 4; p++)
             {
