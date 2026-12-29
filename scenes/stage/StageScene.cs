@@ -8619,19 +8619,24 @@ public partial class StageScene : Node3D
                 IReadOnlyList<string> fmt200 = _content.Executable?.CampStatusFormats ?? [];
                 string levelFmt200 = fmt200.Count > 0 ? fmt200[0] : "%3d";
                 string hpFmt200 = fmt200.Count > 1 ? fmt200[1] : "%4d";
-                string hpMaxFmt200 = fmt200.Count > 2 ? fmt200[2] : "%6d";
+                string hpMaxFmtFmt200 = fmt200.Count > 2 ? fmt200[2] : "%6d";
                 string fpFmt200 = fmt200.Count > 3 ? fmt200[3] : "/100";
                 string mtcFmt200 = fmt200.Count > 4 ? fmt200[4] : "%3d/%3d";
                 string expFmt200 = fmt200.Count > 5 ? fmt200[5] : "%7d";
                 values[0].Text = pm.Name.Length > 0
                     ? $"{pm.Level.ToString().PadLeft(levelFmt200.Length - 1)}  {pm.Name}"
                     : pm.Level.ToString();
-                values[1].Text = $"{pm.Hp.ToString().PadLeft(hpFmt200.Length - 1)}/{pm.MaxHp.ToString().PadLeft(hpMaxFmt200.Length - 1)}";
+                values[1].Text = $"{pm.Hp.ToString().PadLeft(hpFmt200.Length - 1)}/{pm.MaxHp.ToString().PadLeft(hpMaxFmtFmt200.Length - 1)}";
                 values[2].Text = $"{pm.Fp.ToString().PadLeft(4)}{fpFmt200}";
-                values[3].Text = string.Format(mtcFmt200, pm.Bullets, pm.MaxBullets);
-                values[4].Text = string.Format(expFmt200, pm.Experience);
-                values[5].Text = string.Empty;
-                if (_campCardStatusName[i] is { } statusName) statusName.Text = pm.Name;
+                // The vitality and the material count are each a pair of numbers in three
+                // columns, and the experience is in seven.
+                // The vitality is the member's own percentage over a hundred.
+                values[3].Text = $"{pm.Vit.ToString().PadLeft(3)}/100";
+                values[4].Text = $"{pm.Bullets.ToString().PadLeft(3)}/{pm.MaxBullets.ToString().PadLeft(3)}";
+                values[5].Text = pm.Experience.ToString().PadLeft(expFmt200.Length - 1);
+                // The retail's card carries the member's name only once, on the level's own
+                // line, so the separate name line goes.
+                if (_campCardStatusName[i] is { } statusName) statusName.Text = string.Empty;
                 if (_campCardStatusCondition[i] is { } statusCondition)
                     statusCondition.Text = pm.Hp <= 0 ? "CONDITION DOWN!" : "CONDITION GREEN!";
             }
