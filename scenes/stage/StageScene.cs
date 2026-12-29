@@ -200,6 +200,12 @@ public partial class StageScene : Node3D
     /// <summary>The world map's row's star icon: the inline UI icon 155, the gold five pointed star.</summary>
     private TextureRect? _worldMapWarpStarIcon;
 
+    /// <summary>The camp STATUS page's card gauge for the force points.</summary>
+    private ProgressBar? _campCardForceBar;
+
+    /// <summary>The camp STATUS page's card gauge for the vitality.</summary>
+    private ProgressBar? _campCardVitalityBar;
+
     /// <summary>The world map's row's warp star count.</summary>
     private Label? _worldMapWarpStarCount;
     private int _worldMapSelection;
@@ -3359,6 +3365,10 @@ public partial class StageScene : Node3D
             infoBox.AddChild(statusGrid);
             infoBox.AddChild(statusName);
             infoBox.AddChild(statusCondition);
+            // The camp STATUS page's card carries two gauges on its right: a **segmented bar**
+            // for the force points and a **solid bar** for the vitality.  The longplay (WA3
+            // part 2, t=5280 s) shows them: the blue segmented one at game x 234 to 303 and
+            // y 169, and the orange one below it.
             var hpBar = new ProgressBar
             {
                 MinValue = 0,
@@ -3372,6 +3382,30 @@ public partial class StageScene : Node3D
             hpBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.14f, 0.14f, 0.22f) });
             infoBox.AddChild(pLabel);
             infoBox.AddChild(hpBar);
+            _campCardForceBar = new ProgressBar
+            {
+                MinValue = 0,
+                MaxValue = 100,
+                Value = 100,
+                ShowPercentage = false,
+                CustomMinimumSize = new Vector2(0, 8),
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            };
+            _campCardForceBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.36f, 0.52f, 0.86f) });
+            _campCardForceBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.16f, 0.14f, 0.12f) });
+            infoBox.AddChild(_campCardForceBar);
+            _campCardVitalityBar = new ProgressBar
+            {
+                MinValue = 0,
+                MaxValue = 100,
+                Value = 100,
+                ShowPercentage = false,
+                CustomMinimumSize = new Vector2(0, 10),
+                SizeFlagsHorizontal = Control.SizeFlags.ExpandFill,
+            };
+            _campCardVitalityBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.94f, 0.50f, 0.16f) });
+            _campCardVitalityBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.16f, 0.14f, 0.12f) });
+            infoBox.AddChild(_campCardVitalityBar);
             hbox.AddChild(pRect);
             hbox.AddChild(infoBox);
             card.AddChild(hbox);
@@ -8187,6 +8221,19 @@ public partial class StageScene : Node3D
                 if (_campCardStatusName[i] is { } statusName) statusName.Text = string.Empty;
                 if (_campCardStatusCondition[i] is { } statusCondition)
                     statusCondition.Text = pm.Hp <= 0 ? "CONDITION DOWN!" : "CONDITION GREEN!";
+            }
+            // The card's two gauges: the force points and the vitality.
+            if (_campCardForceBar is { } forceBar)
+            {
+                forceBar.Visible = statusPage200;
+                forceBar.MaxValue = 100;
+                forceBar.Value = pm.Fp;
+            }
+            if (_campCardVitalityBar is { } vitalityBar)
+            {
+                vitalityBar.Visible = statusPage200;
+                vitalityBar.MaxValue = 100;
+                vitalityBar.Value = Math.Min(100, pm.MaxHp);
             }
             _campCardLabels[i].Text = statusPage200
                 ? string.Empty
