@@ -50,21 +50,23 @@ public sealed partial class WorldMapRegionList : Control
     /// The disc draws the names in the panel's frame, not the screen's: the loop at
     /// <c>0x0029EDA0</c> walks the region records and draws each name at <c>s2 + 16</c> with
     /// <c>s2</c> stepping by twenty (<c>addiu s2,s2,20</c> at <c>0x0029EDE4</c>), so the names sit
-    /// at the panel's y 16, 36, 56, 76 and 96.
+    /// at the panel's y 16, 36, 56, 76 and 96.  The **chosen** region's box is drawn at the
+    /// panel's y twelve and is twenty tall (<c>li a1,12</c> and <c>li a3,20</c> at
+    /// <c>0x0029EE04</c> and <c>0x0029EE10</c>), so the box sits a little above the first name.
     /// </summary>
     public const float FirstRowY = 16f;
 
     /// <summary>
     /// The retail world map's region list's left edge, in the **right panel's** own coordinates.
     ///
-    /// The disc's highlight box for the chosen region is 144 wide and 20 tall
-    /// (<c>li a2,144</c> / <c>li a3,20</c> at <c>0x0029EE0C</c> / <c>0x0029EE10</c>), and the
-    /// name is drawn fourteen pixels inside it (<c>addiu a1,v1,14</c> at <c>0x0029EE24</c>).  The
-    /// longplay's world map (WA3 part 2, t=3729 s) measures the chosen box's left border at game
-    /// x 363 -- the right panel's own border being at 355 -- and the name's ink starting at 378,
-    /// which is the box's left plus the disc's fourteen.
+    /// The disc's highlight box for the chosen region is at the panel's x **sixteen**
+    /// (<c>li a0,16</c> at <c>0x0029EE08</c>), 144 wide and 20 tall (<c>li a2,144</c> /
+    /// <c>li a3,20</c> at <c>0x0029EE0C</c> / <c>0x0029EE10</c>), and the name is drawn fourteen
+    /// pixels inside it (<c>addiu a1,v1,14</c> at <c>0x0029EE24</c>).  The longplay's world map
+    /// (WA3 part 2, t=3729 s) measures the right panel's own border at game x 355 and the
+    /// chosen box's left at 371, which is the panel's sixteen.
     /// </summary>
-    public const float ListX = 8f;
+    public const float ListX = 16f;
 
     /// <summary>The retail world map's region list's width, in the 640 by 448 game screen.</summary>
     public const float ListWidth = 144f;
@@ -177,7 +179,10 @@ public sealed partial class WorldMapRegionList : Control
             float y = (FirstRowY + i * RowPitch) * scale;
             if (_boxes[i] is { } box)
             {
-                box.Position = new Vector2(ListX * scale, y);
+                // The disc draws the chosen region's box at the panel's y twelve -- four pixels
+                // above the first name -- and it is 144 wide and 20 tall
+                // ('li a1,12' / 'li a2,144' / 'li a3,20' at 0x0029EE04 / 0x0029EE0C / 0x0029EE10).
+                box.Position = new Vector2(ListX * scale, (y / scale) - 4f * scale);
                 box.Size = new Vector2(ListWidth * scale, RowPitch * scale);
             }
             if (_labels[i] is { } label)

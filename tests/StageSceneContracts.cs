@@ -3213,10 +3213,10 @@ public partial class StageSceneContracts : Node
                 if (WorldMapRegionList.RowPitch != 20f || WorldMapRegionList.ListWidth != 144f
                     || WorldMapRegionList.FirstRowY != 16f || WorldMapRegionList.FirstRegionIndex != 53
                     || WorldMapRegionList.ShownRegions != 5
-                    || WorldMapRegionList.ListX != 8f || WorldMapRegionList.TextInset != 14f
+                    || WorldMapRegionList.ListX != 16f || WorldMapRegionList.TextInset != 14f
                     || WorldMapRegionList.PanelX != 355f || WorldMapRegionList.PanelY != 90f)
                     throw new InvalidOperationException(
-                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart in the right panel's own coordinates (the panel at x=355 y=90, the list at x=8 y=16, the box 144 wide with the text fourteen in), got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
+                        $"Wave 178: the retail world map region list must be five rows twenty pixels apart in the right panel's own coordinates (the panel at x=355 y=90, the list at x=16 y=16, the box 144 wide with the text fourteen in), got {WorldMapRegionList.ShownRegions} rows at {WorldMapRegionList.RowPitch} pitch.");
             }
 
             // Wave 176: the retail battle status window's per-member layout, read off the
