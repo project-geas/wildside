@@ -176,7 +176,7 @@ public sealed partial class CampItemGrid : Control
     /// The grid sits inside the camp menu's window, whose own border and margin take sixteen
     /// pixels, so these are measured from the screen's edge.
     /// </remarks>
-    public const float GameTabRowTop = 53.4f;
+    public const float GameTabRowTop = 59.4f;
 
     /// <summary>
     /// The retail camp Item page's scrollbar, in the 640 by 448 game screen.
@@ -609,7 +609,10 @@ public sealed partial class CampItemGrid : Control
             // The longplay's camp Item page (WA3 part 2, t=3711 s) shows the Use / Move / Sort
             // row's frame at game y 52, so the row's labels sit just below it.
             float w = i < tabWidths.Length ? tabWidths[i] : 32f;
-            tab.Position = new Vector2((MeasuredGameLeft() + 16f + i * 64f) * scale, (GameTabRowTop - GridTopOffset()) * scale);
+            // The disc draws the three labels at game x 16, 64 and 128 (li a0,16 / li a0,64 /
+            // li a0,128 at 0x00221FEC / 0x00222010 / 0x00222048), so they sit on a
+            // forty-eight pixel pitch.
+            tab.Position = new Vector2((MeasuredGameLeft() + 16f + i * 48f) * scale, (GameTabRowTop - GridTopOffset()) * scale);
             tab.Size = new Vector2(w * scale, 20f * scale);
         }
         // The camp Item page's scrollbar, at the disc's own place.

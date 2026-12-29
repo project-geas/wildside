@@ -918,6 +918,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   counts are right-aligned where the retail puts them.
   The list's own first row also moved: the retail's frame around the selected row
   begins at game y 92 and its icon at 95, where the repo's began at 108 and 109.
+  The **Use / Move / Sort** row's own labels now sit where the disc draws them, at game
+  x 16, 64 and 128 on a forty-eight pixel pitch (`li a0,16` / `li a0,64` / `li a0,128` at
+  `0x00221FEC` / `0x00222010` / `0x00222048`), where the repo's had them sixty-four apart.
 - **Wave 214 (the world map is a full screen window with a row of its own)**: the
   retail's world map is not a panel in the middle of the field: it is a **full screen
   window** with the map's art filling the left, the region list on the right and a row
