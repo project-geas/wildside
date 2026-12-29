@@ -1088,29 +1088,34 @@ public partial class StageSceneContracts : Node
                 }
                 if (arg.StartsWith("--capture-camp-arm=", StringComparison.Ordinal))
                 {
-                    scene.CycleCampPage(1);
+                    // The camp's ARM page is the third one: Items 0, Status 1, Arms 2.
+                    scene.CycleCampPage(2);
                     await Frames(2);
                     string caPath = arg["--capture-camp-arm=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(caPath) ?? ".");
                     SaveScreen(caPath);
-                    scene.CycleCampPage(-1);
+                    scene.CycleCampPage(-2);
                 }
                 if (arg.StartsWith("--capture-camp-garden=", StringComparison.Ordinal))
                 {
                     var worldRef = GetNode<Runtime.RetailContent>("/root/RetailContent").World;
                     worldRef.RecordDefeatedMonster(8);   // Armordrake (Lv29, 7000 HP, Weak:Earth, Resist:Wind)
                     worldRef.RecordDefeatedMonster(120); // Critter (Lv21, 190 HP)
-                    scene.CycleCampPage(2);
+                    // The camp's Garden page is the fourth one: Items 0, Status 1, Arms 2,
+                    // Garden 3.
+                    scene.CycleCampPage(3);
                     if (scene.CycleCampBestiary(0) != 8)
                         throw new InvalidOperationException("CycleCampBestiary(0) did not resolve Armordrake (8).");
                     await Frames(2);
                     string cgPath = arg["--capture-camp-garden=".Length..];
                     Directory.CreateDirectory(Path.GetDirectoryName(cgPath) ?? ".");
                     SaveScreen(cgPath);
-                    scene.CycleCampPage(-2);
+                    scene.CycleCampPage(-3);
                 }
                 if (arg.StartsWith("--capture-camp-map=", StringComparison.Ordinal))
                 {
+                    // The camp's System page is the fifth one: Items 0, Status 1, Arms 2,
+                    // Garden 3, System 4.
                     scene.CycleCampPage(4);
                     await Frames(2);
                     string cmPath = arg["--capture-camp-map=".Length..];
