@@ -909,6 +909,23 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 205 (the camp menu's own origin: the screen is centred, and the window has no
+  title)**: two things put the camp menu's contents in the wrong place, and both are now
+  fixed.  The first is the **origin**: the game's 640 by 448 screen is scaled to the
+  viewport and **centred** in it, so the screen's left edge is not the viewport's.  The
+  retail's world map already draws its region list at
+  `(PanelX - (640 - viewportWidth / scale) / 2) * scale`, and the camp menu's tab bar and
+  item list now use the same origin, measured from the viewport they sit in.  Before the
+  fix the camp's six tabs and its three item columns sat about fifty game pixels too
+  far left, with the first two columns off the screen's edge.
+  The second is the **title**: the retail's camp window carries no title of its own.  The
+  longplay (WA3 part 2, t=3711 s and t=5280 s) shows the tab bar across the **very top**
+  of the screen, with the item list's own Use / Move / Sort row under it and the party
+  cards below that; there is no "Items & Status" title anywhere.  The repo's title is
+  hidden and the tab bar takes the top.
+  With both fixed, the camp menu's six tabs sit at game x 187, 233, 283, 331, 378 and 427
+  -- the same places the longplay shows them -- and the three item columns begin at game
+  x 36, 216 and 396 as the retail draws them.
 - **Wave 204 (how a picture is found: the two base registers and the record)**: the retail's
   picture lookup is now read end to end, and it is short.  The routine at
   `0x0011D370` -- the one that draws a window frame, and the one the camp menu's own

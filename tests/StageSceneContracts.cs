@@ -5888,7 +5888,7 @@ public partial class StageSceneContracts : Node
                 if (CampItemGrid.SlotCell(0) != (0, 0) || CampItemGrid.SlotCell(14) != (0, 14)
                     || CampItemGrid.SlotCell(15) != (1, 0) || CampItemGrid.SlotCell(44) != (2, 14))
                     throw new InvalidOperationException("Wave 169: the camp item grid's slot -> column and row mapping is wrong.");
-                // Wave 196/200: the camp page tab bar's icons and its geometry.  The longplay
+                // Wave 200: the camp page tab bar's icons and its geometry.  The longplay
                 // (WA3 part 2, t=5280 s) shows the camp bar with SIX tabs -- the Item tab, the
                 // status tab, the golden horn, the green swirl, the orange bird and the dark
                 // blue constellation -- and their dark icon cells at game x 187, 233, 283, 331,

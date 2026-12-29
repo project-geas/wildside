@@ -283,14 +283,42 @@ public sealed partial class CampPageBar : Control
     private float _gameScale = 1f;
 
     /// <summary>
-    /// The camp menu window's own left margin, in game pixels.
+    /// The camp menu's own left edge within the viewport, in game pixels.
     /// </summary>
     /// <remarks>
-    /// The retail's camp menu window carries a two pixel border and a fourteen pixel margin on
-    /// its left edge, so the tab bar does not start at the game screen's left edge: the
-    /// <c>Item</c> tab's icon cell at game x 188 sits sixteen pixels inside the screen's edge.
+    /// The game's 640 by 448 screen is scaled to the viewport and **centred** in it, so the
+    /// screen's left edge is not the viewport's: the retail's world map draws its region list
+    /// at <c>(PanelX - (640 - viewportWidth / scale) / 2) * scale</c>
+    /// (<c>scenes/stage/StageScene.cs</c>, the world map's overlay refresh), and the camp menu's
+    /// tab bar and item list use the same origin.
     /// </remarks>
-    public const float WindowLeftMargin = 16f;
+    public float GameLeft
+    {
+        get => _gameLeft;
+        set
+        {
+            if (Mathf.IsEqualApprox(_gameLeft, value)) return;
+            _gameLeft = value;
+            LayoutTabs();
+        }
+    }
+
+    private float _gameLeft;
+
+    /// <summary>
+    /// The camp menu's own left edge, worked out from the viewport the bar sits in.
+    /// </summary>
+    /// <remarks>
+    /// The screen's own width at the bar's scale is the viewport's width divided by the scale,
+    /// and the screen is centred in the viewport, so the offset is half of what is left over.
+    /// </remarks>
+    private float MeasuredGameLeft()
+    {
+        if (_gameScale <= 0.05f) return 0f;
+        if (GetViewport() is not { } viewport) return 0f;
+        float screenWidth = viewport.GetVisibleRect().Size.X / _gameScale;
+        return (screenWidth - 640f) / 2f;
+    }
 
     /// <summary>
     /// Lays the five tabs out in a row, each 32 by 32 as the retail draws them.
@@ -309,10 +337,11 @@ public sealed partial class CampPageBar : Control
         {
             if (_frames[i] is { } frame)
             {
-                // The retail's own tab positions: the Item tab first, with its label, then the
-                // status tab and the four icon-only tabs.
+                // The tab bar's coordinates are the game's own, and the game's screen is
+                // centred in the viewport, so the screen's left edge is added.
+                float left = MeasuredGameLeft();
                 float x = i < TabGameX.Length ? TabGameX[i] : TabGameX[TabGameX.Length - 1] + (i - TabGameX.Length + 1) * TabPitch;
-                frame.Position = new Vector2((x - WindowLeftMargin) * scale, 0f);
+                frame.Position = new Vector2((x + left) * scale, 0f);
                 frame.Size = new Vector2(TabIconSize * scale, MathF.Min(Size.Y, 40f * scale));
             }
             if (_icons[i] is { } ic)
@@ -320,14 +349,18 @@ public sealed partial class CampPageBar : Control
                 if (i == 0 && _labels[0] is { } lab)
                 {
                     // The Item tab: the flask at the tab's own left, the word "Item" beside it.
-                    ic.Position = new Vector2(0f, 4f * scale);
+                    // The icon is a child of the frame, so the frame's own two pixel border
+                    // pushes it in: the offset takes that back out.
+                    ic.Position = new Vector2(-2f * scale, 4f * scale);
                     ic.Size = new Vector2(TabIconSize * scale, TabIconSize * scale);
                     lab.Position = new Vector2(34f * scale, 6f * scale);
                     lab.Size = new Vector2(40f * scale, 24f * scale);
                 }
                 else
                 {
-                    ic.Position = new Vector2(0f, 4f * scale);
+                    // The frame's border would push the icon two pixels in, so the offset
+                    // takes it back out and the icon sits where the retail draws it.
+                    ic.Position = new Vector2(-2f * scale, 4f * scale);
                     ic.Size = new Vector2(TabIconSize * scale, TabIconSize * scale);
                 }
             }
