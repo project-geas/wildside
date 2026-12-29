@@ -5994,7 +5994,7 @@ public partial class StageSceneContracts : Node
                 {
                     if (StageScene.WorldMapBarStarX != 208f || StageScene.WorldMapBarStarY != 44f
                         || StageScene.WorldMapBarTextX != 225f || StageScene.WorldMapBarCountX != 402f
-                        || StageScene.WorldMapBarTop != 38f || StageScene.WorldMapBarBottom != 71f)
+                        || StageScene.WorldMapBarTop != 40f || StageScene.WorldMapBarBottom != 71f)
                         throw new InvalidOperationException(
                             $"Wave 214: the world map's own row must be the star at game x 208 and y 44, the words at 225 and the count at 402 in a row from 38 to 71, got {StageScene.WorldMapBarStarX}, {StageScene.WorldMapBarStarY}, {StageScene.WorldMapBarTextX}, {StageScene.WorldMapBarCountX}, {StageScene.WorldMapBarTop} and {StageScene.WorldMapBarBottom}.");
                 }

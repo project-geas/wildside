@@ -200,6 +200,9 @@ public partial class StageScene : Node3D
     /// <summary>The world map's row's star icon: the inline UI icon 155, the gold five pointed star.</summary>
     private TextureRect? _worldMapWarpStarIcon;
 
+    /// <summary>The camp tab bar, which the retail keeps at the top of the world map too.</summary>
+    private CampPageBar? _worldMapCampBar;
+
     /// <summary>The world map's row's words: "Warp Star".</summary>
     private Label? _worldMapWarpStarTag;
 
@@ -3637,6 +3640,12 @@ public partial class StageScene : Node3D
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 6);
         wmVBox.AddChild(BuildRetailWindowTab("RetailWorldMapTab", "World Map", out _));
+        // The retail's world map is opened FROM the camp menu, so the camp's own tab bar is
+        // still at the top of the screen: the longplay (WA3 part 2, t=3729 s) shows the camp
+        // bar's flask at the top right with the map's own row under it.
+        _worldMapCampBar = new CampPageBar { CustomMinimumSize = new Vector2(0, 40), MouseFilter = Control.MouseFilterEnum.Ignore };
+        _worldMapCampBar.Build(_content, ParchmentGreen, ParchmentInk, font);
+        wmVBox.AddChild(_worldMapCampBar);
         // The retail's world map carries a row of its own under the camp tab bar: the **star icon**
         // and the word "Warp Star" with the number the player holds.  The longplay (WA3 part 2,
         // t=3729 s) shows it as a gold five pointed star -- the inline UI icon 155 -- with its
@@ -3835,6 +3844,8 @@ public partial class StageScene : Node3D
             windowTop = wmBox.Position.Y / scale;
         if (row is Control rowControl)
         {
+            // The row sits under the camp tab bar, which the retail keeps at the top of the
+            // world map too.
             rowControl.Position = new Vector2(0f, WorldMapBarTop * scale);
             rowControl.Size = new Vector2(640f * scale, (WorldMapBarBottom - WorldMapBarTop) * scale);
         }
@@ -3872,7 +3883,7 @@ public partial class StageScene : Node3D
     public const float WorldMapBarStarY = 44f;
     public const float WorldMapBarTextX = 225f;
     public const float WorldMapBarCountX = 402f;
-    public const float WorldMapBarTop = 38f;
+    public const float WorldMapBarTop = 40f;
     public const float WorldMapBarBottom = 71f;
 
     private static PanelContainer CreateWindowPanel(
@@ -6112,6 +6123,15 @@ public partial class StageScene : Node3D
             _worldMapRegions?.SetRegions(regionNames.WorldMapRegionNames, _worldMapRegionCursor);
             // The list is drawn in the game screen's own coordinates: the 448 game pixels of height
             // map to the viewport's height, and the right panel's border sits at game x 355 and y 90.
+            // The camp tab bar the retail keeps at the top of the world map.
+            if (_worldMapCampBar is { } wmBar && GetViewport() is { } wmBarViewport
+                && wmBarViewport.GetVisibleRect().Size.Y > 0f)
+            {
+                float wmBarScale = wmBarViewport.GetVisibleRect().Size.Y / 448f;
+                wmBar.GameScale = wmBarScale;
+                wmBar.GameLeft = (wmBarViewport.GetVisibleRect().Size.X / wmBarScale - 640f) / 2f;
+                wmBar.SetActivePage(_campPage);
+            }
             if (_worldMapRegions is { } wmRegions && GetViewport() is { } wmViewport)
             {
                 // The region list is drawn in the GAME SCREEN's own coordinates: the screen is
