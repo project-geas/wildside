@@ -421,19 +421,20 @@ public sealed partial class CampItemGrid : Control
             // A plain Control, not a Container: the grid places every row itself, so the
             // children are positioned by hand below.
             var cell = new Control { MouseFilter = MouseFilterEnum.Ignore };
-            // The retail's cursor is a light BOX around the whole row -- the longplay shows a
-            // border round the icon, the name and the count, not a fill behind them.
+            // The retail's cursor is a light BAND across the whole row: the longplay (WA3
+            // part 2, t=3711 s) shows the chosen row's name and count on a pale ground with a
+            // light rule above and below it, and the unchosen rows on the plain panel.
             var highlight = new Panel
             {
                 MouseFilter = MouseFilterEnum.Ignore,
             };
             var highlightStyle = new StyleBoxFlat
             {
-                BgColor = new Color(0f, 0f, 0f, 0f),
+                BgColor = new Color(1f, 0.96f, 0.80f, 0.42f),
                 BorderColor = new Color(1f, 0.94f, 0.72f, 0.85f),
-                BorderWidthLeft = 2,
+                BorderWidthLeft = 0,
                 BorderWidthTop = 2,
-                BorderWidthRight = 2,
+                BorderWidthRight = 0,
                 BorderWidthBottom = 2,
             };
             highlight.AddThemeStyleboxOverride("panel", highlightStyle);

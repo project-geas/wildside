@@ -918,6 +918,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   counts are right-aligned where the retail puts them.
   The list's own **scrollbar** is where the retail puts it too: the track at game x 608 to
   623 from game y 71 down the screen, with the green marker at its top.
+  The **chosen row** is a light band across the whole row -- the name and the count on a pale
+  ground with a light rule above and below -- where the repo drew only a thin outline round
+  the cell.
   The list's own first row also moved: the retail's frame around the selected row
   begins at game y 92 and its icon at 95, where the repo's began at 108 and 109.
   The **Use / Move / Sort** row's own labels now sit where the disc draws them, at game
