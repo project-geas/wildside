@@ -490,10 +490,13 @@ jobs:
   build-ios:
     name: Build iOS (arm64)
     # The macOS Universal build takes three minutes and the iOS build fourteen, and both
-    # share the small macos-15 runner pool.  This one runs second so that the long build
-    # never waits behind the short one: with the two competing, whichever is second waits in
-    # the queue and is cut off by the platform's fifteen minute ceiling before it can report.
-    needs: [verify, build-macos]
+    # share the small macos-15 runner pool.  They used to run one after the other, so that
+    # the long build would not wait behind the short one -- but that left the long one
+    # waiting for the short one to start, and the platform's fifteen minute ceiling cut it
+    # off before it could report.  Now that the template caches are only saved when the
+    # restore missed, the two no longer take a lock on the cache service, so they run
+    # together and each starts as soon as a runner is free.
+    needs: [verify]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
