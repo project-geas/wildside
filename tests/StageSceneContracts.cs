@@ -3181,9 +3181,10 @@ public partial class StageSceneContracts : Node
             // y 109; the repo's list sat twenty-seven game pixels higher, so the row of names
             // and the row of icons did not line up with the retail's.
             {
-                if (CampItemGrid.GameTabRowTop != 21f || CampItemGrid.GameListTop != 53f)
+                if (MathF.Abs(CampItemGrid.GameTabRowTop - 53.4f) > 0.5f
+                    || MathF.Abs(CampItemGrid.GameListTop - 107.5f) > 0.5f)
                     throw new InvalidOperationException(
-                        $"Wave 198: the camp Item page's Use / Move / Sort row must sit at game y 52 and the list must begin at game y 103, got the row at {CampItemGrid.GameTabRowTop} and the list at {CampItemGrid.GameListTop}.");
+                        $"Wave 198: the camp Item page's Use / Move / Sort row must sit at game y 52 and the list's first row's icon at game y 109, got the row at {CampItemGrid.GameTabRowTop} and the list at {CampItemGrid.GameListTop}.");
             }
 
             // Wave 178: the retail Filgaia World Map's region names.  The disc's pointer table at

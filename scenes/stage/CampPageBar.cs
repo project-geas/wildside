@@ -312,12 +312,48 @@ public sealed partial class CampPageBar : Control
     /// The screen's own width at the bar's scale is the viewport's width divided by the scale,
     /// and the screen is centred in the viewport, so the offset is half of what is left over.
     /// </remarks>
-    private float MeasuredGameLeft()
+    /// <summary>
+    /// The camp menu window's own left margin, in game pixels.
+    /// </summary>
+    /// <remarks>
+    /// The retail's camp menu window carries a two pixel border and a fourteen pixel margin on
+    /// its left edge.
+    /// </remarks>
+    public const float WindowLeftMargin = 16f;
+
+    /// <summary>
+    /// The game screen's left edge in the bar's own coordinates.
+    /// </summary>
+    /// <remarks>
+    /// The screen is centred in the viewport, and the bar sits inside the camp menu's window,
+    /// whose own border and margin take sixteen pixels on its left.  So the screen's edge is
+    /// the viewport's centre less half the screen's width, less the window's own margin.
+    /// </remarks>
+    private float GameScreenLeft()
     {
         if (_gameScale <= 0.05f) return 0f;
         if (GetViewport() is not { } viewport) return 0f;
         float screenWidth = viewport.GetVisibleRect().Size.X / _gameScale;
-        return (screenWidth - 640f) / 2f;
+        return (screenWidth - 640f) / 2f - WindowLeftMargin;
+    }
+
+    /// <summary>
+    /// The game screen's left edge in the bar's own coordinates, taken from where the bar
+    /// actually sits.
+    /// </summary>
+    /// <remarks>
+    /// The bar is a child of the camp menu's window, so the screen's edge is the viewport's
+    /// centre less half the screen's width, less the distance from the bar to the viewport's
+    /// left edge -- which the window's own border and margin account for.
+    /// </remarks>
+    private float GameScreenLeftFromPlace()
+    {
+        if (_gameScale <= 0.05f) return 0f;
+        if (GetViewport() is not { } viewport) return 0f;
+        float screenWidth = viewport.GetVisibleRect().Size.X / _gameScale;
+        float centred = (screenWidth - 640f) / 2f;
+        float barLeft = GetGlobalRect().Position.X / _gameScale;
+        return centred - barLeft;
     }
 
     /// <summary>
@@ -339,7 +375,7 @@ public sealed partial class CampPageBar : Control
             {
                 // The tab bar's coordinates are the game's own, and the game's screen is
                 // centred in the viewport, so the screen's left edge is added.
-                float left = MeasuredGameLeft();
+                float left = GameScreenLeftFromPlace();
                 float x = i < TabGameX.Length ? TabGameX[i] : TabGameX[TabGameX.Length - 1] + (i - TabGameX.Length + 1) * TabPitch;
                 frame.Position = new Vector2((x + left) * scale, 0f);
                 frame.Size = new Vector2(TabIconSize * scale, MathF.Min(Size.Y, 40f * scale));

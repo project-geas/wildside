@@ -8102,6 +8102,9 @@ public partial class StageScene : Node3D
         if (_campItemGrid is not null && _campPanel is not null && _campPanel.Size.Y > 0f)
         {
             _campItemGrid.GameScale = _campPanel.Size.Y / 448f;
+            // The grid's own place is only known once the panel has laid out, so its rows are
+            // placed again here.
+            _campItemGrid.Relayout();
             // The game's 640 by 448 screen is scaled to the viewport and CENTRED in it, so the
             // screen's left edge is not the viewport's.  The retail's world map draws its region
             // list at (PanelX - (640 - viewportWidth / scale) / 2) * scale, and the camp menu's
