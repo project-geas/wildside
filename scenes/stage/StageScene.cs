@@ -3320,11 +3320,15 @@ public partial class StageScene : Node3D
             card.AddThemeStyleboxOverride("panel", cardStyle);
             var hbox = new HBoxContainer();
             hbox.AddThemeConstantOverride("separation", 8);
+            // The retail's status page's card shows the member's portrait **behind** the
+            // numbers, large and pale: the longplay (WA3 part 2, t=5280 s) shows Virginia's
+            // face filling the card under the LV, HP and FP lines.
             var pRect = new TextureRect
             {
                 CustomMinimumSize = new Vector2(54, 54),
                 ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
                 StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                Modulate = new Color(1f, 1f, 1f, 0.35f),
             };
             var infoBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill };
             var pLabel = new Label { HorizontalAlignment = HorizontalAlignment.Left };
@@ -3406,9 +3410,12 @@ public partial class StageScene : Node3D
             _campCardVitalityBar.AddThemeStyleboxOverride("fill", new StyleBoxFlat { BgColor = new Color(0.94f, 0.50f, 0.16f) });
             _campCardVitalityBar.AddThemeStyleboxOverride("background", new StyleBoxFlat { BgColor = new Color(0.16f, 0.14f, 0.12f) });
             infoBox.AddChild(_campCardVitalityBar);
-            hbox.AddChild(pRect);
             hbox.AddChild(infoBox);
             card.AddChild(hbox);
+            // The portrait sits behind the numbers, so it is added after the box and moved
+            // to the back.
+            card.AddChild(pRect);
+            card.MoveChild(pRect, 0);
             portraitStrip.AddChild(card);
             _campCards[i] = card;
             _campCardPortraits[i] = pRect;
