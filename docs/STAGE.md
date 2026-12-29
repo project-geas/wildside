@@ -972,7 +972,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   repo's cards had one bar, the health's, so the cards now carry all three: the health's
   green, the force points' blue and the vitality's orange.
   The cards also carry the retail's **portrait watermark**: the longplay shows the member's
-  portrait large and pale behind the numbers, and the cards do the same.
+  portrait large and pale behind the numbers, and the cards do the same.  The watermark is
+  the member's own **bust**, taken from the stage's own event image and faded over the whole
+  card, so it fills the card the way the retail's does rather than sitting in a little box.
 - **Wave 210 (the world map's region list hangs off the game screen)**: the retail's world
   map is a **full screen** window, so its region list is drawn in the game screen's own
   coordinates: the screen is scaled to the viewport and centred in it, and the right

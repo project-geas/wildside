@@ -3371,6 +3371,8 @@ public partial class StageScene : Node3D
             // The retail's status page's card shows the member's portrait **behind** the
             // numbers, large and pale: the longplay (WA3 part 2, t=5280 s) shows Virginia's
             // face filling the card under the LV, HP and FP lines.
+            // The bust fills the card and is faded into it, so it is drawn over the whole
+            // card and not in a little box of its own.
             var pRect = new TextureRect
             {
                 CustomMinimumSize = new Vector2(54, 54),
@@ -3440,6 +3442,12 @@ public partial class StageScene : Node3D
             // to the back.
             card.AddChild(pRect);
             card.MoveChild(pRect, 0);
+            pRect.SetAnchorsPreset(Control.LayoutPreset.FullRect);
+            pRect.OffsetLeft = 0f;
+            pRect.OffsetRight = 0f;
+            pRect.OffsetTop = 0f;
+            pRect.OffsetBottom = 0f;
+            pRect.StretchMode = TextureRect.StretchModeEnum.Scale;
             portraitStrip.AddChild(card);
             _campCards[i] = card;
             _campCardPortraits[i] = pRect;
@@ -8595,8 +8603,32 @@ public partial class StageScene : Node3D
                 csb.BorderColor = isLeader ? ParchmentGreen : ParchmentEdge;
                 csb.BgColor = isLeader ? ParchmentCardActiveBg : ParchmentCardBg;
             }
-            if (_campCardPortraits[i].Texture is null && _content.LoadPortraitTile(i % 4) is { } portrait)
-                _campCardPortraits[i].Texture = portrait;
+            // The retail's status page's card shows the member's **bust** faded into the
+            // card behind the numbers -- the longplay (WA3 part 2, t=5280 s) shows Virginia's
+            // face filling the card under the LV, HP and FP lines -- so the bust is used
+            // where the stage's own event image has one, and the face tile otherwise.
+            if (_campCardPortraits[i].Texture is null)
+            {
+                int campDrifter = i;
+                if (i < _content.World.Party.Count)
+                {
+                    Wild3PartyMember campMember = _content.World.Party[i];
+                    campDrifter = campMember.Drifter;
+                    for (int d = 0; campDrifter < 0 && d < 4; d++)
+                        if (campMember.Name == (_content.World.DrifterName(d) ?? (_content.Catalog is { } campNames && d < campNames.PartyNames.Count ? campNames.PartyNames[d] : null)))
+                            campDrifter = d;
+                }
+                Texture2D? campBust = null;
+                if (campDrifter >= 0 && _eventImage is { } campImage
+                    && !_bustTextures.TryGetValue((campImage, campDrifter * DrifterBusts), out campBust))
+                {
+                    campBust = campImage.DecodeBust(campDrifter * DrifterBusts) is { } campRgba
+                        ? ImageTexture.CreateFromImage(Image.CreateFromData(Wild3EventImage.BustWidth, Wild3EventImage.BustHeight, false, Image.Format.Rgba8, campRgba))
+                        : null;
+                    _bustTextures[(campImage, campDrifter * DrifterBusts)] = campBust;
+                }
+                _campCardPortraits[i].Texture = campBust ?? (_content.LoadPortraitTile(i % 4) as Texture2D);
+            }
             string pips = new string('*', Math.Clamp(pm.Bullets, 0, pm.MaxBullets)) + new string('-', Math.Max(0, pm.MaxBullets - pm.Bullets));
             string koTag = pm.Hp <= 0 ? " [KO]" : "";
             // The camp menu's STATUS page shows each member's own numbers, one a line, with
