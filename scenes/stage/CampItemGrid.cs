@@ -186,11 +186,11 @@ public sealed partial class CampItemGrid : Control
     /// and 180 tall, with the number of pages it holds as the last argument -- twenty-four for
     /// the item list (<c>li a0,600</c> / <c>li a1,12</c> / <c>li a2,164</c> / <c>li a3,180</c> at
     /// <c>0x002220E4</c> to <c>0x002220F0</c> and <c>li t1,24</c> at <c>0x002220F8</c>).  The
-    /// longplay (WA3 part 2, t=3711 s) shows the narrow strip at game x 608 to 617 with a green
-    /// marker at the top and the track running from game y 100 to 474.
+    /// longplay (WA3 part 2, t=3711 s) shows the narrow strip at game x 608 to 623 with a
+    /// green marker at the top and the track running from game y 71 down the screen.
     /// </remarks>
-    public const float ScrollbarX = 600f;
-    public const float ScrollbarY = 12f;
+    public const float ScrollbarX = 608f;
+    public const float ScrollbarY = 71f;
     public const float ScrollbarWidth = 164f;
     public const float ScrollbarHeight = 180f;
     public const int ScrollbarPages = 24;

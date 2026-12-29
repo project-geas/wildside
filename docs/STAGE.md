@@ -916,6 +916,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   game x 186 with the rule just after it and the second column's icon at 216.  The
   repo's counts sat right after the item's name, so the list is now ruled and the
   counts are right-aligned where the retail puts them.
+  The list's own **scrollbar** is where the retail puts it too: the track at game x 608 to
+  623 from game y 71 down the screen, with the green marker at its top.
   The list's own first row also moved: the retail's frame around the selected row
   begins at game y 92 and its icon at 95, where the repo's began at 108 and 109.
   The **Use / Move / Sort** row's own labels now sit where the disc draws them, at game

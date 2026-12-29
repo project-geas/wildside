@@ -5895,11 +5895,11 @@ public partial class StageSceneContracts : Node
                 // tall, with the number of pages it holds as the last argument -- twenty-four
                 // for the item list.
                 {
-                    if (CampItemGrid.ScrollbarX != 600f || CampItemGrid.ScrollbarY != 12f
+                    if (CampItemGrid.ScrollbarX != 608f || CampItemGrid.ScrollbarY != 71f
                         || CampItemGrid.ScrollbarWidth != 164f || CampItemGrid.ScrollbarHeight != 180f
                         || CampItemGrid.ScrollbarPages != 24)
                         throw new InvalidOperationException(
-                            $"Wave 209: the camp Item page's scrollbar must be at x 600, y 12, 164 wide and 180 tall with twenty-four pages, got {CampItemGrid.ScrollbarX}, {CampItemGrid.ScrollbarY}, {CampItemGrid.ScrollbarWidth}, {CampItemGrid.ScrollbarHeight} and {CampItemGrid.ScrollbarPages}.");
+                            $"Wave 209: the camp Item page's scrollbar must be at x 608, y 71, 164 wide and 180 tall with twenty-four pages, got {CampItemGrid.ScrollbarX}, {CampItemGrid.ScrollbarY}, {CampItemGrid.ScrollbarWidth}, {CampItemGrid.ScrollbarHeight} and {CampItemGrid.ScrollbarPages}.");
                 }
 
                 // Wave 207: the world map's own row -- the gold star and the warp star count.
