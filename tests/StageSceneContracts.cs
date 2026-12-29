@@ -6004,6 +6004,15 @@ public partial class StageSceneContracts : Node
                             $"Wave 214: the world map's own row must be the star at game x 208 and y 44, the words at 225 and the count at 402 in a row from 38 to 71, got {StageScene.WorldMapBarStarX}, {StageScene.WorldMapBarStarY}, {StageScene.WorldMapBarTextX}, {StageScene.WorldMapBarCountX}, {StageScene.WorldMapBarTop} and {StageScene.WorldMapBarBottom}.");
                 }
 
+                // Wave 218: the camp's cards follow the party, up to five.  The disc's ARM
+                // page draws five windows -- one for each member of the party -- at the camp
+                // window's offsets 192, 256, 320, 384 and 448 (0x00226B9C..0x00226BD0).
+                {
+                    if (StageScene.CampCardCapacity != 5)
+                        throw new InvalidOperationException(
+                            $"Wave 218: the camp menu must hold five cards, got {StageScene.CampCardCapacity}.");
+                }
+
                 // Wave 212: the camp STATUS page's card grid and its three gauges, read off
                 // the longplay (WA3 part 2, t=5280 s).  The cards are two hundred and
                 // seventy-five game pixels wide and one hundred and seventy-six tall, in a
