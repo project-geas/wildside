@@ -924,6 +924,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The row itself is now placed at the retail's own places -- the star at game x 208 to
   219 and y 47 to 57, the words at 228 and the count at 403 -- and the star is the retail's
   own gold five pointed outline.
+  The world map's **region list** now also sits where the retail draws it: the names begin
+  at game x 386 and y 98, twenty pixels apart, with the chosen one in a lighter box.
 - **Wave 213 (the camp menu's tab bar is a window, with the active page's tab
   expanded)**: the retail's camp bar is not a row of bare icons but a **window**: a
   dark band with a light frame from game x 38 to 607 and from game y 0 to 40, with the
