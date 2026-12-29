@@ -909,6 +909,14 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 211 (the camp STATUS page's card gauges)**: the retail's status page's cards carry
+  two gauges on their right -- a **segmented bar** for the force points and a **solid bar**
+  for the vitality -- and the longplay (WA3 part 2, t=5280 s) shows them clearly: the
+  blue segmented one at game x 234 to 303 and y 169, and the orange one below it.  The
+  repo's cards had one bar, the health's, so the cards now carry all three: the health's
+  green, the force points' blue and the vitality's orange.
+  The cards also carry the retail's **portrait watermark**: the longplay shows the member's
+  portrait large and pale behind the numbers, and the cards do the same.
 - **Wave 210 (the world map's region list hangs off the game screen)**: the retail's world
   map is a **full screen** window, so its region list is drawn in the game screen's own
   coordinates: the screen is scaled to the viewport and centred in it, and the right
