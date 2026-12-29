@@ -926,6 +926,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   own gold five pointed outline.
   The world map's **region list** now also sits where the retail draws it: the names begin
   at game x 386 and y 98, twenty pixels apart, with the chosen one in a lighter box.
+  The row is a **tan band with a dark line under it**, from game y 38 to 71, which is how
+  the retail draws it.
 - **Wave 213 (the camp menu's tab bar is a window, with the active page's tab
   expanded)**: the retail's camp bar is not a row of bare icons but a **window**: a
   dark band with a light frame from game x 38 to 607 and from game y 0 to 40, with the

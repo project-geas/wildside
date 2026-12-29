@@ -3634,18 +3634,29 @@ public partial class StageScene : Node3D
         // two bars, the radar's and the completion's, are the repo's own, so they go.
         // The row is placed by hand in the game's own coordinates: the star at game x 208
         // and y 44, the words at 225 and the count at 402.
-        var wmBarRow = new Control
+        // The row is a panel of its own: the retail's world map's top row is a tan band with
+        // a dark line under it at game y 70 and a dotted one at 76 and 80.
+        var wmBarRow = new Panel
         {
             MouseFilter = Control.MouseFilterEnum.Ignore,
             AnchorLeft = 0f,
             AnchorRight = 1f,
             AnchorTop = 0f,
-            AnchorBottom = 1f,
+            AnchorBottom = 0f,
             OffsetLeft = 0f,
             OffsetRight = 0f,
             OffsetTop = 0f,
             OffsetBottom = 0f,
         };
+        wmBarRow.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0.62f, 0.54f, 0.34f),
+            BorderColor = new Color(0.28f, 0.23f, 0.14f),
+            BorderWidthLeft = 2,
+            BorderWidthRight = 2,
+            BorderWidthTop = 2,
+            BorderWidthBottom = 2,
+        });
         _worldMapWarpStarIcon = new TextureRect
         {
             TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
@@ -3812,24 +3823,29 @@ public partial class StageScene : Node3D
         float windowTop = 0f;
         if (_worldMapPanel is { } wmPanel && wmPanel.GetChild(0) is Control wmBox)
             windowTop = wmBox.Position.Y / scale;
+        if (row is Control rowControl)
+        {
+            rowControl.Position = new Vector2(0f, WorldMapBarTop * scale);
+            rowControl.Size = new Vector2(640f * scale, (WorldMapBarBottom - WorldMapBarTop) * scale);
+        }
         if (_worldMapWarpStarIcon is { } star)
         {
             star.Position = new Vector2(
                 (screenLeft + WorldMapBarStarX) * scale,
-                WorldMapBarStarY * scale);
+                (WorldMapBarStarY - WorldMapBarTop) * scale);
             star.Size = new Vector2(16f * scale, 16f * scale);
         }
         if (_worldMapWarpStarTag is { } tag)
         {
             tag.Position = new Vector2(
                 (screenLeft + WorldMapBarTextX) * scale,
-                (WorldMapBarStarY + 3f) * scale);
+                (WorldMapBarStarY + 3f - WorldMapBarTop) * scale);
         }
         if (_worldMapWarpStarCount is { } count)
         {
             count.Position = new Vector2(
                 (screenLeft + WorldMapBarCountX) * scale,
-                (WorldMapBarStarY + 2f) * scale);
+                (WorldMapBarStarY + 2f - WorldMapBarTop) * scale);
         }
     }
 
