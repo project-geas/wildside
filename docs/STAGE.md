@@ -933,6 +933,11 @@ The stage scene says what it cannot show rather than showing a world the disc di
   `0x0012B8F0` in the battle cross's own table is the same test.  So the cross's
   selected cell is a **second picture**, taken from the same table by the next
   index -- not a scale, and not a colour.
+
+  The picture table's own base is a halfword the retail sets at boot, so the table's first
+  record is not at a fixed address: the lookup's `t4` carries the base and the record is
+  sixteen bytes past it.  The base halfword lives at `0x0067B950`, in the same runtime
+  section as the tables themselves.
 - **Wave 203 (the `SShd` container's own format, and a reader for it)**: the container's
   **picture list** is a run of 32-bit words, one per picture, each holding the colour
   depth in byte 0, the flags in byte 1, the width in byte 2 and the height in byte 3 --
