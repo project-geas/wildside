@@ -107,23 +107,28 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Restore the Godot export templates
+        id: restore-templates-archive
         uses: actions/cache@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Restore the unpacked Godot export templates
+        id: restore-templates-unpacked
         uses: actions/cache@v4
         with:
           path: /tmp/godot-templates
           key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
-        if: always()
+        # Only when the restore missed: saving a cache that is already there costs a round trip
+        # to the cache service and takes a lock that the concurrent macOS and iOS jobs wait on,
+        # which is what pushed the macOS build past the platform's fifteen minute ceiling.
+        if: always() && steps.restore-templates-archive.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the unpacked Godot export templates
-        if: always()
+        if: always() && steps.restore-templates-unpacked.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/godot-templates
@@ -161,23 +166,28 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Restore the Godot export templates
+        id: restore-templates-archive
         uses: actions/cache@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Restore the unpacked Godot export templates
+        id: restore-templates-unpacked
         uses: actions/cache@v4
         with:
           path: /tmp/godot-templates
           key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
-        if: always()
+        # Only when the restore missed: saving a cache that is already there costs a round trip
+        # to the cache service and takes a lock that the concurrent macOS and iOS jobs wait on,
+        # which is what pushed the macOS build past the platform's fifteen minute ceiling.
+        if: always() && steps.restore-templates-archive.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the unpacked Godot export templates
-        if: always()
+        if: always() && steps.restore-templates-unpacked.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/godot-templates
@@ -229,23 +239,28 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Restore the Godot export templates
+        id: restore-templates-archive
         uses: actions/cache@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Restore the unpacked Godot export templates
+        id: restore-templates-unpacked
         uses: actions/cache@v4
         with:
           path: /tmp/godot-templates
           key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
-        if: always()
+        # Only when the restore missed: saving a cache that is already there costs a round trip
+        # to the cache service and takes a lock that the concurrent macOS and iOS jobs wait on,
+        # which is what pushed the macOS build past the platform's fifteen minute ceiling.
+        if: always() && steps.restore-templates-archive.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the unpacked Godot export templates
-        if: always()
+        if: always() && steps.restore-templates-unpacked.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/godot-templates
@@ -302,23 +317,28 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Restore the Godot export templates
+        id: restore-templates-archive
         uses: actions/cache@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Restore the unpacked Godot export templates
+        id: restore-templates-unpacked
         uses: actions/cache@v4
         with:
           path: /tmp/godot-templates
           key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
-        if: always()
+        # Only when the restore missed: saving a cache that is already there costs a round trip
+        # to the cache service and takes a lock that the concurrent macOS and iOS jobs wait on,
+        # which is what pushed the macOS build past the platform's fifteen minute ceiling.
+        if: always() && steps.restore-templates-archive.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the unpacked Godot export templates
-        if: always()
+        if: always() && steps.restore-templates-unpacked.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/godot-templates
@@ -385,23 +405,28 @@ jobs:
           java-version: "17"
 
       - name: Restore the Godot export templates
+        id: restore-templates-archive
         uses: actions/cache@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Restore the unpacked Godot export templates
+        id: restore-templates-unpacked
         uses: actions/cache@v4
         with:
           path: /tmp/godot-templates
           key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
-        if: always()
+        # Only when the restore missed: saving a cache that is already there costs a round trip
+        # to the cache service and takes a lock that the concurrent macOS and iOS jobs wait on,
+        # which is what pushed the macOS build past the platform's fifteen minute ceiling.
+        if: always() && steps.restore-templates-archive.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the unpacked Godot export templates
-        if: always()
+        if: always() && steps.restore-templates-unpacked.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/godot-templates
@@ -478,23 +503,28 @@ jobs:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
       - name: Restore the Godot export templates
+        id: restore-templates-archive
         uses: actions/cache@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Restore the unpacked Godot export templates
+        id: restore-templates-unpacked
         uses: actions/cache@v4
         with:
           path: /tmp/godot-templates
           key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the Godot export templates
-        if: always()
+        # Only when the restore missed: saving a cache that is already there costs a round trip
+        # to the cache service and takes a lock that the concurrent macOS and iOS jobs wait on,
+        # which is what pushed the macOS build past the platform's fifteen minute ceiling.
+        if: always() && steps.restore-templates-archive.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/templates.tpz
           key: godot-export-templates-${{ env.GODOT_VERSION }}-${{ runner.os }}
       - name: Save the unpacked Godot export templates
-        if: always()
+        if: always() && steps.restore-templates-unpacked.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: /tmp/godot-templates
