@@ -909,6 +909,30 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 204 (how a picture is found: the two base registers and the record)**: the retail's
+  picture lookup is now read end to end, and it is short.  The routine at
+  `0x0011D370` -- the one that draws a window frame, and the one the camp menu's own
+  tab bar calls -- takes the window's **descriptor** and resolves its picture:
+  `v1 = gp[-29776]` is the descriptor, `t4 = lh -18096(at)` at `0x0011D398` is the
+  picture table's **base index** (a halfword at `0x0067B950`), `t5 = lh 8(v1)` and
+  `t3 = lh 10(v1)` are the descriptor's own picture index and its flags, and then
+  `addiu t5,t5,1728` at `0x0011D3A4` adds the table's base of 1728,
+  `addu t4,t5,t4` at `0x0011D3A8` adds the base index, `addu a0,a0,t4` at
+  `0x0011D3AC` adds the picture's own index, and `sll t4,a0,0x4` at `0x0011D3B0`
+  scales it to the record's sixteen bytes.
+  So a picture's record is the **sixteen bytes** at the table's base plus the window's
+  own index, and the table's own base is a **halfword** the retail sets at boot.  The
+  texture record the draw then uses is at `0x00534320` (`lui v0,0x53` and
+  `addiu t0,v0,17184` at `0x00121048` and `0x0012104C`), while the sixteen byte
+  **descriptors** the lookup walks are the ones at `0x00534360` that `0x0019A178`
+  fills -- the two tables sit forty bytes apart, the descriptors first and the
+  texture records after them.
+  The descriptor's own `+34` halfword is what tells the draw whether to take the
+  cell's **selected** variant: `lh v1,34(v1)` at `0x0011D400` and `andi v1,v1,0x1`
+  at `0x0011D404` pick the record at `gp[-29972]`, and the `0x400` bit at
+  `0x0012B8F0` in the battle cross's own table is the same test.  So the cross's
+  selected cell is a **second picture**, taken from the same table by the next
+  index -- not a scale, and not a colour.
 - **Wave 203 (the `SShd` container's own format, and a reader for it)**: the container's
   **picture list** is a run of 32-bit words, one per picture, each holding the colour
   depth in byte 0, the flags in byte 1, the width in byte 2 and the height in byte 3 --
