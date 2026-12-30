@@ -121,6 +121,15 @@ public sealed partial class CampPageBar : Control
     /// <summary>The camp bar's active page's tab, the one that stands proud of the window.</summary>
     private Panel? _activeTab;
 
+    /// <summary>The camp bar's active page's tab's shoulder, the slope of its tail.</summary>
+    private Polygon2D? _activeTabShoulder;
+
+    /// <summary>The camp bar's active page's tab's own shape, the panel with its shoulder.</summary>
+    private Polygon2D? _activeTabShape;
+
+    /// <summary>The camp bar's active page's tab's light rule under it.</summary>
+    private ColorRect? _activeTabFoot;
+
     /// <summary>The camp <c>Item</c> tab's own label, the one the longplay shows beside its flask.</summary>
     public const string ItemTabLabel = "Item";
 
@@ -229,7 +238,9 @@ public sealed partial class CampPageBar : Control
         _barWindow = new Panel { MouseFilter = MouseFilterEnum.Ignore };
         _barWindow.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.13f, 0.12f, 0.09f),
+            // The retail's bar window is a very dark brown, read off the longplay at
+            // (16, 2, 0).
+            BgColor = new Color(16f / 255f, 2f / 255f, 0f),
             BorderColor = new Color(0.80f, 0.74f, 0.56f),
             BorderWidthLeft = 2,
             BorderWidthRight = 2,
@@ -237,20 +248,62 @@ public sealed partial class CampPageBar : Control
             BorderWidthBottom = 2,
         });
         AddChild(_barWindow);
+        // The active page's tab is a panel with a **shoulder**: its tail slopes down to the
+        // bar's own top edge.  The longplay (WA3 part 2, t=3711 s) shows the panel's right
+        // edge at game x 268 at its top (game y 16) and at 286 at its bottom (game y 34), so
+        // the shoulder falls one game pixel for every one it rises.
         _activeTab = new Panel { MouseFilter = MouseFilterEnum.Ignore };
+        // The retail's active tab's own colours, read off the longplay (WA3 part 2, t=3711 s):
+        // the panel at (48, 23, 0), the same dark brown as the bar's own frame, with a light
+        // rule at (157, 133, 93) under it.
         _activeTab.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
-            BgColor = new Color(0.29f, 0.24f, 0.13f),
-            BorderColor = new Color(0.92f, 0.80f, 0.42f),
+            // The shape carries the tab's own fill, so the panel draws only its left edge.
+            BgColor = new Color(0f, 0f, 0f, 0f),
+            BorderColor = new Color(157f / 255f, 133f / 255f, 93f / 255f),
             BorderWidthLeft = 2,
-            BorderWidthRight = 2,
+            BorderWidthRight = 0,
             BorderWidthTop = 2,
-            BorderWidthBottom = 2,
+            // The retail's active tab has a **light rule under it**, so it reads as a tab
+            // standing proud of the bar: the longplay shows it running from the tab's left
+            // edge to the shoulder's foot.
+            BorderWidthBottom = 0,
         });
         AddChild(_activeTab);
+        // The tab's own shape: the panel with its **shoulder**, the tail's slope.  The
+        // longplay (WA3 part 2, t=3711 s) shows the tab's right edge running from game x 261
+        // at game y 10 down to game x 285 at game y 34, so the tab is narrower at its top
+        // and wider at its bottom, and the page's name sits in the wide part.
+        // The corner above the shoulder, in the bar window's own colour, so the tab's panel
+        // appears to be cut by the slope.
+        _activeTabShape = new Polygon2D
+        {
+            Color = new Color(48f / 255f, 23f / 255f, 0f),
+        };
+        AddChild(_activeTabShape);
+        // The shoulder's own bright line, over the shape.
+        _activeTabShoulder = new Polygon2D
+        {
+            Color = new Color(157f / 255f, 133f / 255f, 93f / 255f),
+        };
+        AddChild(_activeTabShoulder);
+        // The light rule under the active tab.
+        _activeTabFoot = new ColorRect
+        {
+            Color = new Color(157f / 255f, 133f / 255f, 93f / 255f),
+            MouseFilter = MouseFilterEnum.Ignore,
+        };
+        AddChild(_activeTabFoot);
         // The tabs are drawn over the bar's own window, so the window is moved behind them.
+        // The active tab's own panel is drawn over the window too, and its shape, its
+        // shoulder and its foot over that.
+        // The order is: the bar's own window, then the active tab's shape (its fill), then
+        // the tabs, then the tab's shoulder and its foot over them.
         MoveChild(_barWindow, 0);
-        MoveChild(_activeTab, 1);
+        MoveChild(_activeTabShape, 1);
+        MoveChild(_activeTab, 2);
+        MoveChild(_activeTabShoulder, 3);
+        MoveChild(_activeTabFoot, 4);
         Resized += LayoutTabs;
     }
 
@@ -345,6 +398,25 @@ public sealed partial class CampPageBar : Control
     public const float ActiveTabRight = 283f;
 
     /// <summary>
+    /// The retail camp bar's active page's tab's **shoulder**, the slope of its tail.
+    /// </summary>
+    /// <remarks>
+    /// The longplay (WA3 part 2, t=3711 s) shows the active tab's panel with its right edge
+    /// at game x 268 at the tab's own top (game y 16) and at game x 286 at its bottom (game
+    /// y 34): the shoulder falls one game pixel for every one it rises.
+    /// </remarks>
+    public const float ActiveShoulderTopX = 261f;
+    public const float ActiveShoulderTopY = 10f;
+    public const float ActiveShoulderBottomX = 285f;
+    public const float ActiveShoulderBottomY = 34f;
+
+    /// <summary>The retail camp bar's active page's tab's own top, in game pixels.</summary>
+    public const float ActiveTabTop = 10f;
+
+    /// <summary>The retail camp bar's active page's tab's own bottom, in game pixels.</summary>
+    public const float ActiveTabBottom = 40f;
+
+    /// <summary>
     /// The retail camp menu's tab bar's active page's tab's cell, in game pixels.
     /// </summary>
     /// <remarks>
@@ -421,7 +493,7 @@ public sealed partial class CampPageBar : Control
     /// The retail's camp menu window carries a two pixel border and a fourteen pixel margin on
     /// its left edge.
     /// </remarks>
-    public const float WindowLeftMargin = 11f;
+    public const float WindowLeftMargin = 9f;
 
     /// <summary>
     /// The game screen's left edge in the bar's own coordinates.
@@ -471,25 +543,91 @@ public sealed partial class CampPageBar : Control
         if (Size.X <= 0f) return;
         int tabs = CaptureIconIndexes is { } ci ? ci.Length : PageCount;
         float scale = _gameScale;
+        // The bar's own places are the **game screen's** own, and the bar sits inside the camp
+        // window, whose own left margin takes the bar's content off the screen's edge, so the
+        // screen's left edge less that margin is the offset.
+        float left = GameScreenLeft() - WindowLeftMargin;
+
         // The bar's own window, in the game's own coordinates: the game screen is scaled to
         // the viewport and centred in it, so the screen's own left edge is added.
-        float windowLeft = GameScreenLeft();
         if (_barWindow is { } window)
         {
-            window.Position = new Vector2((windowLeft + BarWindowLeft) * scale, BarWindowTop * scale);
+            // The window and the tabs are placed in the same coordinates, so they line up.
+            window.Position = new Vector2((left + BarWindowLeft) * scale, BarWindowTop * scale);
             window.Size = new Vector2((BarWindowRight - BarWindowLeft) * scale, (BarWindowBottom - BarWindowTop) * scale);
         }
-        // The active page's tab, which stands proud of the window on the left.
+        // The active page's tab, which stands proud of the window on the left.  It is drawn
+        // as a polygon with its shoulder, so the panel's own right border is hidden and the
+        // shape and its bright edge are drawn in its place.
         if (_activeTab is { } active)
         {
             float tabLeft = ActiveTabLeft;
-            active.Position = new Vector2((windowLeft + tabLeft) * scale, BarWindowTop * scale);
-            active.Size = new Vector2((ActiveTabRight - ActiveTabLeft) * scale, (BarWindowBottom - BarWindowTop) * scale);
+            // The retail's active tab's panel starts at game y 10, not at the bar's own top.
+            active.Position = new Vector2((left + tabLeft) * scale, (BarWindowTop + ActiveTabTop) * scale);
+            active.Size = new Vector2(
+                (ActiveTabRight - ActiveTabLeft) * scale,
+                (ActiveTabBottom - ActiveTabTop) * scale);
             active.Visible = CaptureIconIndexes is null;
+            if (active.GetThemeStylebox("panel") is StyleBoxFlat tabStyle)
+                tabStyle.BorderWidthRight = 0;
+        }
+        // The tab's shape: its left edge straight down and its right edge the shoulder, from
+        // game x 261 at game y 10 down to game x 285 at game y 34.
+        if (_activeTabShape is { } shape)
+        {
+            shape.Visible = CaptureIconIndexes is null && ActivePage == 0;
+            // The shape is the tab's own fill: it runs from the tab's left edge across to the
+            // shoulder, and the shoulder falls from game x 261 at game y 10 to game x 285 at
+            // game y 34.
+            // The corner above the slope: the shoulder runs from game x 261 at game y 10 down
+            // to game x 285 at game y 34, and the corner is the triangle between that line and
+            // the tab's own top right corner.
+            // The corner above the slope: the shoulder runs from game x 261 at game y 10 down
+            // to game x 285 at game y 34, and the tab's own right edge is at game x 283.  So the
+            // corner is the triangle between the slope and the tab's top right corner, and
+            // the panel shows below the slope.
+            // The shape is the tab's own fill, cut by the shoulder: its left edge is
+            // straight down and its right edge falls from game x 261 at game y 10 to game x
+            // 285 at game y 34.
+            shape.Polygon = new Vector2[]
+            {
+                new Vector2(ActiveTabLeft * scale, ActiveShoulderTopY * scale),
+                new Vector2(ActiveShoulderTopX * scale, ActiveShoulderTopY * scale),
+                new Vector2(ActiveShoulderBottomX * scale, ActiveShoulderBottomY * scale),
+                new Vector2(ActiveShoulderBottomX * scale, ActiveTabBottom * scale),
+                new Vector2(ActiveTabLeft * scale, ActiveTabBottom * scale),
+            };
+            // The tab's panel ends at the bar's own bottom edge, so the shape is cut there.
+            // The panel's own right edge is hidden, so the shape carries the tab's fill.
+            shape.Position = new Vector2(left * scale, BarWindowTop * scale);
+        }
+        // The shoulder's own bright line, over the shape's edge.
+        if (_activeTabShoulder is { } shoulder)
+        {
+            shoulder.Visible = CaptureIconIndexes is null && ActivePage == 0;
+            // The shoulder's own light edge, a band two pixels wide along the slope.
+            shoulder.Polygon = new Vector2[]
+            {
+                new Vector2(ActiveShoulderTopX * scale, ActiveShoulderTopY * scale),
+                new Vector2((ActiveShoulderTopX + 2f) * scale, ActiveShoulderTopY * scale),
+                new Vector2((ActiveShoulderBottomX + 2f) * scale, ActiveShoulderBottomY * scale),
+                new Vector2(ActiveShoulderBottomX * scale, ActiveShoulderBottomY * scale),
+            };
+            shoulder.Position = new Vector2(left * scale, BarWindowTop * scale);
+        }
+        // The light rule under the active tab, from its left edge to the shoulder's foot.
+        if (_activeTabFoot is { } foot)
+        {
+            foot.Visible = CaptureIconIndexes is null && ActivePage == 0;
+            foot.Position = new Vector2((left + ActiveTabLeft) * scale, (BarWindowTop + 35f) * scale);
+            foot.Size = new Vector2((ActiveShoulderBottomX - ActiveTabLeft) * scale, 2f * scale);
         }
         // The tab bar's coordinates are the game's own, and the game's screen is
         // centred in the viewport, so the screen's left edge is added.
-        float left = GameScreenLeft() + WindowLeftMargin;
+        // The tabs' places are the **game screen's** own, and the bar sits inside the camp
+        // window, so the screen's left edge less the bar's own place in it is the offset.
+        // The bar's own place is measured from where the bar actually is, the same way the
+        // camp item grid measures its own.
         for (int i = 0; i < tabs; i++)
         {
             if (_frames[i] is { } frame)
