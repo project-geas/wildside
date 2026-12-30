@@ -313,7 +313,9 @@ jobs:
 
   build-macos:
     name: Build macOS (Universal)
-    needs: verify
+    # The iOS build is given the macOS-15 runner first, because it needs thirteen of the
+    # platform's fifteen minutes for itself and this one only three.
+    needs: [verify, build-ios]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -495,19 +497,17 @@ jobs:
 
   build-ios:
     name: Build iOS (arm64)
-    # The macOS Universal build takes three minutes and the iOS build fourteen, and both
-    # share the small macos-15 runner pool.  They used to run one after the other, so that
-    # the long build would not wait behind the short one -- but that left the long one
-    # waiting for the short one to start, and the platform's fifteen minute ceiling cut it
-    # off before it could report.  Now that the template caches are only saved when the
-    # restore missed, the two no longer take a lock on the cache service, so they run
-    # together, so they no longer wait on the cache service's lock.  This one waits for the
-    # macOS build's runner first, so that only **one** of the two is queued for the small
-    # macos-15 pool at a time: when both were queued together the pool ran out and the
-    # platform's fifteen minute ceiling cut off whichever had not started.  With the macOS build
-    # taking about three minutes, this one then has the rest of the ceiling to itself, and the
-    # imported project is cached so that the export does not have to re-import it.
-    needs: [verify, build-macos]
+    # The macOS Universal build takes three minutes and the iOS build thirteen, and both
+    # share the small macos-15 runner pool.  The platform's fifteen minute ceiling counts the
+    # time a job spends **waiting** for its runner, and the iOS export needs thirteen minutes
+    # of that ceiling for itself, so it must be given the runner first: this one therefore
+    # waits for nothing but the verify job, and the macOS build waits for this one.
+    #
+    # The two used to run together, and whichever was second waited in the queue until the
+    # platform's ceiling cut it off -- one run lost both.  With the template caches only saved
+    # when the restore missed, they no longer take a lock on the cache service, so the order
+    # below is the only thing that decides which of the two gets the runner.
+    needs: [verify]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
