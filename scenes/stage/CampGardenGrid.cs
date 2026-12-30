@@ -45,9 +45,20 @@ public sealed partial class CampGardenGrid : Control
 
     private readonly Panel[] _plots = new Panel[Columns * Rows];
     private readonly Label[] _plotLabels = new Label[Columns * Rows];
+    private readonly TextureRect[] _plotIcons = new TextureRect[Columns * Rows];
 
     private RetailContent? _content;
     private Font? _font;
+
+    /// <summary>
+    /// The garden's eight crops and the item each one is, in the order the disc lists them.
+    /// </summary>
+    /// <remarks>
+    /// The retail's garden has eight varieties -- Heal Berry, Potion Berry, Mega Berry,
+    /// Revive Fruit, Holy Root, Tiny Flower, Mini Carrot and Full Carrot -- and the crop's
+    /// picture is the camp's own item icon, the inline UI icon at item id + 64.
+    /// </remarks>
+    public static readonly int[] RetailGardenCropItemIds = [0, 1, 2, 3, 14, 16, 17, 18];
 
     /// <summary>How many game pixels one of ours is worth.</summary>
     public float GameScale
@@ -95,6 +106,18 @@ public sealed partial class CampGardenGrid : Control
                 BorderWidthRight = 1,
                 BorderWidthBottom = 1,
             });
+            // The retail draws the crop's own picture in the plot: the garden's draw calls the
+            // UI icon routine with an eight by eight icon and the crop's index
+            // (`li a1,8` at 0x00226CD0 and the crop index at 0x00226CD8), and the camp's item
+            // icons come from the same table at item id + 64.
+            var icon = new TextureRect
+            {
+                Name = $"GardenPlotIcon{i}",
+                TextureFilter = CanvasItem.TextureFilterEnum.Nearest,
+                ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                StretchMode = TextureRect.StretchModeEnum.KeepAspectCentered,
+                MouseFilter = MouseFilterEnum.Ignore,
+            };
             var label = new Label
             {
                 Name = $"GardenPlotLabel{i}",
@@ -108,10 +131,12 @@ public sealed partial class CampGardenGrid : Control
                 label.AddThemeFontSizeOverride("font_size", 12);
             }
             label.AddThemeColorOverride("font_color", new Color(52f / 255f, 27f / 255f, 0f));
+            plot.AddChild(icon);
             plot.AddChild(label);
             AddChild(plot);
             _plots[i] = plot;
             _plotLabels[i] = label;
+            _plotIcons[i] = icon;
         }
         LayoutPlots();
     }
@@ -134,6 +159,7 @@ public sealed partial class CampGardenGrid : Control
                 int index = c * Rows + r;
                 if (index >= _plotLabels.Length) continue;
                 string text;
+                int cropItem = -1;
                 if (index >= Wild3World.RetailGardenPlotCount)
                 {
                     text = string.Empty;
@@ -152,9 +178,15 @@ public sealed partial class CampGardenGrid : Control
                             : "?";
                         int stage = _content.World.GetRetailGardenPlotStage(index, _content.Executable);
                         text = stage >= 3 ? crop : $"{crop[..1]}";
+                        cropItem = RetailGardenCropItemIds[Math.Clamp(state.CropIndex, 0, RetailGardenCropItemIds.Length - 1)];
                     }
                 }
                 _plotLabels[index].Text = text;
+                if (_plotIcons[index] is { } plotIcon)
+                {
+                    plotIcon.Texture = cropItem >= 0 ? _content.LoadInterfaceIcon(cropItem + 64) : null;
+                    plotIcon.Visible = cropItem >= 0;
+                }
             }
         }
     }
@@ -173,6 +205,15 @@ public sealed partial class CampGardenGrid : Control
                     (_gameLeft + GridLeft + c * ColumnPitch) * _gameScale,
                     (GridTop + r * RowPitch) * _gameScale);
                 _plots[index].Size = new Vector2(ColumnPitch * _gameScale, RowPitch * _gameScale);
+                // The crop's picture sits in the plot's own left, and the name beside it.
+                if (_plotIcons[index] is { } pic)
+                {
+                    pic.Position = new Vector2(4f * _gameScale, 2f * _gameScale);
+                    pic.Size = new Vector2(16f * _gameScale, 16f * _gameScale);
+                }
+                _plotLabels[index].Position = new Vector2(22f * _gameScale, 0f);
+                _plotLabels[index].Size = new Vector2((ColumnPitch - 24f) * _gameScale, RowPitch * _gameScale);
+                _plotLabels[index].HorizontalAlignment = HorizontalAlignment.Left;
             }
         }
     }
