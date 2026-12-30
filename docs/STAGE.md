@@ -921,6 +921,27 @@ The stage scene says what it cannot show rather than showing a world the disc di
   darkest ink at (52, 27, 0).  The repo drew a bright yellow box with a dark border and
   a near black name, so the bar is now the retail's pale tan and the name the retail's
   dark brown.
+- **Wave 225 (an item the party has none of is greyed in the retail's two colours)**: the
+  longplay (WA3 part 2, t=3711 s) shows an item the party has none of with its **name** in
+  a muted brown of about (99, 88, 53) and its **count** in a **green** of about
+  (0, 85, 0), where the owned rows read about (45, 25, 0) for both.  The repo greyed the
+  whole row in one brown, so the name and the count now take the retail's own two
+  colours.
+  The camp Item page's own **scrollbar** is now at the retail's place too: the track at game x
+  608 to 623 from game y 71 down the screen, with the green marker at its top.
+  The battle's own **command cross** was checked against the longplay and needed no change: the
+  five cells sit in the same cross -- the book above, the horn to the left, the burst in the
+  centre, the constellation to the right and the swirl below -- each thirty-two game pixels
+  square, with the active cell's frame brighter than the rest.
+  The battle's own **status window** was checked too and needed no change either: the longplay's
+  four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
+  pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 226 (the camp GARDEN page's menu words, from the disc's own table)**: the camp's
+  Garden page is a menu of its own -- **Gardening**, **Sow**, **Breeding**, **Harvest**,
+  **Arcana** and **Enter Arcana** -- and the executable keeps those words in the table
+  at `0x002E408C`, whose entries **eleven** to **eighteen** are exactly them.  The repo
+  had been reading the table one place out, so the page's header came out as
+  "Enter Password" and its options had no names at all.
 - **Wave 221 (the camp STATUS page's card gauges are frames with their own fills)**: the
   retail's card gauges are each a **dark frame** with the bar inside it: the force
   points' bar is blue and shows the filled part at the left with the rest dark teal,
@@ -1212,6 +1233,17 @@ The stage scene says what it cannot show rather than showing a world the disc di
   command cross's selected cell picture either, and our install has the same shape.  The
   container's own SHA-256 is only in the disc image, so the install manifest cannot list
   it yet.
+  **Wave 224 (the `SShd` picture container is not on the disc image either)**: the earlier note
+  said the container sits in the disc's **root** and that the retail's installer leaves it
+  behind.  That was half right: the disc image's own directory tree does not list an `SShd`
+  file at all -- it holds only `SYSTEM.CNF`, `MODULES`, `SYS`, `STG`, `BTL`, `BGM` and
+  `SCUS_972.03` -- and a scan of the whole two-and-a-half-gigabyte image for the container's
+  **`dhSS`** magic finds nothing anywhere in it.  So the file is not on the disc to be
+  copied: the retail's boot code opens it at `0x001605E4` with the descriptor at
+  `0x0044A360` and the size 20736, and it is the **retail's own installer** that writes it
+  out.  The pictures it holds -- the world map's art, the camp menu's own pictures, the
+  battle command cross's selected cell, the camp tab bar's sixth icon -- are therefore
+  reachable only from a retail install, and not from the disc image alone.
 - **Wave 200 (the camp menu has SIX pages, and the sixth tab's place)**: the retail's camp
   menu has **six** pages, not five.  The longplay's camp tab bar (WA3 part 2, t=5280 s,
   the camp's own STATUS page) shows six tabs: the `Item` tab with its flask and the word

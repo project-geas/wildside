@@ -6031,6 +6031,30 @@ public partial class StageSceneContracts : Node
                             $"Wave 219: the camp bar's row must follow the active page -- the Item page's expanded tab at 169 then 281, 331, 379 and 428, the Status page's six cells at 169, 203, 257, 307, 360 and 413 -- got the Item row [{string.Join(",", CampPageBar.TabGameXItemActive)}], the Status row [{string.Join(",", CampPageBar.TabGameX)}] and the icons [{string.Join(",", CampPageBar.TabCommandIconsItemActive)}] and [{string.Join(",", CampPageBar.TabCommandIcons)}].");
                 }
 
+                // Wave 226: the camp GARDEN page's own menu words, read out of the
+                // executable's string block at 0x002E408C.  The table's entries eleven to
+                // eighteen are Gardening, Sow, Breeding, Harvest, YES, NO, Arcana and Enter
+                // Arcana.
+                {
+                    IReadOnlyList<string> garden226 = rc.Executable?.NameEntryAndGardenLabels ?? [];
+                    string[] want226 =
+                    [
+                        "Enter Name", "Kana", "Katakana", "Alphabet", "", "", "Reset", "OK",
+                        ": Please enter a name.", "Please enter a password.", "Enter Password",
+                        "Gardening", "Sow", "Breeding", "Harvest", "YES", "NO", "Arcana",
+                        "Enter Arcana", "Please enter the Arcana name.",
+                    ];
+                    if (garden226.Count != want226.Length)
+                        throw new InvalidOperationException(
+                            $"Wave 226: the camp garden page's label table must hold {want226.Length} entries, got {garden226.Count}.");
+                    for (int i226 = 0; i226 < want226.Length; i226++)
+                    {
+                        if (garden226[i226] != want226[i226])
+                            throw new InvalidOperationException(
+                                $"Wave 226: the camp garden page's label {i226} must be \"{want226[i226]}\", got \"{garden226[i226]}\".");
+                    }
+                }
+
                 // Wave 218: the camp's cards follow the party, up to five.  The disc's ARM
                 // page draws five windows -- one for each member of the party -- at the camp
                 // window's offsets 192, 256, 320, 384 and 448 (0x00226B9C..0x00226BD0).
