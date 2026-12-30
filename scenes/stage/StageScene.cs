@@ -8734,8 +8734,12 @@ public partial class StageScene : Node3D
         // party's cards: the disc draws the garden's four by four grid of plots in a window
         // of its own (the loop at 0x00226C9C..0x00226DD4), so the cards go there too.
         bool gardenPage169 = _campPage == 3;
-        if (_campPortraitStrip is not null) _campPortraitStrip.Visible = !itemPage169 && !gardenPage169;
-        if (_campButtonStrip is not null) _campButtonStrip.Visible = !itemPage169 && !gardenPage169;
+        // The retail's camp SYSTEM page is a window of its own -- the disc puts it at game x 92
+        // and y 144 (`li a0,92` / `li a1,144` at 0x00226E1C / 0x00226E20) -- so the party's
+        // cards go there as well.
+        bool systemPage169 = _campPage == 4;
+        if (_campPortraitStrip is not null) _campPortraitStrip.Visible = !itemPage169 && !gardenPage169 && !systemPage169;
+        if (_campButtonStrip is not null) _campButtonStrip.Visible = !itemPage169 && !gardenPage169 && !systemPage169;
         if (_campPageBar is not null) _campPageBar.SetActivePage(_campPage);
         if (_campTabLabel is not null) _campTabLabel.Text = _campPage switch
         {
