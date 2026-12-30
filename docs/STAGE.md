@@ -909,6 +909,15 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 220 (the camp bar's active tab has a shoulder, in the retail's colours)**: the
+  retail's active page's tab is not a rectangle: its tail **slopes** down to the bar's
+  own top edge, and a light rule runs under it.  The longplay (WA3 part 2, t=3711 s)
+  shows the tab's right edge running from game x 261 at game y 10 down to game x 285 at
+  game y 34, the light rule at (157, 133, 93) and the tab's own panel in the bar's dark
+  brown (48, 23, 0).  The tab is now drawn as a polygon cut by that slope, with the
+  rule and the shoulder's own light edge over it.
+  The bar's own window is a **window** in the game's own coordinates: the longplay shows its
+  frame at game x 38, which is where the repo's now sits.
 - **Wave 219 (the camp bar's row depends on the active page)**: the longplay (WA3 part 2,
   t=3711 s) shows the camp's **Item** page with the flask's tab **expanded** -- its tail
   carrying the word "Item" -- and then four icon-only tabs at game x 281, 331, 379 and
