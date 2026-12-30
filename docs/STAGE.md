@@ -929,6 +929,10 @@ The stage scene says what it cannot show rather than showing a world the disc di
   colours.
   The camp Item page's own **scrollbar** is now at the retail's place too: the track at game x
   608 to 623 from game y 71 down the screen, with the green marker at its top.
+  The battle's own **command cross** was checked against the longplay and needed no change: the
+  five cells sit in the same cross -- the book above, the horn to the left, the burst in the
+  centre, the constellation to the right and the swirl below -- each thirty-two game pixels
+  square, with the active cell's frame brighter than the rest.
 - **Wave 221 (the camp STATUS page's card gauges are frames with their own fills)**: the
   retail's card gauges are each a **dark frame** with the bar inside it: the force
   points' bar is blue and shows the filled part at the left with the rest dark teal,
