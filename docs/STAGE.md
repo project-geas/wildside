@@ -950,6 +950,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The world map's **map art** is still missing: the picture is one of the `SShd` container's
   entries and the container is not on the disc image (see Wave 224), so the map's own picture
   cannot be drawn yet.  What the repo draws in its place is the stage behind the window.
+  The world map's own **row** is where the retail puts it: the gold star at game x 208 and
+  y 44, the words at 225 and the count at 402, in a tan band from game y 40 to 71.
 - **Wave 229 (the camp ARM page is the member's ARM, not the status numbers)**: the disc
   draws one window per member on the camp's ARM page -- at the camp window's offsets
   192, 256, 320, 384 and 448 (`0x00226B9C`..`0x00226BD0`) -- and the retail's page names
