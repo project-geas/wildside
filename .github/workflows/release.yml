@@ -501,12 +501,13 @@ jobs:
     # waiting for the short one to start, and the platform's fifteen minute ceiling cut it
     # off before it could report.  Now that the template caches are only saved when the
     # restore missed, the two no longer take a lock on the cache service, so they run
-    # together, so they no longer wait on the cache service's lock.  This one therefore does
-    # not wait for the macOS build's runner either: it starts as soon as a runner is free, and
-    # the imported project is cached so that the export does not have to re-import it.  That
-    # matters because the export takes twelve minutes and the platform's fifteen minute
-    # ceiling counts the time a job spends waiting for its runner.
-    needs: [verify]
+    # together, so they no longer wait on the cache service's lock.  This one waits for the
+    # macOS build's runner first, so that only **one** of the two is queued for the small
+    # macos-15 pool at a time: when both were queued together the pool ran out and the
+    # platform's fifteen minute ceiling cut off whichever had not started.  With the macOS build
+    # taking about three minutes, this one then has the rest of the ceiling to itself, and the
+    # imported project is cached so that the export does not have to re-import it.
+    needs: [verify, build-macos]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
