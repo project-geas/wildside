@@ -945,6 +945,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   colour **7**, the dim one, unless the region carries its own colour -- `movz a2,a0,a3` at
   `0x00229ED0` with `li a0,7` at `0x00229ED4` -- and the rows are twenty game pixels apart
   (`addiu s2,s2,20` at `0x00229EE4`), which is what the repo already uses.
+  The camp's **tab bar** draws its own window at game x 38 to 607 and y 0 to 40, and the
+  active page's tab with its shoulder over it, so the bar is now a window of its own rather
+  than a row of icons on the panel.
 - **Wave 231 (the world map is a window over the field)**: the retail's world map is a
   **window** and not a panel behind the field: the longplay (WA3 part 2, t=3729 s) shows
   its own tan ground across the whole screen with the map's art on the left and the
