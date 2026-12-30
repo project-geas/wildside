@@ -213,7 +213,10 @@ public partial class StageScene : Node3D
     /// <remarks>
     /// Each card carries its own three, so the array is indexed by the card first.
     /// </remarks>
-    private readonly ProgressBar[][] _campCardGauges = [new ProgressBar[3], new ProgressBar[3], new ProgressBar[3], new ProgressBar[3], new ProgressBar[3]];
+    private readonly Control[][] _campCardGauges =
+    [
+        new Control[3], new Control[3], new Control[3], new Control[3], new Control[3],
+    ];
 
     /// <summary>How many party cards the camp menu shows at most.</summary>
     /// <remarks>
@@ -225,6 +228,24 @@ public partial class StageScene : Node3D
 
     /// <summary>The camp STATUS page's cards' own gauge boxes.</summary>
     private readonly Control[] _campCardGaugeBoxes = new Control[5];
+
+    /// <summary>The camp STATUS page's cards' gauges' own fills.</summary>
+    private readonly TextureRect[][] _campCardGaugeFills =
+    [
+        new TextureRect[3], new TextureRect[3], new TextureRect[3], new TextureRect[3], new TextureRect[3],
+    ];
+
+    /// <summary>
+    /// The camp STATUS page's cards' material count gauges' four segments.
+    /// </summary>
+    private readonly ColorRect[][][] _campCardGaugeSegments =
+    [
+        [new ColorRect[4], new ColorRect[4], new ColorRect[4]],
+        [new ColorRect[4], new ColorRect[4], new ColorRect[4]],
+        [new ColorRect[4], new ColorRect[4], new ColorRect[4]],
+        [new ColorRect[4], new ColorRect[4], new ColorRect[4]],
+        [new ColorRect[4], new ColorRect[4], new ColorRect[4]],
+    ];
 
     /// <summary>The world map's row's warp star count.</summary>
     private Label? _worldMapWarpStarCount;
@@ -3477,16 +3498,17 @@ public partial class StageScene : Node3D
             // vitality's at 164 to 176.
             for (int g = 0; g < 3; g++)
             {
-                var gauge = new ProgressBar
-                {
-                    MinValue = 0,
-                    MaxValue = 100,
-                    Value = 100,
-                    ShowPercentage = false,
-                    MouseFilter = Control.MouseFilterEnum.Ignore,
-                };
-                // The frame: a dark brown border with the bar inside it.
-                gauge.AddThemeStyleboxOverride("background", new StyleBoxFlat
+                // The retail's card gauges: the **force points'** bar is blue and shows the
+                // filled part at the left with the rest dark, the **material count's** bar is
+                // orange and split into **four** segments with dark gaps, and the **vitality's**
+                // bar is orange and solid.  The longplay (WA3 part 2, t=5280 s) shows all
+                // three in a dark frame.
+                // The gauge is a **frame** with the bar's own fill inside it, and the
+                // material count's bar is split into **four** segments with dark gaps
+                // between them, as the longplay shows.
+                var gauge = new Control { MouseFilter = Control.MouseFilterEnum.Ignore };
+                var frame = new Panel { MouseFilter = Control.MouseFilterEnum.Ignore };
+                frame.AddThemeStyleboxOverride("panel", new StyleBoxFlat
                 {
                     BgColor = new Color(0.16f, 0.14f, 0.12f),
                     BorderColor = new Color(0.30f, 0.22f, 0.14f),
@@ -3495,12 +3517,18 @@ public partial class StageScene : Node3D
                     BorderWidthTop = 2,
                     BorderWidthBottom = 2,
                 });
-                gauge.AddThemeStyleboxOverride("fill", new StyleBoxFlat
+                gauge.AddChild(frame);
+                // The force points' bar is a pale blue at the left fading into the dark
+                // teal of the empty part, and the vitality's bar is an orange that fades
+                // from dark at the left to pale at the right.
+                var fill = new TextureRect
                 {
-                    BgColor = g == 0
-                        ? new Color(0.42f, 0.50f, 0.66f)
-                        : new Color(0.90f, 0.44f, 0.16f),
-                });
+                    Texture = g == 0 ? BuildForceBarGradient() : BuildVitalityBarGradient(),
+                    ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+                    StretchMode = TextureRect.StretchModeEnum.Scale,
+                    MouseFilter = Control.MouseFilterEnum.Ignore,
+                };
+                gauge.AddChild(fill);
                 // The gauge is placed by hand, so it is a child of the camp panel rather
                 // than of the card -- a panel container would lay it out.
                 gauge.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
@@ -3525,6 +3553,7 @@ public partial class StageScene : Node3D
                 cardGaugeBox.AddChild(gauge);
                 _campCardGaugeBoxes[i] = cardGaugeBox;
                 _campCardGauges[i][g] = gauge;
+                _campCardGaugeFills[i][g] = fill;
             }
         }
         HBoxContainer BuildRetailButtonStrip(params (Wild3ButtonPrompt Button, string Caption)[] hints)
@@ -8465,6 +8494,94 @@ public partial class StageScene : Node3D
                 gx * scale,
                 (gy + (card >= 2 ? 187 : 0)) * scale);
             gauge.Size = new Vector2(gw * scale, gh * scale);
+            // The frame fills the gauge, and the bar's own fill sits inside its border.
+            if (gauge.GetChild(0) is Panel gaugeFrame)
+                gaugeFrame.Position = Vector2.Zero;
+            if (gauge.GetChild(0) is Panel gf && gf.Size != gauge.Size)
+                gf.Size = gauge.Size;
+            // The material count's bar is split into **four** segments with dark gaps, as
+            // the longplay shows, so the fill is drawn in four pieces.
+            if (g == 1 && _campCardGaugeFills[card][g] is { } fill)
+            {
+                float inset = 2f;
+                float segWidth = (gw - inset * 2f) / 4f;
+                for (int seg = 0; seg < 4; seg++)
+                {
+                    var piece = new ColorRect
+                    {
+                        Color = new Color(0.90f, 0.44f, 0.16f),
+                        MouseFilter = Control.MouseFilterEnum.Ignore,
+                        Position = new Vector2((inset + seg * segWidth) * scale, inset * scale),
+                        Size = new Vector2(Math.Max(1f, (segWidth - 1f)) * scale, (gh - inset * 2f) * scale),
+                    };
+                    gauge.AddChild(piece);
+                    _campCardGaugeSegments[card][g][seg] = piece;
+                }
+                fill.Visible = false;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The force points' bar's own fill: a pale blue at the left, as the longplay shows.
+    /// </summary>
+    private static ImageTexture? _forceBarGradient;
+
+    /// <summary>
+    /// The vitality's bar's own fill: an orange, dark at the left and pale at the right.
+    /// </summary>
+    private static ImageTexture? _vitalityBarGradient;
+
+    private static ImageTexture? BuildForceBarGradient()
+    {
+        if (_forceBarGradient is not null) return _forceBarGradient;
+        Image img = Image.CreateEmpty(64, 4, false, Image.Format.Rgba8);
+        for (int x = 0; x < 64; x++)
+        {
+            float t = x / 63f;
+            Color c = new Color(0.72f - 0.30f * t, 0.78f - 0.34f * t, 0.92f - 0.42f * t);
+            for (int y = 0; y < 4; y++) img.SetPixel(x, y, c);
+        }
+        _forceBarGradient = ImageTexture.CreateFromImage(img);
+        return _forceBarGradient;
+    }
+
+    private static ImageTexture? BuildVitalityBarGradient()
+    {
+        if (_vitalityBarGradient is not null) return _vitalityBarGradient;
+        Image img = Image.CreateEmpty(64, 4, false, Image.Format.Rgba8);
+        for (int x = 0; x < 64; x++)
+        {
+            float t = x / 63f;
+            Color c = new Color(0.74f + 0.22f * t, 0.28f + 0.26f * t, 0.06f + 0.08f * t);
+            for (int y = 0; y < 4; y++) img.SetPixel(x, y, c);
+        }
+        _vitalityBarGradient = ImageTexture.CreateFromImage(img);
+        return _vitalityBarGradient;
+    }
+
+    /// <summary>
+    /// Sets one of a camp STATUS page's card's gauges' own fill to a fraction of its frame.
+    /// </summary>
+    private void SetCampCardGaugeFill(int card, int gauge, float fraction)
+    {
+        if (_campCardGaugeFills[card][gauge] is not { } fill) return;
+        if (_campCardGauges[card][gauge] is not { } box) return;
+        // The frame's border is two game pixels, and the box's size is in scaled pixels.
+        float inset = 2f * (box.Size.X / 91f);
+        float width = Math.Max(0f, (box.Size.X - inset * 2f) * Math.Clamp(fraction, 0f, 1f));
+        fill.Position = new Vector2(inset, inset);
+        fill.Size = new Vector2(width, Math.Max(0f, box.Size.Y - inset * 2f));
+        // The material count's bar is four segments, so its filled part is whole segments.
+        if (gauge != 1) return;
+        float segWidth = (box.Size.X - inset * 2f) / 4f;
+        int filled = (int)Math.Round(Math.Clamp(fraction, 0f, 1f) * 4f);
+        for (int seg = 0; seg < 4; seg++)
+        {
+            if (_campCardGaugeSegments[card][gauge][seg] is not { } piece) continue;
+            piece.Visible = seg < filled;
+            piece.Position = new Vector2((inset + seg * segWidth), inset);
+            piece.Size = new Vector2(Math.Max(1f, (segWidth - 1f) * (box.Size.X / 91f)), Math.Max(0f, box.Size.Y - inset * 2f));
         }
     }
 
@@ -8713,21 +8830,12 @@ public partial class StageScene : Node3D
             CallDeferred(nameof(RelayoutCampCardGauges));
             if (statusPage200)
             {
-                if (_campCardGauges[i][0] is { } forceBar)
-                {
-                    forceBar.MaxValue = 100;
-                    forceBar.Value = Math.Clamp(pm.Fp, 0, 100);
-                }
-                if (_campCardGauges[i][1] is { } materialBar)
-                {
-                    materialBar.MaxValue = Math.Max(1, pm.MaxBullets);
-                    materialBar.Value = Math.Clamp(pm.Bullets, 0, pm.MaxBullets);
-                }
-                if (_campCardGauges[i][2] is { } vitalityBar)
-                {
-                    vitalityBar.MaxValue = Math.Max(1, pm.MaxHp);
-                    vitalityBar.Value = Math.Clamp(pm.Hp, 0, pm.MaxHp);
-                }
+                // The gauges' fills are their own parts: the force points over a hundred, the
+                // material count over the member's own count, and the vitality the health over
+                // the health's maximum.
+                SetCampCardGaugeFill(i, 0, Math.Clamp(pm.Fp, 0, 100) / 100f);
+                SetCampCardGaugeFill(i, 1, pm.MaxBullets > 0 ? Math.Clamp(pm.Bullets, 0, pm.MaxBullets) / (float)pm.MaxBullets : 0f);
+                SetCampCardGaugeFill(i, 2, pm.MaxHp > 0 ? Math.Clamp(pm.Hp, 0, pm.MaxHp) / (float)pm.MaxHp : 0f);
             }
             _campCardLabels[i].Text = statusPage200
                 ? string.Empty

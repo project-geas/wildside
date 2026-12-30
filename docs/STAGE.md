@@ -909,6 +909,14 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 221 (the camp STATUS page's card gauges are frames with their own fills)**: the
+  retail's card gauges are each a **dark frame** with the bar inside it: the force
+  points' bar is blue and shows the filled part at the left with the rest dark teal,
+  the material count's bar is orange and split into **four** segments with dark gaps,
+  and the vitality's bar is orange and solid (the longplay at WA3 part 2, t=5280 s).  The
+  repo drew them as three plain bars with no frame at all and the material count's
+  undivided, so each gauge is now a frame with its own fill, and the material count's
+  fill is drawn in four segments that light whole by whole.
 - **Wave 220 (the camp bar's active tab has a shoulder, in the retail's colours)**: the
   retail's active page's tab is not a rectangle: its tail **slopes** down to the bar's
   own top edge, and a light rule runs under it.  The longplay (WA3 part 2, t=3711 s)
