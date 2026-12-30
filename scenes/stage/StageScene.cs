@@ -8796,10 +8796,14 @@ public partial class StageScene : Node3D
             // NXT, the name beside the LV and the CONDITION under them.  The longplay (WA3 part
             // 2, t=5280 s) shows exactly that on the status page's four cards.
             bool statusPage200 = _campPage == 1;
-            if (_campCardStatusGrid[i] is { } statusGrid) statusGrid.Visible = statusPage200;
+            // The camp's ARM page is the same card with the member's **ARM** on it: the disc
+            // draws one window per member at the camp window's offsets 192, 256, 320, 384 and
+            // 448 (`0x00226B9C`..`0x00226BD0`).
+            bool armPage200 = _campPage == 2;
+            if (_campCardStatusGrid[i] is { } statusGrid) statusGrid.Visible = statusPage200 || armPage200;
             if (_campCardStatusName[i] is { } statusNameLabel) statusNameLabel.Visible = statusPage200;
             if (_campCardStatusCondition[i] is { } statusConditionLabel) statusConditionLabel.Visible = statusPage200;
-            if (statusPage200 && _campCardStatusValues[i] is { } values)
+            if ((statusPage200 || armPage200) && _campCardStatusValues[i] is { } values)
             {
                 // The retail draws these numbers with the printf formats it keeps in its own
                 // string block at 0x004DAD98: the level in three columns, the health as the
@@ -8815,6 +8819,23 @@ public partial class StageScene : Node3D
                 string fpFmt200 = fmt200.Count > 3 ? fmt200[3] : "/100";
                 string mtcFmt200 = fmt200.Count > 4 ? fmt200[4] : "%3d/%3d";
                 string expFmt200 = fmt200.Count > 5 ? fmt200[5] : "%7d";
+                if (armPage200)
+                {
+                    // The camp's ARM page carries the member's **ARM** on the card: the disc
+                    // draws one window per member, and the retail's page names the ARM and its
+                    // upgrades.
+                    values[0].Text = pm.Name.Length > 0 ? $"{pm.Name}  {pm.ArmName}" : pm.ArmName;
+                    values[1].Text = $"Lv{pm.Level}  {pm.ArmUpgradeLevel}/15";
+                    values[2].Text = $"PWR {pm.ArmPowerRating}";
+                    values[3].Text = $"MTC {pm.Bullets}/{pm.MaxBullets}";
+                    values[4].Text = $"EXP {pm.Experience}";
+                    values[5].Text = string.Empty;
+                    if (_campCardStatusName[i] is { } armName) armName.Text = string.Empty;
+                    if (_campCardStatusCondition[i] is { } armCond)
+                        armCond.Text = pm.ArmName;
+                }
+                else
+                {
                 values[0].Text = pm.Name.Length > 0
                     ? $"{pm.Level.ToString().PadLeft(levelFmt200.Length - 1)}  {pm.Name}"
                     : pm.Level.ToString();
@@ -8831,6 +8852,7 @@ public partial class StageScene : Node3D
                 if (_campCardStatusName[i] is { } statusName) statusName.Text = string.Empty;
                 if (_campCardStatusCondition[i] is { } statusCondition)
                     statusCondition.Text = pm.Hp <= 0 ? "CONDITION DOWN!" : "CONDITION GREEN!";
+                }
             }
             // The card's three gauges: the force points, the material count and the vitality.
             // The force points are over a hundred, the material count is over the member's own
