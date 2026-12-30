@@ -936,6 +936,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 231 (the world map is a window over the field)**: the retail's world map is a
+  **window** and not a panel behind the field: the longplay (WA3 part 2, t=3729 s) shows
+  its own tan ground across the whole screen with the map's art on the left and the
+  region list on the right.  The repo's window had no height above the field, so the
+  field showed through it and the region's names were drawn on the field's own ground;
+  the window is now drawn at the camp menu's own height above it, and the region list
+  over it.
 - **Wave 230 (the world map's region list sits in a framed panel)**: the retail's world map's
   right panel has a **dotted light border** round it, and the longplay (WA3 part 2, t=3729 s)
   shows it framing the five region names from game x 355 down the screen, so the list now

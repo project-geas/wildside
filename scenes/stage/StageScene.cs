@@ -3678,7 +3678,10 @@ public partial class StageScene : Node3D
         // The retail's world map is a FULL SCREEN window: the longplay (WA3 part 2, t=3729 s)
         // shows the map's art filling the screen with the region list on the right and its
         // own row across the top.
+        // The world map is a window over the field, so it is drawn at the camp menu's own
+        // height above it.
         _worldMapPanel = CreateWindowPanel(0.0f, 0.0f, 1.0f, 1.0f);
+        _worldMapPanel.ZIndex = 90;
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 6);
         wmVBox.AddChild(BuildRetailWindowTab("RetailWorldMapTab", "World Map", out _));
@@ -3758,7 +3761,9 @@ public partial class StageScene : Node3D
             Position = new Vector2(WorldMapRegionList.PanelX, WorldMapRegionList.PanelY),
             Size = new Vector2(640, 448),
             MouseFilter = Control.MouseFilterEnum.Ignore,
-            ZIndex = 2,
+            // The list is a top-level sibling of the world map's window, so it is drawn
+            // above it.
+            ZIndex = 91,
         };
         _worldMapRegions.Build(font, ParchmentInk, ParchmentGreen);
         wmVBox.AddChild(BuildRetailButtonStrip(

@@ -127,7 +127,7 @@ public sealed partial class WorldMapRegionList : Control
     {
         // The retail's world map's right panel has a **dotted border** round it: the longplay
         // (WA3 part 2, t=3729 s) shows a dashed light line round the whole panel.
-        var panel = new Panel { Name = "RegionPanel", MouseFilter = MouseFilterEnum.Ignore };
+        var panel = new Panel { Name = "RegionPanel", MouseFilter = MouseFilterEnum.Ignore, ZIndex = -1 };
         panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
         {
             BgColor = new Color(0f, 0f, 0f, 0f),
