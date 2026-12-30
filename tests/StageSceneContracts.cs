@@ -1112,6 +1112,19 @@ public partial class StageSceneContracts : Node
                     SaveScreen(cgPath);
                     scene.CycleCampPage(-3);
                 }
+                if (arg.StartsWith("--capture-camp-system=", StringComparison.Ordinal))
+                {
+                    // The camp's SYSTEM page with its interactive System window open.
+                    scene.OpenCampSystemMenu();
+                    await Frames(2);
+                    string csysPath = arg["--capture-camp-system=".Length..];
+                    Directory.CreateDirectory(Path.GetDirectoryName(csysPath) ?? ".");
+                    SaveScreen(csysPath);
+                    scene.CloseCampSystemMenu();
+                    // The camp menu is left on the page the capture opened it on, so it is
+                    // put back where the contracts that follow expect it.
+                    while (scene.CampPage != 0) scene.CycleCampPage(-1);
+                }
                 if (arg.StartsWith("--capture-camp-map=", StringComparison.Ordinal))
                 {
                     // The camp's System page is the fifth one: Items 0, Status 1, Arms 2,
@@ -6029,6 +6042,18 @@ public partial class StageSceneContracts : Node
                         || CampPageBar.TabCommandIcons is not [17, 12, 13, 16, 22])
                         throw new InvalidOperationException(
                             $"Wave 219: the camp bar's row must follow the active page -- the Item page's expanded tab at 169 then 281, 331, 379 and 428, the Status page's six cells at 169, 203, 257, 307, 360 and 413 -- got the Item row [{string.Join(",", CampPageBar.TabGameXItemActive)}], the Status row [{string.Join(",", CampPageBar.TabGameX)}] and the icons [{string.Join(",", CampPageBar.TabCommandIconsItemActive)}] and [{string.Join(",", CampPageBar.TabCommandIcons)}].");
+                }
+
+                // Wave 234: the camp SYSTEM page's own window.  The disc puts it at game x 92
+                // and y 144 (li a0,92 / li a1,144 at 0x00226E1C / 0x00226E20) and draws its
+                // first row's label at game x 180 and y -18 relative to that (li a0,180 / li a1,-18
+                // at 0x00226E90 / 0x00226E94), with nine rows of the disc's own settings.
+                {
+                    if (CampSystemWindow.WindowLeft != 92 || CampSystemWindow.WindowTop != 144
+                        || CampSystemWindow.RowLabelLeft != 88 || CampSystemWindow.RowLabelTop != -18
+                        || CampSystemWindow.RowCount != 9 || CampSystemWindow.RowPitch != 20)
+                        throw new InvalidOperationException(
+                            $"Wave 234: the camp system page's window must be at game x 92 and y 144 with nine rows twenty pixels apart from game x 180, got {CampSystemWindow.WindowLeft}, {CampSystemWindow.WindowTop}, {CampSystemWindow.RowLabelLeft}, {CampSystemWindow.RowLabelTop}, {CampSystemWindow.RowCount} and {CampSystemWindow.RowPitch}.");
                 }
 
                 // Wave 233: the camp GARDEN page's grid of plots.  The disc draws it four
