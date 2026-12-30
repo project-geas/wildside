@@ -122,16 +122,24 @@ public sealed partial class WorldMapRegionList : Control
         for (int i = 0; i < ShownRegions; i++)
         {
             var box = new Panel { Name = $"RegionBox{i}", Visible = false, MouseFilter = MouseFilterEnum.Ignore };
+            // The retail's chosen row is a **pale tan bar** with a light rule round it, not a
+            // white box: the longplay (WA3 part 2, t=3729 s) shows it at (180, 155, 99).
             box.AddThemeStyleboxOverride("panel", new StyleBoxFlat
             {
-                BgColor = new Color(0.98f, 0.95f, 0.86f, 0.85f),
-                BorderColor = new Color(0.23f, 0.15f, 0.06f),
+                BgColor = new Color(180f / 255f, 155f / 255f, 99f / 255f, 0.92f),
+                BorderColor = new Color(214f / 255f, 196f / 255f, 142f / 255f),
                 BorderWidthLeft = 2,
                 BorderWidthTop = 2,
                 BorderWidthRight = 2,
                 BorderWidthBottom = 2,
             });
-            var label = new Label { Name = $"RegionLabel{i}", MouseFilter = MouseFilterEnum.Ignore };
+            var label = new Label
+            {
+                Name = $"RegionLabel{i}",
+                MouseFilter = MouseFilterEnum.Ignore,
+                // The names are drawn over their own boxes.
+                ZIndex = 1,
+            };
             if (font is not null)
             {
                 label.AddThemeFontOverride("font", font);
@@ -161,8 +169,10 @@ public sealed partial class WorldMapRegionList : Control
             _regions.Add(name);
             if (_labels[i] is { } label) label.Text = name;
             if (_boxes[i] is { } box) box.Visible = i == selected;
+            // The chosen region's name is in the same dark brown as the others: the longplay
+            // shows its darkest ink at (52, 27, 0) against the pale bar.
             if (_labels[i] is { } lbl && i == selected)
-                lbl.AddThemeColorOverride("font_color", new Color(0.10f, 0.06f, 0.02f));
+                lbl.AddThemeColorOverride("font_color", new Color(52f / 255f, 27f / 255f, 0f));
         }
     }
 
