@@ -6031,6 +6031,18 @@ public partial class StageSceneContracts : Node
                             $"Wave 219: the camp bar's row must follow the active page -- the Item page's expanded tab at 169 then 281, 331, 379 and 428, the Status page's six cells at 169, 203, 257, 307, 360 and 413 -- got the Item row [{string.Join(",", CampPageBar.TabGameXItemActive)}], the Status row [{string.Join(",", CampPageBar.TabGameX)}] and the icons [{string.Join(",", CampPageBar.TabCommandIconsItemActive)}] and [{string.Join(",", CampPageBar.TabCommandIcons)}].");
                 }
 
+                // Wave 233: the camp GARDEN page's grid of plots.  The disc draws it four
+                // columns by four rows with a sixty-four pixel column pitch and a twenty
+                // pixel row pitch (the loop at 0x00226C9C..0x00226DD4), and it reads each
+                // plot's crop from the table at 0x00664890.
+                {
+                    if (CampGardenGrid.Columns != 4 || CampGardenGrid.Rows != 4
+                        || CampGardenGrid.ColumnPitch != 64 || CampGardenGrid.RowPitch != 20
+                        || CampGardenGrid.GridLeft != 36 || CampGardenGrid.GridTop != 90)
+                        throw new InvalidOperationException(
+                            $"Wave 233: the camp garden page's grid must be four by four on a sixty-four pixel column pitch and a twenty pixel row pitch from game x 36 and y 90, got {CampGardenGrid.Columns} by {CampGardenGrid.Rows} on {CampGardenGrid.ColumnPitch} and {CampGardenGrid.RowPitch} from {CampGardenGrid.GridLeft} and {CampGardenGrid.GridTop}.");
+                }
+
                 // Wave 226: the camp GARDEN page's own menu words, read out of the
                 // executable's string block at 0x002E408C.  The table's entries eleven to
                 // eighteen are Gardening, Sow, Breeding, Harvest, YES, NO, Arcana and Enter

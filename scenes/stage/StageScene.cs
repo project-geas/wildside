@@ -203,6 +203,9 @@ public partial class StageScene : Node3D
     /// <summary>The camp tab bar, which the retail keeps at the top of the world map too.</summary>
     private CampPageBar? _worldMapCampBar;
 
+    /// <summary>The camp menu's GARDEN page's grid of plots.</summary>
+    private CampGardenGrid? _campGardenGrid;
+
     /// <summary>The world map's row's words: "Warp Star".</summary>
     private Label? _worldMapWarpStarTag;
 
@@ -3630,6 +3633,14 @@ public partial class StageScene : Node3D
         _campItemGrid.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         campItemGridHolder.AddChild(_campItemGrid);
         campVBox.AddChild(campItemGridHolder);
+        // The camp's GARDEN page: the gardening menu and the garden's four by four grid of
+        // plots, which the disc draws in a window of its own rather than the party's cards.
+        _campGardenGrid = new CampGardenGrid { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _campGardenGrid.Build(font, _content);
+        campVBox.AddChild(_campGardenGrid);
+        // The grid is placed in the game's own coordinates, so it is drawn on its own over the
+        // camp window rather than in the window's column.
+        _campGardenGrid.SetAsTopLevel(true);
         _campLabel = CreateOverlayLabel(font, 16);
         // The camp's debug text is a list of lines, and wrapping them cuts the first word
         // of a line off, so they are not wrapped.
@@ -8744,6 +8755,20 @@ public partial class StageScene : Node3D
         // party's cards: the disc draws the garden's four by four grid of plots in a window
         // of its own (the loop at 0x00226C9C..0x00226DD4), so the cards go there too.
         bool gardenPage169 = _campPage == 3;
+        if (_campGardenGrid is { } gardenGrid)
+        {
+            // The garden's grid is placed in the game's own coordinates, like the camp bar's
+            // tabs, so it lands where the retail puts it.
+            gardenGrid.Visible = gardenPage169;
+            if (_campPanel is not null && _campPanel.Size.Y > 0f && GetViewport() is { } gv
+                && gv.GetVisibleRect().Size.Y > 0f)
+            {
+                float gardenScale = _campPanel.Size.Y / 448f;
+                gardenGrid.GameScale = gardenScale;
+                gardenGrid.GameLeft = (gv.GetVisibleRect().Size.X / gardenScale - 640f) / 2f;
+            }
+            gardenGrid.SetPlots();
+        }
         // The retail's camp SYSTEM page is a window of its own -- the disc puts it at game x 92
         // and y 144 (`li a0,92` / `li a1,144` at 0x00226E1C / 0x00226E20) -- so the party's
         // cards go there as well.

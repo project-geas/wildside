@@ -936,6 +936,14 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 233 (the camp GARDEN page's grid of plots is drawn as the retail draws it)**:
+  the disc draws the garden's grid **four columns by four rows** with a sixty-four
+  pixel column pitch and a twenty pixel row pitch (the loop at
+  `0x00226C9C`..`0x00226DD4` -- `addiu s2,s2,20` at `0x00226DD0` for the rows and
+  `addiu s0,s0,64` at `0x00226DD4` for the columns), and it reads each plot's crop
+  from the table at `0x00664890`.  The repo drew the plots as text lines in the debug
+  list, so the grid is now sixteen cells of its own, placed in the game's own
+  coordinates from game x 36 and y 90.
 - **Wave 232 (the world map's own row goes under the camp bar)**: the world map's row is
   placed in the game's own coordinates, but the camp bar the retail keeps above it takes
   the top of the screen, so the row has to go **below** the bar's own height or the bar's
