@@ -495,11 +495,12 @@ jobs:
     # waiting for the short one to start, and the platform's fifteen minute ceiling cut it
     # off before it could report.  Now that the template caches are only saved when the
     # restore missed, the two no longer take a lock on the cache service, so they run
-    # together.  They are put on **different runners** -- macos-15 for the macOS build and
-    # macos-14 for this one -- so that they cannot contend for the same small pool and
-    # leave one of them waiting until the platform's ceiling cuts it off.
-    needs: [verify]
-    runs-on: macos-14
+    # together, so they no longer wait on the cache service's lock.  Both still share the
+    # macos-15 pool, so this one waits for the macOS build's runner first: with the cache
+    # save fixed the macOS build takes three minutes, and this one has the rest of the
+    # platform's fifteen minute ceiling to itself.
+    needs: [verify, build-macos]
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
