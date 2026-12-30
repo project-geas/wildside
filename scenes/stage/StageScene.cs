@@ -3631,6 +3631,9 @@ public partial class StageScene : Node3D
         campItemGridHolder.AddChild(_campItemGrid);
         campVBox.AddChild(campItemGridHolder);
         _campLabel = CreateOverlayLabel(font, 16);
+        // The camp's debug text is a list of lines, and wrapping them cuts the first word
+        // of a line off, so they are not wrapped.
+        _campLabel.AutowrapMode = TextServer.AutowrapMode.Off;
         campVBox.AddChild(_campLabel);
         _campButtonStrip = BuildRetailButtonStrip(
             (Wild3ButtonPrompt.Circle, "Confirm"),
@@ -8727,8 +8730,12 @@ public partial class StageScene : Node3D
         // (the longplay's camp Item page at WA3 part 2, t=3715 s, shows only the tab bar and
         // the three columns of items).
         bool itemPage169 = _campPage == 0 && _campItemMenuOpen;
-        if (_campPortraitStrip is not null) _campPortraitStrip.Visible = !itemPage169;
-        if (_campButtonStrip is not null) _campButtonStrip.Visible = !itemPage169;
+        // The retail's camp GARDEN page is a menu and the garden's plot grid, not the
+        // party's cards: the disc draws the garden's four by four grid of plots in a window
+        // of its own (the loop at 0x00226C9C..0x00226DD4), so the cards go there too.
+        bool gardenPage169 = _campPage == 3;
+        if (_campPortraitStrip is not null) _campPortraitStrip.Visible = !itemPage169 && !gardenPage169;
+        if (_campButtonStrip is not null) _campButtonStrip.Visible = !itemPage169 && !gardenPage169;
         if (_campPageBar is not null) _campPageBar.SetActivePage(_campPage);
         if (_campTabLabel is not null) _campTabLabel.Text = _campPage switch
         {

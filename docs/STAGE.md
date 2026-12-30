@@ -936,6 +936,10 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 227 (the camp GARDEN page is the menu and the plot grid, not the party's cards)**:
+  the disc draws the garden's **four by four grid** of plots in a window of its own (the
+  loop at `0x00226C9C`..`0x00226DD4`), so the garden's page is the menu and the grid and
+  not the party's cards, and the repo's cards now go there too.
 - **Wave 226 (the camp GARDEN page's menu words, from the disc's own table)**: the camp's
   Garden page is a menu of its own -- **Gardening**, **Sow**, **Breeding**, **Harvest**,
   **Arcana** and **Enter Arcana** -- and the executable keeps those words in the table
