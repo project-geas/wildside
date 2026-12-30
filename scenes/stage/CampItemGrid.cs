@@ -701,11 +701,15 @@ public sealed partial class CampItemGrid : Control
         if (_names[slot] is { } n) n.Text = name;
         if (_counts[slot] is { } c) c.Text = count.ToString();
         if (_highlights[slot] is { } h) h.Visible = highlighted;
-        // The retail's dim colour (7) against its own (1): the longplay's dimmed names read about
-        // (88, 81, 48) where the rest read about (47, 26, 0).
-        Color rowInk = usable ? _ink : new Color(0.35f, 0.32f, 0.19f);
-        if (_names[slot] is { } nm) nm.AddThemeColorOverride("font_color", rowInk);
-        if (_counts[slot] is { } ct) ct.AddThemeColorOverride("font_color", rowInk);
+        // An item the party has none of is drawn in the retail's **dim** colours: the name in a
+        // muted brown and the count in green.  The longplay (WA3 part 2, t=3711 s) shows
+        // "Mini Carrot" with its count in a green ink of about (0, 85, 0) and its name in a
+        // muted brown of about (99, 88, 53), where the owned rows read about (45, 25, 0) for
+        // both the name and the count.
+        Color nameInk = usable ? _ink : new Color(99f / 255f, 88f / 255f, 53f / 255f);
+        Color countInk = usable ? _ink : new Color(0f, 85f / 255f, 0f);
+        if (_names[slot] is { } nm) nm.AddThemeColorOverride("font_color", nameInk);
+        if (_counts[slot] is { } ct) ct.AddThemeColorOverride("font_color", countInk);
     }
 
     /// <summary>
