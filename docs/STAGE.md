@@ -936,6 +936,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 234 (the camp SYSTEM page's window is drawn where the retail draws it)**: the disc
+  puts the camp's System page's window at **game x 92 and y 144** (`li a0,92` /
+  `li a1,144` at `0x00226E1C` / `0x00226E20`) and draws its first row's label at game x
+  180 and y -18 relative to that (`li a0,180` / `li a1,-18` at `0x00226E90` /
+  `0x00226E94`), with nine rows twenty pixels apart carrying the disc's own nine
+  settings.  The repo drew the settings as lines in the debug list, so they are now a
+  window of their own in the retail's own places.
 - **Wave 233 (the camp GARDEN page's grid of plots is drawn as the retail draws it)**:
   the disc draws the garden's grid **four columns by four rows** with a sixty-four
   pixel column pitch and a twenty pixel row pitch (the loop at

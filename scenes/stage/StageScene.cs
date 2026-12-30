@@ -206,6 +206,9 @@ public partial class StageScene : Node3D
     /// <summary>The camp menu's GARDEN page's grid of plots.</summary>
     private CampGardenGrid? _campGardenGrid;
 
+    /// <summary>The camp menu's SYSTEM page's window.</summary>
+    private CampSystemWindow? _campSystemWindow;
+
     /// <summary>The world map's row's words: "Warp Star".</summary>
     private Label? _worldMapWarpStarTag;
 
@@ -3592,15 +3595,12 @@ public partial class StageScene : Node3D
         // coordinates, so they sit in a plain box over the camp window.
         campVBox.AddChild(campGaugeOverlay);
         campGaugeOverlay.AddChild(portraitStrip);
+
         // The cards' grid is placed by hand in the game's own coordinates, so the camp
-        // menu's own column does not lay it out.
+        // menu's own column does not lay it out.  This is done **after** the gauges have
+        // been moved, because a top level node is no longer a child of the overlay.
         portraitStrip.SetAnchorsPreset(Control.LayoutPreset.TopLeft);
         portraitStrip.SetAsTopLevel(true);
-
-        // The gauges are drawn after the cards, so they are visible over them.
-        for (int gi = 0; gi < _campCardGauges.Length; gi++)
-            foreach (var gg in _campCardGauges[gi])
-                if (gg is not null) campGaugeOverlay.MoveChild(gg, campGaugeOverlay.GetChildCount() - 1);
 
         // The grid lays its own rows out, so it sits in a plain Control that the camp box
         // only gives a size to -- a Container would take the rows' positions over.
@@ -3641,6 +3641,12 @@ public partial class StageScene : Node3D
         // The grid is placed in the game's own coordinates, so it is drawn on its own over the
         // camp window rather than in the window's column.
         _campGardenGrid.SetAsTopLevel(true);
+        // The camp's SYSTEM page: the System window with the disc's own nine settings, which
+        // the disc draws at game x 92 and y 144.
+        _campSystemWindow = new CampSystemWindow { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _campSystemWindow.Build(font);
+        campVBox.AddChild(_campSystemWindow);
+        _campSystemWindow.SetAsTopLevel(true);
         _campLabel = CreateOverlayLabel(font, 16);
         // The camp's debug text is a list of lines, and wrapping them cuts the first word
         // of a line off, so they are not wrapped.
@@ -8755,6 +8761,18 @@ public partial class StageScene : Node3D
         // party's cards: the disc draws the garden's four by four grid of plots in a window
         // of its own (the loop at 0x00226C9C..0x00226DD4), so the cards go there too.
         bool gardenPage169 = _campPage == 3;
+        if (_campSystemWindow is { } systemWindow)
+        {
+            // The System window is the camp's own window, at game x 92 and y 144.
+            systemWindow.Visible = _campPage == 4 && _campSystemSubMode == 3;
+            if (_campPanel is not null && _campPanel.Size.Y > 0f && GetViewport() is { } sv
+                && sv.GetVisibleRect().Size.Y > 0f)
+            {
+                float systemScale = _campPanel.Size.Y / 448f;
+                systemWindow.GameScale = systemScale;
+                systemWindow.GameLeft = (sv.GetVisibleRect().Size.X / systemScale - 640f) / 2f;
+            }
+        }
         if (_campGardenGrid is { } gardenGrid)
         {
             // The garden's grid is placed in the game's own coordinates, like the camp bar's
@@ -9674,6 +9692,41 @@ public partial class StageScene : Node3D
                 $"{SysT(7, 0, "Screen Saver"),-18} {(w.ScreenSaverOff ? $"  {SysT(7, 1, "ON"),-10} [{SysT(7, 2, "OFF")}]" : $"[{SysT(7, 1, "ON")}]   {SysT(7, 2, "OFF")}")}",
                 $"{"Auto Battle",-18} {(w.AutoBattleEnabled ? "ON" : "OFF")} ({Wild3World.AutoBattleModeName(w.AutoBattleMode)})",
             ];
+            // The System window carries the disc's own nine settings and the value each is
+            // set to, in the retail's own places.
+            if (_campSystemWindow is { } sysWindow)
+            {
+                var sysNames = new List<string>();
+                var sysValues = new List<string>();
+                for (int t = 0; t < 9; t++)
+                {
+                    sysNames.Add(SysT(t, 0, t switch
+                    {
+                        0 => "Controller",
+                        1 => "Sound",
+                        2 => "Compass",
+                        3 => "Battle Speed",
+                        4 => "Battle Command",
+                        5 => "Cursor",
+                        6 => "Screen",
+                        7 => "Screen Saver",
+                        _ => "Load",
+                    }));
+                    sysValues.Add(t switch
+                    {
+                        0 => w.ControllerCustomize ? SysT(0, 2, "Customize") : SysT(0, 1, "Normal"),
+                        1 => w.SoundMono ? SysT(1, 2, "Mono") : SysT(1, 1, "Stereo"),
+                        2 => w.CompassOff ? SysT(2, 2, "OFF") : SysT(2, 1, "ON"),
+                        3 => w.BattleSpeed >= 3 ? SysT(3, 2, "Turbo") : SysT(3, 1, "Normal"),
+                        4 => w.BattleCommandFixed ? SysT(4, 2, "Fixed") : SysT(4, 1, "Neutral"),
+                        5 => w.CursorMemory ? SysT(5, 2, "Memory") : SysT(5, 1, "Return"),
+                        6 => w.ScreenCustomize ? SysT(6, 2, "Customize") : SysT(6, 1, "Normal"),
+                        7 => w.ScreenSaverOff ? SysT(7, 2, "OFF") : SysT(7, 1, "ON"),
+                        _ => SysT(8, 0, "Load"),
+                    });
+                }
+                sysWindow.SetSettings(sysNames, sysValues);
+            }
             lines.Add("=== SYSTEM WINDOW ===");
             for (int r = 0; r < rowTexts.Length; r++)
                 lines.Add($"{(r == _campSystemMenuCursor ? ">>" : "  ")} {rowTexts[r]}");
