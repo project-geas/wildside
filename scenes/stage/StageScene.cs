@@ -3892,27 +3892,32 @@ public partial class StageScene : Node3D
         if (row is Control rowControl)
         {
             // The row sits under the camp tab bar, which the retail keeps at the top of the
-            // world map too.
-            rowControl.Position = new Vector2(0f, WorldMapBarTop * scale);
+            // world map too.  It is placed in the game's own coordinates, like the region
+            // list, so it lands where the retail puts it rather than where the window's
+            // column happens to begin.
+            // The row is placed under the camp tab bar, which the retail keeps at the top
+            // of the world map too, so it goes below the bar's own height.
+            float campBarHeight = _worldMapCampBar?.Size.Y ?? 0f;
+            rowControl.Position = new Vector2(screenLeft * scale, campBarHeight + WorldMapBarTop * scale);
             rowControl.Size = new Vector2(640f * scale, (WorldMapBarBottom - WorldMapBarTop) * scale);
         }
         if (_worldMapWarpStarIcon is { } star)
         {
             star.Position = new Vector2(
-                (screenLeft + WorldMapBarStarX) * scale,
+                WorldMapBarStarX * scale,
                 (WorldMapBarStarY - WorldMapBarTop) * scale);
             star.Size = new Vector2(16f * scale, 16f * scale);
         }
         if (_worldMapWarpStarTag is { } tag)
         {
             tag.Position = new Vector2(
-                (screenLeft + WorldMapBarTextX) * scale,
+                WorldMapBarTextX * scale,
                 (WorldMapBarStarY + 3f - WorldMapBarTop) * scale);
         }
         if (_worldMapWarpStarCount is { } count)
         {
             count.Position = new Vector2(
-                (screenLeft + WorldMapBarCountX) * scale,
+                WorldMapBarCountX * scale,
                 (WorldMapBarStarY + 2f - WorldMapBarTop) * scale);
         }
     }

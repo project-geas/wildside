@@ -936,6 +936,11 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 232 (the world map's own row goes under the camp bar)**: the world map's row is
+  placed in the game's own coordinates, but the camp bar the retail keeps above it takes
+  the top of the screen, so the row has to go **below** the bar's own height or the bar's
+  window covers it.  The row is now placed under the bar, and the star, the words and the
+  count are all where the retail puts them: game x 208, 225 and 402 at game y 44.
 - **Wave 231 (the world map is a window over the field)**: the retail's world map is a
   **window** and not a panel behind the field: the longplay (WA3 part 2, t=3729 s) shows
   its own tan ground across the whole screen with the map's art on the left and the
