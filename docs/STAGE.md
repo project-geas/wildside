@@ -936,6 +936,24 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 229 (the camp ARM page is the member's ARM, not the status numbers)**: the disc
+  draws one window per member on the camp's ARM page -- at the camp window's offsets
+  192, 256, 320, 384 and 448 (`0x00226B9C`..`0x00226BD0`) -- and the retail's page names
+  the member's ARM on it with its upgrades and its power.  The repo's ARM page showed
+  the status numbers instead, so the card now carries the ARM's own data there.
+  The camp Item page's own **Sort submenu row** was checked against the disc and needed no
+  change: the five entries are Sort, Consumables, Gear, Event Items and Skill, read from the
+  label table at `0x002E339C`.
+  The camp's **System window** was checked too: the disc's own table at `0x002E36BC` holds the
+  nine triples of the setting and its two values -- Controller (Normal, Customize), Sound
+  (Stereo, Mono), Compass (ON, OFF), Battle Speed (Normal, Turbo), Battle Command (Neutral,
+  Fixed), Cursor (Return, Memory), Screen (Normal, Customize), Screen Saver (ON, OFF) and Load
+  -- which is what the repo's System window already reads.
+- **Wave 228 (the camp SYSTEM page is the System window, not the party's cards)**: the disc
+  puts the camp's System page's own window at **game x 92 and y 144** (`li a0,92` /
+  `li a1,144` at `0x00226E1C` / `0x00226E20`), so that page is the System window -- Load,
+  Controller, Sound, Compass, Battle Speed and Battle Command, with the disc's own
+  words -- and not the party's cards, which now go there too.
 - **Wave 227 (the camp GARDEN page is the menu and the plot grid, not the party's cards)**:
   the disc draws the garden's **four by four grid** of plots in a window of its own (the
   loop at `0x00226C9C`..`0x00226DD4`), so the garden's page is the menu and the grid and
