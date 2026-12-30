@@ -936,6 +936,10 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 230 (the world map's region list sits in a framed panel)**: the retail's world map's
+  right panel has a **dotted light border** round it, and the longplay (WA3 part 2, t=3729 s)
+  shows it framing the five region names from game x 355 down the screen, so the list now
+  sits in a panel of its own with that border.
 - **Wave 229 (the camp ARM page is the member's ARM, not the status numbers)**: the disc
   draws one window per member on the camp's ARM page -- at the camp window's offsets
   192, 256, 320, 384 and 448 (`0x00226B9C`..`0x00226BD0`) -- and the retail's page names

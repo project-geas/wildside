@@ -110,15 +110,35 @@ public sealed partial class WorldMapRegionList : Control
     private readonly Label[] _labels = new Label[8];
     private readonly Panel[] _boxes = new Panel[8];
 
+    /// <summary>The panel the names sit in, with the retail's own dotted border.</summary>
+    private Panel? _panel;
+
     /// <summary>How many regions the list shows.</summary>
     public const int ShownRegions = 5;
 
     /// <summary>The region the list has selected.</summary>
     public int SelectedRegion { get; private set; }
 
-    /// <summary>Builds the list's rows.</summary>
+    /// <summary>Builds the list's rows and the panel they sit in.</summary>
+    /// <param name="font">The font the names are drawn in.</param>
+    /// <param name="ink">The ink the names are drawn in.</param>
+    /// <param name="selectedInk">The ink the chosen name is drawn in.</param>
     public void Build(Font? font, Color ink, Color selectedInk)
     {
+        // The retail's world map's right panel has a **dotted border** round it: the longplay
+        // (WA3 part 2, t=3729 s) shows a dashed light line round the whole panel.
+        var panel = new Panel { Name = "RegionPanel", MouseFilter = MouseFilterEnum.Ignore };
+        panel.AddThemeStyleboxOverride("panel", new StyleBoxFlat
+        {
+            BgColor = new Color(0f, 0f, 0f, 0f),
+            BorderColor = new Color(214f / 255f, 196f / 255f, 142f / 255f, 0.8f),
+            BorderWidthLeft = 2,
+            BorderWidthTop = 2,
+            BorderWidthRight = 2,
+            BorderWidthBottom = 2,
+        });
+        AddChild(panel);
+        _panel = panel;
         for (int i = 0; i < ShownRegions; i++)
         {
             var box = new Panel { Name = $"RegionBox{i}", Visible = false, MouseFilter = MouseFilterEnum.Ignore };
@@ -187,6 +207,11 @@ public sealed partial class WorldMapRegionList : Control
         for (int i = 0; i < ShownRegions; i++)
         {
             float y = (FirstRowY + i * RowPitch) * scale;
+            if (_panel is { } panel)
+            {
+                panel.Position = Vector2.Zero;
+                panel.Size = new Vector2(Size.X, Size.Y);
+            }
             if (_boxes[i] is { } box)
             {
                 // The disc draws the chosen region's box at the panel's y twelve -- four pixels
