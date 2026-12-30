@@ -936,6 +936,13 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 236 (the garden's plots draw the crops' own pictures)**: the retail draws each
+  plot's crop as an **eight by eight icon** -- the garden's draw calls the UI icon
+  routine with the icon's size and the crop's index (`li a1,8` at `0x00226CD0` and the
+  crop index at `0x00226CD8`) -- and the camp's own item icons come from that same
+  table at item id + 64, so the garden's eight crops -- Heal Berry, Potion Berry, Mega
+  Berry, Revive Fruit, Holy Root, Tiny Flower, Mini Carrot and Full Carrot -- have
+  their own pictures in the plot's left.
 - **Wave 235 (the camp menu's six pages, all of them the retail's own windows)**: with the
   Status page's cards, the ARM page's ARMs, the Garden page's grid of plots and the
   System page's window in place, the camp menu's six pages are now each the window the

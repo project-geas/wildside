@@ -1100,6 +1100,17 @@ public partial class StageSceneContracts : Node
                 {
                     var worldRef = GetNode<Runtime.RetailContent>("/root/RetailContent").World;
                     worldRef.RecordDefeatedMonster(8);   // Armordrake (Lv29, 7000 HP, Weak:Earth, Resist:Wind)
+                    // The garden's plots are sown so that the capture shows the crops the
+                    // retail draws in them.
+                    for (int plot236 = 0; plot236 < 8; plot236++)
+                    {
+                        // Each crop is unlocked by sowing one of its own item, so every
+                        // crop's item is given before it is sown.
+                        int[] cropItems236 = [0, 1, 2, 3, 14, 16, 17, 18];
+                        int crop236 = plot236 % 8;
+                        worldRef.SetItemCount(cropItems236[crop236], 4);
+                        worldRef.SowRetailGardenCrop(plot236, crop236);
+                    }
                     worldRef.RecordDefeatedMonster(120); // Critter (Lv21, 190 HP)
                     // The camp's Garden page is the fourth one: Items 0, Status 1, Arms 2,
                     // Garden 3.
