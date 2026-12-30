@@ -936,6 +936,12 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 226 (the camp GARDEN page's menu words, from the disc's own table)**: the camp's
+  Garden page is a menu of its own -- **Gardening**, **Sow**, **Breeding**, **Harvest**,
+  **Arcana** and **Enter Arcana** -- and the executable keeps those words in the table
+  at `0x002E408C`, whose entries **eleven** to **eighteen** are exactly them.  The repo
+  had been reading the table one place out, so the page's header came out as
+  "Enter Password" and its options had no names at all.
 - **Wave 221 (the camp STATUS page's card gauges are frames with their own fills)**: the
   retail's card gauges are each a **dark frame** with the bar inside it: the force
   points' bar is blue and shows the filled part at the left with the rest dark teal,

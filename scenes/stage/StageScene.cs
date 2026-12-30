@@ -9468,11 +9468,13 @@ public partial class StageScene : Node3D
             IReadOnlyList<string> gardenLabels = _content.Executable?.NameEntryAndGardenLabels ?? [];
             string GardenLbl(int i, string fallback) =>
                 i < gardenLabels.Count && gardenLabels[i].Length > 0 ? gardenLabels[i] : fallback;
-            lines.Add($"=== {GardenLbl(10, "Gardening").ToUpperInvariant()} ===");
-            lines.Add($"  {GardenLbl(11, "Sow"),-18} [O] Plant a crop in an empty bed");
-            lines.Add($"  {GardenLbl(12, "Breeding"),-18} [O] Breed the garden's crops");
-            lines.Add($"  {GardenLbl(13, "Harvest"),-18} [O] Harvest the mature beds");
-            lines.Add($"  {GardenLbl(16, "Arcana"),-18} [O] {GardenLbl(17, "Enter Arcana")}");
+            // The disc's own words for the garden's menu are the table's entries eleven to
+            // eighteen: Gardening, Sow, Breeding, Harvest, YES, NO, Arcana and Enter Arcana.
+            lines.Add($"=== {GardenLbl(11, "Gardening").ToUpperInvariant()} ===");
+            lines.Add($"  {GardenLbl(12, "Sow"),-18} [O] Plant a crop in an empty bed");
+            lines.Add($"  {GardenLbl(13, "Breeding"),-18} [O] Breed the garden's crops");
+            lines.Add($"  {GardenLbl(14, "Harvest"),-18} [O] Harvest the mature beds");
+            lines.Add($"  {GardenLbl(17, "Arcana"),-18} [O] {GardenLbl(18, "Enter Arcana")}");
             lines.Add("");
             lines.Add("Secret Garden (the retail's four by four grid of plots):");
             for (int grow = 0; grow < 4; grow++)
