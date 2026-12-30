@@ -951,6 +951,10 @@ The stage scene says what it cannot show rather than showing a world the disc di
     container;
   - the garden's **crop pictures**: the disc draws them from its own icon table, but the
     garden's crop table is built at run time, so the index is not yet known.
+  The camp menu's own **bar** and its **window**, the item list's **rules**, **counts**,
+  **cursor** and **scrollbar**, the Status page's **card grid**, **numbers**, **busts** and
+  **gauges**, the ARM page's **ARMs**, the Garden page's **menu** and **plot grid** and the
+  System page's **window** are all now where the disc puts them.
 - **Wave 234 (the camp SYSTEM page's window is drawn where the retail draws it)**: the disc
   puts the camp's System page's window at **game x 92 and y 144** (`li a0,92` /
   `li a1,144` at `0x00226E1C` / `0x00226E20`) and draws its first row's label at game x
