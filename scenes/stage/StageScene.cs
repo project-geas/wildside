@@ -203,6 +203,9 @@ public partial class StageScene : Node3D
     /// <summary>The camp tab bar, which the retail keeps at the top of the world map too.</summary>
     private CampPageBar? _worldMapCampBar;
 
+    /// <summary>The camp menu's GARDEN page's grid of plots.</summary>
+    private CampGardenGrid? _campGardenGrid;
+
     /// <summary>The world map's row's words: "Warp Star".</summary>
     private Label? _worldMapWarpStarTag;
 
@@ -3630,6 +3633,14 @@ public partial class StageScene : Node3D
         _campItemGrid.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
         campItemGridHolder.AddChild(_campItemGrid);
         campVBox.AddChild(campItemGridHolder);
+        // The camp's GARDEN page: the gardening menu and the garden's four by four grid of
+        // plots, which the disc draws in a window of its own rather than the party's cards.
+        _campGardenGrid = new CampGardenGrid { MouseFilter = Control.MouseFilterEnum.Ignore };
+        _campGardenGrid.Build(font, _content);
+        campVBox.AddChild(_campGardenGrid);
+        // The grid is placed in the game's own coordinates, so it is drawn on its own over the
+        // camp window rather than in the window's column.
+        _campGardenGrid.SetAsTopLevel(true);
         _campLabel = CreateOverlayLabel(font, 16);
         // The camp's debug text is a list of lines, and wrapping them cuts the first word
         // of a line off, so they are not wrapped.
@@ -3678,7 +3689,10 @@ public partial class StageScene : Node3D
         // The retail's world map is a FULL SCREEN window: the longplay (WA3 part 2, t=3729 s)
         // shows the map's art filling the screen with the region list on the right and its
         // own row across the top.
+        // The world map is a window over the field, so it is drawn at the camp menu's own
+        // height above it.
         _worldMapPanel = CreateWindowPanel(0.0f, 0.0f, 1.0f, 1.0f);
+        _worldMapPanel.ZIndex = 90;
         var wmVBox = new VBoxContainer { SizeFlagsHorizontal = Control.SizeFlags.ExpandFill, SizeFlagsVertical = Control.SizeFlags.ExpandFill };
         wmVBox.AddThemeConstantOverride("separation", 6);
         wmVBox.AddChild(BuildRetailWindowTab("RetailWorldMapTab", "World Map", out _));
@@ -3758,7 +3772,9 @@ public partial class StageScene : Node3D
             Position = new Vector2(WorldMapRegionList.PanelX, WorldMapRegionList.PanelY),
             Size = new Vector2(640, 448),
             MouseFilter = Control.MouseFilterEnum.Ignore,
-            ZIndex = 2,
+            // The list is a top-level sibling of the world map's window, so it is drawn
+            // above it.
+            ZIndex = 91,
         };
         _worldMapRegions.Build(font, ParchmentInk, ParchmentGreen);
         wmVBox.AddChild(BuildRetailButtonStrip(
@@ -3887,27 +3903,32 @@ public partial class StageScene : Node3D
         if (row is Control rowControl)
         {
             // The row sits under the camp tab bar, which the retail keeps at the top of the
-            // world map too.
-            rowControl.Position = new Vector2(0f, WorldMapBarTop * scale);
+            // world map too.  It is placed in the game's own coordinates, like the region
+            // list, so it lands where the retail puts it rather than where the window's
+            // column happens to begin.
+            // The row is placed under the camp tab bar, which the retail keeps at the top
+            // of the world map too, so it goes below the bar's own height.
+            float campBarHeight = _worldMapCampBar?.Size.Y ?? 0f;
+            rowControl.Position = new Vector2(screenLeft * scale, campBarHeight + WorldMapBarTop * scale);
             rowControl.Size = new Vector2(640f * scale, (WorldMapBarBottom - WorldMapBarTop) * scale);
         }
         if (_worldMapWarpStarIcon is { } star)
         {
             star.Position = new Vector2(
-                (screenLeft + WorldMapBarStarX) * scale,
+                WorldMapBarStarX * scale,
                 (WorldMapBarStarY - WorldMapBarTop) * scale);
             star.Size = new Vector2(16f * scale, 16f * scale);
         }
         if (_worldMapWarpStarTag is { } tag)
         {
             tag.Position = new Vector2(
-                (screenLeft + WorldMapBarTextX) * scale,
+                WorldMapBarTextX * scale,
                 (WorldMapBarStarY + 3f - WorldMapBarTop) * scale);
         }
         if (_worldMapWarpStarCount is { } count)
         {
             count.Position = new Vector2(
-                (screenLeft + WorldMapBarCountX) * scale,
+                WorldMapBarCountX * scale,
                 (WorldMapBarStarY + 2f - WorldMapBarTop) * scale);
         }
     }
@@ -8734,6 +8755,20 @@ public partial class StageScene : Node3D
         // party's cards: the disc draws the garden's four by four grid of plots in a window
         // of its own (the loop at 0x00226C9C..0x00226DD4), so the cards go there too.
         bool gardenPage169 = _campPage == 3;
+        if (_campGardenGrid is { } gardenGrid)
+        {
+            // The garden's grid is placed in the game's own coordinates, like the camp bar's
+            // tabs, so it lands where the retail puts it.
+            gardenGrid.Visible = gardenPage169;
+            if (_campPanel is not null && _campPanel.Size.Y > 0f && GetViewport() is { } gv
+                && gv.GetVisibleRect().Size.Y > 0f)
+            {
+                float gardenScale = _campPanel.Size.Y / 448f;
+                gardenGrid.GameScale = gardenScale;
+                gardenGrid.GameLeft = (gv.GetVisibleRect().Size.X / gardenScale - 640f) / 2f;
+            }
+            gardenGrid.SetPlots();
+        }
         // The retail's camp SYSTEM page is a window of its own -- the disc puts it at game x 92
         // and y 144 (`li a0,92` / `li a1,144` at 0x00226E1C / 0x00226E20) -- so the party's
         // cards go there as well.

@@ -936,6 +936,36 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 233 (the camp GARDEN page's grid of plots is drawn as the retail draws it)**:
+  the disc draws the garden's grid **four columns by four rows** with a sixty-four
+  pixel column pitch and a twenty pixel row pitch (the loop at
+  `0x00226C9C`..`0x00226DD4` -- `addiu s2,s2,20` at `0x00226DD0` for the rows and
+  `addiu s0,s0,64` at `0x00226DD4` for the columns), and it reads each plot's crop
+  from the table at `0x00664890`.  The repo drew the plots as text lines in the debug
+  list, so the grid is now sixteen cells of its own, placed in the game's own
+  coordinates from game x 36 and y 90.
+- **Wave 232 (the world map's own row goes under the camp bar)**: the world map's row is
+  placed in the game's own coordinates, but the camp bar the retail keeps above it takes
+  the top of the screen, so the row has to go **below** the bar's own height or the bar's
+  window covers it.  The row is now placed under the bar, and the star, the words and the
+  count are all where the retail puts them: game x 208, 225 and 402 at game y 44.
+  The region list's own **names** are drawn in the retail's colour: the disc puts them in
+  colour **7**, the dim one, unless the region carries its own colour -- `movz a2,a0,a3` at
+  `0x00229ED0` with `li a0,7` at `0x00229ED4` -- and the rows are twenty game pixels apart
+  (`addiu s2,s2,20` at `0x00229EE4`), which is what the repo already uses.
+  The camp's **tab bar** draws its own window at game x 38 to 607 and y 0 to 40, and the
+  active page's tab with its shoulder over it, so the bar is now a window of its own rather
+  than a row of icons on the panel.
+  The camp's **GARDEN** and **SYSTEM** pages are now their own windows too -- the gardening
+  menu over the four by four grid of plots, and the System window with the disc's own nine
+  settings -- rather than the party's cards.
+- **Wave 231 (the world map is a window over the field)**: the retail's world map is a
+  **window** and not a panel behind the field: the longplay (WA3 part 2, t=3729 s) shows
+  its own tan ground across the whole screen with the map's art on the left and the
+  region list on the right.  The repo's window had no height above the field, so the
+  field showed through it and the region's names were drawn on the field's own ground;
+  the window is now drawn at the camp menu's own height above it, and the region list
+  over it.
 - **Wave 230 (the world map's region list sits in a framed panel)**: the retail's world map's
   right panel has a **dotted light border** round it, and the longplay (WA3 part 2, t=3729 s)
   shows it framing the five region names from game x 355 down the screen, so the list now
@@ -943,6 +973,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The world map's **map art** is still missing: the picture is one of the `SShd` container's
   entries and the container is not on the disc image (see Wave 224), so the map's own picture
   cannot be drawn yet.  What the repo draws in its place is the stage behind the window.
+  The world map's own **row** is where the retail puts it: the gold star at game x 208 and
+  y 44, the words at 225 and the count at 402, in a tan band from game y 40 to 71.
 - **Wave 229 (the camp ARM page is the member's ARM, not the status numbers)**: the disc
   draws one window per member on the camp's ARM page -- at the camp window's offsets
   192, 256, 320, 384 and 448 (`0x00226B9C`..`0x00226BD0`) -- and the retail's page names
