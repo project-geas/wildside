@@ -921,6 +921,12 @@ The stage scene says what it cannot show rather than showing a world the disc di
   darkest ink at (52, 27, 0).  The repo drew a bright yellow box with a dark border and
   a near black name, so the bar is now the retail's pale tan and the name the retail's
   dark brown.
+- **Wave 225 (an item the party has none of is greyed in the retail's two colours)**: the
+  longplay (WA3 part 2, t=3711 s) shows an item the party has none of with its **name** in
+  a muted brown of about (99, 88, 53) and its **count** in a **green** of about
+  (0, 85, 0), where the owned rows read about (45, 25, 0) for both.  The repo greyed the
+  whole row in one brown, so the name and the count now take the retail's own two
+  colours.
 - **Wave 221 (the camp STATUS page's card gauges are frames with their own fills)**: the
   retail's card gauges are each a **dark frame** with the bar inside it: the force
   points' bar is blue and shows the filled part at the left with the rest dark teal,
