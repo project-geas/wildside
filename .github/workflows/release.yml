@@ -588,6 +588,10 @@ jobs:
 
   build-ios-ipa:
     name: Build iOS (arm64) IPA
+    # This job is best effort: the iOS export job above already publishes the Xcode project
+    # that a build needs, so the release does not wait for this one.  The macOS runner pool is
+    # small and often busy, and the platform's fifteen minute ceiling counts the time a job
+    # spends waiting for its runner.
     # The IPA itself is a full Xcode build of the exported project, which takes about ten
     # minutes on a macOS runner.  It is split out of the export so that the long build gets a
     # runner of its own instead of waiting behind the export's, which the platform's fifteen
@@ -595,6 +599,7 @@ jobs:
     needs: [build-ios]
     runs-on: macos-15
     timeout-minutes: 45
+    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-dotnet@v4
@@ -625,7 +630,7 @@ jobs:
 
   release:
     name: Publish 5-OS GitHub Release
-    needs: [verify, build-linux, build-windows, build-macos, build-android, build-ios, build-ios-ipa]
+    needs: [verify, build-linux, build-windows, build-macos, build-android, build-ios]
     if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
