@@ -118,6 +118,12 @@ jobs:
         with:
           path: /tmp/godot-templates
           key: godot-export-templates-unpacked-${{ env.GODOT_VERSION }}-${{ runner.os }}
+      - name: Restore the imported project
+        id: restore-import
+        uses: actions/cache@v4
+        with:
+          path: .godot
+          key: godot-imported-${{ env.GODOT_VERSION }}-${{ hashFiles('**/*.cs', '**/*.tscn', 'project.godot') }}
       - name: Save the Godot export templates
         # Only when the restore missed: saving a cache that is already there costs a round trip
         # to the cache service and takes a lock that the concurrent macOS and iOS jobs wait on,
@@ -495,11 +501,10 @@ jobs:
     # waiting for the short one to start, and the platform's fifteen minute ceiling cut it
     # off before it could report.  Now that the template caches are only saved when the
     # restore missed, the two no longer take a lock on the cache service, so they run
-    # together, so they no longer wait on the cache service's lock.  Both still share the
-    # macos-15 pool, so this one waits for the macOS build's runner first: with the cache
-    # save fixed the macOS build takes three minutes, and this one has the rest of the
-    # platform's fifteen minute ceiling to itself.
-    needs: [verify, build-macos]
+    # together, so they no longer wait on the cache service's lock.  This one therefore does
+    # not wait for the macOS build's runner either: it starts as soon as a runner is free, and
+    # the imported project is cached so that the export does not have to re-import it.
+    needs: [verify]
     runs-on: macos-15
     timeout-minutes: 45
     steps:
