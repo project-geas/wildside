@@ -927,6 +927,8 @@ The stage scene says what it cannot show rather than showing a world the disc di
   (0, 85, 0), where the owned rows read about (45, 25, 0) for both.  The repo greyed the
   whole row in one brown, so the name and the count now take the retail's own two
   colours.
+  The camp Item page's own **scrollbar** is now at the retail's place too: the track at game x
+  608 to 623 from game y 71 down the screen, with the green marker at its top.
 - **Wave 221 (the camp STATUS page's card gauges are frames with their own fills)**: the
   retail's card gauges are each a **dark frame** with the bar inside it: the force
   points' bar is blue and shows the filled part at the left with the rest dark teal,
