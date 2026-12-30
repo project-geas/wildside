@@ -1212,6 +1212,17 @@ The stage scene says what it cannot show rather than showing a world the disc di
   command cross's selected cell picture either, and our install has the same shape.  The
   container's own SHA-256 is only in the disc image, so the install manifest cannot list
   it yet.
+  **Wave 224 (the `SShd` picture container is not on the disc image either)**: the earlier note
+  said the container sits in the disc's **root** and that the retail's installer leaves it
+  behind.  That was half right: the disc image's own directory tree does not list an `SShd`
+  file at all -- it holds only `SYSTEM.CNF`, `MODULES`, `SYS`, `STG`, `BTL`, `BGM` and
+  `SCUS_972.03` -- and a scan of the whole two-and-a-half-gigabyte image for the container's
+  **`dhSS`** magic finds nothing anywhere in it.  So the file is not on the disc to be
+  copied: the retail's boot code opens it at `0x001605E4` with the descriptor at
+  `0x0044A360` and the size 20736, and it is the **retail's own installer** that writes it
+  out.  The pictures it holds -- the world map's art, the camp menu's own pictures, the
+  battle command cross's selected cell, the camp tab bar's sixth icon -- are therefore
+  reachable only from a retail install, and not from the disc image alone.
 - **Wave 200 (the camp menu has SIX pages, and the sixth tab's place)**: the retail's camp
   menu has **six** pages, not five.  The longplay's camp tab bar (WA3 part 2, t=5280 s,
   the camp's own STATUS page) shows six tabs: the `Item` tab with its flask and the word
