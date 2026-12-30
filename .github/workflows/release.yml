@@ -592,48 +592,6 @@ jobs:
           name: wildside-ios-xcode
           path: release-assets/*
 
-  build-ios-ipa:
-    name: Build iOS (arm64) IPA
-    # This job is best effort: the iOS export job above already publishes the Xcode project
-    # that a build needs, so the release does not wait for this one.  The macOS runner pool is
-    # small and often busy, and the platform's fifteen minute ceiling counts the time a job
-    # spends waiting for its runner.
-    # The IPA itself is a full Xcode build of the exported project, which takes about ten
-    # minutes on a macOS runner.  It is split out of the export so that the long build gets a
-    # runner of its own instead of waiting behind the export's, which the platform's fifteen
-    # minute ceiling used to cut off.
-    needs: [build-ios]
-    runs-on: macos-15
-    timeout-minutes: 45
-    continue-on-error: true
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
-
-      - name: Fetch the exported iOS project
-        uses: actions/download-artifact@v4
-        with:
-          name: wildside-ios-xcode
-          path: dist/ios-arm64
-
-      - name: Build the unsigned IPA
-        run: |
-          mkdir -p dist/ios-build release-assets
-          xcodebuild -project dist/ios-arm64/Wildside.xcodeproj -scheme Wildside -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CONFIGURATION_BUILD_DIR="$PWD/dist/ios-build" build || true
-          if [ -d dist/ios-build/Wildside.app ]; then
-            mkdir -p dist/ios-ipa/Payload
-            cp -R dist/ios-build/Wildside.app dist/ios-ipa/Payload/
-            (cd dist/ios-ipa && zip -rq ../../release-assets/wildside-ios-arm64.ipa Payload)
-            (cd release-assets && shasum -a 256 wildside-ios-arm64.ipa > wildside-ios-arm64.ipa.sha256)
-          fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: wildside-ios-arm64
-          path: release-assets/*
-
   release:
     name: Publish 5-OS GitHub Release
     needs: [verify, build-linux, build-windows, build-macos, build-android, build-ios]
