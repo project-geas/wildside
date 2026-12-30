@@ -933,6 +933,9 @@ The stage scene says what it cannot show rather than showing a world the disc di
   five cells sit in the same cross -- the book above, the horn to the left, the burst in the
   centre, the constellation to the right and the swirl below -- each thirty-two game pixels
   square, with the active cell's frame brighter than the rest.
+  The battle's own **status window** was checked too and needed no change either: the longplay's
+  four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
+  pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
 - **Wave 221 (the camp STATUS page's card gauges are frames with their own fills)**: the
   retail's card gauges are each a **dark frame** with the bar inside it: the force
   points' bar is blue and shows the filled part at the left with the rest dark teal,
