@@ -941,6 +941,10 @@ The stage scene says what it cannot show rather than showing a world the disc di
   the top of the screen, so the row has to go **below** the bar's own height or the bar's
   window covers it.  The row is now placed under the bar, and the star, the words and the
   count are all where the retail puts them: game x 208, 225 and 402 at game y 44.
+  The region list's own **names** are drawn in the retail's colour: the disc puts them in
+  colour **7**, the dim one, unless the region carries its own colour -- `movz a2,a0,a3` at
+  `0x00229ED0` with `li a0,7` at `0x00229ED4` -- and the rows are twenty game pixels apart
+  (`addiu s2,s2,20` at `0x00229EE4`), which is what the repo already uses.
 - **Wave 231 (the world map is a window over the field)**: the retail's world map is a
   **window** and not a panel behind the field: the longplay (WA3 part 2, t=3729 s) shows
   its own tan ground across the whole screen with the map's art on the left and the
