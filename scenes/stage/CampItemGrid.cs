@@ -428,14 +428,18 @@ public sealed partial class CampItemGrid : Control
             {
                 MouseFilter = MouseFilterEnum.Ignore,
             };
+            // The retail's chosen row is a **pale band** with a light rule above it: the
+            // longplay (WA3 part 2, t=3711 s) shows the rule at (196, 180, 120) with a
+            // brighter line under it at (255, 252, 192), and the band itself at
+            // (251, 233, 174).
             var highlightStyle = new StyleBoxFlat
             {
-                BgColor = new Color(1f, 0.96f, 0.80f, 0.42f),
-                BorderColor = new Color(1f, 0.94f, 0.72f, 0.85f),
+                BgColor = new Color(251f / 255f, 233f / 255f, 174f / 255f, 0.95f),
+                BorderColor = new Color(196f / 255f, 180f / 255f, 120f / 255f),
                 BorderWidthLeft = 0,
                 BorderWidthTop = 2,
                 BorderWidthRight = 0,
-                BorderWidthBottom = 2,
+                BorderWidthBottom = 0,
             };
             highlight.AddThemeStyleboxOverride("panel", highlightStyle);
             var icon = new TextureRect

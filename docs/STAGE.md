@@ -909,6 +909,11 @@ The stage scene says what it cannot show rather than showing a world the disc di
   entries of its own.  The repo drew only the camp menu's row, so the camp Item page now
   carries its **own** five tabs -- Sort, Consumables, Gear, Event Items and Skill -- read from the
   second label table and drawn in their own row under the camp menu's Use / Move / Sort.
+- **Wave 223 (the camp Item list's chosen row is the retail's pale band)**: the longplay
+  (WA3 part 2, t=3711 s) shows the chosen row as a **pale band** with a light rule above
+  it -- the rule at (196, 180, 120) with a brighter line under it at (255, 252, 192) and
+  the band itself at (251, 233, 174).  The repo's band was a translucent cream over the
+  panel, so it is now the retail's own pale tan with the retail's rule.
 - **Wave 222 (the world map's chosen region is a pale tan bar, in the retail's colours)**:
   the retail's world map marks the chosen region with a **pale tan bar** and a light rule
   round it, and the name in the same dark brown as the others: the longplay (WA3 part 2,
