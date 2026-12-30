@@ -936,6 +936,26 @@ The stage scene says what it cannot show rather than showing a world the disc di
   The battle's own **status window** was checked too and needed no change either: the longplay's
   four member windows carry the HP tags at game x -15, 145, 305 and 465 -- a hundred and sixty
   pixel pitch -- which is what the disc's `545 - pitch/2 + pitch*i` gives.
+- **Wave 235 (the camp menu's six pages, all of them the retail's own windows)**: with the
+  Status page's cards, the ARM page's ARMs, the Garden page's grid of plots and the
+  System page's window in place, the camp menu's six pages are now each the window the
+  retail draws -- Items, Status, Arms, Garden, System and the World Map -- and the
+  capture harness can photograph each of them.
+  What is still missing, and why:
+  - the **world map's map art** and the **radar** the retail draws over it: both are
+    pictures in the disc's `SShd` container, which is not on the disc image at all
+    (see Wave 224);
+  - the **camp bar's sixth icon**, the dark blue constellation: the same container;
+  - the **battle command cross's selected cell picture**: the same container;
+  - the **window frame pictures** the retail draws round its windows: the same
+    container;
+  - the garden's **crop pictures**: the disc draws them from its own icon table, but the
+    garden's crop table is built at run time, so the index is not yet known.
+  The camp menu's own **bar** and its **window**, the item list's **rules**, **counts**,
+  **cursor** and **scrollbar**, the Status page's **card grid**, **numbers**, **busts** and
+  **gauges**, the ARM page's **ARMs**, the Garden page's **menu** and **plot grid** and the
+  System page's **window** are all now where the disc puts them.  The world map's own **row**
+  and **region list** are in their places too, and the world map is a window over the field.
 - **Wave 234 (the camp SYSTEM page's window is drawn where the retail draws it)**: the disc
   puts the camp's System page's window at **game x 92 and y 144** (`li a0,92` /
   `li a1,144` at `0x00226E1C` / `0x00226E20`) and draws its first row's label at game x
