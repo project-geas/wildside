@@ -6004,6 +6004,20 @@ public partial class StageSceneContracts : Node
                             $"Wave 214: the world map's own row must be the star at game x 208 and y 44, the words at 225 and the count at 402 in a row from 38 to 71, got {StageScene.WorldMapBarStarX}, {StageScene.WorldMapBarStarY}, {StageScene.WorldMapBarTextX}, {StageScene.WorldMapBarCountX}, {StageScene.WorldMapBarTop} and {StageScene.WorldMapBarBottom}.");
                 }
 
+                // Wave 219: the camp bar's row depends on the ACTIVE page.  The longplay
+                // (WA3 part 2, t=3711 s) shows the camp's Item page with the flask's tab
+                // expanded -- its tail carrying the word "Item" -- and then four icon-only
+                // tabs at game x 281, 331, 379 and 428; the Status page (t=5280 s) shows six
+                // equal cells at 169, 203, 257, 307, 360 and 413 with no name at all.
+                {
+                    if (CampPageBar.TabGameXItemActive is not [169f, 281f, 331f, 379f, 428f, 428f]
+                        || CampPageBar.TabGameX is not [169f, 203f, 257f, 307f, 360f, 413f]
+                        || CampPageBar.TabCommandIconsItemActive is not [17, 13, 16, 22, 22]
+                        || CampPageBar.TabCommandIcons is not [17, 12, 13, 16, 22])
+                        throw new InvalidOperationException(
+                            $"Wave 219: the camp bar's row must follow the active page -- the Item page's expanded tab at 169 then 281, 331, 379 and 428, the Status page's six cells at 169, 203, 257, 307, 360 and 413 -- got the Item row [{string.Join(",", CampPageBar.TabGameXItemActive)}], the Status row [{string.Join(",", CampPageBar.TabGameX)}] and the icons [{string.Join(",", CampPageBar.TabCommandIconsItemActive)}] and [{string.Join(",", CampPageBar.TabCommandIcons)}].");
+                }
+
                 // Wave 218: the camp's cards follow the party, up to five.  The disc's ARM
                 // page draws five windows -- one for each member of the party -- at the camp
                 // window's offsets 192, 256, 320, 384 and 448 (0x00226B9C..0x00226BD0).

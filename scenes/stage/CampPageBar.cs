@@ -80,6 +80,18 @@ public sealed partial class CampPageBar : Control
     public static readonly int[] TabCommandIcons = [17, 12, 13, 16, 22];
 
     /// <summary>
+    /// The retail camp bar's tabs when the **Item** page is the active one: the Status page's
+    /// own tab (the grey tablet) is **not** in that row.
+    /// </summary>
+    /// <remarks>
+    /// The active page's tab is expanded, and the longplay (WA3 part 2, t=3711 s) shows the
+    /// camp's Item page with the flask's tab, its tail carrying the word "Item", and then four
+    /// icon-only tabs -- the golden horn, the green swirl, the orange bird and the dark blue
+    /// constellation.  The grey tablet -- the Status page's tab -- is not among them.
+    /// </remarks>
+    public static readonly int[] TabCommandIconsItemActive = [17, 13, 16, 22, 22];
+
+    /// <summary>
     /// The camp <c>Item</c> tab's own icon: command icon 17, the flask.
     /// </summary>
     /// <remarks>
@@ -180,19 +192,6 @@ public sealed partial class CampPageBar : Control
             // 17, 12, 13, 16 and 22.
             // The sixth, the dark blue constellation, is a picture in the disc's SShd file and
             // has no icon in the executable's tables, so that tab keeps its placeholder.
-            int iconIndex = CaptureIconIndexes is { } cidx && i < cidx.Length
-                ? cidx[i]
-                : (i < TabCommandIcons.Length ? TabCommandIcons[i] : 0);
-            if (CaptureCommandIcons)
-            {
-                // The capture harness shows the 32 by 32 command icons (0x00301690).
-                if (content.LoadCommandIcon(iconIndex) is { } texCmd) icon.Texture = texCmd;
-            }
-            else if (i < TabCommandIcons.Length && content.LoadCommandIcon(iconIndex) is { } texTab)
-            {
-                icon.Texture = texTab;
-            }
-            else if (content.LoadInterfaceIcon(iconIndex) is { } tex) icon.Texture = tex;
             frame.AddChild(icon);
             // SCUS_972.03 0x00228168..0x00228278: the retail's tab bar draws each tab's ICON and then
             // its LABEL beside it -- the icon 24 by 20 at the tab's own x plus fourteen and the label
@@ -213,7 +212,8 @@ public sealed partial class CampPageBar : Control
                     label.AddThemeFontOverride("font", _font);
                     label.AddThemeFontSizeOverride("font_size", 16);
                 }
-                label.AddThemeColorOverride("font_color", inactive);
+                // The retail draws the active page's name in LIGHT ink on its dark tab.
+                label.AddThemeColorOverride("font_color", new Color(0.98f, 0.94f, 0.80f));
                 // The page's name is drawn over the tabs that follow it, so it is a child of
                 // the bar itself rather than of the tab.
                 AddChild(label);
@@ -263,6 +263,9 @@ public sealed partial class CampPageBar : Control
             if (_frames[i] is { } f && f.GetThemeStylebox("panel") is StyleBoxFlat sb)
                 sb.BorderColor = i == page ? new Color(1f, 0.86f, 0.42f) : new Color(0.45f, 0.38f, 0.20f);
         }
+        // The active page decides which tabs are in the row and where they sit, so the tabs
+        // are laid out again.
+        LayoutTabs();
     }
 
     /// <summary>The camp page tab bar's icon cell: the retail draws each tab's icon 32 by 32.</summary>
@@ -295,6 +298,18 @@ public sealed partial class CampPageBar : Control
     /// </para>
     /// </remarks>
     public static readonly float[] TabGameX = [169f, 203f, 257f, 307f, 360f, 413f];
+
+    /// <summary>
+    /// The retail camp bar's tabs when the **Item** page is the active one.
+    /// </summary>
+    /// <remarks>
+    /// The active page's tab is **expanded**: the longplay (WA3 part 2, t=3711 s) shows the
+    /// camp's Item page with the flask's tab at game x 169 and its tail -- which carries the
+    /// page's name -- running to 283, and then the four icon-only tabs at 281, 331, 379 and 428.
+    /// The Status page's own tab (the grey tablet) has no place in that row: the expanded
+    /// Item tab covers it.
+    /// </remarks>
+    public static readonly float[] TabGameXItemActive = [169f, 281f, 331f, 379f, 428f, 428f];
 
     /// <summary>
     /// The camp page tab bar's <c>Item</c> tab's x, in game pixels.
@@ -479,12 +494,38 @@ public sealed partial class CampPageBar : Control
         {
             if (_frames[i] is { } frame)
             {
-                float x = i < TabGameX.Length ? TabGameX[i] : TabGameX[TabGameX.Length - 1] + (i - TabGameX.Length + 1) * TabPitch;
+                // The active page's tab is expanded, so the tabs that follow it move right.
+                float[] tabXs = ActivePage == 1 ? TabGameX : TabGameXItemActive;
+                float x = i < tabXs.Length ? tabXs[i] : tabXs[tabXs.Length - 1] + (i - tabXs.Length + 1) * TabPitch;
                 frame.Position = new Vector2((x + left) * scale, 0f);
                 frame.Size = new Vector2(TabIconSize * scale, MathF.Min(Size.Y, 40f * scale));
             }
             if (_icons[i] is { } ic)
             {
+                // The Status page's own tab (the grey tablet) is only in the row when the
+                // Status page is the active one: the expanded Item tab covers it.  So the
+                // icons are chosen with the active page, not at build time.
+                int[] cmdIcons = ActivePage == 1 ? TabCommandIcons : TabCommandIconsItemActive;
+                int iconIndex = CaptureIconIndexes is { } cidx && i < cidx.Length
+                    ? cidx[i]
+                    : (i < cmdIcons.Length ? cmdIcons[i] : 0);
+                if (_content is { } liveContent)
+                {
+                    if (CaptureCommandIcons)
+                    {
+                        // The capture harness shows the 32 by 32 command icons (0x00301690).
+                        if (liveContent.LoadCommandIcon(iconIndex) is { } texCmd) ic.Texture = texCmd;
+                    }
+                    else if (liveContent.LoadCommandIcon(iconIndex) is { } texTab)
+                    {
+                        ic.Texture = texTab;
+                    }
+                    else if (liveContent.LoadInterfaceIcon(iconIndex) is { } tex) ic.Texture = tex;
+                }
+                // The camp bar's **sixth** tab is the dark blue constellation, which is a
+                // picture in the disc's SShd file and not in the executable's own icon
+                // tables.  It is not drawn rather than drawn with the wrong picture.
+                if (i == 5 && !CaptureCommandIcons) ic.Texture = null;
                 if (i == 0 && _labels[0] is { } lab)
                 {
                     // The Item tab: the flask at the tab's own left, the word "Item" beside it.
@@ -499,6 +540,10 @@ public sealed partial class CampPageBar : Control
                         (left + ActiveTitleLeft) * scale,
                         6f * scale);
                     lab.Size = new Vector2(46f * scale, 24f * scale);
+                    // Only the Item page's tab carries the page's name: the longplay's camp
+                    // Status page (t=5280 s) shows six equal cells with no name at all.
+                    lab.Visible = ActivePage == 0;
+
                 }
                 else
                 {
